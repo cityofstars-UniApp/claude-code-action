@@ -4,11 +4,13 @@ import { describe, test, expect, beforeEach, afterEach, spyOn } from "bun:test";
 import * as core from "@actions/core";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -17,12 +19,19 @@ import {
   setupWorkloadIdentity,
 } from "../src/workload-identity";
 
+/** Mirrors REFRESH_INTERVAL_MS in src/workload-identity.ts. */
+const REFRESH_INTERVAL_MS = 4 * 60 * 1000;
+
 describe("workload identity federation", () => {
   let originalEnv: NodeJS.ProcessEnv;
   let tempDir: string;
   let getIDTokenSpy: ReturnType<typeof spyOn>;
   let warningSpy: ReturnType<typeof spyOn>;
   let setSecretSpy: ReturnType<typeof spyOn>;
+  let setIntervalSpy: ReturnType<typeof spyOn>;
+  let clearIntervalSpy: ReturnType<typeof spyOn>;
+  /** Stand-in for the real timer id, so cancellation matches exactly. */
+  let refreshTimer: symbol;
 
   beforeEach(() => {
     originalEnv = { ...process.env };
@@ -46,6 +55,16 @@ describe("workload identity federation", () => {
     );
     warningSpy = spyOn(core, "warning").mockImplementation(() => {});
     setSecretSpy = spyOn(core, "setSecret").mockImplementation(() => {});
+    // The token refresh loop is a real four-minute interval. Return a token
+    // instead of a timer so stop() can be asserted without waiting, and so no
+    // timer outlives a test.
+    refreshTimer = Symbol("refresh-interval");
+    setIntervalSpy = spyOn(global, "setInterval").mockImplementation(
+      ((_handler: unknown, _timeout?: unknown) => refreshTimer) as any,
+    );
+    clearIntervalSpy = spyOn(global, "clearInterval").mockImplementation(
+      (() => {}) as any,
+    );
   });
 
   afterEach(() => {
@@ -53,6 +72,8 @@ describe("workload identity federation", () => {
     getIDTokenSpy.mockRestore();
     warningSpy.mockRestore();
     setSecretSpy.mockRestore();
+    setIntervalSpy.mockRestore();
+    clearIntervalSpy.mockRestore();
     rmSync(tempDir, { recursive: true, force: true });
   });
 
@@ -253,6 +274,82 @@ describe("workload identity federation", () => {
       handle!.stop();
 
       expect(existsSync(tokenDir)).toBe(false);
+    });
+
+    test("stop cancels the identity token refresh interval", async () => {
+      process.env.ANTHROPIC_FEDERATION_RULE_ID = "fdrl_test";
+      process.env.ANTHROPIC_ORGANIZATION_ID =
+        "00000000-0000-0000-0000-000000000000";
+
+      const handle = await setupWorkloadIdentity();
+      try {
+        expect(setIntervalSpy).toHaveBeenCalledWith(
+          expect.any(Function),
+          REFRESH_INTERVAL_MS,
+        );
+        expect(clearIntervalSpy).not.toHaveBeenCalled();
+      } finally {
+        handle!.stop();
+      }
+
+      // A surviving interval would keep refreshing a token file that has
+      // already been deleted.
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+      expect(clearIntervalSpy).toHaveBeenCalledWith(refreshTimer);
+    });
+
+    test("stop is safe to call more than once", async () => {
+      process.env.ANTHROPIC_FEDERATION_RULE_ID = "fdrl_test";
+      process.env.ANTHROPIC_ORGANIZATION_ID =
+        "00000000-0000-0000-0000-000000000000";
+
+      const handle = await setupWorkloadIdentity();
+      const tokenDir = join(tempDir, "claude-workload-identity");
+      expect(existsSync(handle!.tokenFile)).toBe(true);
+
+      handle!.stop();
+      expect(existsSync(tokenDir)).toBe(false);
+      expect(clearIntervalSpy).toHaveBeenCalledWith(refreshTimer);
+
+      // Cleanup runs from several paths (normal completion, error handling),
+      // so a repeated stop must be a no-op rather than throw.
+      expect(() => handle!.stop()).not.toThrow();
+      expect(existsSync(tokenDir)).toBe(false);
+      expect(existsSync(handle!.tokenFile)).toBe(false);
+    });
+
+    test("stop removes only the action's own directory", async () => {
+      process.env.ANTHROPIC_FEDERATION_RULE_ID = "fdrl_test";
+      process.env.ANTHROPIC_ORGANIZATION_ID =
+        "00000000-0000-0000-0000-000000000000";
+      // Caller-supplied profile configuration lives under the same per-job
+      // RUNNER_TEMP, and later steps depend on it outliving this one.
+      const operatorConfigDir = join(tempDir, "operator-config");
+      const operatorProfilePath = join(
+        operatorConfigDir,
+        "configs",
+        "default.json",
+      );
+      mkdirSync(join(operatorConfigDir, "configs"), { recursive: true });
+      writeFileSync(operatorProfilePath, '{"operator":true}');
+      process.env.ANTHROPIC_CONFIG_DIR = operatorConfigDir;
+      process.env.ANTHROPIC_PROFILE = "operator";
+      const callerFile = join(tempDir, "caller-artifact");
+      writeFileSync(callerFile, "keep");
+
+      const handle = await setupWorkloadIdentity();
+      expect(existsSync(handle!.tokenFile)).toBe(true);
+
+      handle!.stop();
+
+      expect(existsSync(join(tempDir, "claude-workload-identity"))).toBe(false);
+      expect(existsSync(callerFile)).toBe(true);
+      expect(readFileSync(callerFile, "utf-8")).toBe("keep");
+      expect(process.env.ANTHROPIC_CONFIG_DIR).toBe(operatorConfigDir);
+      expect(process.env.ANTHROPIC_PROFILE).toBe("operator");
+      expect(readFileSync(operatorProfilePath, "utf-8")).toBe(
+        '{"operator":true}',
+      );
     });
   });
 });

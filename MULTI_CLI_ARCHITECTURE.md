@@ -1,0 +1,1104 @@
+# base-action 多 CLI 分发架构
+
+状态：实施中。步骤 0 正在验收兼容基线；多 backend 运行时尚未实现。具体执行记录见第 18 节，设计要求不代表已验证支持。
+
+日期：2026-12-01。
+
+范围：`base-action` 既作为独立 GitHub Action，也作为外层 action 直接导入的执行库。目标执行环境包括远程 Linux runner，以及操作者电脑上的原生 Windows 自托管 runner。
+
+修订说明：本版明确“保留外层逻辑”的边界，补齐执行契约、失败语义与分阶段支持条件。双目标路由和平台支持仍是待实现要求，不代表当前 action 已支持原生 Windows。文中的源码路径均相对于本仓库根目录；源码行号对应本次评审时的版本。
+
+术语：本文将 **cc** 解释为通过 `claude` 启动的 **Claude Code**。规范 backend ID 为 `claude`、`codex`、`codebuddy`，`cc` 仅作为 `claude` 的输入别名。“分发”表示一次运行选择一个 backend，不表示并发调用多个 agent，也不表示跨 backend 转移会话。本文将共享执行协调器称为“共享 runner”，将承载 GitHub job 的机器/应用称为“GitHub runner”。
+
+## 1. 建议方案与边界
+
+保持 `base-action` 自包含，引入 **共享 runner + backend 适配器 + 各自官方 Agent SDK + 版本化执行契约**。Claude 继续使用 `@anthropic-ai/claude-agent-sdk`，Codex 使用 `@openai/codex-sdk`，CodeBuddy 使用 `@tencent-ai/agent-sdk`。这些是控制编码 agent 的 SDK，不是通用模型 API SDK；Codex 和 CodeBuddy 的 SDK 仍依赖本地 CLI 运行时。
+
+首版不同时实现 SDK 与直接 CLI 两套传输。先验证官方 SDK；只有 SDK 缺少所需能力时，再针对缺口评估直接 CLI 或其他官方协议，不能在执行失败后自动切换传输重跑。SDK 减少进程通信、参数组装和基础协议解码工作，不替代公共契约、策略验证、规范化事件、产物与宿主进程监管。
+
+用户指出 CodeBuddy 很可能参照 Claude 开发；本设计将其作为复用评估线索，不认定未经证实的产品来源。官方 SDK 确实在 `query()`、消息分块、权限、MCP 和控制方法上呈现相似结构。优先抽取已验证等价的纯文本块处理、事件映射辅助函数和契约测试，但保留独立的 SDK 导入、选项校验、终态归约、鉴权与策略实现；不以类型强转或替换可执行文件的方式让 Claude SDK 驱动 CodeBuddy。
+
+公共抽象是执行请求和执行结果，不是 Claude CLI 参数字符串，也不是 Anthropic SDK 的 `Options` 或 `SDKMessage` 类型。
+
+独立入口与外层 action 使用同一个共享 runner。在迁移现有消费者期间，保留 Claude 旧输入、导出函数、输出和执行记录格式，同时提供规范化产物；不要为其他 backend 伪造 Claude 消息。
+
+不要求同时安装三个 CLI。agent 开始运行后，不自动切换 backend：工具可能已经修改文件或发布评论。首版支持一次性 CI 执行；持久交互守护进程属于后续独立能力。
+
+交付分为两个里程碑：
+
+1. 独立 `base-action` 能通过可移植的请求/结果契约分发三个 backend。
+2. 外层 action 完成 prompt、MCP、信任控制、报告和可选 Anthropic 后处理适配后，能够分发相应 backend。
+
+完成里程碑 1 不代表完成里程碑 2。两个里程碑都必须分别声明 Linux 远程与 Windows 本地的支持状态；Linux 适配器通过验证，不代表 Windows 对应组合已通过。
+
+### 1.1 保留外层逻辑的具体含义
+
+保留外层 `src` 的业务编排：事件触发、身份授权、权限检查、GitHub 数据获取、分支管理、初始跟踪评论、Git/session 文件恢复，以及独立的 token 撤销和 SSH 签名清理。
+
+允许并要求修改以下集成边界：执行请求构建、backend 初始化、工具/权限/MCP 配置编译、可信配置发现与恢复、执行结果消费，以及对应的输入输出声明。
+
+当前外层直接导入 `base-action` 的函数，在 `src/entrypoints/run.ts` 自行安装 Claude、配置鉴权和插件，再调用 `runClaude()`。它不经过 `base-action/src/index.ts`。因此：
+
+- 仅修改独立 `base-action` 的入口，只能完成独立 action 的分发；外层仍只运行 Claude。
+- 外层要支持多 backend，至少需要第 12 节所列的集成修改，不要求重写 GitHub 编排流程。
+- 不在旧 `runClaude()` 中隐藏多 backend 分发。它保持 Claude 专用、仅负责执行的兼容接口；新的公共入口是 `runAgent()`。
+
+### 1.2 两个独立的分发决定
+
+workflow 决定 job **在哪里运行**，action 决定该机器上**运行哪个 CLI**：
+
+```text
+workflow_dispatch.execution_target
+  linux-remote  -> runs-on: ubuntu-24.04-firewall
+  windows-local -> runs-on: [self-hosted, Windows, X64, harness-local]
+                       |
+                       v
+               base-action.agent_backend
+               claude | codex | codebuddy
+```
+
+`execution_target` 是拟议的 workflow 输入，不是能迁移运行中 job 的 action 输入。GitHub 在 action 启动前，将 checkout、环境准备、CLI 执行和清理一起调度到所选 GitHub runner。共享 runner 不通过 SSH 转发任务，也不将 agent 进程隧道回桌面。每次调用只有一个目标和一个 backend；机器离线时不回退到另一目标。
+
+| 目标            | 实际执行位置                                                     | 环境准备                                                                     | 工作区与状态                                                               | 宿主控制                                                                |
+| --------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `linux-remote`  | 注册为 `ubuntu-24.04-firewall` 的现有远程 runner                 | 按需准备已验证的 Bun/Node，仅安装或复用所选、固定版本的 Linux CLI            | runner checkout 和每次运行的临时文件；不能假设自定义 runner 是一次性的     | 保留强制出站网络白名单、workflow 权限和 backend 策略                    |
+| `windows-local` | 操作者电脑上的原生 Windows runner 应用，优先使用专用非管理员账户 | 预先配置 Git、PowerShell 7、兼容 Bun/Node 和所选原生 CLI，每次验证路径与版本 | 独立的 runner `_work` checkout，与个人开发目录分开；未清理的状态会持久存在 | 可信手动任务、作用域凭据、Windows ACL、backend 控制和单独配置的网络隔离 |
+
+Windows 目标指原生 Windows，不是 WSL 或 Windows 上的 Linux Docker 容器。后两者可在以后作为独立目标验证。自托管标签只是路由信息，不是隔离证明；`harness-local` 是拟分配给指定 runner 的自定义标签，非 x64 机器应使用真实架构标签。
+
+### 1.3 本地 Windows runner 准备
+
+1. 在目标可信仓库打开 **Settings → Actions → Runners → New self-hosted runner**，选择 Windows 和机器架构，按 GitHub 生成的指令注册。短期注册 token 不写入仓库或本文。
+2. 优先使用专用账户和 `C:\actions-runner` 等独立目录。runner 工作目录与个人开发目录分离；checkout 只包含已提交代码，不会自动读取编辑器中尚未提交的改动。
+3. 分配 `harness-local` 标签，并在可用时限制仓库/runner group 访问。首次验证以前台启动。Windows 服务是可选项；安装服务需要管理员权限，job 应使用受限账户。
+4. 在该账户可访问的位置准备 Git、PowerShell 7（`pwsh`）、兼容 Bun/Node 和原生 CLI。服务账户与交互账户可能具有不同 PATH、home、凭据和代理；必须在实际 runner 身份下验证，不能假定 IDE 登录可供服务使用。
+5. 通过 GitHub Actions secrets 或明确配置的 runner 账户凭据源提供所选 backend 的凭据，优先使用每个 job 的环境凭据。不得复制个人用户的整个凭据目录。
+6. 保持电脑唤醒、联网且 runner 在线。离线 job 可以排队，但不能转到其他机器。设置执行超时，主动取消不再需要的排队任务；执行超时不等于排队期限。
+
+注册与机器配置属于操作者部署步骤，本次文档修改不执行这些操作。
+
+## 2. 当前实现与约束
+
+下表是源码观察，不是拟议 API。
+
+| 区域             | 当前实现                                                                                                                              | 架构影响                                                                 |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| 独立 action 启动 | `base-action/action.yml:112` 配置 Node/Bun；第 144 行安装 Claude Code `2.1.332`；第 177 行以 `run_claude` step ID 启动 `src/index.ts` | 保留 Bun 准备与输出绑定，将单厂商安装替换为所选 backend 的解析           |
+| 独立入口生命周期 | `base-action/src/index.ts:29` 准备 Anthropic 联合身份、验证鉴权、修改 Claude settings、安装插件、准备 prompt 并执行                   | 这些操作改由适配器拥有，由共享 runner 协调                               |
+| 编程接口         | `base-action/src/run-claude.ts:7` 导出 `ClaudeOptions`；第 23 行导出 `runClaude(promptPath, options)`                                 | 保留兼容导出，另增 `runAgent()`                                          |
+| 执行实现         | `base-action/src/run-claude-sdk.ts:4` 导入 SDK `query`；第 13 行定义 `ClaudeRunResult`                                                | SDK 类型不进入公共契约                                                   |
+| Prompt 传输      | `base-action/src/run-claude-sdk.ts:43` 隐式读取相邻的 `claude-user-request.txt`，构建上下文/请求分块                                  | 新 API 显式传文件路径；旧接口保留原行为                                  |
+| 参数与环境       | `base-action/src/parse-sdk-options.ts` 处理 Claude 参数语法、MCP 合并、settings 来源和环境过滤                                        | 保留为 Claude 专用解析器，不作为通用解析器                               |
+| 执行产物         | `base-action/src/execution-file.ts` 将原始 SDK 消息数组保存到 `RUNNER_TEMP/claude-execution-output.json`                              | 这是现有公共格式，不是可移植事件协议                                     |
+| 外层执行         | `src/entrypoints/run.ts:367` 自行安装 Claude；第 378 行准备联合身份；第 489 行直接调用 `runClaude()`                                  | 只改独立入口不会改变外层                                                 |
+| 外层策略         | `src/modes/tag/index.ts`、`src/modes/agent/parse-tools.ts`、`src/github/operations/config-paths.ts` 生成或解析 Claude 权限/MCP 参数   | 外层应生成中立意图或调用 backend 专用策略构建器                          |
+| 外层消费者       | `src/entrypoints/format-turns.ts`、`src/entrypoints/update-comment-link.ts` 读取 Claude 事件字段                                      | 启用新 backend 前迁移相关消费者                                          |
+| 额外模型调用     | `src/entrypoints/post-buffered-inline-comments.ts:48` 可直接调用 Anthropic 分类评论                                                   | 执行器切换不会移除这项依赖，需单独确定分类策略                           |
+| 分发发布         | `.github/workflows/sync-base-action.yml` 只复制 `base-action` 到独立镜像仓库                                                          | 公共契约、适配器、发布所需 fixture 和运行依赖都必须位于 `base-action` 内 |
+
+需要保留或有意修正的现有细节：
+
+- `ClaudeRunResult.conclusion` 允许 `failure`，但当前 SDK runner 通常在保存消息后抛异常。旧接口保留该异常语义；新入口返回失败结果时，外层必须显式设置失败退出状态。
+- 当前 SDK runner 遇到首个 `result` 即停止，不能将此规则复制到所有长流协议。
+- 外层将强制 deny 与用户参数分开传递，因为用户参数末尾注释可能吞掉追加文本；新策略契约必须保持这一边界。
+- `parse-sdk-options.ts:305` 从 agent 环境移除 GitHub OIDC 签发变量和 `ALL_INPUTS`。所有 backend 及扩展初始化子进程都要保留此保护。
+- 独立入口 catch 内的 `process.exit(1)` 会使 `finally` 清理不可靠。新入口应等待清理完成后使用 `process.exitCode`。
+- 当前产物恢复只检查固定文件名，可能误读先前运行；新执行只能恢复当前 run 的产物。
+- `structured_output` 需要按字段是否存在判断，不能用真值判断丢弃 `false`、`0`、`null`。
+- 当前报告依赖 Claude 事件，缺失费用时使用零，并使用固定成功展示；规范化报告应按真实状态展示，未知费用不伪造为零。
+- 行内评论缓冲文件目前固定为 `/tmp/inline-comments-buffer.jsonl`，持久 runner 和 Windows 迁移时必须改为当前 run 专属路径，同时修改 MCP 写入端与后处理读取端。
+- `base-action/CLAUDE.md` 中的产物位置/超时描述已经落后于实现，实施时应以代码和测试为准更新。
+- 运行时仍是 Bun，本设计不要求迁移到 Node 或新增已发布 npm 包。
+
+## 3. 分层职责
+
+```mermaid
+flowchart TD
+    A[独立 action 输入] --> C[输入规范化]
+    B[外层 GitHub 编排] --> C
+    C --> D[共享 runner]
+    D --> E[backend 注册表与预检]
+    E --> F[Claude 适配器：Agent SDK]
+    E --> G[Codex 适配器：Codex SDK]
+    E --> H[CodeBuddy 适配器：Agent SDK]
+    F --> I[规范化事件与 backend 执行结果]
+    G --> I
+    H --> I
+    I --> D
+    D --> J[产物写入与最终结果]
+    J --> K[action 输出、外层报告与跟踪评论]
+    D --> L[清理栈与取消]
+```
+
+职责划分：
+
+- **Action 入口**：将输入和环境转换为类型化请求，提供经过授权的宿主上下文，发布 GitHub outputs，并设置 step 退出状态；不实现厂商安装逻辑。
+- **共享 runner**：验证、选择适配器、创建 run 目录、管理生命周期、收集事件、执行清理，并唯一生成最终 outcome。
+- **适配器**：解析可执行文件、验证 backend 鉴权、生成配置、编译策略、调用 backend、解码原生事件并判断 backend 终态；返回执行结果，不提交最终 outcome。
+- **平台运行时**：检测真实 OS/架构、解析可执行文件及配置/临时目录、控制文件权限、原生启动和终止进程；与 backend 选择独立。
+- **传输层**：首版优先由各官方 SDK 处理 CLI 启动和基础通信。适配器连接取消与事件流，平台运行时补充宿主进程监管。逐 SDK 验证环境继承、stderr 缓冲、异常、流关闭和后代清理；SDK 未暴露原始流或进程句柄时，不宣称已获得对应控制，也不另写一套重复传输来掩盖缺口。
+- **产物层**：保存规范化事件、最终结果和可选受限原生记录，不导入厂商 SDK 类型。
+- **外层 action**：拥有 GitHub 授权、checkout/分支选择、可信配置恢复、GitHub MCP 定义、Git/session 文件保护、评论发布与 token 撤销。
+
+区分 backend 和模型/API 路由。Claude 的 Bedrock、Vertex、Foundry 属于 Claude 适配器内部路由；模型名或 OpenAI 兼容 endpoint 不决定 CLI backend。
+
+## 4. 拟议内部契约
+
+以下为设计接口，不是已存在导出。实现时可按职责拆文件。新增字段明确安装、系统提示、MCP、取消与宿主证据的传递方式；具体 backend 选项仍需运行时校验。
+
+```ts
+export type BackendId = "claude" | "codex" | "codebuddy";
+export type InstallPolicy = "auto" | "managed" | "preinstalled";
+export type RunStatus = "success" | "failure" | "cancelled" | "timed_out";
+export type PolicyProfile =
+  | "read-only"
+  | "workspace-write"
+  | "external-sandbox";
+
+export interface ResumeHandle {
+  backend: BackendId;
+  id: string;
+}
+
+export interface McpServerDefinition {
+  id: string;
+  required: boolean;
+  transport:
+    | {
+        type: "stdio";
+        command: string;
+        argv: readonly string[];
+        cwd?: string;
+      }
+    | {
+        type: "http";
+        url: string;
+      };
+  envRefs: Readonly<Record<string, string>>;
+  headerRefs?: Readonly<Record<string, string>>;
+  toolGrants: readonly string[];
+}
+
+export interface AgentRunRequest {
+  backend: BackendId;
+  cwd: string;
+  prompt: {
+    contextFile?: string;
+    requestFile: string;
+    appendSystemPromptFile?: string;
+  };
+  installation: {
+    version?: string;
+    executablePath?: string;
+    policy: InstallPolicy;
+  };
+  model?: string;
+  argv: string[];
+  timeoutSeconds?: number;
+  resume?: ResumeHandle;
+  outputSchemaFile?: string;
+  executionFormat: "auto" | "legacy-claude" | "normalized-v1";
+  captureNativeOutput: boolean;
+  policy: {
+    profile: PolicyProfile;
+    requiredControls: string[];
+  };
+  mcpServers?: readonly McpServerDefinition[];
+  backendOptions: Record<string, unknown>;
+}
+
+export interface VerifiedExternalControl {
+  id: string;
+  controls: readonly string[];
+  verifier: string;
+  evidenceRef: string;
+  expiresAt: string;
+}
+
+export interface TrustedHostPolicy {
+  target: "linux-remote" | "windows-local";
+  approvedWorkspaceRoots: readonly string[];
+  approvedTempRoots: readonly string[];
+  stateJournalRoot?: string;
+  requiredControls: readonly string[];
+  enforcedNativeDenyRules: Partial<Record<BackendId, readonly string[]>>;
+  protectedMcpServerIds: readonly string[];
+  trustedConfigPaths: readonly string[];
+  toolEnvGrants: readonly string[];
+  verifiedExternalControls: readonly VerifiedExternalControl[];
+}
+
+export interface TrustedHostContext {
+  policy: TrustedHostPolicy;
+  mcpServers: readonly McpServerDefinition[];
+}
+
+export interface RunAgentOptions {
+  signal?: AbortSignal;
+  host: TrustedHostContext;
+}
+
+export interface AgentRunOutcome {
+  schemaVersion: 1;
+  runId: string;
+  backend: BackendId;
+  backendVersion?: string;
+  sdkPackage?: string;
+  sdkVersion?: string;
+  status: RunStatus;
+  conclusion: "success" | "failure";
+  phase: "preflight" | "install" | "configure" | "execute" | "finalize";
+  session?: ResumeHandle;
+  finalText?: string;
+  structuredOutput?: unknown;
+  durationMs: number;
+  exitCode?: number;
+  error?: {
+    code: string;
+    message: string;
+  };
+  cleanupErrors?: readonly {
+    code: "CLEANUP_ERROR";
+    message: string;
+    critical: boolean;
+  }[];
+  warnings?: readonly string[];
+  artifacts: {
+    resultFile?: string;
+    eventsFile?: string;
+    legacyExecutionFile?: string;
+    nativeFile?: string;
+  };
+}
+
+export interface BackendContext {
+  runId: string;
+  runDir: string;
+  signal: AbortSignal;
+  host: TrustedHostContext;
+  registerCleanup: (
+    cleanup: () => void | Promise<void>,
+    options: { critical: boolean; timeoutMs: number },
+  ) => void;
+}
+
+export interface BackendDescriptor {
+  id: BackendId;
+  version: string;
+  sdkPackage?: string;
+  sdkVersion?: string;
+  platform: "linux" | "win32";
+  architecture: string;
+  capabilities: ReadonlySet<string>;
+}
+
+export interface BackendExecutionResult {
+  status: RunStatus;
+  session?: ResumeHandle;
+  finalText?: string;
+  structuredOutput?: unknown;
+  exitCode?: number;
+  error?: {
+    code: string;
+    message: string;
+  };
+}
+
+export type BackendEvent =
+  | { kind: "session.started"; data: { session: ResumeHandle } }
+  | {
+      kind: "message";
+      data: {
+        role: "assistant" | "user";
+        text: string;
+        nativeId?: string;
+      };
+    }
+  | {
+      kind:
+        | "tool.started"
+        | "tool.finished"
+        | "file.changed"
+        | "usage.updated"
+        | "diagnostic";
+      data: Record<string, unknown>;
+    };
+
+export interface PreparedBackend {
+  descriptor: BackendDescriptor;
+  execute: (
+    emit: (event: BackendEvent) => Promise<void>,
+  ) => Promise<BackendExecutionResult>;
+}
+
+export interface AgentBackend {
+  id: BackendId;
+  prepare: (
+    request: AgentRunRequest,
+    context: BackendContext,
+  ) => Promise<PreparedBackend>;
+}
+
+export declare function runAgent(
+  request: AgentRunRequest,
+  options: RunAgentOptions,
+): Promise<AgentRunOutcome>;
+```
+
+### 4.1 校验与可信边界
+
+`Record<string, unknown>` 只是尚待细化的扩展位置。实施时按 backend 校验 `backendOptions`，将工具、文件、usage、diagnostic 事件细化为有运行时 schema 的判别联合。适配器不能发出 `run.started` 或 `run.finished`；共享 runner 负责补充版本、run ID、序号、时间戳和 backend。
+
+请求中的 `mcpServers` 是用户提出的定义，不等于授权。外层生成的 GitHub MCP 放入 `options.host.mcpServers`，与用户定义分开验证和合并；受保护 ID 不得覆盖，同名冲突直接拒绝。`toolGrants` 表达语义授权，由适配器编译为原生工具命名。命令、URL 和参数都须校验，不能内嵌凭据；`envRefs`/`headerRefs` 只引用宿主批准的内部凭据标识，运行时在使用点解析。
+
+凭据值不存入请求、描述符、事件或 outcome。内部凭据上下文按使用点解析秘密。`TrustedHostContext` 只能由宿主入口完成授权和信任检查后构建，不能从 `agent_config`、argv、prompt 或模型输出反序列化。外部控制证据必须由宿主核验，只有有效、未过期且覆盖所需控制的记录才能进入 `verifiedExternalControls`；普通声明不能满足外部隔离要求。
+
+有效限制是宿主要求与用户附加限制的并集：强制 deny 不可移除，保护路径不可放宽，环境变量授权必须由宿主批准。其他 backend 的原生 deny 字符串不直接透传；缺少等价控制时返回 `UNSUPPORTED_POLICY`。
+
+`appendSystemPromptFile` 承载外层现有的附加系统指令，不能混入用户请求后假定语义等价。适配器应使用经验证的原生系统提示能力；无法保持宿主要求的语义时，执行前拒绝。不承诺所有 CLI 提供相同指令优先级，也不把系统提示当作安全隔离。
+
+### 4.2 生命周期与结果所有权
+
+`prepare()` 包括可执行文件解析、版本检查、鉴权、策略校验和作用域配置。每获取一项资源立即注册清理，后续准备失败也能释放已获取资源。外层必须先完成可信配置恢复，再进入任何可能运行扩展的适配器准备步骤。
+
+`BackendExecutionResult` 只表达原生执行观察；共享 runner 综合取消、期限、协议状态、进程退出、本地 schema 校验、产物写入与清理结果，唯一生成 `AgentRunOutcome`。适配器不决定最终产物路径、最终耗时或清理后的成功状态。已知失败返回类型化结果；预期的准备错误携带已定义错误码，未知异常归为 `ADAPTER_ERROR`，保留部分产物。
+
+`runAgent()` 接收宿主 `AbortSignal`，与总期限组成一个内部 signal，传递到安装、配置和执行；保留取消原因以区分 `cancelled` 与 `timed_out`。已取消的调用不得启动 agent。清理使用自身有界期限，不因执行 signal 已取消而跳过。最终结果提交后到达的取消不能改写已提交状态。
+
+**`runAgent()` 拥有 backend 初始化和最终化；旧 `runClaude()` 保持仅执行。** 抽取阶段，旧 Claude 路径继续自行 setup，再调用兼容接口；该接口可共享事件归约和产物代码，但不得重复获取联合身份、安装或运行插件。每个入口切换到 `runAgent()` 时，同一次迁移删除旧 setup。外层继续保留自己的 Git/session 保护和 GitHub token 生命周期。不提供公共 `skipSetup` 开关或可序列化的已准备运行时来绕过预检。
+
+## 5. Action 公共配置
+
+### 5.1 新输入
+
+| 拟议输入                   | 默认值     | 契约                                                                                                                                                                |
+| -------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agent_backend`            | `claude`   | 接受 `claude`、`cc`、`codex`、`codebuddy`，立即规范化别名                                                                                                           |
+| `agent_version`            | 空         | 使用所选 backend 的仓库已验证固定版本，不隐式解析为 `latest`                                                                                                        |
+| `path_to_agent_executable` | 空         | 显式指定可执行文件，跳过下载，但仍验证路径、版本、协议和策略                                                                                                        |
+| `install_policy`           | `auto`     | `auto`、`managed`、`preinstalled`；auto 在 Linux 选择 managed，在 Windows 选择 preinstalled                                                                         |
+| `agent_args`               | `[]`       | 参数 token 的 JSON 数组，不是 shell 命令；仅接受可安全转换到所选 SDK 的已支持选项，不承诺任意 CLI 参数透传                                                          |
+| `agent_config`             | 空         | 非秘密、版本化 JSON 配置文件，相对路径以选定工作目录解析                                                                                                            |
+| `working_directory`        | 仓库工作区 | 显式工作目录，旧路径回退见第 5.2 节                                                                                                                                 |
+| `model`                    | 空         | backend 原生模型 ID，不做跨 backend 模型名翻译                                                                                                                      |
+| `timeout_seconds`          | 空         | 显式正整数；从进入 `runAgent()` 起计总期限，覆盖安装、配置和执行；Bun/Node 等 action 启动准备由 job 超时控制。省略时，旧 Claude 保持 job 控制，新契约默认 `1800` 秒 |
+| `output_schema_file`       | 空         | 用于原生约束输出和本地校验的 JSON Schema 文件                                                                                                                       |
+| `resume_session`           | 空         | 含 `backend`、`id` 的 JSON 对象；要求 backend 匹配且本地状态可用                                                                                                    |
+| `execution_format`         | `auto`     | `auto`、`legacy-claude`、`normalized-v1`                                                                                                                            |
+| `capture_native_output`    | `false`    | 强制凭据过滤后的受限本地调试记录，不自动上传                                                                                                                        |
+
+保留 `prompt`、`prompt_file`、`show_full_output` 和 Bun/运行时配置。接受各 backend 原生凭据环境变量，不新增会掩盖目标服务的通用 `api_key` 输入。安装与配置各自还有有界子期限；即使旧 Claude 没有总期限，也不能无限重试 setup。
+
+拟议 `agent_config` 示例：
+
+```json
+{
+  "schemaVersion": 1,
+  "policy": {
+    "profile": "workspace-write"
+  },
+  "backendOptions": {
+    "codex": {
+      "sandbox": "workspace-write",
+      "approval": "never"
+    }
+  }
+}
+```
+
+这些键属于本 action，适配器将其编译为固定版本支持的原生配置；并不表示所有 CLI 接受同一套参数。非当前 backend 的非空选项应拒绝。`approval: never` 表示非交互策略选择，不代表绕过沙箱，也不能替代所需控制验证。
+
+**新契约必须有明确的 policy profile。** 独立入口从 `agent_config.policy.profile` 读取；未提供时返回 `INVALID_INPUT`，不猜测默认可写权限。外层入口可从经过授权的模式策略显式构建 profile；该来源必须记录在有效执行计划中。旧 Claude 兼容模式继续沿用现有权限语义，不强行映射到新 profile。
+
+### 5.2 兼容与冲突规则
+
+- 未提供新执行配置时保持旧 Claude 行为；仅增加 `agent_backend: claude` 或 `cc` 也保持旧模式。选择 Codex/CodeBuddy 始终进入新契约。显式 `execution_format: normalized-v1`，或有效的通用 argv/config/version/path/model/schema/resume/工作目录/安装策略配置，选择新请求契约。默认的 `agent_args: []`、`install_policy: auto` 等不视为启用新契约。显式超时可用于两种模式，不改变其余语义。
+- 配置来源和是否显式提供应由输入规范化器记录；不能只检查字符串非空来判断模式或冲突。
+- `claude_args`、`settings`、Claude 插件/marketplace、Anthropic 鉴权/联合身份和云路由输入保留为 Claude 专用兼容输入。
+- `settings` 不能隐式解释为 CodeBuddy settings 或 Codex TOML；新 backend 配置放入已校验的 `backendOptions` 或可信引用文件。
+- 其他 backend 拒绝有效配置的 Claude 专用输入：非空 `claude_args`、settings、凭据等，以及显式启用的云路由。`use_bedrock: "false"`、`use_vertex: "false"` 等默认禁用值不构成冲突。无关的环境凭据从子进程环境剥离，不用其推断 backend。
+- 非空通用 argv 与非空 `claude_args` 不能同时使用；`[]` 为空。不能混合解析两种语法。新 Claude 契约需要旧选项时，由明确的兼容转换器处理，不能静默忽略。
+- 通用和旧可执行文件路径不能同时配置，不按顺序覆盖。
+- 显式 `working_directory` 优先；旧 Claude 未指定时保留 `CLAUDE_WORKING_DIR`，再回退到 `GITHUB_WORKSPACE`/当前工作区。其他 backend 遇到显式不兼容的旧目录变量应报配置错误。目录必须满足宿主批准的工作区边界。
+- 类型化字段拥有模型、resume、输出格式、schema 和策略。`agent_args` 不能覆盖 runner 管理的选项，也不能包含第二个 prompt 或子命令。检查已知别名和 `--flag=value`，执行前拒绝不支持或歧义覆盖。
+- 原生配置若与 profile 或宿主要求冲突，执行前拒绝，不按“最后一个值生效”弱化限制。旧 Claude 参数继续保留现有解析器和优先级，不静默套用新严格规则。
+- `capture_native_output` 控制产物捕获，不改变 backend 权限。新日志路径仍须凭据过滤，不能用 `show_full_output` 绕过强制脱敏。
+- 宿主强制策略独立输入；用户参数与配置只能增加限制，不能减弱要求。
+
+### 5.3 输出与产物兼容
+
+保留四个现有输出，增加明确的规范化输出：
+
+| 输出                    | 拟议行为                                                      |
+| ----------------------- | ------------------------------------------------------------- |
+| `conclusion`            | 始终为 `success` 或 `failure`；取消/超时映射为 failure        |
+| `session_id`            | 已观察到的 backend 原生 session/thread ID，后续失败也尽量保留 |
+| `structured_output`     | 对存在且通过本地校验的值进行 JSON 序列化，不能用真值判断      |
+| `execution_file`        | 由 `execution_format` 选择格式                                |
+| `result_file`           | 每次成功初始化产物存储的运行所对应的规范化 `result.json` 路径 |
+| `events_file`           | 规范化 `events.jsonl` 路径                                    |
+| `backend`               | 规范 backend ID                                               |
+| `run_status`            | `success`、`failure`、`cancelled`、`timed_out`                |
+| `native_execution_file` | 可选、经过过滤的原生记录路径                                  |
+
+`execution_format=auto` 对 Claude 选择既有原始 JSON 数组，对新 backend 选择 `normalized-v1`。Codex/CodeBuddy 拒绝 `legacy-claude`。`normalized-v1` 指向引用 events 文件的结果清单。action 元数据要明确这些形状；新消费者优先读取 `result_file`，不根据 backend 猜格式。
+
+旧 Claude workflow 继续得到精确的 `RUNNER_TEMP/claude-execution-output.json` 文件名与数组形状。新 runner 的权威产物位于唯一 run 目录；固定兼容文件在本次运行中清除/替换后才可暴露。恢复基于当前 run 记录，不能只检查全局文件存在。旧接口返回 `ClaudeRunResult`，失败时在保存适用产物元数据后重新抛异常。
+
+两个入口都必须在 `outcome.status !== "success"` 时调用 `core.setFailed()` 或设置非零退出状态；仅写 `conclusion: failure` 不会使 GitHub step 失败。已知失败、取消、超时以新 outcome 返回，不能继续依赖旧异常路径触发失败。错误发生在产物初始化前时，不承诺文件输出，但仍须设置失败状态和有界脱敏日志。
+
+## 6. 适配器职责与能力差异
+
+能力取决于具体版本和执行模式。help 中存在某个参数只能证明语法，不能证明行为。适配器描述符和注册表应记录支持版本范围及验证证据。未知/自定义版本只有在所需协议和策略能力得到确认后才能运行，不能默认兼容。
+
+| 能力             | Claude                                      | Codex                                          | CodeBuddy                                                               |
+| ---------------- | ------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------- |
+| 官方 SDK         | `@anthropic-ai/claude-agent-sdk`            | `@openai/codex-sdk`                            | `@tencent-ai/agent-sdk`，官方标为 Preview                               |
+| 首版入口         | 现有 `query()`                              | `Codex`、`startThread()`、`runStreamed()`      | `query()`；首版不依赖实验性 V2 Session                                  |
+| 本地运行时       | 显式 Claude 可执行文件                      | SDK 启动 Codex CLI，支持 `codexPathOverride`   | SDK 使用 CodeBuddy CLI，支持 `pathToCodebuddyCode`                      |
+| 事件族           | SDK `system`、`assistant`、`user`、`result` | 类型化 `thread.*`、`turn.*`、`item.*`、`error` | 类型化消息及 backend 专有 system 子类型                                 |
+| 会话恢复         | 现有 Claude 路径                            | `resumeThread(id)`                             | `query()` 的 `resume`；另有实验性 V2 恢复接口                           |
+| 取消             | SDK 控制通道及已有取消路径                  | turn 的 `signal: AbortSignal`                  | `abortController`、`interrupt()`                                        |
+| 原生 schema 请求 | 现有 schema 选项转换                        | turn 的 `outputSchema`                         | `outputFormat`；精确 schema 类型和固定版本行为待验证                    |
+| 最终结构化值     | result 的 `structured_output`               | 归约最终响应后解析，并本地校验                 | result 的可选 `structured_output`，需验证对应配置                       |
+| 权限             | Claude 规则和 permission mode               | `sandboxMode`、`approvalPolicy`，语法不同      | permission mode、allow/deny、`canUseTool`、hooks；不假定与 Claude 等价  |
+| MCP              | 现有 SDK MCP 配置                           | 将定义编译到 SDK `config` 的原生 MCP 配置      | `mcpServers`、`strictMcpConfig`、`mcpServerStatus()`                    |
+| 配置发现         | 保留兼容来源控制                            | 结合所选 CLI 配置 home 和 SDK overrides 验证   | `settingSources` 默认不加载文件系统配置，显式选择可信来源               |
+| 运行时要求       | 当前仓库 Bun 基线                           | 官方 README 要求 Node.js 18+，Bun 需项目验证   | TypeScript 文档列出 Node/Bun/Deno；最低 Node 版本的页面差异以锁定包为准 |
+| 轮次/预算、插件  | 保留现有原生控制与安装路径                  | 不承诺 Claude 等价限制或插件能力               | 仅声明固定 SDK/CLI 组合验证通过的子集                                   |
+
+### 6.1 Claude
+
+先将当前 SDK 选项构建和消息归约封装到适配器，首次抽取不改变行为。保留多块请求顺序、最大轮次检查、`is_error` 处理、部分执行记录，以及 tag mode 的实时 fallback permission mode 切换。
+
+联合身份与云路由留在 Claude 适配器。插件安装前注册联合身份清理，保留单次 OIDC 交换缓存要求的插件/session 串行顺序。
+
+不在同一次迁移中将 SDK 替换成子进程。以后可在控制通道等价测试通过后新增 `claude-cli` 传输。
+
+### 6.2 Codex
+
+通过 `@openai/codex-sdk` 创建 `Codex`，将经过解析和验证的 CLI 路径传给 `codexPathOverride`，将完整过滤后的环境传给 `env`。显式 `env` 不继承 `process.env`，SDK 仍会补充自身所需变量；须验证最终环境和所选凭据注入。使用 `startThread()`/`resumeThread()`，通过 thread 选项设置工作目录、模型、沙箱与审批策略，使用 `runStreamed()` 增量消费事件，并传入内部 `AbortSignal`。
+
+SDK 拥有 CLI 参数、stdin 和 JSONL 基础解码，不再自行维护 `codex exec` 参数顺序。`agent_args` 不承诺任意 CLI 透传：仅将已明确支持的选项转换为 SDK 配置，无法表达或会覆盖宿主控制时执行前拒绝。公共契约保持中立，不泄漏 SDK 类型。
+
+按真实 item 类型映射事件：`command_execution` 对应命令/工具事件，`file_change` 对应文件变更，`mcp_tool_call` 保留原生 server/tool 标识。不伪造 Claude `Bash` ID。流式适配器负责归约最终响应和 session ID；不能把进度文本当最终结构化输出。
+
+`runStreamed()` 会产出 `turn.failed` 事件，不能因为迭代结束未抛异常就判成功。要求成功 turn、流正常结束且 SDK 未报告进程失败；原生终态失败即使退出码为零也失败。使用 turn 的 `outputSchema` 提交约束，解析最终响应并本地校验。SDK 不提供退出码时不编造数值，保留可观察的错误诊断。
+
+优先使用 SDK `config` 的结构化原生配置覆盖和 TOML 序列化，编译经过校验的 MCP 定义。不默认放行原始 `configOverrides`，它可能覆盖宿主策略；确有必需且已验证的配置再由适配器生成。不要运行全局 `codex mcp add`。恢复会话时重新应用策略/模型/schema，并验证本地 session 存储。
+
+本次查看的上游 `exec.ts` 将 signal 传给 spawn，finally 调用 `child.kill()`，并以数组收集 stderr；这不等于有界 stderr 或完整后代清理保证。逐锁定版本验证，必要控制无法通过 SDK 公共接口或外部监管实现时，将组合标为未支持，不依赖私有 API 猜测。官方 README 的运行时要求是 Node.js 18+；继续使用 Bun 前须通过项目验证，不预先迁移整个仓库运行时。
+
+### 6.3 CodeBuddy
+
+使用独立 `@tencent-ai/agent-sdk` 适配器，首版采用 `query()` 异步消息流。SDK 处于 Preview，固定 SDK/CLI 组合后验证，不依赖实验性 `unstable_v2_*` 长期会话 API。`query()` 已有 `resume` 选项；一次性会话恢复不必先引入 V2。
+
+将验证过的路径传给 `pathToCodebuddyCode`，显式配置 cwd、运行时与环境；验证 `env` 是替换还是合并及 undefined 的处理，不照搬 Codex 的环境语义。使用 `systemPrompt` 的追加形式承载附加指令，使用 `mcpServers`/`strictMcpConfig` 和 `mcpServerStatus()` 处理受保护 MCP 及 readiness。SDK 类型中存在 `outputFormat` 和结果 `structured_output`，但精确 schema 传参、支持子集及流式组合仍须对照锁定包验证，不根据相似性复制 Claude 配置。
+
+采用 `permissionMode`、`allowedTools`、`disallowedTools`、`canUseTool` 和必要 hooks 编译宿主策略。`canUseTool` 在需要权限确认时触发，不保证所有工具调用都会经过该回调；强制 deny 不能只依赖回调。使用程序化批准/拒绝，不再将 headless CLI 的 `-y` 作为首选集成方案。规则优先级、无人值守拒绝、路径/命令边界仍须实测。
+
+将 runner signal 桥接到 SDK `abortController`，需要时调用 `interrupt()`，但 ACK 或 AbortError 不证明进程树已退出。保留外部监管与有界清理。不自动注入 `CODEBUDDY_IS_SANDBOX=1`、启用 `bypassPermissions` 或权限跳过选项；更宽权限仍要求已验证外部边界。无法满足策略时执行前返回 `UNSUPPORTED_POLICY`。
+
+官方说明 `query()` 在首个 result 后关闭子进程，并默认注入 `CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS=1`；适配器显式保持该值，不能让环境覆盖重新启用后台任务。首版的一次性模式与此一致；后台完成事件及跨轮 drain 属于后续 V2 能力，不把首个 result 规则抽成所有 backend 通用行为。
+
+SDK 默认不加载文件系统 settings、`CODEBUDDY.md`、MCP、agents、commands、rules 和 skills。显式使用 `settingSources` 选择已经恢复的可信配置，不能以默认隔离为由假定鉴权/session 存储也已隔离。TypeScript 文档明确列出 Bun 支持，仍需验证本仓库的版本和 runner 身份。
+
+Claude 与 CodeBuddy 可共享经过双边 fixture 验证的纯文本块处理和规范化辅助逻辑，不共享厂商 SDK 类型、权限编译或终态判定。文档表面相似不能证明 fallback permission mode、auto mode、费用单位或扩展事件语义一致。不记录未经脱敏的初始化、控制或 accountInfo 响应。
+
+## 7. 生命周期、进程管理与失败语义
+
+建议顺序：
+
+1. 外层完成身份授权、工作区/分支选择、可信配置恢复与宿主策略构建；独立入口加载并验证宿主策略。
+2. 规范化输入，选择 backend，解析路径，分配唯一 run ID/目录；进入共享 runner 时启动总期限。
+3. 在模型请求前验证版本要求、宿主策略、可信配置引用、schema 和凭据来源。
+4. 只解析/安装所选可执行文件，获取作用域鉴权/配置资源，立即注册清理。
+5. 编译策略与 MCP；发出不包含凭据值和完整 prompt 的有效执行计划摘要。所有可能读取/执行项目配置的插件、hook、MCP、agent 都必须在可信配置恢复后启动。
+6. 执行并增量持久化事件，stderr 与结构化 stdout 分离。
+7. 将 backend 终态、退出状态、schema 校验和期限状态归约为暂定结果。
+8. 刷新暂定执行数据，逆序执行所有清理，每项有独立超时，收集错误而非首错即停。
+9. 合并清理结果，通过唯一最终化入口追加一次 `run.finished`，原子提交结果清单。入口随后发布 outputs 并设置 step 退出状态。最终提交前保持产物存储可用，清理不能删除最终结果/事件文件。
+
+无法停止自有进程、撤销 runner 自有临时凭据、移除生成的秘密材料，或恢复安全关键配置时，记为 `CLEANUP_ERROR`，将暂定成功改为失败。公开缓存/临时文件的非关键删除失败只产生警告。保留早先主错误，清理错误单独记录；取消/超时保留其状态并附加清理错误。最终产物提交失败时，通过 outputs 和有界脱敏日志报告失败，不宣称存在已持久化的完成记录。
+
+最终状态优先级为：显式宿主取消，其次总期限到期，再次协议/backend/关键清理失败，最后成功。保留原生退出码和终态细节用于诊断。单个工具命令成功或出现 assistant 消息不等于执行成功。
+
+已知错误码包括 `INVALID_INPUT`、`AUTH_ERROR`、`INSTALL_ERROR`、`UNSUPPORTED_VERSION`、`UNSUPPORTED_CAPABILITY`、`UNSUPPORTED_POLICY`、`PROTOCOL_ERROR`、`BACKEND_ERROR`、`SCHEMA_VALIDATION_ERROR`、`ARTIFACT_WRITE_ERROR`、`ADAPTER_ERROR`、`CLEANUP_ERROR`、`TIMEOUT`、`CANCELLED`。
+
+取消要求：
+
+- setup 和执行共享一个内部 `AbortSignal`，保留宿主取消与超时的不同原因。
+- 协议支持 interrupt 时只发送一次，随后在有界宽限期内排空。ACK 不证明执行已停止。
+- 宽限期后终止进程树，必要时强制终止。生成进程后立即登记，准备失败不能留下孤儿进程。
+- 保留部分产物和已观察到的 session ID。
+- 原生进程或产物写入失败也必须执行清理；使用 `process.exitCode`，不提前 `process.exit()`。
+- Linux 保留 composite action 中 `exec bun ...` 的信号路径并扩展 `cancel.ts`。Windows 使用原生 PowerShell step、显式退出码传播和经验证的进程监管器，不能假设存在 POSIX `exec` 或 Unix 信号。
+- 各目标/backend 独立验证进程树取消。Linux 可以在其验证通过后先交付；只有两端均通过的组合才可标为双目标支持。
+- 强制终止 GitHub runner 不能保证进程内 finally；外层 GitHub token 撤销和 SSH 清理继续放在独立 `always()` step。
+
+仅对安全的安装下载/token 获取按现有策略重试；工具运行后绝不自动重放整个执行。backend 原生请求重试由 backend 拥有，并在诊断中可见。
+
+## 8. 规范化事件与产物
+
+每次运行独立存储：
+
+```text
+$RUNNER_TEMP/agent-runs/<run-id>/
+  result.json
+  events.jsonl
+  effective-config.json
+  private/
+    native.jsonl
+    stderr.log
+    backend-config/
+```
+
+`private` 可选，须具有受限权限。`native.jsonl` 指强制秘密字段过滤后的原生形状事件，不承诺逐字节原始流。默认不得保留含凭据的原始字节，也不隐式上传 private。prompt、生成的 schema 副本和含秘密配置通过清理移除；调用方原始文件不因引用而成为 runner 可删除资源。
+
+`result.json` 是版本化清单，包含 outcome、能力、产物路径、最终响应、可选 usage、警告和持久化/resume 元数据，采用原子写入。`events.jsonl` 执行中只追加，崩溃后仍有价值。事件含 `schemaVersion`、`runId`、单调递增 `seq`、宿主时间戳、backend、kind 和已验证 data。
+
+初始事件词汇：
+
+| kind                            | 含义                                                    |
+| ------------------------------- | ------------------------------------------------------- |
+| `run.started`                   | 已验证执行上下文与观察到的 backend 版本，由 runner 发出 |
+| `session.started`               | backend 作用域的 session/thread 标识                    |
+| `message`                       | assistant/user 文本，可包含原生消息 ID                  |
+| `tool.started`、`tool.finished` | 工具/命令生命周期，存在时保留原生标识                   |
+| `file.changed`                  | backend 报告的文件变更，不是独立文件系统审计            |
+| `usage.updated`                 | 明确单位、范围、快照/增量的用量记录                     |
+| `diagnostic`                    | 警告、重试、未知事件、协议细节或 backend 扩展           |
+| `run.finished`                  | 唯一最终 runner 结果，只由 runner 发出                  |
+
+usage 规则：
+
+- 缺失的用量/费用应省略或为 null，不编造为零。
+- token、美元费用和 CodeBuddy credits 分开，不隐式换算。
+- 标记 delta/snapshot，以及 turn/session/task 范围；不能把最终快照与先前更新重复累加。
+- 可行时保留原生事件引用，默认规范化产物不保留模型推理内容。
+
+SDK 流与协议读取规则：
+
+首版由 SDK 负责原始流解码，runner 消费 SDK 事件；以下原始字节要求用于锁定 SDK 的传输审查、假 CLI 测试及未来必要的补充传输，不要求立即重写 `ndjson` 解析器。SDK 隐藏的 stderr、临时文件、队列和进程行为也要列入资格验证；无法证明的硬限制应标为缺口，不能写成已实现。默认 native capture 指过滤后的 SDK 原生事件，不承诺捕获底层 wire bytes。
+
+- 增量 UTF-8 解码，处理跨 chunk 行、CRLF 和末行无换行。
+- 限制单行、总捕获量、stderr 保留量和解析队列；采用背压，不将全部消息无限堆入内存。
+- 未知但合法的 JSON 事件保留为诊断/扩展，不代表完成。必需协议帧损坏或缺失终态为 `PROTOCOL_ERROR`。
+- stderr 不作为结构化事件，不通过搜索“success”推断成功。
+- 存储失败时停止无界缓冲，保留有界诊断并清理。新契约将必需产物写入失败视为失败；旧接口可保留原有可选产物行为并警告。
+
+原生约束输出后，用固定版本 JSON Schema 校验器解析并本地验证。执行前验证 backend 支持的 schema 子集；不支持的约束直接拒绝，不静默删除。要求 schema 却缺少或返回无效结果时失败。不从自然语言用正则提取 JSON，也不默认为“尽力成功”。值是否存在采用字段存在性检查，`false`、`0`、`null` 与缺失严格区分。
+
+## 9. 凭据、策略与配置
+
+### 9.1 凭据与环境
+
+| backend   | 初始拟支持来源                                               | 备注                                                                                    |
+| --------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| Claude    | 现有 Anthropic API key、Claude OAuth token、联合身份和云路由 | 抽取时复用现有优先级/验证                                                               |
+| Codex     | `exec` 的原生 `CODEX_API_KEY`，或验证后的显式可信登录状态    | 以固定版本确认行为，与 GitHub 凭据分开                                                  |
+| CodeBuddy | `CODEBUDDY_API_KEY` 或 `CODEBUDDY_AUTH_TOKEN`                | 验证版本/endpoint；国际版可不设 `CODEBUDDY_INTERNET_ENVIRONMENT`，中国版使用 `internal` |
+
+显式凭据配置存在歧义时拒绝，或在有既定优先级的兼容路径报告所选来源，绝不展示值。CodeBuddy 企业/自托管版本还需要相应 endpoint；不将 `CODEBUDDY_BASE_URL` 解释为通用 Anthropic/OpenAI 网关。
+
+子进程环境从明确兼容基线、所选 backend 凭据和经批准的工具环境授权构建。剥离其他 backend 凭据、`ALL_INPUTS`、GitHub OIDC 签发变量，以及工具不需要的 runner 控制文件变量。SDK、插件和 MCP 子进程同样纳入审查，不能只过滤主 agent。
+
+GitHub 凭据属于独立授权。仅在 workflow 确实需要 CLI 访问时转发 `GH_TOKEN`/`GITHUB_TOKEN`，或仅向 GitHub MCP server 提供作用域凭据；保留外层撤销生命周期。复核外层私有 fork 等前置检查中的凭据存在性枚举，使新 backend 凭据也处于现有授权边界内。
+
+### 9.2 策略是需要验证的要求
+
+profile 表达意图，能力报告说明实际执行的控制。有效计划分别记录 backend 控制和外部控制。sandbox flag、工具 allowlist、permission mode 和可信目录是不同能力。
+
+- `read-only`：要求可执行的写入边界，以及所请求工具的无人值守拒绝行为。
+- `workspace-write`：要求可执行的写入范围、明确审批策略，以及宿主要求的命令/网络限制。
+- `external-sandbox`：将指定控制交给调用方配置并验证的容器/runner 边界。更宽 CLI 权限须显式配置，不能通过环境标志推断隔离存在。
+
+若宿主要求的命令级 deny 无法由 Codex 等价表达，不得把 `Bash(...)` 字符串转换为较弱的沙箱设置后报告成功。必须在外部边界建立所需控制，否则拒绝。工具 allowlist 不能限制已允许工具内部执行的任意代码。
+
+旧 Claude 保持现有权限语义。新 profile 是单独契约，不能借此弱化现有 auto mode/deny 保护。无人值守下需要确认的操作，必须通过实测确认会拒绝或有界失败，不能无限挂起或偷偷启用绕过。
+
+### 9.3 可信配置与 MCP
+
+适配器声明经验证的配置发现路径和显式配置文件参数。外层扩展对 `.codex`、`.codebuddy`、相关规则、skills/hooks/plugins 和 backend MCP 设置的恢复；保留现有 `AGENTS.md`、`.claude`、`.mcp.json`、Git 和包管理器保护。仅添加两个目录名不代表已覆盖全部自动发现行为。
+
+不得清空用户/项目配置目录。生成文件放入 run 目录；只有验证过的 backend 配置 home override 才可使用，并保留对明确批准的鉴权/session 状态的访问。旧 Claude 全局 settings 修改可在抽取阶段保留，作用域配置属于另一个需要测试的改进。
+
+外层选择可信分支并恢复配置，适配器负责声明发现规则和编译保护。所有已恢复路径继续传递到提交排除逻辑，避免将可信配置替换误提交到 PR。显式引用文件须先校验路径边界和可信来源，再交给适配器。
+
+MCP 使用第 4 节类型化定义，包括 ID、传输、命令/argv 或 URL、cwd、环境/请求头引用授权、必需性与语义工具授权。受保护宿主 server 不被用户覆盖，原生名称由适配器编译。
+
+MCP 协议兼容不等于进程隔离；在 agent 沙箱外启动的 server 也需要适当宿主边界。必需 server 启动失败使运行失败；可选 server 失败产生可见警告。按 backend 验证 readiness，不能假定都发出 Claude 初始化字段。
+
+## 10. 安装与分发
+
+在 `base-action` 内实现统一可执行文件解析器，独立入口和外层共用。输入为 backend、已验证版本、可选显式路径、平台、架构和安装策略；请求通过 `installation` 字段承载，平台来自实际运行环境。分别验证每个 `(backend, version, OS, architecture, policy profile)`。
+
+`install_policy=auto` 在 Linux 为 managed，在 Windows 为 preinstalled。显式 managed 只通过已验证原生分发渠道安装；preinstalled 不下载或升级。显式路径始终跳过下载，不跳过版本/协议/策略验证。解析后的安装方式记录在有效计划中。
+
+版本注册表同时固定 SDK、匹配 CLI、运行时、OS/架构和已验证 profile。`agent_version` 继续指 CLI 版本；SDK 版本由提交的依赖清单与 lock 固定，不新增允许 workflow 任意替换 SDK 的输入。`BackendDescriptor` 和 outcome 增加可选 `sdkPackage`/`sdkVersion`，有效计划记录实际 CLI 来源与两种版本，便于诊断。
+
+SDK 不意味着没有 CLI 安装。Codex 当前 SDK 从 `@openai/codex` 和平台包解析二进制；检查 optional dependencies、包内或传递依赖的分发方式。CodeBuddy 提供 CLI 路径覆盖与自动发现，具体锁定 TS 包是否内置运行时也须检查，不根据 Python 文档推定。解析器验证后，将路径显式传给各 SDK，避免其自动发现绕过版本和 preinstalled 策略。
+
+动态导入只限制执行耦合，不保证安装阶段不下载其他 backend 的运行时。审计各 SDK 安装依赖；若普通依赖安装已携带多个 CLI，需调整为经验证的按需安装或预置布局，确保 preinstalled 路径不产生下载/升级。可安装未执行的 SDK 库代码，但不能因此宣称只下载了所选 CLI。首版不为规避此约束拆成三个发布 action。
+
+### 10.1 平台启动与运行时
+
+使用一个 composite action，条件选择 Linux Bash 与 Windows PowerShell step。共享 setup action 可在支持时准备兼容 Node/Bun；Windows 前置依赖通常由操作者预先准备。以真实 `runner.os`/`process.platform` 和架构判断，安装或模型访问前拒绝不支持平台。
+
+启动 step 可分别使用 `run_linux`、`run_windows`，outputs 选择实际运行的 step。抽取期间保留 `run_claude`，引入 Windows 时原子更新全部引用。不同 step 不共享 shell 变量，通过环境传路径并在使用处正确引用。
+
+| 关注点    | Linux 远程                                 | Windows 本地                                                                                    |
+| --------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| 启动      | Bash 末尾 `exec bun run`，正确引用入口路径 | `pwsh` 使用调用运算符启动 Bun，传播 `$LASTEXITCODE`；监管器拥有后代进程                         |
+| CLI 发现  | 可信显式路径或 managed 安装                | 绝对 `.exe`，或已验证 JS 入口配显式运行时；默认 preinstalled                                    |
+| 包启动器  | 使用已验证可执行文件/入口                  | 不能将 npm `.cmd` shim 当 `.exe` 用 `shell: false` 启动；解析真实入口或使用窄范围、已测试启动器 |
+| 路径/环境 | `path.join`、原生临时根、`path.delimiter`  | 同样使用平台 API；覆盖盘符、空格、Unicode、环境键大小写和分号 PATH                              |
+| 私有文件  | 受限目录/文件 mode                         | 为 runner 身份和必要系统主体设置 NTFS ACL；POSIX mode 不足                                      |
+| 终止      | 已验证的进程组/树跟踪，先优雅再强制        | 经验证的原生进程容纳/监管，不能只依赖控制台信号                                                 |
+| 网络      | 现有防火墙 runner 和强制白名单             | 操作者配置防火墙/代理或隔离 VM；Linux YAML 不是 Windows 防火墙配置                              |
+
+将硬编码 `/tmp/claude-action` 等 prompt 路径改为平台 runner 临时根下的唯一 run 目录。Actions 使用 `RUNNER_TEMP`，仅明确支持非 Actions 调用时才回退 `os.tmpdir()`。Windows 可执行路径不从 `$HOME/.local/bin/claude` 推导；PATH 不用冒号拼接。凭据/config home 来自真实 runner 身份和已验证 override，而非个人交互用户。
+
+当前 `base-action/src/cancel.ts` 在 Windows 跳过后代发现，依赖 runner Ctrl+C 传播。原生支持需要受监管进程树，优先考虑 kill-on-close 的 Windows Job Object，并在后代可能逃逸前原子创建/分配进程。可移植 JS API 不提供此保证，可能需要小型原生 helper；必须兼容 runner 已有 Job Object 的嵌套约束，覆盖 CLI 和 SDK 生成的后代，并验证父进程强制终止。
+
+不能承诺 `child.kill()` 或 PowerShell 包装器能清理整棵树。精确自有 PID 树终止仅是有界回退，不按进程名大范围终止。所需 profile 无法建立进程容纳时预检失败。
+
+审计所有阶段：外层还有 Bash/安装器、PATH、Git/配置恢复、签名和 MCP 进程。Docker MCP 在 Windows 上属于可选能力；必需 server 缺少运行时则失败，或提供独立验证的原生/HTTP 等价实现。独立 prompt 执行通过，不代表完整外层已 Windows 就绪。
+
+### 10.2 持久 runner 隔离与状态
+
+使用 runner 专属 checkout，不将无人值守任务指向个人开发目录；`actions/checkout` 清理不能触及个人工作树。不修改个人 CLI settings、密钥存储、`.codebuddy` 或保存会话。每次运行生成的配置与秘密文件使用受限权限，只删除记录为当前调用拥有的路径。
+
+初期只接受可信默认分支的手动 job，runner 限定到目标仓库。个人电脑路由不接不可信 fork PR 或 `pull_request_target` checkout。若攻击者可以修改 workflow，job 内 actor 检查已经太晚；workflow 权限、runner 访问限制和可信 ref 门槛共同构成准入策略。非管理员账户不等于 OS 沙箱；不可信工作负载应使用独立隔离的一次性机器/VM。
+
+本地 route 使用 workflow concurrency 串行，只有一个预定 runner 实例。新任务排队时不取消进行中的本地任务。该设置不能阻止其他 workflow，仍须限制 runner 访问，避免多个实例共享全局 CLI 配置。
+
+上传产物必须显式选择：可短期保留规范化 result/events，不自动上传 prompt、秘密、stderr 和 native capture。未上传时文件留在本机，远程消费者无法读取其绝对路径；GitHub job 日志仍会离开本机。“Windows 本地”指执行位置，不代表离线推理，CLI 仍访问配置的模型服务。
+
+resume 不仅需要 backend ID/session ID，还要求兼容本地状态、配置、身份和工作区。默认移除本次拥有的状态；保留会话须另行 opt-in，规定作用域存储、ACL 和过期策略。首版未完成状态保留资格验证的组合拒绝 resume，不因公开输入存在而宣称可用。不跨 Linux/Windows 透明 resume，不复制旧清单中的绝对产物路径。
+
+强制终止有不同保证：监管器应在 handle 关闭时容纳/终止自有进程，但机器崩溃后不能保证即时删文件。生成秘密文件前，先在 checkout 外、操作者配置的 runner 状态目录中原子记录所有权和有界绝对路径，journal 不保存秘密值，并采用受限权限。
+
+runner 启动与每次 agent 调用前，获取本地锁并恢复未完成运行：验证所有权和路径边界，只移除记录的秘密材料，标记中断结果，不将 prompt 读入日志。不跟随 checkout 可控链接/reparse point，不广泛删除目录树。所有权不明、关键清理失败或外部凭据撤销悬而未决时，隔离状态并阻止新执行，等待操作者修复。此恢复也适用于持久 Linux runner。必须测试崩溃/重启恢复，不能宣称崩溃时文件清理一定完成。
+
+Windows 无法满足某 backend 策略时，将对应矩阵项标记不支持，不静默转 WSL、关闭权限检查或迁移到 Linux。
+
+### 10.3 可信宿主策略交付
+
+独立入口新增操作者管理的 `AGENT_HOST_POLICY_FILE` 环境设置。绝对路径与版本化 JSON 文件由管理员在 checkout/temp 根外配置，runner 可读、agent 子进程不可写。受保护仓库变量可选择已部署文件，但 workflow 提供一个路径不证明可信。加载前验证所有者/ACL、批准策略根和宿主身份。若 agent 身份可以修改策略，必要控制必须由独立监管器或执行身份落实；不能信任同账户可写文件。
+
+宿主策略文件包含 `schemaVersion`、target、批准 workspace/temp 根、`requiredControls`、保护 MCP ID、允许工具环境授权、journal 根和外部控制引用。入口验证后转换成 `TrustedHostPolicy`，与 `agent_config` 分开。外部控制须有 verifier、证据引用和有效期；未验证声明不能满足所需隔离/网络控制。backend 能力检查仍然必要。
+
+Windows-local 缺少可信策略时预检失败；迁移期旧 Linux 保留现有策略路径。hardening 校验器要求 Windows workflow 策略引用或仓库规定的书面例外。模板使用仓库变量 `WINDOWS_AGENT_HOST_POLICY_FILE` 指向实际 runner 身份可读的批准文件；变量只提供引用，不携带策略正文或秘密。Linux 继续使用现有防火墙策略，不声称与 Windows 等价。
+
+安装与发布补充要求：
+
+- 提交已验证版本 pin 和支持组合注册表。
+- Claude 从当前 `2.1.332` 和匹配 SDK 依赖开始；Codex/CodeBuddy 仅在验证后选择具体 pin，不编造版本。
+- 使用官方分发渠道、固定版本与可用完整性校验。安装脚本保留管道失败语义，重试和超时有界。
+- 安装到 runner 拥有的工具目录，不覆盖任意用户全局安装。
+- 下载阶段不需要模型 API 凭据，不向安装器提供 OIDC 签发变量。
+- 初期可保留根 Bun 依赖布局，按 backend 动态导入适配器；动态导入只避免执行耦合，不移除安装依赖。
+- 暂不拆成三个独立发布包，保持自包含镜像与 CI 简单。
+- 输出仍引用 `run_claude` 时保留该 ID，或在一次明确元数据变更中原子更新引用。
+
+中立名称的新 action 属于可选后续品牌工作；技术实现可继续在既有 `base-action` 路径发布，不重命名仓库或破坏 `uses:` 引用。
+
+## 11. 建议文件布局
+
+新增公共实现全部位于 `base-action`：
+
+```text
+base-action/
+  action.yml
+  package.json
+  src/
+    index.ts
+    run-agent.ts
+    contracts/
+      request.ts
+      outcome.ts
+      events.ts
+      capabilities.ts
+      mcp.ts
+      host-policy.ts
+    backends/
+      registry.ts
+      claude/
+        adapter.ts
+        policy.ts
+        events.ts
+      codex/
+        adapter.ts
+        config.ts
+        policy.ts
+        events.ts
+      codebuddy/
+        adapter.ts
+        config.ts
+        policy.ts
+        events.ts
+    runtime/
+      resolve-executable.ts
+      process.ts
+      cleanup.ts
+      environment.ts
+      platform/
+        linux.ts
+        windows.ts
+        permissions.ts
+    artifacts/
+      writer.ts
+      schema-validation.ts
+    compat/
+      legacy-inputs.ts
+    run-claude.ts
+    run-claude-sdk.ts
+    parse-sdk-options.ts
+    workload-identity.ts
+    cancel.ts
+  test/
+    contracts/
+    fixtures/
+      claude/
+      codex/
+      codebuddy/
+```
+
+现有导出保留原路径，可内部委托。仅在兼容收益明确时移动文件；初期保留 `run-claude-sdk.ts`，不为匹配目录树重写执行器。布局是职责建议，不要求每个条目立即创建空文件。厂商 SDK 类型仅在各 backend 目录内使用；若确有双边验证通过的 Claude/CodeBuddy 纯函数，再提取小型共享模块。`runtime/process.ts` 负责宿主监管，不重复实现 SDK 通信；`ndjson.ts` 仅在后续确认需要原始传输时新增。
+
+## 12. 外层 action 的最小迁移
+
+### 12.1 集成修改清单
+
+| 外层区域                                                         | 启用新 backend 前的必要修改                                                                                       |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `action.yml`、输入收集、`src/entrypoints/run.ts`                 | 接收并传递 backend/通用配置，保留 GitHub 鉴权和独立清理；接入 runner 时删除重复 setup，处理返回失败与新增 outputs |
+| `src/modes/agent/index.ts`                                       | 生成 request/context/MCP 意图；Claude 兼容路径继续保留原参数构建                                                  |
+| `src/modes/tag/index.ts`                                         | 将工具、Git wrapper、编辑权限和评论需求转换为 backend 策略计划，保留可信请求分离                                  |
+| `src/create-prompt/index.ts`                                     | 显式返回 context/request 路径；将工具命名、项目规则说明和 slash command 行为适配为 backend 片段                   |
+| `src/modes/agent/parse-tools.ts`                                 | 保留旧 Claude 解析，新增类型化语义授权，不能将 `claudeArgs` 当通用协议                                            |
+| `config-paths.ts`、`restore-config.ts`、`tool-config.ts`         | 在扩展启动前恢复所选 backend 配置和引用文件，并编译相应写保护；路径继续用于提交排除                               |
+| `src/entrypoints/format-turns.ts`                                | 读取规范化 messages/tools/usage，状态来自 outcome，缺失费用不显示成零；保留旧 Claude reader                       |
+| `src/entrypoints/update-comment-link.ts`                         | 从 manifest 读取状态、耗时、可选费用；将评论正文发布与统计更新分开处理                                            |
+| `src/entrypoints/post-buffered-inline-comments.ts` 及 MCP 写入端 | 明确分类策略，传递每次 run 的缓冲路径并清理，防止跨运行混用                                                       |
+| 凭据前置验证                                                     | 复核私有 fork 等凭据存在性判断，使新增凭据继续受授权边界保护                                                      |
+| workflow hardening 脚本/配置                                     | 识别中立输入，验证对应策略，按需添加窄范围安装/API 主机                                                           |
+
+外层继续包裹每个 backend 的 session 文件快照/恢复；agent 成功不绕过 Git 恢复、token 撤销或最终报告。输出 `branch_name`、撤销需要的 GitHub token 等，仍须在可选后处理之前发布，保留独立 `always()` 清理条件。
+
+### 12.2 Prompt、评论与后处理决定
+
+Prompt 采用显式文件：有独立可信触发请求时，context 与 request 分开；没有独立请求时，prompt 构建器显式生成主 request 文件并省略可选 context，不让适配器猜相邻文件。保留现有请求来源权限检查。新 backend 默认将请求作为文本；只有明确验证并启用原生命令能力时才执行 slash command，不假定 Claude 命令跨 backend 可用。
+
+外层继续拥有 GitHub 评论职责。tag mode 首次启用新 backend 时，必须验证所需评论 MCP 可用及最终回答更新路径。跟踪链接更新不等于发布最终正文。首版不自动把所有 `finalText` 再发一遍；若以后增加缺失回答补发，必须有可靠的“是否已发布”判据和幂等控制。
+
+行内评论后处理独立于执行 backend。将现有行为明确映射为策略：
+
+| 策略                    | 行为                                              | 首版安排                                                          |
+| ----------------------- | ------------------------------------------------- | ----------------------------------------------------------------- |
+| `anthropic`             | 缓冲后使用现有 Anthropic 分类器                   | 显式选择，并提供所需凭据；不随 backend 自动启用                   |
+| `immediate`             | 不缓冲分类，由工具立即发布                        | 对应现有 `classify_inline_comments: false`                        |
+| `buffered-unclassified` | 缓冲后按现有 `confirmed` 规则发布，不调用分类模型 | 新 backend 的默认后处理策略；实现独立分支并验证，不伪装成关闭缓冲 |
+
+旧 Claude workflow 保持现有兼容行为，包括没有直接 Anthropic key 时的回退。新路径选择 `anthropic` 却缺少凭据时，执行前报配置错误，不静默切换。后续可增加可插拔分类器。策略输入的正式命名在 metadata 迁移时统一，但不得仅因环境中存在 Anthropic key 就自动触发调用。
+
+缓冲路径由本次调用的宿主创建并同时传给 MCP 与读取端，不使用全局 `/tmp` 文件。成功、失败、取消都按明确规则处理和清理；初始化失败但没有会话时，不读取先前缓冲。禁止把模型密钥扩散到后续清理 step。
+
+### 12.3 模式与信任场景支持矩阵
+
+模式 `agent`/`tag` 与 backend、OS 是独立维度。以下是启用门槛，不是已完成验证报告：
+
+| 模式/场景             | 启用条件                                                                           |
+| --------------------- | ---------------------------------------------------------------------------------- |
+| 现有 Claude agent/tag | 保持当前兼容语义，并通过迁移回归；不据此新增 Windows 支持声明                      |
+| 新 backend agent mode | 基本执行、可信配置保护、所需 MCP、权限、结果和清理通过验证                         |
+| 新 backend tag mode   | 在上述基础上验证评论更新、Git wrapper/提交方式、编辑边界、工具授权和 fallback 行为 |
+| 不可信 PR checkout    | 单独验证命令 deny、配置写保护、工作目录限制和凭据边界；无法满足时预检拒绝          |
+| Windows 外层模式      | 还需验证 shell/Git/签名/MCP/后处理/独立清理，不能只验证主 CLI                      |
+
+agent mode 不表示输入或 checkout 可信；它仍可运行在 PR 上。Windows 个人电脑 route 的首发准入仍限制可信手动任务，不因矩阵中存在不可信 PR 场景而开放本地执行。
+
+保留 Linux firewall runner、强制白名单和最小权限。Windows workflow 单独验证字面量受限标签集、可信默认分支手动准入、串行任务和宿主策略引用。校验器尚未扩展时，新增 Windows workflow 必须遵循现有例外流程并说明具体原因，不弱化 Linux 检查，不将 Linux 防火墙声明视为 Windows 配置。现有 Claude auto mode 要求继续保留，其他 backend 使用各自验证规则。
+
+## 13. 分阶段交付与验收
+
+### 阶段 0：冻结兼容行为，完成资格验证原型
+
+保存脱敏 Claude fixture：文本成功、结构化成功、工具调用、错误、最大轮次、取消、session 初始化、context/request 顺序、fallback permission mode。枚举外层导入和产物消费者。
+
+用小型 SDK 资格验证程序选择 Codex/CodeBuddy 的 SDK/CLI 配套版本，记录包依赖与安装行为、Bun 兼容性、路径覆盖、事件样本、取消/异常、鉴权、权限、schema、MCP readiness、配置/session home 和进程监管行为。对照固定版本声明与底层 CLI，避免只依据上游 main 或网页。文档或模拟测试不能单独证明真实能力；分别保存 Claude/CodeBuddy 相似行为的正反例，复用只基于验证结果。
+
+验收：兼容期望成为测试；版本矩阵有证据或明确的未验证/不支持状态；不为原型失败的能力承诺支持。
+
+### 阶段 1：Linux 共享 runner 与 Claude 等价迁移
+
+新增公共契约、runner、产物，将现有 Claude 生命周期封装为适配器，保留旧 `runClaude()` 和 action 输出；集中解析可执行文件，替换提前退出。先验证 Linux，允许其独立交付。
+
+验收：现有测试与 metadata 检查通过；旧记录数组、session ID、结构化输出、permission fallback、联合身份清理有覆盖；规范化产物支持成功与部分失败；新返回失败会使 step 失败，旧接口仍抛异常。
+
+### 阶段 2：Linux 独立 Codex/CodeBuddy 适配器
+
+一次接入一个官方 SDK 适配器，共用契约测试，使用隔离测试 home/run 目录。先用 fake SDK 验证映射，再用真实 SDK 配合假 CLI 验证传输/取消/环境，最后运行最小真实 agent smoke test；仅公布通过验证的能力和 profile，不同时维护直接 CLI 备选传输。
+
+验收：只安装/调用所选 CLI；相同简单任务、schema、失败、超时、取消产生有效结果；所需策略不支持时在模型请求前拒绝；不暗中启用权限绕过；真实 CLI 最小 smoke test 与 fixture 测试分开记录。
+
+### 阶段 3：Linux 外层集成
+
+先迁移执行接入、配置恢复、规范化报告和后处理，再启用新 backend 的 agent mode。tag mode 和不可信 PR 分别验收后开放。
+
+验收：每个启用模式/backend 的端到端 workflow 保留身份授权、分支处理、作用域 GitHub 权限、评论、报告、Git/session 恢复和独立撤销；未知费用正确展示，失败结果不能产生绿色 step。
+
+### 独立平台阶段 W：原生 Windows 与 workflow 路由
+
+可与 Linux 后续阶段并行推进，但不阻塞已验证 Linux 组合。实现原生 bootstrap、平台路径/ACL、预装解析、进程容纳、持久状态恢复和字面量 `runs-on` 路由；在实际专用 runner 身份下验证。
+
+验收：含空格/Unicode 路径的假 CLI 能执行，退出码、部分产物、取消、强制终止正确。正常最终化无自有残留进程/秘密文件；强制终止父进程仍容纳后代；崩溃重启在下一次调用前移除 journal 记录的秘密材料，失败则阻止执行。离线 Windows 只排队、不回退；操作仅触及 runner checkout，不修改个人开发树/CLI home。
+
+该阶段是任何 Windows backend 支持声明的前提。独立 action 通过后，外层仍须完成其 Windows 全链路审计和模式验收，才能宣布 Windows 外层支持。
+
+### 稳定与文档阶段
+
+发布版本/能力/模式矩阵和 workflow 示例，验证仅使用 `base-action` 目录的独立镜像安装与运行，更新过时文档，并说明旧产物迁移。废弃 `claude_args` 或改变旧 `execution_file` 默认值属于后续独立重大兼容决策。
+
+## 14. 验证计划
+
+| 层次        | 必须覆盖的场景                                                                                                                                         |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 输入        | 默认 Claude、cc 别名、未知 backend、错误 argv JSON、旧新冲突、空数组与默认 false 不误报、保留参数别名、无效超时、缺失新 profile、resume backend 不匹配 |
+| 事件适配    | chunk 边界、CRLF、未知事件、坏/超长行、缺少或重复终态、backend 失败但退出零、终态成功但退出非零                                                        |
+| 输出 schema | 对象/数组/标量、false/null/zero、缺失、无效 JSON、不支持约束、本地校验失败                                                                             |
+| 生命周期    | 获取资源后 setup 失败、启动失败、setup/执行超时、预先取消/执行取消、最终化竞争、清理失败、写入失败、部分记录/session 保留                              |
+| 权限        | 强制 deny 不被覆盖、所需控制不支持则预检失败、CodeBuddy 无头行为、无自动绕过、MCP 凭据作用域、过期外部证据拒绝                                         |
+| 兼容        | 旧 runClaude 签名/结果/抛异常、旧 action 默认值/输出、Claude 数组消费者、固定文件名兼容与不读旧文件                                                    |
+| SDK/分发    | 独立镜像安装运行、SDK/CLI 配套 pin、optional dependencies、preinstalled 无下载、显式路径覆盖、仅所选 backend 执行、Bun、lock 一致性                    |
+| SDK 特性    | Codex turn.failed 与流结束区分、AbortSignal、CodeBuddy query 禁用后台任务、resume、settingSources、权限回调覆盖范围、SDK 内部缓冲与临时文件            |
+| 外层        | 各已启用 OS/模式/backend、可信配置、MCP 命名/ready、session 保护、缺失费用、返回失败设置非零退出、独立撤销                                             |
+| 评论/后处理 | 最终正文与跟踪链接区分、评论 MCP 失败、分类策略、缺少分类凭据、每次 run 独立缓冲、失败/取消无跨 run 误发布                                             |
+| 平台        | Linux/Windows bootstrap、空格/Unicode/盘符、PATH 分隔符、exe 与 cmd 解析、CRLF、Windows ACL、服务账户环境、受限账户                                    |
+| 路由        | 两组字面量标签、可信默认分支准入、本地离线、无跨目标回退、本地并发、checkout 与个人工作区分离                                                          |
+| 进程容纳    | Windows 子/孙进程与 SDK 后代、强制终止 step、Linux 进程组、不误杀其他进程、正常清理与崩溃恢复                                                          |
+
+使用不需要网络凭据的 fixture 测试和假可执行文件，覆盖退出、流、信号和背压。有费用的真实 smoke test 单独且最小化，在每个对外声明的组合运行。Linux 保留原防火墙并按 backend 添加所需主机；Windows 使用单独配置的宿主策略和准入控制。
+
+发布 Linux/Windows × Claude/Codex/CodeBuddy 六格平台矩阵，列出版本 pin、profile、独立/外层范围和排除项；未验证项不隐含支持。矩阵再关联第 12.3 节的模式/信任场景验收。现有 Linux Claude 行为作为兼容基线，不等同于新契约所有 profile 已通过。
+
+实施检查使用仓库 Bun 命令：`bun test`、`bun run typecheck`、`bun run format:check`，以及既有 metadata/hardening 检查；适用时运行 base-action 自身检查。文档单独修改只需相关文档格式和一致性检查，不以此声称运行时能力通过。
+
+## 15. 拟议用法
+
+### 15.1 Workflow 层目标路由
+
+使用两个 job 和字面量 runner 标签，便于访问控制与 hardening 检查。只从可信默认分支手动 dispatch。未知目标不调度任何 job，不存在回退。示例两条 route 都选 Codex，以突出执行位置差异；切换 backend 也要替换相应凭据和配置。
+
+以下仅是拟议模板，不是已安装 workflow。假设 action 位于 checkout 根下 `base-action`，且 `automation/task.txt`、`automation/agent.codex.json` 是已提交可信文件。仓库变量 `WINDOWS_CODEX_PATH` 指向实际 Windows runner 账户可访问的绝对原生路径，例如 `C:\AgentTools\codex\codex.exe`，未设置即失败。CLI 必须匹配已验证 pin。
+
+实际创建 workflow 时将 checkout/setup action 固定到已审查 commit SHA；为便于阅读，模板使用 major tag。以下路径依赖尚待实现的契约和已部署宿主策略，不能直接视为当前支持证明。
+
+```yaml
+name: 在所选目标运行 agent
+on:
+  workflow_dispatch:
+    inputs:
+      execution_target:
+        description: 执行机器
+        required: true
+        type: choice
+        default: linux-remote
+        options:
+          - linux-remote
+          - windows-local
+
+permissions:
+  contents: read
+
+jobs:
+  linux-remote:
+    if: ${{ inputs.execution_target == 'linux-remote' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: ubuntu-24.04-firewall
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./base-action
+        with:
+          agent_backend: codex
+          install_policy: managed
+          prompt_file: ./automation/task.txt
+          agent_config: ./automation/agent.codex.json
+          execution_format: normalized-v1
+          timeout_seconds: "1200"
+        env:
+          CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
+
+  windows-local:
+    if: ${{ inputs.execution_target == 'windows-local' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: [self-hosted, Windows, X64, harness-local]
+    timeout-minutes: 35
+    concurrency:
+      group: harness-windows-local
+      cancel-in-progress: false
+    env:
+      AGENT_HOST_POLICY_FILE: ${{ vars.WINDOWS_AGENT_HOST_POLICY_FILE }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 检查本地可执行文件配置
+        shell: pwsh
+        env:
+          CODEX_PATH: ${{ vars.WINDOWS_CODEX_PATH }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:CODEX_PATH)) {
+            throw '请设置仓库变量 WINDOWS_CODEX_PATH，指向原生可执行文件。'
+          }
+          if (-not [IO.Path]::IsPathRooted($env:CODEX_PATH)) {
+            throw 'WINDOWS_CODEX_PATH 必须是绝对路径。'
+          }
+          if (-not (Test-Path -LiteralPath $env:CODEX_PATH -PathType Leaf)) {
+            throw '当前 runner 账户无法访问配置的可执行文件。'
+          }
+      - uses: ./base-action
+        with:
+          agent_backend: codex
+          install_policy: preinstalled
+          path_to_agent_executable: ${{ vars.WINDOWS_CODEX_PATH }}
+          prompt_file: ./automation/task.txt
+          agent_config: ./automation/agent.codex.json
+          execution_format: normalized-v1
+          timeout_seconds: "1200"
+        env:
+          CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
+```
+
+runner 在自己的 `_work` checkout 执行。其他仓库消费此 action 时，将 `uses: ./base-action` 替换为经过审查的发布引用，并提供该仓库的 prompt/config。示例使用每个 job 的 API key，不需要 OIDC 权限；仅按实际需要扩大权限。若需远程读取产物，显式增加只上传规范化文件的步骤。
+
+### 15.2 在任一目标选择 backend
+
+以下都是拟议 step 片段，实现和验证完成前不可直接使用。通过可信配置文件显式选择 policy；省略 `agent_version` 表示使用提交的已验证 pin。
+
+```yaml
+- uses: ./base-action
+  id: agent
+  with:
+    agent_backend: codex
+    prompt_file: ./automation/task.txt
+    agent_config: ./automation/agent.codex.json
+    output_schema_file: ./automation/result.schema.json
+    execution_format: normalized-v1
+    timeout_seconds: "1200"
+  env:
+    CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
+```
+
+```yaml
+- uses: ./base-action
+  id: agent
+  with:
+    agent_backend: codebuddy
+    prompt_file: ./automation/task.txt
+    agent_config: ./automation/agent.codebuddy.json
+    execution_format: normalized-v1
+  env:
+    CODEBUDDY_API_KEY: ${{ secrets.CODEBUDDY_API_KEY }}
+    CODEBUDDY_INTERNET_ENVIRONMENT: internal
+```
+
+CodeBuddy 配置必须选择已验证的 profile；不支持时有意失败，不自动增加绕过。国际版不设 edition 变量；企业部署另行提供经验证 endpoint。
+
+旧 Claude 用法继续有效：
+
+```yaml
+- uses: ./base-action
+  with:
+    prompt: "概述这个仓库。"
+    claude_args: "--permission-mode auto --max-turns 3"
+    anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+第 15.2 节仅为 step 片段，宿主选择沿用第 15.1 节及对应准入/网络策略，并采用最小 workflow 权限。模型生成 JSON 通过环境变量或文件消费，不直接插入 shell 源码。
+
+## 16. 设计决定与剩余验证
+
+实施决定：
+
+1. 规范选择器为 `agent_backend`，cc 仅为 Claude 别名。
+2. 每次调用恰好一个 backend，不自动重放或跨 backend 回退。
+3. 三个 backend 首版均采用各自官方 SDK；Claude 保留旧接口，Codex 使用 runStreamed，CodeBuddy 使用一次性 query，不默认引入双传输或实验性长期 Session。
+4. 使用中立 result/event schema，可选过滤后的 native capture，不将 Claude SDK 消息作为通用格式。
+5. 权限属于经验证的能力契约，不是参数重命名。
+6. 公共运行时代码全部位于 base-action；外层保留 GitHub 编排，修改明确的集成边界。
+7. 必须使用经过验证的 pin，未验证 profile 不默认支持。
+8. workflow/job 选择执行机器，适配器不执行机器调度。
+9. Linux 默认 managed，Windows 默认 preinstalled；逐 OS/backend/profile 验证。
+10. 本地工作区/config/凭据与个人开发环境分离，Windows 支持包括 ACL、后代清理与状态恢复。
+11. 适配器返回 backend 执行结果，runner 唯一生成最终 outcome；入口对所有非成功状态设置 step 失败。
+12. 新契约必须显式选择 policy。默认 false、空数组和其他禁用值不构成跨 backend 冲突。
+13. 用户 MCP 和宿主 MCP 分开传递，凭据通过内部引用解析；外部控制必须有已核验证据。
+14. Linux 可先交付；Windows 独立设门槛，agent/tag/不可信 PR 分别验收，不能互相推定支持。
+15. 评论发布和分类属于外层策略，不因执行器切换或环境中出现某个 key 自动改变。
+
+剩余经验验证包括 SDK/CLI 配套版本、依赖分发与按需安装、Bun 兼容性、显式路径覆盖、SDK 环境合并与内部缓冲、Codex 流式失败/鉴权/resume、CodeBuddy 权限回调和 outputFormat/schema 组合、配置 home/session 状态、MCP readiness，以及两个平台的进程树终止。Claude/CodeBuddy 的相似行为逐项验证后再复用，不把产品实现来源作为兼容证据。Windows 须在真实 runner/服务账户下验证，监管器实现和原生 helper 打包先做原型。
+
+这些是实现验收门槛，不需要现在猜测 CLI 命令。后处理策略正式输入命名、事件 payload 细化和具体支持版本在对应实施阶段落定，不影响本文已明确的职责与可信边界。
+
+## 17. 参考资料与证据限制
+
+仓库证据见第 2、12 节。本次 SDK 修订依据 2026-12-01 会话中已查阅的官方 CodeBuddy SDK 文档和 OpenAI Codex TypeScript SDK README/源码。上游 main 及网页会变化，不等于已发布且已锁定版本的兼容承诺；实施时保存配套版本与验证证据。本轮只修订文档，不重复声称已完成运行验证。
+
+- [GitHub：添加自托管 runner](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners)：Windows 注册、可选服务、账户要求、在线状态和仓库访问。注册命令/token 必须从目标仓库设置生成。
+- [Claude Code 编程/无头执行](https://code.claude.com/docs/en/headless)：非交互、结构化/流输出、权限和会话延续。不能假设当前 pin 支持较新文档中的全部参数。
+- [CodeBuddy IDE 概览](https://www.codebuddy.ai/docs/zh/ide/User-guide/Overview)：区分 IDE 内置 CLI 与独立 CLI。本设计面向可在 CI 中运行的独立 `codebuddy`/`cbc`，不是 GUI 启动器。
+- [CodeBuddy 无头模式](https://www.codebuddy.ai/docs/cli/headless)：输出格式、schema、resume、权限注意事项、后台限制与禁用变量。权限说明与部分示例存在差异，需要实测。
+- [CodeBuddy 身份与访问管理](https://www.codebuddy.ai/docs/cli/iam)：原生凭据、版本环境、企业 endpoint 和第三方模型配置区别。
+- [CodeBuddy workflow stdio 协议](https://www.workbuddy.ai/docs/cli/workflow-stdio-protocol)：任务/控制事件、晚到进度、扩展和敏感初始化数据；文档形状不证明与 Anthropic SDK 完全互换。
+- [CodeBuddy Agent SDK 概览](https://www.codebuddy.ai/docs/cli/sdk)：官方包、Preview 状态、运行时和默认配置隔离。
+- [CodeBuddy TypeScript SDK](https://www.codebuddy.ai/docs/cli/sdk-typescript)：query、路径/环境、Bun、MCP、取消、resume、outputFormat、result，以及 query 禁用后台任务的行为；结构化输出具体类型须核对固定包。
+- [CodeBuddy SDK 权限](https://www.codebuddy.ai/docs/cli/sdk-permissions)：permission mode、canUseTool 触发条件、工具规则和程序化批准/拒绝。
+- [Codex TypeScript SDK README](https://github.com/openai/codex/tree/main/sdk/typescript)：CLI 包装、runStreamed、outputSchema、resume、env 与 config。
+- [Codex TurnOptions](https://github.com/openai/codex/blob/main/sdk/typescript/src/turnOptions.ts)、[CodexOptions](https://github.com/openai/codex/blob/main/sdk/typescript/src/codexOptions.ts)、[ThreadOptions](https://github.com/openai/codex/blob/main/sdk/typescript/src/threadOptions.ts)：AbortSignal、CLI 路径覆盖、配置和权限选项。
+- [Codex thread 实现](https://github.com/openai/codex/blob/main/sdk/typescript/src/thread.ts)、[exec 实现](https://github.com/openai/codex/blob/main/sdk/typescript/src/exec.ts)：流式终态处理、CLI 解析、子进程与 stderr 行为。源码审查不替代进程树与平台实测。
+- [OpenAI Codex 非交互模式](https://developers.openai.com/codex/non-interactive-mode)：底层 CLI 参考；原研究未成功获取完整页面，首版集成以官方 SDK 和所选版本为准。
+
+设计编写阶段未安装或调用 CLI、未使用凭据、未验证真实 backend 兼容性；实施阶段的实际证据以下述记录为准。本文的接口、模板和验收要求均不代表运行时功能已经实现。
+
+## 18. 已审阅计划实施记录
+
+本节按 `toasty-vortex-turing-1JMkaJZK.md` 的步骤 0 → 1 → 2 → 3 → 4 → 5a → 5b → 6 → 7 → 8 更新。每步验收、记录后创建一次本地提交；不推送、不发布、不触发远程 runner。GitHub context/API/OIDC/MCP 运行时全部使用本地替身；真实模型请求单独显式验证，不计入默认离线测试。Windows 本地开发验证不证明 Linux 或持久 GitHub runner 的进程树、ACL、崩溃恢复及 `always()` 运行保证。
+
+### 步骤 0：兼容基线与本地验证环境（2026-12-01）
+
+初始 HEAD 为 `4411a9e`，唯一未跟踪文件是本文，没有已有多 backend 实现需要重复。已读取根及 `base-action/CLAUDE.md`、`.claude/settings.json` 和整份计划/架构；保留 hooks、签名配置、个人 CLI 配置及项目 `.codebuddy`。
+
+环境：Windows x64，Node `26.13.0`，Git `2.56.0.windows.4`。PATH 和常用安装位置未找到 Bun；通过 npm registry 确认渠道后，将 `bun@1.4.5` 放入忽略目录 `node_modules/.local-tools`，不作全局安装。可执行文件为 `node_modules/.local-tools/node_modules/bun/bin/bun.exe`。SDK 基线为 lock 中的 Claude Agent SDK `0.3.332`；仅查询三个全局 CLI 的 `--version`：Claude `2.1.333`、Codex `0.172.0`、CodeBuddy `2.188.0`，尚未验证模型/协议配套。Claude shim 指向 `@anthropic-ai/claude-code/bin/claude.exe`；Codex 的 `bin/codex.js` 再解析平台 `codex.exe`；CodeBuddy 的 `bin/codebuddy` 是 JS 入口，须显式 Node 运行时。不能把 `.ps1` 交给 SDK 当原生可执行文件。
+
+依赖准备命令为 `bun install --frozen-lockfile --ignore-scripts --omit optional`，分别在根和 `base-action` 执行。普通安装在 186 MB 的 Claude optional 平台包下载期间提前退出，没有完成 Octokit 的嵌套依赖；省略 optional 后根包补齐 17 个包且退出 0，没有修改 manifest/lock，也没有覆盖已安装 CLI。缺失 `.bin` 时使用 `npm rebuild --ignore-scripts typescript prettier` 恢复本地检查入口。工具 PATH 仅在验证进程中增加 Bun 和 `C:/Program Files/Git/bin`。
+
+本步只增补兼容测试，未改生产代码：
+
+- `base-action/test/run-claude-sdk.test.ts`：文本/工具消息有序保存、session、首 result 停止、日志隐藏/完整日志、结构化对象及旧 truthiness、最大轮次边界和原生失败、缺终态、context/request 顺序、fallback 切换/失败/输入释放。
+- `base-action/test/run-claude.test.ts`：旧导出路径和类型、真实归约层后的返回形状、resume/参数透传、execution-only outputs/退出责任与 SDK 异常/部分记录。仅 mock 官方 SDK，不 mock 自有 runner 模块，避免 Bun module mock 泄漏。
+- `base-action/test/execution-file.test.ts`：固定文件名、空/非空 JSON 数组、缺目录环境/文件、写失败。
+- `base-action/test/workload-identity.test.ts`：停止刷新、重复 stop、只删除自有目录并保留调用方配置。
+- `test/action-metadata.test.ts`：旧四 outputs 及 `run_claude` 映射、根六 outputs、legacy 输入默认值/接线。
+
+验收命令与证据：
+
+| 命令/范围                                                                                                                      | 结果                                            | 限制                                                                                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bun test base-action/test/run-claude-sdk.test.ts base-action/test/run-claude.test.ts base-action/test/execution-file.test.ts` | 27 pass / 0 fail                                | fake SDK，未请求模型                                                                                                                                                   |
+| `bun test base-action/test/workload-identity.test.ts -t stop`                                                                  | 4 pass / 0 fail                                 | OIDC 全 mock，包含原有清理用例                                                                                                                                         |
+| `bun test test/action-metadata.test.ts -t 'outputs\|legacy inputs\|run_claude step'`                                           | 6 pass / 0 fail                                 | 包含原有 shell 插值断言                                                                                                                                                |
+| 根及 base-action `bun run typecheck`                                                                                           | 通过                                            | 本地 Bun + TypeScript                                                                                                                                                  |
+| base-action `bun run format:check`                                                                                             | 通过                                            | Prettier 3.5.3                                                                                                                                                         |
+| base-action `bun test`                                                                                                         | 209 pass / 3 fail（212 tests / 13 files）       | 既有 log 用例的 URL pathname 在 Windows 无法作为 cwd；两个 POSIX `0600` 断言实际为 `0666`，不等于 NTFS ACL 验证                                                        |
+| 根 `bun test`                                                                                                                  | 未全套通过，单进程未产出最终统计                | 已改为逐文件子进程基线，防止既有进程/CWD 问题中断其余测试                                                                                                              |
+| 根 60 个测试文件逐文件隔离                                                                                                     | 修复依赖后 48 个文件退出 0，12 个失败或有界超时 | 初轮日志 `node_modules/step0-root-per-file.jsonl`；依赖修复后复测 9 个文件均通过，见 `node_modules/step0-root-repaired.jsonl`；3 个平台密集文件触及单文件 20–25 秒上限 |
+| 实际入口相关 `agent-mode-moderation`、`fork-pr`、`install-pipefail`                                                            | 44 pass / 0 fail                                | 实际 src 加载已恢复；GitHub/API 全部使用原有本地替身，没有请求模型                                                                                                     |
+| 根 `bun run format:check`                                                                                                      | 通过                                            | 本文已按 Prettier 3.5.3 格式化并纳入本步暂存范围                                                                                                                       |
+| `python .github/scripts/check_workflow_hardening.py`                                                                           | 通过，检查 17 个 job                            | 初次缺 PyYAML；用 `python -m pip install --target node_modules/.local-tools/python PyYAML==6.0.3` 准备本地依赖，并仅为该进程设置 PYTHONPATH；未修改 hardening          |
+
+Windows 既有平台限制单列：metadata 的两个 SIGINT 清理测试超时（Git Bash 可运行其余 17 项）；`cancel.test.ts` 自行跳过 8 项；config/fetch-depth 的 `file:///tmp/...` 被 Git for Windows 解释为不存在的网络样式路径；config-paths/tool-config/restore-config 的链接、大小写和 `mkdir('.')` 行为不同；git wrappers 的 POSIX shell/PID 与路径语义、session-guard 的 mode/FIFO/链接、SSH 的 POSIX mode、image-downloader 的斜杠期望不成立。未将这些测试跳过或放宽断言来制造全绿。
+
+已知待迁移问题：独立 `src/index.ts` 的 catch 调用 `process.exit(1)`，不能依赖其 finally 清理联合身份；在步骤 3/4 改为等待清理并设置退出码。旧结构化顶层 falsy 行为保持兼容，新契约另行支持 false/0/null。步骤 1 的 SDK/CLI 执行资格、模型凭据和本地 MCP 尚未验收；本步证据不开放任何新 backend/profile。

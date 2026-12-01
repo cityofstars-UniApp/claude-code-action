@@ -12,6 +12,68 @@ const stepsRunningScripts = (path: string) =>
     .split(/^    - name: /m)
     .filter((step) => step.includes("${GITHUB_ACTION_PATH}/src/"));
 
+/** Reads the top-level entries of a metadata `inputs:` or `outputs:` block. */
+function readSection(
+  path: string,
+  section: "inputs" | "outputs",
+): Record<string, string> {
+  const entries: Record<string, string> = {};
+  let inSection = false;
+  let current: string | undefined;
+  for (const line of readMetadata(path).split("\n")) {
+    const trimmed = line.trimStart();
+    if (trimmed === "" || trimmed.startsWith("#")) continue;
+    if (trimmed === line) {
+      // A top-level key such as `runs:` ends the section.
+      inSection = line === `${section}:`;
+      current = undefined;
+      continue;
+    }
+    if (!inSection) continue;
+    const entry = line.match(/^ {2}([A-Za-z0-9_-]+):/);
+    if (entry) {
+      current = entry[1]!;
+      entries[current] = line;
+      continue;
+    }
+    if (current) {
+      entries[current] += `\n${line}`;
+    }
+  }
+  return entries;
+}
+
+/** The `steps.<step>.outputs.<name>` each output reads, without the wrapper. */
+function outputTargets(path: string): Record<string, string | undefined> {
+  return Object.fromEntries(
+    Object.entries(readSection(path, "outputs")).map(([name, body]) => {
+      const target = body.match(
+        /^\s+value: \$\{\{ steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+) \}\}$/m,
+      );
+      return [name, target ? `${target[1]}.${target[2]}` : undefined];
+    }),
+  );
+}
+
+const hasDefault = (body: string | undefined, value: string) =>
+  body !== undefined && new RegExp(`^ {4}default: "${value}"$`, "m").test(body);
+
+// Inputs the action and the standalone base action had before the multi-backend work.
+const LEGACY_INPUTS = [
+  "prompt",
+  "settings",
+  "claude_args",
+  "anthropic_api_key",
+  "claude_code_oauth_token",
+  "anthropic_federation_rule_id",
+  "anthropic_organization_id",
+  "show_full_output",
+  "path_to_claude_code_executable",
+  "path_to_bun_executable",
+  "plugins",
+  "plugin_marketplaces",
+];
+
 /** Runs the first step that starts Bun, with a shell script in place of Bun. */
 async function runStep(path: string, fakeBun: string, interrupt = false) {
   const step = stepsRunningScripts(path)[0]!;
@@ -54,6 +116,93 @@ describe("action metadata", () => {
 
     expect(metadata).toMatch(
       /^  conclusion:\n    description: .+\n    value: \$\{\{ steps\.run\.outputs\.conclusion \}\}$/m,
+    );
+  });
+
+  test("should keep the base action's four outputs on the run_claude step", () => {
+    expect(outputTargets("base-action/action.yml")).toEqual({
+      conclusion: "run_claude.conclusion",
+      execution_file: "run_claude.execution_file",
+      structured_output: "run_claude.structured_output",
+      session_id: "run_claude.session_id",
+    });
+  });
+
+  test("should keep the base action's run_claude step that publishes them", () => {
+    expect(readMetadata("base-action/action.yml")).toMatch(
+      /^    - name: Run Claude Code Action\n      shell: bash\n      id: run_claude\n/m,
+    );
+  });
+
+  test("should keep the root action's six outputs on the run step", () => {
+    expect(outputTargets("action.yml")).toEqual({
+      conclusion: "run.conclusion",
+      execution_file: "run.execution_file",
+      branch_name: "run.branch_name",
+      github_token: "run.github_token",
+      structured_output: "run.structured_output",
+      session_id: "run.session_id",
+    });
+  });
+
+  test("should keep the base action's legacy inputs and pass them to the run step", () => {
+    const inputs = readSection("base-action/action.yml", "inputs");
+    const metadata = readMetadata("base-action/action.yml");
+
+    for (const name of [...LEGACY_INPUTS, "prompt_file"]) {
+      expect(inputs[name]).toBeDefined();
+    }
+    for (const name of [
+      "prompt",
+      "prompt_file",
+      "settings",
+      "claude_args",
+      "path_to_claude_code_executable",
+      "path_to_bun_executable",
+      "plugins",
+      "plugin_marketplaces",
+    ]) {
+      expect(hasDefault(inputs[name], "")).toBe(true);
+    }
+    expect(hasDefault(inputs["show_full_output"], "false")).toBe(true);
+    expect(metadata).toContain(
+      "        INPUT_CLAUDE_ARGS: ${{ inputs.claude_args }}",
+    );
+    expect(metadata).toContain(
+      "        INPUT_PROMPT_FILE: ${{ inputs.prompt_file }}",
+    );
+    expect(metadata).toContain(
+      "        INPUT_SHOW_FULL_OUTPUT: ${{ inputs.show_full_output }}",
+    );
+  });
+
+  test("should keep the root action's legacy inputs and pass them to the run step", () => {
+    const inputs = readSection("action.yml", "inputs");
+    const metadata = readMetadata("action.yml");
+
+    for (const name of LEGACY_INPUTS) {
+      expect(inputs[name]).toBeDefined();
+    }
+    for (const name of [
+      "prompt",
+      "settings",
+      "claude_args",
+      "path_to_claude_code_executable",
+      "path_to_bun_executable",
+      "plugins",
+      "plugin_marketplaces",
+    ]) {
+      expect(hasDefault(inputs[name], "")).toBe(true);
+    }
+    expect(hasDefault(inputs["show_full_output"], "false")).toBe(true);
+    expect(metadata).toContain(
+      "        CLAUDE_ARGS: ${{ inputs.claude_args }}",
+    );
+    expect(metadata).toContain(
+      "        INPUT_SHOW_FULL_OUTPUT: ${{ inputs.show_full_output }}",
+    );
+    expect(metadata).toContain(
+      "        INPUT_PATH_TO_CLAUDE_CODE_EXECUTABLE: ${{ inputs.path_to_claude_code_executable }}",
     );
   });
 
