@@ -1,6 +1,6 @@
 # base-action 多 CLI 分发架构
 
-状态：实施中。步骤 0–6 已分别本地提交，共享 runner、三个适配器和外层接线已完成离线实现；步骤 7 正在验收报告、评论与 tag 策略。所有 backend/platform/profile 仍为关闭的 candidate，没有真实模型或生产资格声明。具体证据与限制见第 18 节，设计要求不代表已验证支持。
+状态：步骤 0–8 的离线实现、独立分发检查与文档收口已完成，各步分别本地提交（5a/5b 分开）。全套测试中仍有明确记录的平台失败与时序波动，不声明全绿。所有 backend/platform/profile 仍为关闭的 candidate，没有真实模型或生产资格声明。具体证据与限制见第 18 节，设计要求不代表已验证支持。
 
 日期：2026-12-01。
 
@@ -1372,3 +1372,72 @@ harness 隔离与事故记录：早期进程内入口 harness 曾错误使用主
 - `bun test test/github-inline-comment-server.test.ts test/agent-report-integration.test.ts --only-failures` 单独复验：**29 pass / 0 fail，131 断言**。三 backend ID fake backend → 真实 runner → 当前 report → mock tracking comment 与 inline consumer 的十项集成测试均通过，不冒充各 SDK 外层实战。
 
 未连接真实 GitHub、模型或 OIDC，未触发远程 runner；全套适用测试/独立分发镜像/README 和剩余平台限制在步骤 8 收口。
+
+### 步骤 8：独立分发、门禁与文档收口（2026-12-02）
+
+步骤 7 提交为 `1d2f123`。更新根 README、独立 README 与独立 `CLAUDE.md`：candidate 输入、固定 SDK/CLI/preinstalled 入口、安装布局、凭据/策略边界、schema/resume/MCP/取消限制、实际可复制离线 harness 命令、分发检查方法。workflow 示例只是配置说明，不是 GitHub runner 运行证据；原 `claude_args`、固定旧 execution 文件和独立发布职责保留。
+
+**独立分发证据**：仅复制 `base-action`（排除全部 node_modules）到工作区 gitignored 的 `node_modules/.distribution-mirror-final.1ynwnd`，依次在 base/codex/codebuddy 三 manifest 下执行 `bun install --offline --frozen-lockfile --ignore-scripts --omit optional --backend copyfile`；分别安装 112/2/95 packages，三次 exit 0。复制前依赖目录计数为零；lock 源前/后/镜像一致。Claude/Codex optional 平台 CLI 均未安装；CodeBuddy 上游包自身包含 CLI，未谎称可被 optional 标志剥除。
+
+- 镜像内 typecheck exit 0；legacy preflight exit 0，agent preflight exit 1 为预期拒绝；三个 SDK 解析均在镜像内，没有向上逃逸到主仓库。七个测试文件逐进程 **164 pass / 0 fail / 0 skip**（index 17、runner 64、README 3、registry 21、Codex adapter 22、Codex composition 6、CodeBuddy 31）。
+- 主任务复核四份锁（含根镜像）逐字节哈希一致；比较镜像与当前独立包源码/测试/metadata/config/lock 共 **82 文件，0 不一致**（不含后续文档更新），镜像 typecheck 再次 exit 0。主工作区与独立镜像相同七文件各自再次复验，均 **164 pass / 0 fail，993 断言**。
+- 根独立 manifest/lock 镜像 `node_modules/.root-dist-mirror-final.pKy8Ya` 仅复制 package/lock/bunfig；同样 offline/frozen/ignore-scripts/omit optional 安装 **154 packages，exit 0**，根 lock 前后与镜像一致、Claude SDK pin/入口在镜像内。不是根源码全套镜像运行证明。
+- 镜像命令与逐项证据原始日志：`C:/Users/Admin/AppData/Local/Temp/step8-final-mirror-evidence.log`，脚本 `verify-step8-mirror-final.sh`。其末尾脚本自有隔离 HOME 目录清理被 safe-delete 的 embedded-drive-prefix 校验拒绝；没有重试删除或更换命令绕过。测试自有临时资源已清理，保留的只是脚本隔离 home/cache/tmp；镜像按需保留在 gitignored node_modules。该拒绝不是测试通过或完整清理成功，未触及个人配置。
+
+**最终本地验证**（Windows x64 / Bun `1.4.5` / Node `26.13.0`）：
+
+| 范围                                                                                                               | 实际结果                                                                | 解释                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 独立包 `bun test --cwd base-action`                                                                                | **792 pass / 2 skip / 3 fail，4317 断言，797 tests / 31 files，exit 1** | 三项仍是既有 Windows console URL pathname cwd 与两个 POSIX mode 断言；两 skip 为 executable access 与 resistant direct-child；未弱化测试，不能称全绿 |
+| 固定真实 SDK + 假 CLI `bun test ./base-action/test/sdk-qualification.ts --only-failures`                           | **24 pass / 0 fail，161 断言**                                          | 协议/env/cwd/schema 参数/取消等离线传输，不是实际模型或资格                                                                                          |
+| README 公开外层命令 `bun test test/agent-entrypoint.test.ts test/agent-report-integration.test.ts --only-failures` | **50 pass / 0 fail，295 断言**                                          | 隔离实际入口 + fake backend/真实 runner；报告评论组件模拟                                                                                            |
+| 步骤 6 七文件 / 步骤 7 十一文件                                                                                    | **196 pass / 0 fail，672 断言** / **204 pass / 0 fail，525 断言**       | 集合有重叠，不相加冒充总数；MCP 协议/loopback 三例包含在步骤 7                                                                                       |
+| metadata + 独立 README / cancellation                                                                              | **32 pass / 2 filtered / 0 fail** / **11 pass / 8 skip / 0 fail**       | 仅精确过滤 Windows SIGINT 两项；POSIX skip 不当 Linux 通过                                                                                           |
+| 根与独立包 typecheck、两包完整 Prettier、限定编辑器诊断、diff 空白检查                                             | 通过                                                                    | 无真实模型/runner请求；最终文档提交前再检查                                                                                                          |
+| workflow hardening                                                                                                 | **17 jobs 通过**                                                        | 工作区局部 PyYAML，不触发 workflow                                                                                                                   |
+
+独立包精确排除上述三个既有失败后的适用全套命令：`bun test --cwd base-action --test-name-pattern '^(?!.*(?:escapeConsoleOutput escapes what console writes|writes the identity token file and exports its path|writes a minimal federation profile and selects it)).*$' --only-failures`，结果 **792 pass / 2 skip / 0 fail，4306 断言，794 tests / 31 files，exit 0**；测试源/失败断言不变，过滤结果不替代未过滤的失败记录。插件/WIF 日志来自 mock/假 CLI，不是真实远程安装或 OIDC。
+
+根 `bun test ./test` 全套单进程尝试未完成，Windows SIGINT 超时后出现多个 POSIX/Git wrapper/link 失败，最终在直接启动 `.sh` 用例期间退出，没有可信完整汇总；不把进程 exit 当作全套已运行。随后以逐文件子进程运行 `test/**/*.test.ts`（含 modes），两轮均为 **66 文件，55 文件 exit 0 / 11 文件 exit 1；1304 pass / 171 fail / 8 skip，1483 tests**，逐文件 exit 一致。仅排除 `agent-entrypoint`，该文件由主任务另行验证 40 项通过；它与 report integration 的 50 项集合不能再整体加到根总数。原始逐文件结果为 `node_modules/.val-results2.tsv`、汇总 `.val-summary-worktree2.txt`、日志 `.val-logs2/`；通过文件包括报告、inline MCP、agent/tag policy、权限、配置恢复及清理等。
+
+| 根测试失败文件                    | fail 数 | 实际观察与证明边界                                                                                          |
+| --------------------------------- | ------: | ----------------------------------------------------------------------------------------------------------- |
+| `action-metadata`                 |       2 | Windows 下 Bash 子进程 SIGINT 清理断言超时；其余 29 项通过，最终 metadata/README 精确过滤两项后 32 pass     |
+| `config-branch` / `fetch-depth`   |   7 / 1 | POSIX `/tmp` 与 Windows 路径组合形成错误的本地 `file://` URL                                                |
+| `config-paths` / `tool-config`    | 13 / 43 | `mkdir '.'` 的 EEXIST、路径分隔符及链接断言                                                                 |
+| `git-config` / `image-downloader` |  2 / 17 | 路径分隔符与 POSIX `/tmp` 期望不一致                                                                        |
+| `git-wrappers`                    |      75 | Windows 直接 spawn `.sh` 返回 null，不等于 wrapper 在 Linux 上失败或通过                                    |
+| `session-guard` / `ssh-signing`   |   8 / 2 | POSIX mode、路径与控制文件断言；更换 temp 根后 session-guard 仍有 7 fail，不冒充完整隔离成功                |
+| `exec-git`                        |       1 | `kill() failed: ESRCH`；同一 HEAD 副本通过，属于观测到的进程时序/环境波动，未证明固定基线或排除所有回归可能 |
+
+11 个失败文件另在当前 HEAD `1d2f123` 的干净 archive 副本对照：10 个仍 exit 1，`exec-git` exit 0（`.val-results-head.tsv` / `.val-logs-head/`）。这是当前提交隔离目录复现，不是原始 `4411a9e` 全部失败的逐项基线证明；主任务另确认 branch/config-paths/tool-config/session-guard 的相关实现和 exec-git 测试与原始版本字节一致。保留全部未过滤失败，不能声称根全套全绿。
+
+**测试副作用与恢复**：早期逐文件验证的 temp 位于主仓库 node_modules 下，`session-guard` 的“outside a repository”用例实际仍会向上发现主仓库 `.git`，从而新增本地 `core.fsmonitor=false` 和 `core.hooksPath=/dev/null`。个人 `~/.gitconfig` 前后哈希未变；三项 `filemode/symlinks/ignorecase` 原本存在，不能误删。主任务只读重建并精确匹配测试前配置 SHA-256 后，仅撤销上述新增两项；恢复后的 `.git/config` 已与测试前哈希完全一致，提交钩子不再被禁用。恢复后重新运行 README 公开的外层 50 项测试全部通过，仓库配置哈希仍与基线一致，个人配置仍未变。第二轮改用仓库外 temp 后没有继续改写 `.git/config`。硬编码 `/tmp` 的旧测试还可能在 `C:/tmp` 创建测试资源，未擅自清理仓库外目录；这属于已记录的隔离限制，不是完整无副作用声明。外层新 harness 的保护文件/配置哈希断言只证明该新 harness，不替代旧全套测试的隔离问题。
+
+**能力证据矩阵（离线，不改变 registry）**：
+
+| OS / backend / mode / profile                       | 已有证据                                                                           | 未开放/未证明                                                                                |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Windows / Claude / 独立新契约 / 三 profile          | adapter/runner 归约；真实固定 SDK + 假 CLI，包括受监管直接子进程/WIF/插件取消      | 真实 CLI/模型策略、完整进程树、ACL、持久 runner；全部 candidate                              |
+| Windows / Codex / 独立新契约 / 三 profile           | adapter/runner、真实固定 SDK + 假 CLI 成功/失败/取消与 drain                       | 真实模型/MCP/resume/进程监管；全部 candidate                                                 |
+| Windows / CodeBuddy / 独立新契约 / 三 profile       | fake query + 真实 runner；固定 SDK 假 CLI 协议及明确缺口                           | ambient env merge/有界取消/公开进程监督、schema/resume/MCP；全部 candidate 且 prepare 硬拒绝 |
+| Windows / 三 backend ID / 外层 agent / 三 profile   | 显式 trusted-host fixture + fake backend + 真实入口/runner、权限/取消/产物/summary | 各真实 SDK 外层实战、MCP可信映射、tracking comment生产可达性；生产无 host 拒绝               |
+| Windows / 新契约 tag / 三 backend / workspace-write | 中立策略意图与模型前拒绝回归；legacy Claude wrapper/signing 参数兼容测试           | 新 backend tag Git/签名/不可信 PR 等价控制，不降级开放                                       |
+| Linux / 三 backend / 各模式 / 三 profile            | 可移植纯契约测试代码存在                                                           | 本机未运行 Linux，所有真实能力未验证；远程 runner 暂缓                                       |
+
+三个 backend × 两 OS × 三 profile 共 **18** 条 registry 仍 `candidate / verified:false / realControlVerified:false`。legacy Claude 是兼容路径，不计作新契约资格。计划中的真实模型、本地登录 CLI 实战、GitHub/OIDC/远程 runner/持久宿主阶段 W 继续暂缓；当前交付不包含推送、发布、远程触发或个人 CLI/全局 Git 配置变更。
+
+本地提交映射（步骤 8 自身提交 ID 由最终交付报告给出，不为回填自身 ID 追加提交）：
+
+| 步骤 | 本地提交     | 范围                                      |
+| ---- | ------------ | ----------------------------------------- |
+| 0    | `a8b3a73`    | 兼容基线、环境与架构记录                  |
+| 1    | `5b6c0ed`    | 固定 SDK/runtime 布局与离线资格证据       |
+| 2    | `c089d36`    | 公共契约、规范化输入和产物                |
+| 3    | `0518d32`    | 生命周期、取消清理与 Claude runtime       |
+| 4    | `03d2d9e`    | 独立 base-action 接入                     |
+| 5a   | `0906600`    | Codex adapter 与离线组合                  |
+| 5b   | `5ea0e83`    | CodeBuddy adapter 与有界离线生命周期      |
+| 6    | `32b2039`    | 外层 agent 接线、权限取消与报告依赖       |
+| 7    | `1d2f123`    | 报告消费者、MCP/inline buffer 与 tag 策略 |
+| 8    | 本节所在提交 | 独立分发复核、README、证据矩阵及平台限制  |

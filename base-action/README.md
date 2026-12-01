@@ -6,15 +6,17 @@ For simply tagging @claude in issues and PRs out of the box, [check out the Clau
 
 ## Trust model
 
-This action is a thin wrapper that installs and runs Claude Code with the inputs you provide. It does **not** enforce any trust boundaries on its own. Running this action in a directory is equivalent to running Claude Code in that directory — Claude reads project-level configuration (`.claude/`, `CLAUDE.md`, `.mcp.json`, etc.) from the working directory, and the action's own setup steps run from there as well.
+The legacy Claude path is a thin wrapper that installs and runs Claude Code with the inputs you provide. That legacy path does **not** enforce any trust boundaries on its own. Running this action in a directory is equivalent to running Claude Code in that directory — Claude reads project-level configuration (`.claude/`, `CLAUDE.md`, `.mcp.json`, etc.) from the working directory, and the action's own setup steps run from there as well.
 
 **The caller is responsible for ensuring the working directory and prompt are trusted.** If your workflow processes untrusted input (issues, fork pull requests, external comments), use [`anthropics/claude-code-action`](https://github.com/anthropics/claude-code-action) instead — it provides actor permission checks, restores project configuration from the base ref in PR contexts, and is the supported path for those scenarios.
 
 See [Claude Code's security documentation](https://docs.anthropic.com/en/docs/claude-code/security) and the [GitHub Actions guidance on `pull_request_target`](https://securitylab.github.com/research/github-actions-preventing-pwn-requests/) for background.
 
-## Backend-neutral agent contract (candidate)
+## Backend-neutral agent contract (candidate, closed)
 
-The backend-neutral inputs (`agent_backend`, `agent_config`, `agent_args`, ...) are **candidate**: their normalization, contracts and preflight are covered by offline tests, but no backend-neutral run has been verified end to end. The defaults keep the legacy Claude contract unchanged: `agent_backend: claude`, `install_policy: auto`, `agent_args: '[]'`, `capture_native_output: false` and an empty `agent_config` still run today's Claude path with the pinned Claude Code `2.1.332` install.
+The backend-neutral inputs (`agent_backend`, `agent_config`, `agent_args`, ...) are **candidate and closed**. `src/backends/registry.ts` keeps every backend/platform/profile combination at `status: "candidate"`, `verified: false` and `realControlVerified: false` — `read-only`, `workspace-write` and `external-sandbox` included. No combination is production-supported. The production entry point is not given a trusted host context, so a run that selects the agent contract is refused with `UNSUPPORTED_POLICY` before any backend is prepared, installed or asked for a model response. The host-policy/configuration gate (`AGENT_HOST_POLICY_FILE`) is not implemented in this build: no path, checkout, `GITHUB_WORKSPACE` or `RUNNER_TEMP` value authorizes a host, and `agent_config` cannot supply one. Offline tests inject a trusted host, a fake backend and fake legacy operations to exercise normalization, contracts, artifacts and lifecycle; passing them is not evidence for a real run.
+
+The defaults keep the legacy Claude contract unchanged: `agent_backend: claude`, `install_policy: auto`, `agent_args: '[]'`, `capture_native_output: false` and an empty `agent_config` still run today's Claude path with the pinned Claude Code `2.1.332` install.
 
 Two properties are deliberate:
 
@@ -38,6 +40,43 @@ Claude-only inputs keep their legacy meaning and cannot be mixed into another ba
     model: "claude-sonnet-4-5-20250929"
     timeout_seconds: "900"
 ```
+
+### Version pins and runtime layout
+
+A backend-neutral execution never installs or upgrades a backend. The candidate adapters currently accept only `install_policy: preinstalled` plus an explicit `path_to_agent_executable`; `auto` and `managed` are normalized but refused as unavailable, so no managed download path exists yet. Even an explicit path is verified: it must be an absolute file, its version must equal the registry pin, and a JavaScript entry needs an explicitly confirmed host Node executable. A missing path fails instead of falling back to PATH discovery, an SDK-discovered binary or a bundled CLI.
+
+| Backend   | SDK pin                                    | CLI pin                                                                                            | Fixed layout and contents                                                                                                                                                                                       |
+| --------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude    | `@anthropic-ai/claude-agent-sdk` `0.3.333` | `2.1.332` on the legacy installer; `2.1.333` in the candidate registry (deliberate, separate pins) | `node_modules/` of this package. The optional per-platform SDK package that carries a bundled CLI is omitted because an explicit Claude Code path is passed. Only the legacy contract runs the installer today. |
+| Codex     | `@openai/codex-sdk` `0.172.0`              | `0.172.0`                                                                                          | `runtime-sdks/codex/node_modules/`. The `codex` CLI is a separate optional platform package and is not installed here.                                                                                          |
+| CodeBuddy | `@tencent-ai/agent-sdk` `0.3.308`          | `2.188.0` (bundled)                                                                                | `runtime-sdks/codebuddy/node_modules/`. The complete upstream package includes the CodeBuddy CLI; `--omit optional` cannot remove it because it is not an optional dependency.                                  |
+
+The two Claude CLI values are deliberate compatibility choices: the only installer that runs today is the legacy one at `2.1.332`, while the closed agent contract's candidate registry records `2.1.333`. Do not collapse one into the other. Codex and CodeBuddy are deliberately independent manifests: they are not dependencies of this package, and `resolveSdkModule()` looks only under `runtime-sdks/<backend>/node_modules` without upward resolution. An operator prepares exactly one backend from the checked-in manifest and lockfile:
+
+```bash
+bun run base-action/scripts/prepare-sdk.ts codex
+bun run base-action/scripts/prepare-sdk.ts codebuddy
+bun run base-action/scripts/prepare-sdk.ts claude
+```
+
+Each command runs `bun install --frozen-lockfile --ignore-scripts --omit optional`, rejects a manifest that does not declare the registry pin, and keeps credentials out of the installer environment. It is preparation only: no `src/` file imports it, and an execution never downloads or upgrades an SDK.
+
+### Credentials, policy and isolation limits
+
+Credentials authorize an account and a model endpoint; they do not create a sandbox. An Anthropic API key/OAuth token, a federation token or a personal backend login says nothing about filesystem, process or network isolation, and it does not make an unverified policy profile safe. An idle persistent runner must not point at a personal checkout or a personal CLI home, and "the command authenticated successfully" is not evidence that the job was isolated.
+
+The backend-neutral contract requires an explicit `agent_config` with `policy.profile`; it never guesses writable permissions. A profile describes the controls the host must enforce, while `realControlVerified: false` in the registry means the implementation has not shown that a real backend enforces them. If a required native deny, write boundary, command/network restriction or external sandbox cannot be expressed by the selected backend, the run must fail before the model request rather than silently downgrade the policy. Tool allowlists do not sandbox code that an allowed tool runs.
+
+The agent contract does not project a result into the legacy Claude array, and it does not reuse the legacy Claude setup, credential discovery or cloud routing. Credentials stay in the environment and are never written into `agent_config`, events or the result manifest. Other backends' credentials, `ALL_INPUTS`, GitHub OIDC issuance variables and runner control files are stripped from the child environment; GitHub and backend credentials stay separate and keep their own authorization boundaries. MCP server definitions are user proposals, not authorization: protected host servers cannot be overridden, and an MCP process runs outside the agent sandbox unless the host provides that boundary.
+
+### Platform, schema, resume and cancellation limits
+
+- **Platforms**: the registry has Linux and Windows entries for all three backends, and every one is still `candidate`. Windows entries additionally mark `persistence` and `processTreeControl` as `unsupported`. Windows native capture and private artifacts require host-verified private storage; POSIX file modes are not accepted as proof of an NTFS ACL. There is no Windows support claim for this action or for the outer action.
+- **Schema**: Claude requests a JSON schema through its native `outputFormat`; Codex uses the turn `outputSchema`. CodeBuddy `0.3.308` declares `outputFormat` but never renders it into CLI argv, and the candidate adapter therefore refuses `output_schema_file` for CodeBuddy instead of passing an unverified raw flag; the harness shows `extraArgs` can transmit `--json-schema`, but a real CLI's behaviour is unverified, so it is not used. Requested output is validated locally, and a missing or invalid required value fails instead of being treated as best effort.
+- **Resume**: `resume_session` needs a matching `backend` and usable local backend state. The candidate adapters currently refuse CodeBuddy resume (`persistSession` is false, so no prior state exists) and Codex resume (its session store cannot be isolated from the run-local state); the legacy Claude path keeps its existing resume behavior. There is no transparent resume across Linux and Windows, no copying of absolute artifact paths from an old manifest, and no resume claim for a combination that lacks state-retention qualification.
+- **MCP**: Claude validates required-server readiness and fails the run when a required server is not ready; the Codex and CodeBuddy candidate adapters currently refuse MCP definitions/readiness, so they make no MCP support claim. Definitions are user proposals, protected host IDs cannot be overridden, and MCP protocol compatibility is not process isolation.
+- **Cancellation**: on Linux the composite step keeps `exec bun ...` so the runner's signal reaches Bun, which forwards it to the session; the process-group path is exercised only against fake CLIs, so real process-tree control remains unverified. On Windows `cancel.ts` does not discover descendants and relies on the runner's console signals (including `SIGBREAK`); there is no Job Object or verified process-tree containment. A CodeBuddy abort or `interrupt()` acknowledgement ends a turn, not the child process, and a silent child cannot be bounded through the pinned SDK's public API, so the host must own the child's lifetime. An acknowledgement is never proof that the process tree exited.
+- **Backend terminal states**: a Codex `turn.failed` is a failure even when the process exits zero. A CodeBuddy stream that ends without a valid terminal result is a `PROTOCOL_ERROR`; iteration end alone is never treated as success.
 
 ## Usage
 
@@ -149,45 +188,45 @@ Do not set `anthropic_api_key` or `claude_code_oauth_token` alongside the federa
 
 ## Inputs
 
-| Input                            | Description                                                                                                             | Required | Default       |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | -------- | ------------- |
-| `prompt`                         | The prompt to send to Claude Code                                                                                       | No\*     | `''`          |
-| `prompt_file`                    | Path to a file containing the prompt to send to Claude Code                                                             | No\*     | `''`          |
-| `settings`                       | Claude Code settings as a JSON string or path to a settings JSON file                                                   | No       | `''`          |
-| `claude_args`                    | Additional arguments to pass directly to the Claude CLI                                                                 | No       | `''`          |
-| `anthropic_api_key`              | Anthropic API key for direct Anthropic API authentication                                                               | No       | `''`          |
-| `claude_code_oauth_token`        | Claude Code OAuth token as an alternative to an Anthropic API key                                                       | No       | `''`          |
-| `anthropic_federation_rule_id`   | Workload identity federation rule ID (fdrl\_...). Requires `id-token: write` permission                                 | No       | `''`          |
-| `anthropic_organization_id`      | Anthropic organization UUID used for workload identity federation                                                       | No       | `''`          |
-| `anthropic_service_account_id`   | Service account ID (svac\_...) the federated token acts as                                                              | No       | `''`          |
-| `anthropic_workspace_id`         | Workspace ID (wrkspc\_...) for federation                                                                               | No       | `''`          |
-| `anthropic_oidc_audience`        | Audience for the GitHub OIDC token request                                                                              | No       | `''`          |
-| `use_bedrock`                    | Use Amazon Bedrock with OIDC authentication                                                                             | No       | `'false'`     |
-| `use_vertex`                     | Use Google Vertex AI with OIDC authentication                                                                           | No       | `'false'`     |
-| `use_foundry`                    | Use Microsoft Foundry with OIDC authentication                                                                          | No       | `'false'`     |
-| `use_node_cache`                 | Enable Node.js dependency caching for projects with lock files                                                          | No       | `'false'`     |
-| `path_to_claude_code_executable` | Path to a custom Claude Code executable                                                                                 | No       | `''`          |
-| `path_to_bun_executable`         | Path to a custom Bun executable                                                                                         | No       | `''`          |
-| `show_full_output`               | Show full JSON output (⚠️ May expose secrets - see [security docs](../docs/security.md#️-full-output-security-warning)) | No       | `'false'`\*\* |
-| `plugins`                        | Newline-separated Claude Code plugin names to install                                                                   | No       | `''`          |
-| `plugin_marketplaces`            | Newline-separated plugin marketplace Git URLs to install                                                                | No       | `''`          |
-| `agent_backend`                  | Agent backend to run: `claude`/`cc`, `codex` or `codebuddy` (candidate)                                                 | No       | `'claude'`    |
-| `agent_version`                  | Version of the selected backend; empty keeps the version verified for that backend (candidate)                          | No       | `''`          |
-| `path_to_agent_executable`       | Path to a custom backend executable; the path is still verified (candidate)                                             | No       | `''`          |
-| `install_policy`                 | Backend installation policy: `auto`, `managed` or `preinstalled` (candidate)                                            | No       | `'auto'`      |
-| `agent_args`                     | JSON array of supported argument tokens for the selected backend, not a shell command (candidate)                       | No       | `'[]'`        |
-| `agent_config`                   | Path to the versioned, non-secret JSON configuration; must carry `policy.profile` (candidate)                           | No       | `''`          |
-| `working_directory`              | Explicit working directory for the run (candidate)                                                                      | No       | `''`          |
-| `model`                          | Backend-native model ID, with no cross-backend name translation (candidate)                                             | No       | `''`          |
-| `timeout_seconds`                | Positive integer run deadline; empty keeps the job-controlled legacy timing (candidate)                                 | No       | `''`          |
-| `output_schema_file`             | JSON Schema file for native constrained output and local validation (candidate)                                         | No       | `''`          |
-| `resume_session`                 | JSON object with `backend` and `id` used to resume that backend's prior session (candidate)                             | No       | `''`          |
-| `execution_format`               | Execution format: `auto`, `legacy-claude` or `normalized-v1` (candidate)                                                | No       | `'auto'`      |
-| `capture_native_output`          | Capture a credential-filtered local native record for debugging; never uploaded (candidate)                             | No       | `'false'`     |
+| Input                            | Description                                                                                                                                                                     | Required | Default       |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------------- |
+| `prompt`                         | The prompt to send to Claude Code                                                                                                                                               | No\*     | `''`          |
+| `prompt_file`                    | Path to a file containing the prompt to send to Claude Code                                                                                                                     | No\*     | `''`          |
+| `settings`                       | Claude Code settings as a JSON string or path to a settings JSON file                                                                                                           | No       | `''`          |
+| `claude_args`                    | Additional arguments to pass directly to the Claude CLI                                                                                                                         | No       | `''`          |
+| `anthropic_api_key`              | Anthropic API key for direct Anthropic API authentication                                                                                                                       | No       | `''`          |
+| `claude_code_oauth_token`        | Claude Code OAuth token as an alternative to an Anthropic API key                                                                                                               | No       | `''`          |
+| `anthropic_federation_rule_id`   | Workload identity federation rule ID (fdrl\_...). Requires `id-token: write` permission                                                                                         | No       | `''`          |
+| `anthropic_organization_id`      | Anthropic organization UUID used for workload identity federation                                                                                                               | No       | `''`          |
+| `anthropic_service_account_id`   | Service account ID (svac\_...) the federated token acts as                                                                                                                      | No       | `''`          |
+| `anthropic_workspace_id`         | Workspace ID (wrkspc\_...) for federation                                                                                                                                       | No       | `''`          |
+| `anthropic_oidc_audience`        | Audience for the GitHub OIDC token request                                                                                                                                      | No       | `''`          |
+| `use_bedrock`                    | Use Amazon Bedrock with OIDC authentication                                                                                                                                     | No       | `'false'`     |
+| `use_vertex`                     | Use Google Vertex AI with OIDC authentication                                                                                                                                   | No       | `'false'`     |
+| `use_foundry`                    | Use Microsoft Foundry with OIDC authentication                                                                                                                                  | No       | `'false'`     |
+| `use_node_cache`                 | Enable Node.js dependency caching for projects with lock files                                                                                                                  | No       | `'false'`     |
+| `path_to_claude_code_executable` | Path to a custom Claude Code executable                                                                                                                                         | No       | `''`          |
+| `path_to_bun_executable`         | Path to a custom Bun executable                                                                                                                                                 | No       | `''`          |
+| `show_full_output`               | Show full JSON output (⚠️ May expose secrets - see [security docs](https://github.com/anthropics/claude-code-action/blob/main/docs/security.md#️-full-output-security-warning)) | No       | `'false'`\*\* |
+| `plugins`                        | Newline-separated Claude Code plugin names to install                                                                                                                           | No       | `''`          |
+| `plugin_marketplaces`            | Newline-separated plugin marketplace Git URLs to install                                                                                                                        | No       | `''`          |
+| `agent_backend`                  | Agent backend to run: `claude`/`cc`, `codex` or `codebuddy` (candidate)                                                                                                         | No       | `'claude'`    |
+| `agent_version`                  | Version of the selected backend; empty keeps the version verified for that backend (candidate)                                                                                  | No       | `''`          |
+| `path_to_agent_executable`       | Path to a custom backend executable; the path is still verified (candidate)                                                                                                     | No       | `''`          |
+| `install_policy`                 | Backend installation policy: `auto`, `managed` or `preinstalled` (candidate)                                                                                                    | No       | `'auto'`      |
+| `agent_args`                     | JSON array of supported argument tokens for the selected backend, not a shell command (candidate)                                                                               | No       | `'[]'`        |
+| `agent_config`                   | Path to the versioned, non-secret JSON configuration; must carry `policy.profile` (candidate)                                                                                   | No       | `''`          |
+| `working_directory`              | Explicit working directory for the run (candidate)                                                                                                                              | No       | `''`          |
+| `model`                          | Backend-native model ID, with no cross-backend name translation (candidate)                                                                                                     | No       | `''`          |
+| `timeout_seconds`                | Positive integer run deadline; empty keeps the job-controlled legacy timing (candidate)                                                                                         | No       | `''`          |
+| `output_schema_file`             | JSON Schema file for native constrained output and local validation (candidate)                                                                                                 | No       | `''`          |
+| `resume_session`                 | JSON object with `backend` and `id` used to resume that backend's prior session (candidate)                                                                                     | No       | `''`          |
+| `execution_format`               | Execution format: `auto`, `legacy-claude` or `normalized-v1` (candidate)                                                                                                        | No       | `'auto'`      |
+| `capture_native_output`          | Capture a credential-filtered local native record for debugging; never uploaded (candidate)                                                                                     | No       | `'false'`     |
 
 \*Either `prompt` or `prompt_file` must be provided, but not both.
 
-\*\*`show_full_output` is automatically enabled when GitHub Actions debug mode is active. See [security documentation](../docs/security.md#️-full-output-security-warning) for important security considerations.
+\*\*`show_full_output` is automatically enabled when GitHub Actions debug mode is active. See the [security documentation](https://github.com/anthropics/claude-code-action/blob/main/docs/security.md#️-full-output-security-warning) for important security considerations.
 
 The last thirteen inputs select or configure the backend-neutral agent contract. They are candidate: every backend-neutral default above leaves the legacy Claude contract in place, and only an explicit value (`agent_backend` other than `claude`/`cc`, a non-empty `agent_config`, `agent_version`, `path_to_agent_executable`, `working_directory`, `model`, `output_schema_file`, `resume_session`, non-empty `agent_args`, `install_policy` other than `auto`, `capture_native_output: true` or `execution_format: normalized-v1`) switches the run to the agent contract. `timeout_seconds` is accepted by both contracts. `agent_config` is required by the agent contract and is refused, like any trusted-host or credential material inside it, instead of being defaulted. Legacy Claude inputs are not converted for another backend.
 
@@ -205,7 +244,16 @@ The last thirteen inputs select or configure the backend-neutral agent contract.
 | `events_file`           | Path to the run's normalized events file (candidate)                                     |
 | `native_execution_file` | Path to the optional, credential-filtered native execution record (candidate)            |
 
-The four original outputs stay bound to the `run_claude` step and keep the legacy Claude behavior for `execution_format: auto` with the legacy contract: `execution_file` is the historical JSON array of Claude messages. The candidate outputs are additive. There is no legacy projection for the agent contract: a backend-neutral run is not rewritten into Claude message arrays, and a missing result is not reported as an empty array. Consumers should read `result_file`/`events_file` and must not infer a shape from `backend`.
+The four original outputs stay bound to the `run_claude` step and keep the legacy Claude behavior for `execution_format: auto` with the legacy contract: `execution_file` is the historical JSON array of Claude messages at the fixed `RUNNER_TEMP/claude-execution-output.json` path, and no normalized file is produced. The candidate outputs are additive. `structured_output` is published from field presence, so `false`, `0` and `null` survive; a value that failed local schema validation is not published.
+
+### Legacy array versus normalized artifacts
+
+The two formats answer different questions and must not be read interchangeably:
+
+- **Legacy Claude array**: `execution_file` is a JSON array of Claude SDK messages. This is the only shape legacy consumers should assume. A failed run may leave a partial array, and there is no result manifest or events file.
+- **Normalized v1**: `execution_file` points at the run's `result.json`, a JSON **object** manifest, not an array. `result_file` names the same file, `events_file` names the append-only `events.jsonl`, and `native_execution_file` is present only when `capture_native_output` requested the filtered native record. Files live under one run directory, for example `$RUNNER_TEMP/agent-runs/<run-id>/` with `result.json`, `events.jsonl` and optional `private/native.jsonl`; `result.json` carries the finalized outcome, capabilities, artifact paths, final response, optional usage, warnings and persistence/resume metadata, while each events line carries `schemaVersion`, `runId`, a monotonic `seq`, a host timestamp, `backend`, `kind` and validated data.
+
+There is no legacy projection for the agent contract: a backend-neutral run is not rewritten into Claude message arrays, a missing result is not reported as an empty array, and consumers must not infer a shape from `backend`. Explicit `execution_format: legacy-claude` on the agent contract is refused because that projection is not implemented. Read `result_file` and `events_file` instead.
 
 ## Environment Variables
 
@@ -599,6 +647,56 @@ anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
 
 This applies to all sensitive values including API keys, access tokens, and credentials.
 We also recommend that you always use short-lived tokens when possible
+
+## Local offline verification
+
+The repository has two package roots. Run each command from the directory named below; `--cwd base-action` is what selects the standalone package instead of the outer action:
+
+```bash
+# Outer action tests (repository root).
+bun test test/action-metadata.test.ts base-action/test/readme.test.ts \
+  --test-name-pattern '^(?!.*should let Bun clean up when the step is interrupted).*$'
+
+# Outer entry-point harness (repository root).
+bun test test/agent-entrypoint.test.ts test/agent-report-integration.test.ts
+
+# Standalone base-action tests (base package).
+bun test --cwd base-action test/index.test.ts test/action-inputs.test.ts \
+  test/run-agent.test.ts test/prepare-prompt.test.ts test/legacy-inputs.test.ts \
+  test/contracts.test.ts test/artifact-writer.test.ts --only-failures
+
+# Type checking, once per package root.
+bun run typecheck
+bun run --cwd base-action typecheck
+
+# Formatting, once per package root.
+bun run format:check
+bun run --cwd base-action format:check
+```
+
+The outer entry-point harness runs each scenario in an isolated subprocess with a throwaway checkout, an explicit environment, private `HOME`/git config and a loopback-only GitHub REST stand-in. It injects a trusted host and a fake backend but uses the real `createAgentRunner()`; `agent-report-integration` mocks only the GitHub and comment components. It checks that tag-mode requests and untrusted checkouts are refused before prepare, and that unmapped MCP configuration is refused before runner/backend execution. It does not contact a real model, CLI, GitHub, OIDC, MCP server or runner. Tracking-comment behavior currently has component-mock coverage only: agent-mode prepare returns no comment id, so an agent outcome does not update a tracking comment today.
+
+The SDK transmission harness is explicit-only because it must not share a process with tests that mock an SDK. It drives the real installed SDKs against fake CLIs and needs `base-action/node_modules/@anthropic-ai/claude-agent-sdk`, `base-action/runtime-sdks/{codex,codebuddy}/node_modules`, and a Node.js 22.15+/23.5+ on `PATH` for the Codex entry proxy:
+
+```bash
+bun test ./base-action/test/sdk-qualification.ts
+```
+
+That harness proves argv/env/cwd/stdin/stream/cancel plumbing with fake CLIs. It does not prove a real CLI, credential, model, policy or GitHub run. `test-local.sh` and `test-mcp-local.sh` are different: they run `act` with `ANTHROPIC_API_KEY`, reach a model and possibly Docker, so they are not part of the offline harness.
+
+To verify the standalone distribution without touching the network, copy `base-action` without any `node_modules`, install from the local Bun cache, and check that resolution stays inside the copy:
+
+```bash
+MIRROR=$(mktemp -d "$PWD/node_modules/.distribution-mirror.XXXXXX")
+tar -C base-action --exclude=node_modules -cf - . | tar -C "$MIRROR" -xf -
+for dir in "$MIRROR" "$MIRROR/runtime-sdks/codex" "$MIRROR/runtime-sdks/codebuddy"; do
+  (cd "$dir" && bun install --offline --frozen-lockfile --ignore-scripts \
+    --omit optional --backend copyfile)
+done
+(cd "$MIRROR" && bun run typecheck)
+```
+
+`--offline` resolves only from the local cache; if a package is missing, the command fails and the cache must be prepared separately. Do not replace it with a network install to make the check pass. The checked-in locks must remain byte-identical after the installs. A run that selects the agent contract still refuses before preparation, and no real GitHub event, OIDC exchange, MCP server or model request is part of this verification.
 
 ## License
 

@@ -17,6 +17,24 @@ A general-purpose [Claude Code](https://claude.ai/code) action for GitHub PRs an
 - 🏃 **Runs on Your Infrastructure**: The action executes entirely on your own GitHub runner (Anthropic API calls go to your chosen provider)
 - ⚙️ **Simplified Configuration**: Unified `prompt` and `claude_args` inputs provide clean, powerful configuration aligned with Claude Code SDK
 
+## Multi-backend status (candidate, not production support)
+
+The [base action](./base-action) now accepts candidate backend-neutral inputs (`agent_backend`, `agent_config`, `agent_args`, ...) for Claude, Codex and CodeBuddy. This is **candidate and closed in production**: every backend/platform/profile combination is unverified, the standalone production entry point refuses the agent contract unless it is given a trusted host, and no real GitHub event, credential, MCP server or model request has been verified for it. The defaults keep the existing Claude behavior unchanged.
+
+The three backends are not production-supported. The default outer action continues to run the legacy Claude contract, and an explicit agent-contract request is refused before a backend is prepared. See the [base action README](./base-action/README.md) for the SDK/CLI pins, known platform/process limits and the exact offline verification commands.
+
+### Offline outer harness
+
+A copyable offline check of the outer entry point:
+
+```bash
+bun test test/agent-entrypoint.test.ts test/agent-report-integration.test.ts
+```
+
+`agent-entrypoint` starts every scenario in its own subprocess with a throwaway checkout, an explicit environment, a private `HOME`/git config and a loopback-only GitHub REST stand-in; it injects a branded trusted host and a fake backend but uses the real `createAgentRunner()`, so the run directory, events, result manifest and cleanup are production code. It verifies that tag-mode requests and untrusted checkouts are refused before prepare, and that unmapped MCP configuration is refused before runner/backend execution. `agent-report-integration` uses fake backends with the real runner/report/inline-buffer wiring and mocks only the GitHub and comment components.
+
+Neither harness contacts a real model, CLI, GitHub, OIDC, MCP server or remote runner; "loopback only" refers to the local REST stand-in. Tracking-comment behavior is currently covered only at the component-mock level: agent-mode prepare returns no comment id, so no tracking comment is updated from an agent outcome today.
+
 ## 📦 Upgrading from v0.x?
 
 **See our [Migration Guide](./docs/migration-guide.md)** for step-by-step instructions on updating your workflows to v1.0. The new version simplifies configuration while maintaining compatibility with most existing setups.
