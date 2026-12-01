@@ -1298,3 +1298,22 @@ bun test ./test/cancel.test.ts
 | 根/独立包 typecheck、限定全部变更文件 Prettier、diff 空白检查、限定编辑器诊断               | 通过                                                | 本步未重新执行独立包全套；步骤 3 的三个平台基线失败仍保留                                                                                |
 
 metadata 验证进程需要 `C:/Program Files/Git/bin` 与 Bun bin 在当前进程 PATH；第一次未设置 Git Bash PATH 出现四个 `Executable not found: bash`，补齐进程 PATH 后相同测试通过，不修改个人配置。实际验证命令：`bun test --cwd base-action test/index.test.ts test/action-inputs.test.ts test/run-agent.test.ts test/prepare-prompt.test.ts test/legacy-inputs.test.ts test/contracts.test.ts test/artifact-writer.test.ts --only-failures`；`bun test test/action-metadata.test.ts base-action/test/readme.test.ts --test-name-pattern '^(?!.*should let Bun clean up when the step is interrupted).*$'`；`bun test test/cancel.test.ts`。未调用真实模型/GitHub/OIDC/MCP、未触发远程 runner；新路径可执行的生产组合仍为空，离线接线完成不等于资格开放。
+
+### 步骤 5a：Codex 适配器（2026-12-02）
+
+步骤 4 提交为 `03d2d9e`。新增独立 Codex prepare/execution、事件归约及真实固定 SDK + 假 CLI 离线组合，并接入共享 runner 的 backend 选择；不更改旧 `runClaude()` API。
+
+- 固定 `@openai/codex-sdk@0.172.0` / CLI `0.172.0`；只解析明确的 preinstalled native executable，不安装、不升级、不读取 PATH 猜测 CLI。SDK 只从独立 `runtime-sdks/codex` 固定布局加载。
+- `runStreamed()` 使用完整替换的过滤环境和 run-local `CODEX_HOME`；context 在 request 之前，映射已验证的 model/sandbox/approval/schema 字段。只接受明确支持的参数，拒绝未知参数、双来源冲突、弱化 sandbox、未验证的 MCP/system prompt/native capture/native controls。resume 因无法跨 run 安全隔离 session store，执行前明确拒绝，不静默创建新 thread。
+- 归约 session/text/tool/file/usage，未知事件只产生固定诊断，不记录 reasoning、原生错误或凭据。schema 采用整段 JSON 解析，保留 false/0/null，由 runner 再校验。必须 drain 到 EOF；`turn.completed` 后迟到 SDK 错误仍失败，不从错误字符串猜测 exitCode。
+- 目录分配和 cleanup 通过同一 promise 收敛，取消时迟到目录不会泄漏。未停止的流不删除可能仍被 CLI 使用的配置/凭据，critical cleanup 有界报告未验证释放；AbortSignal 和测试中的直接子 PID 退出均不充当生产进程树监管证明。
+- 生产选择器已接线，但 `createCodexBackend()` 仍在 SDK 导入/执行前拒绝全部 candidate profile。官方 SDK 无公共 spawn/PID/close/readiness，未验证策略、MCP、resume、Linux 和进程树能力均未开放。
+
+主任务离线验收（Windows x64、Bun `1.4.5`、Node `26.13.0`）：
+
+- `bun test --cwd base-action test/codex-adapter.test.ts test/codex-sdk-composition.test.ts test/run-agent.test.ts --only-failures`：**92 pass / 0 fail，421 断言**。其中 22 个 adapter 用例、6 个 composition 用例；其余为共享 runner 回归。
+- 真实固定 SDK + 假 CLI 成功和 terminal 后 exit 3，均经过共享 `prepareCodexExecution()` → 真实 `createAgentRunner()` → 当前 result manifest/cleanup；取消用例验证假 CLI 的 PID 消失且没有 fixture 安全自停标记。Node native entry + cwd 中 extensionless `exec` 是离线假 CLI 技术，不代表真实 Codex executable 或模型调用资格。
+- 确定性测试证明不响应取消的 iterator 保留在用目录并报告 critical cleanup error；在途 mkdtemp 取消后不启动 SDK、最终目录删除。独立 composition 测试另行复验 **6 pass / 0 fail，51 断言**。
+- 独立包 typecheck、Codex/runner 限定 Prettier、限定编辑器诊断通过。根 typecheck 在并行步骤 6 的入口 harness 重构中发现两项类型错误，未把其算为通过，交由步骤 6 修正并在最终全套复验。
+
+未调用真实模型、GitHub/OIDC 或远程 runner。CodeBuddy、外层入口、报告和最终分发文档改动不纳入本步提交。

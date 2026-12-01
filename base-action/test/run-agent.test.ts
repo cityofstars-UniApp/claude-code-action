@@ -167,7 +167,9 @@ describe("createAgentRunner", () => {
     async (backend) => {
       const { host, request } = fixture();
       const outcome = await runAgent({ ...request, backend }, { host });
-      expect(outcome.error?.code).toBe("UNSUPPORTED_CAPABILITY");
+      expect(outcome.error?.code).toBe(
+        backend === "codex" ? "UNSUPPORTED_POLICY" : "UNSUPPORTED_CAPABILITY",
+      );
       expect(outcome.backend).toBe(backend);
       expect(
         JSON.parse(readFileSync(outcome.artifacts.resultFile!, "utf8"))

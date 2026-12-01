@@ -1,6 +1,7 @@
 import { mkdir, realpath, stat } from "fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "path";
 import { createClaudeBackend } from "./backends/claude/adapter";
+import { createCodexBackend } from "./backends/codex/adapter";
 import {
   ArtifactWriterError,
   createArtifactWriter,
@@ -639,7 +640,16 @@ export function createAgentRunner(
   };
 }
 
-/** Production entry: only Claude is composed; other backends fail explicitly. */
-export const runAgent: RunAgent = createAgentRunner({
-  backend: createClaudeBackend(),
-});
+/** Each selected adapter keeps its own fail-closed production qualification. */
+const productionRunners = {
+  claude: createAgentRunner({ backend: createClaudeBackend() }),
+  codex: createAgentRunner({ backend: createCodexBackend() }),
+};
+
+export const runAgent: RunAgent = (request, options) => {
+  const selected =
+    request?.backend === "codex"
+      ? productionRunners.codex
+      : productionRunners.claude;
+  return selected(request, options);
+};
