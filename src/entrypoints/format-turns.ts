@@ -1,8 +1,13 @@
 #!/usr/bin/env bun
 
 import { readFileSync, existsSync } from "fs";
+import { resolve } from "path";
 import { exit } from "process";
 import { redactSecrets } from "../github/utils/sanitizer";
+import {
+  formatCommittedManifestContent,
+  isNormalizedManifest,
+} from "./normalized-report";
 
 export type ToolUse = {
   type: string;
@@ -437,6 +442,47 @@ export function formatTurnsFromData(data: Turn[]): string {
   return redactSecrets(markdown);
 }
 
+/**
+ * Renders either execution format from one file's contents.
+ *
+ * A JSON array is the legacy Claude `Turn[]` format and keeps its existing
+ * renderer. A normalized `result.json` manifest is routed to the committed
+ * normalized reader and is never treated as a `Turn[]`; its status and duration
+ * come from the validated outcome. `resultFile` is required for a manifest so
+ * the run marker, sibling events and terminal event can be verified. Anything
+ * else is rejected instead of rendered.
+ */
+export function formatExecutionContent(
+  content: string,
+  options: {
+    readFile?: (path: string) => string;
+    /** Absolute path of the manifest file this content came from. */
+    resultFile?: string;
+  } = {},
+): string {
+  const parsed: unknown = JSON.parse(content);
+
+  if (Array.isArray(parsed)) {
+    return formatTurnsFromData(parsed as Turn[]);
+  }
+
+  if (isNormalizedManifest(parsed)) {
+    if (options.resultFile === undefined) {
+      throw new Error(
+        "A normalized result manifest needs its absolute result.json path so the run can be verified",
+      );
+    }
+    return formatCommittedManifestContent(content, {
+      resultFile: options.resultFile,
+      ...(options.readFile && { readFile: options.readFile }),
+    });
+  }
+
+  throw new Error(
+    "Unrecognized execution artifact: expected a legacy Turn[] array or a normalized result manifest",
+  );
+}
+
 function main(): void {
   // Get the JSON file path from command line arguments
   const args = process.argv.slice(2);
@@ -459,10 +505,11 @@ function main(): void {
   try {
     // Read the JSON file
     const fileContent = readFileSync(jsonFile, "utf-8");
-    const data: Turn[] = JSON.parse(fileContent);
 
     // Print to stdout (so it can be captured by shell)
-    console.log(formatTurnsFromData(data));
+    console.log(
+      formatExecutionContent(fileContent, { resultFile: resolve(jsonFile) }),
+    );
   } catch (error) {
     console.error(`Error processing file: ${error}`);
     exit(1);

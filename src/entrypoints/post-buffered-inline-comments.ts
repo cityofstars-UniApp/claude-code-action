@@ -1,32 +1,63 @@
 /**
- * Reads buffered inline-comment calls from /tmp/inline-comments-buffer.jsonl,
- * classifies each as "real review" vs "test/probe" using Haiku, and posts
- * only the real ones. Calls with confirmed=false are never posted.
+ * Reads this run's buffered inline-comment calls, applies the configured
+ * classification policy, posts the accepted ones, and removes what it handled
+ * from the buffer so a replay cannot post a duplicate.
  *
- * If the Anthropic API is unavailable (Bedrock/Vertex users without a direct
- * key), falls back to posting everything with confirmed !== false. This
- * preserves backward compatibility — before this change, all unconfirmed
- * calls posted immediately.
+ * Policies (explicit; the default keeps the legacy Claude behavior):
+ * - `legacy-claude`: buffered calls are classified with the existing Anthropic
+ *   classifier when the `anthropic_api_key` action input is present, and all
+ *   unconfirmed calls post otherwise.
+ * - `buffered-unclassified`: post `confirmed !== false` calls without calling
+ *   any model. This is the default for new backends and must not depend on an
+ *   environment key.
+ * - `anthropic-classify`: always classify, and require the explicit
+ *   `anthropic_api_key` action input. A missing credential is a configuration
+ *   error, never a silent switch and never a key read from the environment.
  */
 import * as core from "@actions/core";
-import { readFileSync } from "fs";
+import { isAbsolute } from "path";
 import { createOctokit } from "../github/api/client";
 import { isEntityContext, type GitHubContext } from "../github/context";
 import { redactSecrets } from "../github/utils/sanitizer";
 import { getActionInput } from "./collect-inputs";
+import {
+  LEGACY_INLINE_COMMENT_BUFFER_PATH,
+  assertExplicitBufferPath,
+  dedupeBufferedComments,
+  readBufferedComments,
+  removeBufferedComments,
+  type BufferedCommentRecord,
+} from "../mcp/inline-comment-buffer";
 
-const BUFFER_PATH = "/tmp/inline-comments-buffer.jsonl";
+export const INLINE_COMMENT_CLASSIFICATION_POLICIES = [
+  "legacy-claude",
+  "buffered-unclassified",
+  "anthropic-classify",
+] as const;
 
-type BufferedComment = {
-  ts: string;
-  path: string;
-  line?: number;
-  startLine?: number;
-  side?: "LEFT" | "RIGHT";
-  commit_id?: string;
-  body: string;
-  confirmed?: boolean;
-};
+export type InlineCommentClassificationPolicy =
+  (typeof INLINE_COMMENT_CLASSIFICATION_POLICIES)[number];
+
+export const DEFAULT_INLINE_COMMENT_CLASSIFICATION_POLICY: InlineCommentClassificationPolicy =
+  "legacy-claude";
+
+/** Upper bound for the classification request so the post step cannot hang. */
+export const CLASSIFICATION_TIMEOUT_MS = 10_000;
+
+export type InlineCommentPolicyErrorCode =
+  | "MISSING_BUFFER_PATH"
+  | "MISSING_CREDENTIAL";
+
+/** Visible configuration error; messages never include credential values. */
+export class InlineCommentPolicyError extends Error {
+  readonly code: InlineCommentPolicyErrorCode;
+
+  constructor(code: InlineCommentPolicyErrorCode, message: string) {
+    super(message);
+    this.name = "InlineCommentPolicyError";
+    this.code = code;
+  }
+}
 
 const CLASSIFICATION_PROMPT = `You are classifying PR inline comments as either REAL code review feedback or TEST/PROBE calls.
 
@@ -45,13 +76,81 @@ For each numbered comment body below, respond with ONLY a JSON array of booleans
 Comments:
 `;
 
-async function classifyComments(bodies: string[]): Promise<boolean[] | null> {
+type ClassificationPlan =
+  | { kind: "none"; reason: string }
+  | { kind: "anthropic"; apiKey: string };
+
+/**
+ * Resolves the policy before any buffer is read. `anthropic-classify` without
+ * the explicit action input fails here, before a model is called.
+ */
+function resolveClassificationPlan(
+  policy: InlineCommentClassificationPolicy,
+): ClassificationPlan {
+  if (policy === "buffered-unclassified") {
+    return { kind: "none", reason: "buffered-unclassified" };
+  }
+
   // Not from the environment, where it can be a key for another ANTHROPIC_BASE_URL.
   const apiKey = getActionInput("anthropic_api_key");
+
+  if (policy === "legacy-claude") {
+    return apiKey
+      ? { kind: "anthropic", apiKey }
+      : {
+          kind: "none",
+          reason:
+            "anthropic_api_key not set — skipping classification, posting all unconfirmed comments",
+        };
+  }
+
   if (!apiKey) {
-    console.log(
-      "anthropic_api_key not set — skipping classification, posting all unconfirmed comments",
+    throw new InlineCommentPolicyError(
+      "MISSING_CREDENTIAL",
+      "anthropic-classify requires the anthropic_api_key action input; it is not read from the environment",
     );
+  }
+  return { kind: "anthropic", apiKey };
+}
+
+function resolveBufferPath(
+  policy: InlineCommentClassificationPolicy,
+  bufferPath: string | undefined,
+): string {
+  if (bufferPath !== undefined) {
+    // New policies only accept this module's run-scoped file. The legacy
+    // policy keeps accepting an explicit absolute path for compatibility.
+    return policy === "legacy-claude"
+      ? assertAbsolutePath(bufferPath)
+      : assertExplicitBufferPath(bufferPath);
+  }
+
+  if (policy === "legacy-claude") {
+    return LEGACY_INLINE_COMMENT_BUFFER_PATH;
+  }
+
+  throw new InlineCommentPolicyError(
+    "MISSING_BUFFER_PATH",
+    `${policy} requires the caller to pass an explicit per-run buffer path`,
+  );
+}
+
+function assertAbsolutePath(path: string): string {
+  if (path === "" || !isAbsolute(path)) {
+    throw new InlineCommentPolicyError(
+      "MISSING_BUFFER_PATH",
+      "the inline comment buffer path must be absolute",
+    );
+  }
+  return path;
+}
+
+async function classifyComments(
+  bodies: string[],
+  plan: ClassificationPlan,
+): Promise<boolean[] | null> {
+  if (plan.kind === "none") {
+    console.log(plan.reason);
     return null;
   }
 
@@ -64,7 +163,7 @@ async function classifyComments(bodies: string[]): Promise<boolean[] | null> {
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "x-api-key": apiKey,
+        "x-api-key": plan.apiKey,
         "anthropic-version": "2023-06-01",
       },
       body: JSON.stringify({
@@ -72,6 +171,7 @@ async function classifyComments(bodies: string[]): Promise<boolean[] | null> {
         max_tokens: 1024,
         messages: [{ role: "user", content: prompt }],
       }),
+      signal: AbortSignal.timeout(CLASSIFICATION_TIMEOUT_MS),
     });
 
     if (!res.ok) {
@@ -118,7 +218,7 @@ async function postComment(
   repo: string,
   pull_number: number,
   headSha: string,
-  c: BufferedComment,
+  c: BufferedCommentRecord,
 ): Promise<boolean> {
   const params: Parameters<typeof octokit.rest.pulls.createReviewComment>[0] = {
     owner,
@@ -150,31 +250,45 @@ async function postComment(
 export async function postBufferedInlineComments({
   context,
   githubToken,
-  bufferPath = BUFFER_PATH,
+  bufferPath,
+  classificationPolicy = DEFAULT_INLINE_COMMENT_CLASSIFICATION_POLICY,
 }: {
   context: GitHubContext;
   githubToken: string;
+  /** Required by every non-legacy policy; never inferred from the environment. */
   bufferPath?: string;
+  classificationPolicy?: InlineCommentClassificationPolicy;
 }): Promise<void> {
-  let raw: string;
-  try {
-    raw = readFileSync(bufferPath, "utf8");
-  } catch {
+  const policy = classificationPolicy;
+
+  // Resolve credentials and the buffer path before reading anything. This is
+  // the "reject before doing work" boundary for a misconfigured policy.
+  const path = resolveBufferPath(policy, bufferPath);
+  const plan = resolveClassificationPlan(policy);
+
+  const read = readBufferedComments(path);
+  if (read === null) {
     console.log("No buffered inline comments");
     return;
   }
 
-  const comments: BufferedComment[] = raw
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => JSON.parse(line));
+  if (read.malformedLineCount > 0) {
+    console.log(
+      `  ${read.malformedLineCount} unparseable buffer line(s) kept untouched`,
+    );
+  }
 
-  if (comments.length === 0) {
+  const { records, duplicates } = dedupeBufferedComments(read.records);
+  if (duplicates > 0) {
+    console.log(`  ${duplicates} duplicate buffered comment(s) ignored`);
+  }
+
+  if (records.length === 0) {
     console.log("No buffered inline comments");
     return;
   }
 
-  console.log(`Found ${comments.length} buffered inline comment(s)`);
+  console.log(`Found ${records.length} buffered inline comment(s)`);
 
   if (!isEntityContext(context) || !context.isPR) {
     core.warning(
@@ -185,25 +299,35 @@ export async function postBufferedInlineComments({
   const { owner, repo } = context.repository;
 
   // Partition: confirmed=false are never posted; the rest are candidates
-  const neverPost = comments.filter((c) => c.confirmed === false);
-  const candidates = comments.filter((c) => c.confirmed !== false);
+  const neverPost = records.filter((c) => c.confirmed === false);
+  const candidates = records.filter((c) => c.confirmed !== false);
 
   if (neverPost.length > 0) {
     console.log(`  ${neverPost.length} with confirmed=false — not posting`);
   }
 
   if (candidates.length === 0) {
+    removeHandled([], neverPost, path);
     return;
   }
 
   // Classify candidates
-  const verdicts = await classifyComments(candidates.map((c) => c.body));
+  const verdicts = await classifyComments(
+    candidates.map((c) => c.body),
+    plan,
+  );
   const toPost =
     verdicts === null
       ? candidates
       : candidates.filter((_, i) => verdicts[i] === true);
   const filtered =
     verdicts === null ? [] : candidates.filter((_, i) => verdicts[i] === false);
+
+  if (verdicts === null && policy === "anthropic-classify") {
+    core.warning(
+      "Classification was unavailable — posting all unconfirmed buffered comments",
+    );
+  }
 
   if (filtered.length > 0) {
     core.warning(
@@ -217,6 +341,7 @@ export async function postBufferedInlineComments({
   }
 
   if (toPost.length === 0) {
+    removeHandled([], [...filtered, ...neverPost], path);
     console.log("No real comments to post");
     return;
   }
@@ -227,12 +352,38 @@ export async function postBufferedInlineComments({
   const headSha = pr.data.head.sha;
 
   console.log(`Posting ${toPost.length} classified-as-real comment(s)`);
-  let posted = 0;
+  const posted: BufferedCommentRecord[] = [];
   for (const c of toPost) {
     if (await postComment(octokit, owner, repo, pull_number, headSha, c)) {
       console.log(`  posted ${c.path}:${c.line}`);
-      posted++;
+      posted.push(c);
     }
   }
-  console.log(`Posted ${posted}/${toPost.length}`);
+  console.log(`Posted ${posted.length}/${toPost.length}`);
+
+  // Handled entries leave the buffer so a replay cannot post them again.
+  // Failed posts stay for a retry, and unparseable lines are preserved.
+  removeHandled(posted, [...filtered, ...neverPost], path);
+}
+
+function removeHandled(
+  posted: readonly BufferedCommentRecord[],
+  handled: readonly BufferedCommentRecord[],
+  bufferPath: string,
+): void {
+  const matches = [...posted, ...handled];
+  if (matches.length === 0) return;
+  try {
+    const { removed } = removeBufferedComments(matches, bufferPath);
+    if (removed > 0) {
+      console.log(`  removed ${removed} handled comment(s) from the buffer`);
+    }
+  } catch (error) {
+    // The comments are already handled; a cleanup failure must be visible but
+    // must not fail the step. The caller's dedupe still prevents re-posting
+    // within this process.
+    core.warning(
+      `Failed to clean the inline comment buffer: ${redactSecrets(String(error))}`,
+    );
+  }
 }

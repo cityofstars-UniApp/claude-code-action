@@ -456,4 +456,58 @@ describe("prepareMcpConfig", () => {
     expect(parsed.mcpServers.github).not.toBeDefined();
     expect(parsed.mcpServers.github_inline_comment).not.toBeDefined();
   });
+
+  test("should pass a run-scoped inline comment buffer path to the inline server", async () => {
+    const bufferPath = "/runner/agent-runs/run-1/inline-comments.jsonl";
+    const result = await prepareMcpConfig({
+      githubToken: "test-token",
+      owner: "test-owner",
+      repo: "test-repo",
+      branch: "test-branch",
+      baseBranch: "main",
+      allowedTools: ["mcp__github_inline_comment"],
+      mode: "tag",
+      context: mockPRContext,
+      inlineCommentBufferPath: bufferPath,
+    });
+
+    const parsed = JSON.parse(result);
+    expect(
+      parsed.mcpServers.github_inline_comment.env.INLINE_COMMENT_BUFFER_PATH,
+    ).toBe(bufferPath);
+  });
+
+  test("should leave the inline server on the legacy path when no buffer path is given", async () => {
+    const result = await prepareMcpConfig({
+      githubToken: "test-token",
+      owner: "test-owner",
+      repo: "test-repo",
+      branch: "test-branch",
+      baseBranch: "main",
+      allowedTools: ["mcp__github_inline_comment"],
+      mode: "tag",
+      context: mockPRContext,
+    });
+
+    const parsed = JSON.parse(result);
+    expect(
+      parsed.mcpServers.github_inline_comment.env.INLINE_COMMENT_BUFFER_PATH,
+    ).toBeUndefined();
+  });
+
+  test("should reject a buffer path outside the run-scoped file name", async () => {
+    await expect(
+      prepareMcpConfig({
+        githubToken: "test-token",
+        owner: "test-owner",
+        repo: "test-repo",
+        branch: "test-branch",
+        baseBranch: "main",
+        allowedTools: ["mcp__github_inline_comment"],
+        mode: "tag",
+        context: mockPRContext,
+        inlineCommentBufferPath: "relative/other.jsonl",
+      }),
+    ).rejects.toThrow("Process exit");
+  });
 });

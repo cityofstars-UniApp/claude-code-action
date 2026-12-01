@@ -29,6 +29,169 @@ import {
   parseDeniedBashPatterns,
   wrapperDenyRules,
 } from "../agent/parse-tools";
+import type {
+  BackendId,
+  PolicyProfile,
+} from "../../../base-action/src/backends/registry";
+
+/**
+ * Neutral description of what tag mode needs from a backend.
+ *
+ * These are capabilities, not Claude tool names or CLI flags: a backend plan
+ * is compared against capabilities, so a different backend's syntax is never
+ * substituted into a Claude-shaped string and reported as equivalent.
+ */
+export type TagPolicyCapability =
+  | "workspace-confined-edits"
+  | "command-deny-rules"
+  | "git-wrapper-operations"
+  | "ssh-commit-signing"
+  | "api-commit-signing"
+  | "tracking-comment-update"
+  | `mcp-server:${string}`;
+
+export type TagPromptIntent = {
+  /** The request comes from the GitHub trigger, not from a local file. */
+  readonly source: "github-tag-trigger";
+  /** The final answer is expected in the tracking comment, once. */
+  readonly expectsFinalAnswerInTrackingComment: true;
+};
+
+export type TagToolPolicyIntent = {
+  readonly mode: "tag";
+  readonly profile: Extract<PolicyProfile, "workspace-write">;
+  readonly fileEdits: "workspace-only";
+  readonly commitSigning: "none" | "ssh" | "api";
+  readonly gitOperations: readonly ("add" | "commit" | "push" | "rm")[];
+  readonly capabilities: readonly TagPolicyCapability[];
+  readonly requestedMcpServerIds: readonly string[];
+  readonly prompt: TagPromptIntent;
+};
+
+export type TagPolicyRejectionCode =
+  | "CANDIDATE_BACKEND_DISABLED"
+  | "UNVERIFIED_CAPABILITY";
+
+/** Visible pre-model rejection; never a silently weakened policy. */
+export class TagPolicyRejectionError extends Error {
+  readonly code: TagPolicyRejectionCode;
+  readonly backend: BackendId;
+  readonly missingCapabilities: readonly TagPolicyCapability[];
+
+  constructor(
+    code: TagPolicyRejectionCode,
+    backend: BackendId,
+    missingCapabilities: readonly TagPolicyCapability[] = [],
+  ) {
+    const detail =
+      missingCapabilities.length > 0
+        ? `: ${missingCapabilities.join(", ")}`
+        : "";
+    super(
+      code === "CANDIDATE_BACKEND_DISABLED"
+        ? `Backend ${backend} is a disabled candidate for tag mode`
+        : `Backend ${backend} cannot express required tag controls${detail}`,
+    );
+    this.name = "TagPolicyRejectionError";
+    this.code = code;
+    this.backend = backend;
+    this.missingCapabilities = missingCapabilities;
+  }
+}
+
+/**
+ * Every non-Claude backend stays closed. Opening one is a separate decision
+ * backed by qualification evidence, not a flag flipped here.
+ */
+export const TAG_CANDIDATE_BACKENDS_ENABLED = false;
+
+/**
+ * Builds the neutral intent from the same inputs that drive the legacy Claude
+ * arguments. The legacy arguments are still produced for Claude; this object
+ * is what a backend plan is validated against.
+ */
+export function createTagPolicyIntent(options: {
+  useSshSigning: boolean;
+  useApiCommitSigning: boolean;
+  userMcpToolNames?: readonly string[];
+}): TagToolPolicyIntent {
+  const { useSshSigning, useApiCommitSigning } = options;
+  const userMcpToolNames = options.userMcpToolNames ?? [];
+
+  const capabilities = new Set<TagPolicyCapability>([
+    "workspace-confined-edits",
+    "tracking-comment-update",
+    "mcp-server:github_comment",
+  ]);
+  const mcpServerIds = new Set<string>(["github_comment"]);
+
+  if (useApiCommitSigning) {
+    capabilities.add("api-commit-signing");
+    capabilities.add("mcp-server:github_file_ops");
+    mcpServerIds.add("github_file_ops");
+  } else {
+    capabilities.add("git-wrapper-operations");
+    capabilities.add("command-deny-rules");
+  }
+
+  if (useSshSigning) {
+    capabilities.add("ssh-commit-signing");
+  }
+
+  for (const server of [
+    ["github_inline_comment", "mcp__github_inline_comment"],
+    ["github_ci", "mcp__github_ci"],
+    ["github", "mcp__github"],
+  ] as const) {
+    const [serverId, prefix] = server;
+    if (userMcpToolNames.some((tool) => tool.startsWith(prefix))) {
+      capabilities.add(`mcp-server:${serverId}`);
+      mcpServerIds.add(serverId);
+    }
+  }
+
+  return {
+    mode: "tag",
+    profile: "workspace-write",
+    fileEdits: "workspace-only",
+    commitSigning: useSshSigning ? "ssh" : useApiCommitSigning ? "api" : "none",
+    gitOperations: useApiCommitSigning ? [] : ["add", "commit", "push", "rm"],
+    capabilities: Array.from(capabilities),
+    requestedMcpServerIds: Array.from(mcpServerIds),
+    prompt: {
+      source: "github-tag-trigger",
+      expectsFinalAnswerInTrackingComment: true,
+    },
+  };
+}
+
+/**
+ * Claude keeps its existing, already-implemented controls. A candidate
+ * backend must be explicitly enabled *and* have every requested capability
+ * verified; otherwise preparation fails before the model starts. Today no
+ * candidate has verified capabilities, so the second check always rejects.
+ */
+export function assertTagPolicySupportedForBackend(
+  backend: BackendId,
+  intent: TagToolPolicyIntent,
+  options: { candidateBackendsEnabled?: boolean } = {},
+): void {
+  if (backend === "claude") return;
+
+  const candidatesEnabled =
+    options.candidateBackendsEnabled ?? TAG_CANDIDATE_BACKENDS_ENABLED;
+  if (!candidatesEnabled) {
+    throw new TagPolicyRejectionError("CANDIDATE_BACKEND_DISABLED", backend);
+  }
+
+  // No tag control has been verified for a non-Claude backend. Listing every
+  // requirement is deliberate: a weaker sandbox is never a fallback.
+  throw new TagPolicyRejectionError(
+    "UNVERIFIED_CAPABILITY",
+    backend,
+    intent.capabilities,
+  );
+}
 
 /**
  * Prepares the tag mode execution context.
@@ -41,15 +204,48 @@ export async function prepareTagMode({
   octokit,
   githubToken,
   skipLfsDownloads,
+  agentBackend,
+  candidateBackendsEnabled,
+  inlineCommentBufferPath,
 }: {
   context: GitHubContext;
   octokit: Octokits;
   githubToken: string;
   skipLfsDownloads: boolean;
+  /** Optional backend selection for the pre-model policy gate. */
+  agentBackend?: BackendId;
+  /** Only a qualified caller may open a candidate backend. */
+  candidateBackendsEnabled?: boolean;
+  /**
+   * Absolute, run-scoped inline comment buffer path supplied by the caller.
+   * Omitted keeps the legacy shared path until the outer entrypoint wires it.
+   */
+  inlineCommentBufferPath?: string;
 }) {
   // Tag mode only handles entity-based events
   if (!isEntityContext(context)) {
     throw new Error("Tag mode requires entity context");
+  }
+
+  const useSshSigning = !!context.inputs.sshSigningKey;
+  const useApiCommitSigning = context.inputs.useCommitSigning && !useSshSigning;
+
+  const userClaudeArgs = process.env.CLAUDE_ARGS || "";
+  const userAllowedMCPTools = parseAllowedTools(userClaudeArgs).filter((tool) =>
+    tool.startsWith("mcp__github_"),
+  );
+
+  const policyIntent = createTagPolicyIntent({
+    useSshSigning,
+    useApiCommitSigning,
+    userMcpToolNames: userAllowedMCPTools,
+  });
+
+  // Before any comment, branch or model side effect.
+  if (agentBackend !== undefined) {
+    assertTagPolicySupportedForBackend(agentBackend, policyIntent, {
+      candidateBackendsEnabled,
+    });
   }
 
   // Check if actor is human
@@ -105,9 +301,6 @@ export async function prepareTagMode({
 
   // Configure git authentication
   // SSH signing takes precedence if provided
-  const useSshSigning = !!context.inputs.sshSigningKey;
-  const useApiCommitSigning = context.inputs.useCommitSigning && !useSshSigning;
-
   if (useSshSigning) {
     // Setup SSH signing for commits
     await setupSshSigning(context.inputs.sshSigningKey);
@@ -155,11 +348,6 @@ export async function prepareTagMode({
     branchInfo.claudeBranch,
     githubData,
     context,
-  );
-
-  const userClaudeArgs = process.env.CLAUDE_ARGS || "";
-  const userAllowedMCPTools = parseAllowedTools(userClaudeArgs).filter((tool) =>
-    tool.startsWith("mcp__github_"),
   );
 
   const sessionBranch = branchInfo.claudeBranch || branchInfo.currentBranch;
@@ -215,6 +403,7 @@ export async function prepareTagMode({
     allowedTools: Array.from(new Set(tagModeTools)),
     mode: "tag",
     context,
+    inlineCommentBufferPath,
   });
 
   // Build complete claude_args with multiple --mcp-config flags
@@ -261,5 +450,11 @@ export async function prepareTagMode({
     branchInfo,
     mcpConfig: ourMcpConfig,
     claudeArgs: claudeArgs.trim(),
+    /**
+     * Neutral requirements for a backend plan. The legacy `claudeArgs` above
+     * remain Claude-only; this object is what a different backend is checked
+     * against before it starts.
+     */
+    policyIntent,
   };
 }

@@ -1,6 +1,6 @@
 # base-action 多 CLI 分发架构
 
-状态：实施中。步骤 0–5b 已分别本地提交，共享 runner 与三个适配器已完成离线实现；步骤 6 正在验收外层接线。所有 backend/platform/profile 仍为关闭的 candidate，没有真实模型或生产资格声明。具体证据与限制见第 18 节，设计要求不代表已验证支持。
+状态：实施中。步骤 0–6 已分别本地提交，共享 runner、三个适配器和外层接线已完成离线实现；步骤 7 正在验收报告、评论与 tag 策略。所有 backend/platform/profile 仍为关闭的 candidate，没有真实模型或生产资格声明。具体证据与限制见第 18 节，设计要求不代表已验证支持。
 
 日期：2026-12-01。
 
@@ -1355,3 +1355,20 @@ harness 隔离与事故记录：早期进程内入口 harness 曾错误使用主
 - 根/独立包 typecheck、根/独立包完整 Prettier、限定编辑器诊断通过；workflow hardening：**17 jobs 通过**（使用工作区局部 PyYAML）。本步改动经限定暂存和 `git diff --check` 后本地提交，报告/inline/tag 其余实现留步骤 7，README 和独立分发证据留步骤 8。
 
 本阶段真实模型、本地已登录 CLI 实战、真实 GitHub/OIDC、远程 runner 均按用户最新约束暂缓；本地 MCP 协议和评论替身组件验证在步骤 7 另记，不冒充外层生产能力。
+
+### 步骤 7：报告、评论后处理与 tag 策略（2026-12-02）
+
+步骤 6 提交为 `32b2039`。本步扩展 `format-turns` 的规范化 manifest 分流、inline buffer/MCP 写入/消费端、显式分类策略和 tag policy intent；步骤 6 已包含严格 normalized reader 与 comment outcome 依赖，不重复改变旧 Claude reader。
+
+- normalized manifest 必须经当前 run 的严格 reader 校验，状态/耗时来自 finalized outcome；未知 usage/cost 不补零。复用 sanitizer，保留 legacy Claude 数组分支，不自动重复发布 `finalText`。归一化 tracking comment 仅组件 mock 测试可达，外层当前 agent 模式无 commentId，不能称生产 tracking comment 已通。
+- buffer 文件固定为调用方显式 run 目录下的 `inline-comments.jsonl`；同一路径传到 MCP producer 与 consumer。非 legacy 策略缺路径明确拒绝，不回退 `/tmp`；legacy 默认分类/路径兼容。去重/确认删除同时考虑 path/line/startLine/side/commit_id/body，省略 side 规范化 RIGHT，LEFT/RIGHT 或不同 commit 不互相吞掉；仅在确认调用补 commit_id 时可能保留未钉住条目，这是防止误删的明确选择。畸形行/发布失败保留供诊断，不静默清空。
+- 新 backend 的默认候选后处理为 `buffered-unclassified`，不隐式消耗 Anthropic 额度；`anthropic-classify` 必须显式选择并从原 action input 获得凭据，ambient 环境 key 不等于授权。外层仍因 MCP 未映射而拒绝相关请求，不预分配假 buffer、不在失败/取消后搜索旧 buffer；本步交付可供未来 verified composition 使用的模块及离线组件证据。
+- tag mode 描述中立 workspace-only/命令 deny/Git wrapper/签名/MCP/tracking 意图；Codex/CodeBuddy 即使调用方声称 candidate 已启用，也因无等价能力明确拒绝，且在创建评论/分支等副作用之前拒绝。旧 Claude Git wrapper 与签名参数保持兼容。新 Claude agent 契约的 tag 同样由外层拒绝；不把 legacy Claude 放行等同于新契约资格，也不拿弱 sandbox 替代命令 deny。真实逐 backend tag 提交/签名/不可信 PR 实战仍未开放。
+
+主任务离线复验（Windows x64 / Bun `1.4.5` / Node `26.13.0`）：
+
+- `bun test test/normalized-report.test.ts test/update-comment-link.test.ts test/github-inline-comment-server.test.ts test/inline-comment-policies.test.ts test/inline-comment-buffer.test.ts test/modes/tag-policy.test.ts test/modes/tag.test.ts test/install-mcp-server.test.ts test/format-turns.test.ts test/post-buffered-inline-comments.test.ts test/agent-report-integration.test.ts --only-failures`：**204 pass / 0 fail，525 断言**；根 typecheck、全部本步文件 Prettier、`git diff --check` 通过。
+- 新增真实 MCP SDK `Client` + `InMemoryTransport.createLinkedPair()` → 生产 `createInlineCommentServer()`：listTools → callTool → 本 run buffer → 生产 consumer → 真实 loopback HTTP REST 替身；三项用例覆盖 schema 拒绝、正文脱敏、精确请求序列、发布一次与重放零请求，client/server/listener 均关闭。未知 HTTP 路径失败，非允许 origin 直接拒绝。不是 stdio 子进程、真实 GitHub/MCP 部署、真实 CLI 或模型调用；tracking link 属另一个组件，不在 inline 工具中虚构。
+- `bun test test/github-inline-comment-server.test.ts test/agent-report-integration.test.ts --only-failures` 单独复验：**29 pass / 0 fail，131 断言**。三 backend ID fake backend → 真实 runner → 当前 report → mock tracking comment 与 inline consumer 的十项集成测试均通过，不冒充各 SDK 外层实战。
+
+未连接真实 GitHub、模型或 OIDC，未触发远程 runner；全套适用测试/独立分发镜像/README 和剩余平台限制在步骤 8 收口。

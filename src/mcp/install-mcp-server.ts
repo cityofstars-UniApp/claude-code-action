@@ -4,6 +4,10 @@ import type { GitHubContext } from "../github/context";
 import { isEntityContext } from "../github/context";
 import { Octokit } from "@octokit/rest";
 import type { AutoDetectedMode } from "../modes/detector";
+import {
+  INLINE_COMMENT_BUFFER_ENV,
+  resolveProducedBufferPath,
+} from "./inline-comment-buffer";
 
 type PrepareConfigParams = {
   githubToken: string;
@@ -15,6 +19,12 @@ type PrepareConfigParams = {
   allowedTools: string[];
   mode: AutoDetectedMode;
   context: GitHubContext;
+  /**
+   * Absolute, run-scoped inline comment buffer path. Host-owned: it is placed
+   * in the inline comment server's own environment so runs cannot share a
+   * buffer. Omitted keeps the legacy shared path for the existing flow.
+   */
+  inlineCommentBufferPath?: string;
 };
 
 // Build the bun invocation for one of the action's own MCP servers. The
@@ -159,6 +169,13 @@ export async function prepareMcpConfig(
       context.isPR &&
       (hasGitHubMcpTools || hasInlineCommentTools)
     ) {
+      // Validated before the session starts: a relative or misfiled path fails
+      // the MCP setup instead of buffering into a shared location.
+      const inlineCommentBufferPath =
+        params.inlineCommentBufferPath === undefined
+          ? undefined
+          : resolveProducedBufferPath(params.inlineCommentBufferPath);
+
       baseMcpConfig.mcpServers.github_inline_comment = {
         command: "bun",
         args: bunServerArgs("src/mcp/github-inline-comment-server.ts"),
@@ -172,6 +189,9 @@ export async function prepareMcpConfig(
           CLASSIFY_INLINE_COMMENTS: context.inputs.classifyInlineComments
             ? "true"
             : "false",
+          ...(inlineCommentBufferPath !== undefined && {
+            [INLINE_COMMENT_BUFFER_ENV]: inlineCommentBufferPath,
+          }),
         },
       };
     }
