@@ -12,6 +12,33 @@ This action is a thin wrapper that installs and runs Claude Code with the inputs
 
 See [Claude Code's security documentation](https://docs.anthropic.com/en/docs/claude-code/security) and the [GitHub Actions guidance on `pull_request_target`](https://securitylab.github.com/research/github-actions-preventing-pwn-requests/) for background.
 
+## Backend-neutral agent contract (candidate)
+
+The backend-neutral inputs (`agent_backend`, `agent_config`, `agent_args`, ...) are **candidate**: their normalization, contracts and preflight are covered by offline tests, but no backend-neutral run has been verified end to end. The defaults keep the legacy Claude contract unchanged: `agent_backend: claude`, `install_policy: auto`, `agent_args: '[]'`, `capture_native_output: false` and an empty `agent_config` still run today's Claude path with the pinned Claude Code `2.1.332` install.
+
+Two properties are deliberate:
+
+- **Nothing is installed before the contract is chosen.** After dependencies are installed, the `Preflight agent inputs` step normalizes the inputs and publishes only the contract mode to the step outputs. `Install Claude Code` runs only for the `legacy-claude` mode, so a backend-neutral run never downloads Claude first. The preflight reads the raw inputs, including the Claude credential and cloud-routing inputs, so it can reject a conflicting combination; it never writes, exports or sets up a credential and does not run any setup step.
+- **There is no trusted-host default.** The agent contract requires `agent_config` to name an explicit `policy.profile`. Without it the run is refused instead of guessing writable permissions, and a configuration that tries to supply a trusted host context, credentials or a secret literal is rejected. That configuration file is a non-secret, versioned JSON file; credentials stay in the environment.
+
+Claude-only inputs keep their legacy meaning and cannot be mixed into another backend: `claude_args`, `settings`, plugins, the Anthropic credential/federation inputs, cloud routing and `path_to_claude_code_executable` are rejected with `UNSUPPORTED_CAPABILITY` on the agent contract rather than being silently ignored. The agent contract also does not project its result into the legacy Claude array; read `result_file` and `events_file` instead of assuming a Claude message shape.
+
+```yaml
+# Candidate: explicit policy profile and a native model ID for the selected backend
+- name: Run the backend-neutral contract
+  uses: anthropics/claude-code-base-action@beta
+  env:
+    # Backend credentials come from the environment, not from the legacy inputs
+    ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+  with:
+    prompt: "Your prompt here"
+    agent_backend: claude
+    agent_config: .github/agent-config.json
+    agent_args: "[]"
+    model: "claude-sonnet-4-5-20250929"
+    timeout_seconds: "900"
+```
+
 ## Usage
 
 Add the following to your workflow file:
@@ -144,19 +171,41 @@ Do not set `anthropic_api_key` or `claude_code_oauth_token` alongside the federa
 | `show_full_output`               | Show full JSON output (⚠️ May expose secrets - see [security docs](../docs/security.md#️-full-output-security-warning)) | No       | `'false'`\*\* |
 | `plugins`                        | Newline-separated Claude Code plugin names to install                                                                   | No       | `''`          |
 | `plugin_marketplaces`            | Newline-separated plugin marketplace Git URLs to install                                                                | No       | `''`          |
+| `agent_backend`                  | Agent backend to run: `claude`/`cc`, `codex` or `codebuddy` (candidate)                                                 | No       | `'claude'`    |
+| `agent_version`                  | Version of the selected backend; empty keeps the version verified for that backend (candidate)                          | No       | `''`          |
+| `path_to_agent_executable`       | Path to a custom backend executable; the path is still verified (candidate)                                             | No       | `''`          |
+| `install_policy`                 | Backend installation policy: `auto`, `managed` or `preinstalled` (candidate)                                            | No       | `'auto'`      |
+| `agent_args`                     | JSON array of supported argument tokens for the selected backend, not a shell command (candidate)                       | No       | `'[]'`        |
+| `agent_config`                   | Path to the versioned, non-secret JSON configuration; must carry `policy.profile` (candidate)                           | No       | `''`          |
+| `working_directory`              | Explicit working directory for the run (candidate)                                                                      | No       | `''`          |
+| `model`                          | Backend-native model ID, with no cross-backend name translation (candidate)                                             | No       | `''`          |
+| `timeout_seconds`                | Positive integer run deadline; empty keeps the job-controlled legacy timing (candidate)                                 | No       | `''`          |
+| `output_schema_file`             | JSON Schema file for native constrained output and local validation (candidate)                                         | No       | `''`          |
+| `resume_session`                 | JSON object with `backend` and `id` used to resume that backend's prior session (candidate)                             | No       | `''`          |
+| `execution_format`               | Execution format: `auto`, `legacy-claude` or `normalized-v1` (candidate)                                                | No       | `'auto'`      |
+| `capture_native_output`          | Capture a credential-filtered local native record for debugging; never uploaded (candidate)                             | No       | `'false'`     |
 
 \*Either `prompt` or `prompt_file` must be provided, but not both.
 
 \*\*`show_full_output` is automatically enabled when GitHub Actions debug mode is active. See [security documentation](../docs/security.md#️-full-output-security-warning) for important security considerations.
 
+The last thirteen inputs select or configure the backend-neutral agent contract. They are candidate: every backend-neutral default above leaves the legacy Claude contract in place, and only an explicit value (`agent_backend` other than `claude`/`cc`, a non-empty `agent_config`, `agent_version`, `path_to_agent_executable`, `working_directory`, `model`, `output_schema_file`, `resume_session`, non-empty `agent_args`, `install_policy` other than `auto`, `capture_native_output: true` or `execution_format: normalized-v1`) switches the run to the agent contract. `timeout_seconds` is accepted by both contracts. `agent_config` is required by the agent contract and is refused, like any trusted-host or credential material inside it, instead of being defaulted. Legacy Claude inputs are not converted for another backend.
+
 ## Outputs
 
-| Output              | Description                                                                                       |
-| ------------------- | ------------------------------------------------------------------------------------------------- |
-| `conclusion`        | Execution status of Claude Code ('success' or 'failure')                                          |
-| `execution_file`    | Path to the JSON file containing Claude Code execution log                                        |
-| `structured_output` | JSON string containing structured output fields when `--json-schema` is provided in `claude_args` |
-| `session_id`        | The Claude Code session ID that can be used with `--resume` to continue this conversation         |
+| Output                  | Description                                                                              |
+| ----------------------- | ---------------------------------------------------------------------------------------- |
+| `conclusion`            | Execution status ('success' or 'failure'); cancelled and timed-out runs report 'failure' |
+| `execution_file`        | Path to the execution log selected by `execution_format`                                 |
+| `structured_output`     | JSON string containing structured output fields when a JSON schema was provided          |
+| `session_id`            | The backend session ID that can be used to resume this conversation                      |
+| `backend`               | Normalized backend ID that ran: 'claude', 'codex' or 'codebuddy' (candidate)             |
+| `run_status`            | Normalized status: 'success', 'failure', 'cancelled' or 'timed_out' (candidate)          |
+| `result_file`           | Path to the run's normalized result manifest (candidate)                                 |
+| `events_file`           | Path to the run's normalized events file (candidate)                                     |
+| `native_execution_file` | Path to the optional, credential-filtered native execution record (candidate)            |
+
+The four original outputs stay bound to the `run_claude` step and keep the legacy Claude behavior for `execution_format: auto` with the legacy contract: `execution_file` is the historical JSON array of Claude messages. The candidate outputs are additive. There is no legacy projection for the agent contract: a backend-neutral run is not rewritten into Claude message arrays, and a missing result is not reported as an empty array. Consumers should read `result_file`/`events_file` and must not infer a shape from `backend`.
 
 ## Environment Variables
 

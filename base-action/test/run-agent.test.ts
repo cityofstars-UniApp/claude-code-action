@@ -1118,4 +1118,184 @@ describe("createAgentRunner", () => {
       }
     }
   });
+
+  test("writes an inline prompt privately, replaces the request path and removes it before the commit", async () => {
+    const { root, host, request } = fixture();
+    const promptText = "inline prompt secret text";
+    const seen: { promptPath?: string; promptText?: string; runDir?: string } =
+      {};
+    let promptPresentAtFinalize: boolean | undefined;
+    const writerFactory: typeof createArtifactWriter = (options) => {
+      const writer = createArtifactWriter(options);
+      const finalize = writer.finalize.bind(writer);
+      writer.finalize = async (outcome) => {
+        promptPresentAtFinalize =
+          seen.promptPath !== undefined && existsSync(seen.promptPath);
+        return finalize(outcome);
+      };
+      return writer;
+    };
+    const outcome = await runner(
+      fakeBackend(async (checked, context) => {
+        seen.promptPath = checked.prompt.requestFile;
+        seen.runDir = context.runDir;
+        seen.promptText = readFileSync(checked.prompt.requestFile, "utf8");
+        return { descriptor, execute: async () => ({ status: "success" }) };
+      }),
+      { platform: "linux", writerFactory },
+    )(request, { host, inlinePrompt: promptText });
+
+    // The private file lives in this run's own directory, not the candidate path.
+    expect(seen.promptText).toBe(promptText);
+    expect(seen.runDir).toStartWith(join(root, "agent-runs"));
+    expect(seen.promptPath).toBe(join(seen.runDir!, "prompt.txt"));
+    expect(promptPresentAtFinalize).toBe(false);
+    expect(existsSync(seen.promptPath!)).toBe(false);
+    expect(outcome.status).toBe("success");
+    // The inline text is never recorded as an artifact.
+    expect(readFileSync(outcome.artifacts.resultFile!, "utf8")).not.toContain(
+      promptText,
+    );
+    expect(readFileSync(outcome.artifacts.eventsFile!, "utf8")).not.toContain(
+      promptText,
+    );
+    expect(JSON.stringify(outcome.artifacts)).not.toContain("prompt.txt");
+  });
+
+  test("Windows refuses an inline prompt without host-verified private storage", async () => {
+    const { root, host, request } = fixture();
+    let prepared = false;
+    const outcome = await runner(
+      fakeBackend(async () => {
+        prepared = true;
+        throw new Error("not reached");
+      }),
+      { platform: "win32" },
+    )(request, { host, inlinePrompt: "windows inline" });
+
+    expect(prepared).toBe(false);
+    expect(outcome.status).toBe("failure");
+    expect(outcome.error?.code).toBe("UNSUPPORTED_POLICY");
+    expect(
+      existsSync(join(root, "agent-runs", outcome.runId, "prompt.txt")),
+    ).toBe(false);
+    expect(
+      JSON.parse(readFileSync(outcome.artifacts.resultFile!, "utf8")).error
+        .code,
+    ).toBe("UNSUPPORTED_POLICY");
+  });
+
+  test("Windows accepts an inline prompt with host-verified private storage", async () => {
+    const { root, host, request } = fixture();
+    let seenText: string | undefined;
+    const outcome = await runner(
+      fakeBackend(async (checked) => {
+        seenText = readFileSync(checked.prompt.requestFile, "utf8");
+        return { descriptor, execute: async () => ({ status: "success" }) };
+      }),
+      { platform: "win32", privateStorage: "host-verified" },
+    )(request, { host, inlinePrompt: "windows inline" });
+
+    expect(seenText).toBe("windows inline");
+    expect(outcome.status).toBe("success");
+    expect(
+      existsSync(join(root, "agent-runs", outcome.runId, "prompt.txt")),
+    ).toBe(false);
+  });
+
+  test("a pre-existing prompt file is never overwritten or removed", async () => {
+    const { root, host, request } = fixture();
+    const writerFactory: typeof createArtifactWriter = (options) => {
+      const writer = createArtifactWriter(options);
+      const start = writer.start.bind(writer);
+      writer.start = async (info) => {
+        await start(info);
+        writeFileSync(join(writer.runDir, "prompt.txt"), "foreign prompt");
+      };
+      return writer;
+    };
+    const outcome = await runner(fakeBackend(), {
+      platform: "linux",
+      writerFactory,
+    })(request, { host, inlinePrompt: "inline" });
+
+    expect(outcome.status).toBe("failure");
+    expect(outcome.error?.code).toBe("ARTIFACT_WRITE_ERROR");
+    // The exclusive create failed, so the foreign file must survive untouched.
+    expect(
+      readFileSync(
+        join(root, "agent-runs", outcome.runId, "prompt.txt"),
+        "utf8",
+      ),
+    ).toBe("foreign prompt");
+  });
+
+  test("a failing prompt cleanup is critical and finalizes once", async () => {
+    const { host, request } = fixture();
+    const spy = writerSpy();
+    const outcome = await runner(
+      fakeBackend(async (checked) => {
+        // Replace the created file with a non-empty directory so removal fails.
+        rmSync(checked.prompt.requestFile);
+        mkdirSync(checked.prompt.requestFile);
+        writeFileSync(join(checked.prompt.requestFile, "held"), "");
+        return { descriptor, execute: async () => ({ status: "success" }) };
+      }),
+      { platform: "linux", writerFactory: spy.factory },
+    )(request, { host, inlinePrompt: "inline" });
+
+    expect(outcome.status).toBe("failure");
+    expect(outcome.error?.code).toBe("CLEANUP_ERROR");
+    expect(outcome.phase).toBe("finalize");
+    expect(outcome.cleanupErrors).toEqual([
+      {
+        code: "CLEANUP_ERROR",
+        message: "Resource cleanup failed",
+        critical: true,
+      },
+    ]);
+    expect(spy.finalizations).toBe(1);
+    expect(
+      JSON.parse(readFileSync(outcome.artifacts.resultFile!, "utf8")),
+    ).toMatchObject({ status: "failure", error: { code: "CLEANUP_ERROR" } });
+  });
+
+  test("a blank inline prompt is rejected without writing", async () => {
+    const { host, request } = fixture();
+    let prepared = false;
+    const outcome = await runner(
+      fakeBackend(async () => {
+        prepared = true;
+        throw new Error("not reached");
+      }),
+      { platform: "linux" },
+    )(request, { host, inlinePrompt: "   " });
+
+    expect(prepared).toBe(false);
+    expect(outcome.error?.code).toBe("INVALID_INPUT");
+  });
+
+  test("a pre-aborted host never creates an inline prompt", async () => {
+    const { root, host, request } = fixture();
+    const controller = new AbortController();
+    controller.abort("private reason");
+    let prepared = false;
+    const outcome = await runner(
+      fakeBackend(async () => {
+        prepared = true;
+        throw new Error("not reached");
+      }),
+      { artifactRoot: join(root, "explicit-artifacts"), platform: "linux" },
+    )(request, {
+      host,
+      signal: controller.signal,
+      inlinePrompt: "inline",
+    });
+
+    expect(outcome.status).toBe("cancelled");
+    expect(prepared).toBe(false);
+    expect(
+      existsSync(join(root, "explicit-artifacts", outcome.runId, "prompt.txt")),
+    ).toBe(false);
+  });
 });

@@ -1128,6 +1128,13 @@ const HOST_VERIFIED_EXTERNAL_CONTROLS = new WeakMap<
 export interface RunAgentOptions {
   readonly signal?: AbortSignal;
   readonly host: TrustedHostContext;
+  /**
+   * Host-only inline prompt text. It stays in memory: the runner writes it to a
+   * private file inside the run's own artifact directory and replaces
+   * `request.prompt.requestFile` with that path before validation. The text is
+   * never recorded in an artifact, event or the final outcome.
+   */
+  readonly inlinePrompt?: string;
 }
 
 export const verifiedExternalControlSchema = z

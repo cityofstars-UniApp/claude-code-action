@@ -30,6 +30,8 @@ describe("base action README", () => {
   });
 
   test("should not use removed legacy inputs in workflow examples", () => {
+    // `model` is no longer removed: it is the documented backend-neutral input.
+    // The remaining names are legacy Claude aliases without a replacement.
     const removedInputs = [
       "allowed_tools",
       "disallowed_tools",
@@ -38,13 +40,44 @@ describe("base action README", () => {
       "system_prompt",
       "append_system_prompt",
       "claude_env",
-      "model",
       "anthropic_model",
       "fallback_model",
     ];
 
     for (const input of removedInputs) {
       expect(readme).not.toMatch(new RegExp(`^\\s+${input}:`, "m"));
+    }
+    expect(readme).toMatch(/^\| `model`\s+\|/m);
+  });
+
+  test("should mark every backend-neutral input as candidate", () => {
+    const inputReference = readme.match(
+      /^## Inputs\n([\s\S]*?)^## Outputs/m,
+    )?.[1];
+    expect(inputReference).toBeDefined();
+
+    const rows = new Map(
+      [...(inputReference?.matchAll(/^\| `([^`]+)`\s+\|(.+)$/gm) ?? [])].map(
+        (match) => [match[1], match[2]!],
+      ),
+    );
+
+    for (const input of [
+      "agent_backend",
+      "agent_version",
+      "path_to_agent_executable",
+      "install_policy",
+      "agent_args",
+      "agent_config",
+      "working_directory",
+      "model",
+      "timeout_seconds",
+      "output_schema_file",
+      "resume_session",
+      "execution_format",
+      "capture_native_output",
+    ]) {
+      expect(rows.get(input)).toMatch(/candidate/i);
     }
   });
 });

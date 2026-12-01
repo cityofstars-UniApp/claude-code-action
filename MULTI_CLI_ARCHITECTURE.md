@@ -1278,3 +1278,23 @@ bun test ./test/cancel.test.ts
 - 新增 native Claude 绝对 command（native entry 拒绝 SDK 的 `node` token）、清理/取消后迟到 spawn 拒绝、`.cjs`/大写 JS 扩展拒绝及 runtime/initializer 互斥。隔离 fake unkillable child 验证有界 `TERMINATION_FAILED`、critical cleanup、禁止重启和 late exit 释放；不终止无关进程，不证明真实 OS 无法终止进程的行为。
 - 最终九文件运行：**276 pass / 2 skip / 2 fail**（1314 断言、exit 1），失败仅为既有 WIF POSIX mode 两项。最终独立包完整回归：**677 pass / 2 skip / 3 fail**（3663 断言、682 tests / 26 files、exit 1），仍为相同三个基线失败。根/独立包 typecheck、独立包 format:check 及 `git diff --check` 通过。未修改失败断言，不宣称全绿。
 - 步骤 3 的生命周期实现与离线验收已完成，可进入步骤 4；生产资格门禁、Linux/完整进程树、真实模型/MCP/schema/resume 仍明确未验证或不支持。按用户最新要求，全部实现完成前不再进行实战模型调用。
+
+### 步骤 4：独立 base-action 接入（2026-12-02）
+
+步骤 3 提交为 `0518d32`。新增中立 inputs/outputs、共享环境输入采集及离线 preflight；依赖安装后先规范化输入，仅 legacy 模式执行原 Claude 安装脚本（旧 pin 不变）。保留 `run_claude`、旧四输出映射与 `exec bun` 信号路径。preflight 与实际入口均保留原始凭据/cloud inputs 供冲突检查，不打印或持久化凭据。README 同步输入顺序与 candidate 状态。
+
+- `runAction()` 先规范化/分流；旧路径保留 WIF → auth validation → settings → plugins → prompt → `runClaude()` 顺序及 truthiness 输出语义，catch 不再 `process.exit(1)`，让 finally 停止 WIF。新路径不执行旧初始化，仅接受独立宿主提供的 branded context；生产入口没有该上下文时明确拒绝，不能从 cwd、`GITHUB_WORKSPACE`、`RUNNER_TEMP` 自动授权。全部 registry candidate 继续关闭。
+- 新路径异步取消桥接在 runner 启动前注册、结束后注销；只从最终 outcome 发布 `backend/run_status/result_file/events_file/native_execution_file` 及适用 session/structured outputs。结构化 `false/0/null` 保留，schema 校验失败的值不发布；非成功明确 `setFailed()`。不搜索旧 execution 文件，不发布缺失产物。`normalized-v1` 的 `execution_file` 指向当前 result manifest；未实现的新 `legacy-claude` projection 在执行前明确拒绝，不冒充旧数组。
+- inline prompt 以内存参数传给 runner，在 writer 独占 run 目录内 `wx` 创建；创建前登记 critical cleanup，覆盖部分写入失败，最终提交前删除，既有文件不覆盖/不删除。Windows 无宿主 private-storage attestation 时拒绝，不以 POSIX mode 证明 NTFS ACL。用户 prompt 文件从不删除，prompt 内容不写入规范化 events/result/config。
+- 取消/metadata harness 改为按真实 run step ID 与入口路径定位，避免新增 preflight 后误选脚本；并未弱化 exec 或信号断言。
+
+主任务最终复验（Windows x64、Bun `1.4.5`、Node `26.13.0`，全部离线）：
+
+| 范围                                                                                        | 结果                                                | 限制                                                                                                                                     |
+| ------------------------------------------------------------------------------------------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| index/action-inputs/run-agent/prepare-prompt/legacy-inputs/contracts/artifact-writer 七文件 | **290 pass / 0 fail**，1725 断言，exit 0            | 包含真实 `runAction()` → 真实 `createAgentRunner()` → fake backend 成功/失败/超时、当前产物/唯一终态及提交前清理；不是模型或宿主资格证据 |
+| 根 metadata + 独立 README                                                                   | **32 pass / 2 filtered / 0 fail**，189 断言，exit 0 | 实际子进程 preflight；两个 Windows SIGINT 既有超时精确过滤，未改失败断言                                                                 |
+| `test/cancel.test.ts`                                                                       | **11 pass / 8 skip / 0 fail**，38 断言，exit 0      | 八个 POSIX 流程在 Windows 跳过，不证明 Linux 执行                                                                                        |
+| 根/独立包 typecheck、限定全部变更文件 Prettier、diff 空白检查、限定编辑器诊断               | 通过                                                | 本步未重新执行独立包全套；步骤 3 的三个平台基线失败仍保留                                                                                |
+
+metadata 验证进程需要 `C:/Program Files/Git/bin` 与 Bun bin 在当前进程 PATH；第一次未设置 Git Bash PATH 出现四个 `Executable not found: bash`，补齐进程 PATH 后相同测试通过，不修改个人配置。实际验证命令：`bun test --cwd base-action test/index.test.ts test/action-inputs.test.ts test/run-agent.test.ts test/prepare-prompt.test.ts test/legacy-inputs.test.ts test/contracts.test.ts test/artifact-writer.test.ts --only-failures`；`bun test test/action-metadata.test.ts base-action/test/readme.test.ts --test-name-pattern '^(?!.*should let Bun clean up when the step is interrupted).*$'`；`bun test test/cancel.test.ts`。未调用真实模型/GitHub/OIDC/MCP、未触发远程 runner；新路径可执行的生产组合仍为空，离线接线完成不等于资格开放。

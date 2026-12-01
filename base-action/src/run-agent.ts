@@ -1,10 +1,14 @@
 import { mkdir, realpath, stat } from "fs/promises";
-import { isAbsolute, relative, resolve, sep } from "path";
+import { isAbsolute, join, relative, resolve, sep } from "path";
 import { createClaudeBackend } from "./backends/claude/adapter";
 import {
   ArtifactWriterError,
   createArtifactWriter,
   effectiveConfigSummarySchema,
+} from "./artifacts/writer";
+import type {
+  ArtifactPlatform,
+  PrivateStoragePolicy,
 } from "./artifacts/writer";
 import {
   loadJsonSchemaFile,
@@ -23,6 +27,7 @@ import {
 import type {
   AgentBackend,
   AgentRunOutcome,
+  AgentRunRequest,
   BackendDescriptor,
   CleanupError,
   ResumeHandle,
@@ -32,9 +37,15 @@ import type {
   RunPhase,
 } from "./contracts";
 import {
+  createRunOwnedPromptFile,
+  removeRunOwnedPromptFile,
+  RUN_OWNED_PROMPT_FILENAME,
+} from "./prepare-prompt";
+import {
   boundedMilliseconds,
   createCleanupRegistry,
   DEFAULT_ABORT_GRACE_MS,
+  DEFAULT_CLEANUP_TIMEOUT_MS,
   settleWithin,
 } from "./runtime/cleanup";
 
@@ -52,6 +63,17 @@ export interface AgentRunnerDependencies {
   readonly cleanupTimeoutMs?: number;
   readonly abortGraceMs?: number;
   readonly onLateCleanupError?: (error: CleanupError) => void | Promise<void>;
+  /**
+   * Which platform's private-storage rules apply. Defaults to
+   * `process.platform`; injectable for deterministic tests.
+   */
+  readonly platform?: ArtifactPlatform;
+  /**
+   * Host attestation for the run directory's private storage. POSIX modes are
+   * a real boundary; on Windows a mode is not an ACL, so an inline prompt is
+   * refused unless the host explicitly verified the storage (`host-verified`).
+   */
+  readonly privateStorage?: PrivateStoragePolicy;
 }
 
 const MESSAGES: Record<RunErrorCode, string> = {
@@ -193,9 +215,13 @@ export function createAgentRunner(
     dependencies.abortGraceMs ?? DEFAULT_ABORT_GRACE_MS,
     true,
   );
+  const cleanupTimeoutMs = boundedMilliseconds(
+    dependencies.cleanupTimeoutMs ?? DEFAULT_CLEANUP_TIMEOUT_MS,
+  );
   const rootTimeoutMs = boundedMilliseconds(
     dependencies.artifactRootTimeoutMs ?? 5_000,
   );
+  const platform = dependencies.platform ?? process.platform;
   const now = dependencies.now ?? (() => new Date());
 
   return async (rawRequest, options) => {
@@ -257,7 +283,7 @@ export function createAgentRunner(
     const startedAt = now().getTime();
     const controller = new AbortController();
     const cleanup = createCleanupRegistry({
-      timeoutMs: dependencies.cleanupTimeoutMs,
+      timeoutMs: cleanupTimeoutMs,
       onLateError: dependencies.onLateCleanupError,
     });
     let hostCancelled = options.signal?.aborted ?? false;
@@ -375,8 +401,63 @@ export function createAgentRunner(
         if (!request) throw failure("INVALID_INPUT");
         if (request.backend !== backend.id || request.captureNativeOutput)
           throw failure("UNSUPPORTED_CAPABILITY");
+        // The host passes inline prompt text in memory only, so the runner owns
+        // the private file: it is created inside this run's exclusively created
+        // directory and removed by a critical cleanup before the result is
+        // committed. The candidate path from input normalization is never
+        // created by anyone.
+        let validatedInput: AgentRunRequest = request;
+        if (options.inlinePrompt !== undefined) {
+          if (controller.signal.aborted) throw failure("CANCELLED");
+          if (
+            typeof options.inlinePrompt !== "string" ||
+            options.inlinePrompt.trim().length === 0
+          ) {
+            throw failure("INVALID_INPUT");
+          }
+          // A Windows file mode is not an ACL. Without the host's explicit
+          // private-storage attestation the real inline combination is refused
+          // rather than pretending the run directory is private.
+          if (
+            platform === "win32" &&
+            dependencies.privateStorage !== "host-verified"
+          ) {
+            throw failure("UNSUPPORTED_POLICY");
+          }
+          const promptPath = join(writer.runDir, RUN_OWNED_PROMPT_FILENAME);
+          let promptCreated = false;
+          // Registered before the exclusive create so a partial write is
+          // removed too; only a file this create produced is ever deleted.
+          cleanup.register(
+            async () => {
+              if (!promptCreated) return;
+              promptCreated = false;
+              await removeRunOwnedPromptFile(promptPath);
+            },
+            { critical: true, timeoutMs: cleanupTimeoutMs },
+          );
+          try {
+            // Native create cannot be cancelled; racing it with an abort would
+            // orphan a late exclusive create after cleanup has drained.
+            await createRunOwnedPromptFile({
+              directory: writer.runDir,
+              prompt: options.inlinePrompt,
+              onCreated: () => {
+                promptCreated = true;
+              },
+            });
+          } catch {
+            throw artifactFailure();
+          }
+          validatedInput = {
+            ...request,
+            prompt: { ...request.prompt, requestFile: promptPath },
+          };
+        }
         const checked = await cancellable(() =>
-          validateRunRequest(request, options.host, { now: now().getTime() }),
+          validateRunRequest(validatedInput, options.host, {
+            now: now().getTime(),
+          }),
         );
         const resolved = {
           ...checked.request,
