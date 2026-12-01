@@ -1,5 +1,16 @@
 import { spawn, ChildProcess } from "child_process";
 
+/** Internal execution boundary; callers own process and environment isolation. */
+export interface PluginExecutionContext {
+  signal?: AbortSignal;
+  execute: (
+    executable: string,
+    args: string[],
+    errorContext: string,
+    signal?: AbortSignal,
+  ) => Promise<void>;
+}
+
 const PLUGIN_NAME_REGEX = /^[@a-zA-Z0-9_\-\/\.]+$/;
 const MAX_PLUGIN_NAME_LENGTH = 512;
 const PATH_TRAVERSAL_REGEX =
@@ -171,13 +182,18 @@ async function executeClaudeCommand(
 async function installPlugin(
   pluginName: string,
   claudeExecutable: string,
+  context?: PluginExecutionContext,
 ): Promise<void> {
-  console.log(`Installing plugin: ${pluginName}`);
+  if (!context) console.log(`Installing plugin: ${pluginName}`);
 
-  return executeClaudeCommand(
+  const execute = context ? context.execute : executeClaudeCommand;
+  return execute(
     claudeExecutable,
     ["plugin", "install", pluginName],
-    `Failed to install plugin '${pluginName}'`,
+    context
+      ? "Failed to install plugin"
+      : `Failed to install plugin '${pluginName}'`,
+    context?.signal,
   );
 }
 
@@ -191,13 +207,18 @@ async function installPlugin(
 async function addMarketplace(
   claudeExecutable: string,
   marketplace: string,
+  context?: PluginExecutionContext,
 ): Promise<void> {
-  console.log(`Adding marketplace: ${marketplace}`);
+  if (!context) console.log(`Adding marketplace: ${marketplace}`);
 
-  return executeClaudeCommand(
+  const execute = context ? context.execute : executeClaudeCommand;
+  return execute(
     claudeExecutable,
     ["plugin", "marketplace", "add", marketplace],
-    `Failed to add marketplace '${marketplace}'`,
+    context
+      ? "Failed to add marketplace"
+      : `Failed to add marketplace '${marketplace}'`,
+    context?.signal,
   );
 }
 
@@ -205,7 +226,8 @@ async function addMarketplace(
  * Installs Claude Code plugins from a newline-separated list
  * @param marketplacesInput - Newline-separated list of marketplace Git URLs or local paths
  * @param pluginsInput - Newline-separated list of plugin names
- * @param claudeExecutable - Path to the Claude executable (defaults to "claude")
+ * @param claudeExecutable - Path to the Claude executable (defaults to "claude" only without context)
+ * @param context - Internal executor and optional cancellation signal; requires an explicit executable and disables logs
  * @returns Promise that resolves when all plugins are installed
  * @throws {Error} If any plugin fails validation or installation (stops on first error)
  */
@@ -213,31 +235,59 @@ export async function installPlugins(
   marketplacesInput?: string,
   pluginsInput?: string,
   claudeExecutable?: string,
+  context?: PluginExecutionContext,
 ): Promise<void> {
-  // Resolve executable path with explicit fallback
+  context?.signal?.throwIfAborted();
+  if (context && !claudeExecutable) {
+    throw new Error("Plugin execution context requires an explicit executable");
+  }
+  if (context && typeof context.execute !== "function") {
+    throw new Error("Plugin execution context requires an execute callback");
+  }
   const resolvedExecutable = claudeExecutable || "claude";
 
-  // Parse and add all marketplaces before installing plugins
-  const marketplaces = parseMarketplaces(marketplacesInput);
+  // Validate all inputs before any marketplace or plugin side effects.
+  context?.signal?.throwIfAborted();
+  let marketplaces: string[];
+  let plugins: string[];
+  try {
+    marketplaces = parseMarketplaces(marketplacesInput);
+  } catch (error) {
+    if (!context) throw error;
+    throw new Error("Invalid marketplace URL format or path");
+  }
+  context?.signal?.throwIfAborted();
+  try {
+    plugins = parsePlugins(pluginsInput);
+  } catch (error) {
+    if (!context) throw error;
+    throw new Error("Invalid plugin name format");
+  }
+  context?.signal?.throwIfAborted();
 
   if (marketplaces.length > 0) {
-    console.log(`Adding ${marketplaces.length} marketplace(s)...`);
+    if (!context)
+      console.log(`Adding ${marketplaces.length} marketplace(s)...`);
     for (const marketplace of marketplaces) {
-      await addMarketplace(resolvedExecutable, marketplace);
-      console.log(`✓ Successfully added marketplace: ${marketplace}`);
+      context?.signal?.throwIfAborted();
+      await addMarketplace(resolvedExecutable, marketplace, context);
+      context?.signal?.throwIfAborted();
+      if (!context)
+        console.log(`✓ Successfully added marketplace: ${marketplace}`);
     }
-  } else {
+  } else if (!context) {
     console.log("No marketplaces specified, skipping marketplace setup");
   }
 
-  const plugins = parsePlugins(pluginsInput);
   if (plugins.length > 0) {
-    console.log(`Installing ${plugins.length} plugin(s)...`);
+    if (!context) console.log(`Installing ${plugins.length} plugin(s)...`);
     for (const plugin of plugins) {
-      await installPlugin(plugin, resolvedExecutable);
-      console.log(`✓ Successfully installed: ${plugin}`);
+      context?.signal?.throwIfAborted();
+      await installPlugin(plugin, resolvedExecutable, context);
+      context?.signal?.throwIfAborted();
+      if (!context) console.log(`✓ Successfully installed: ${plugin}`);
     }
-  } else {
+  } else if (!context) {
     console.log("No plugins specified, skipping plugins installation");
   }
 }

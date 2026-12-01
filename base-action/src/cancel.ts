@@ -118,6 +118,67 @@ export function stopDescendants(): void {
 }
 
 /**
+ * Bridges runner signals to an async lifecycle owned by the caller. The caller's
+ * finished promise owns cleanup; this bridge neither stops children nor exits.
+ * Error reporting deliberately receives no potentially sensitive error payload.
+ */
+export function registerAsyncCancellation({
+  controller,
+  finished,
+  onError,
+  isFinishing = () => false,
+}: {
+  controller: AbortController;
+  finished: Promise<unknown>;
+  onError?: () => void;
+  isFinishing?: () => boolean;
+}): () => void {
+  let disposed = false;
+  let cancelled = false;
+  const reportError = () => {
+    try {
+      // Also observe an async reporter passed through the void callback API.
+      void Promise.resolve(onError?.()).catch(() => {});
+    } catch {
+      // Reporting must not escape a signal listener or promise handler.
+    }
+  };
+  const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
+  if (process.platform === "win32") signals.push("SIGBREAK");
+  const listeners = signals.map((name) => {
+    const listener = () => {
+      if (disposed || cancelled) return;
+      if (name === "SIGINT") {
+        try {
+          if (isFinishing()) return;
+        } catch {
+          // If finishing status is unavailable, still allow cancellation.
+          cancelled = true;
+          reportError();
+        }
+      }
+      cancelled = true;
+      if (!controller.signal.aborted) controller.abort();
+    };
+    process.on(name, listener);
+    return { name, listener };
+  });
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    for (const { name, listener } of listeners) {
+      process.removeListener(name, listener);
+    }
+  };
+  // Attach both handlers immediately, including when disposed before settlement.
+  void finished.then(dispose, () => {
+    if (!disposed) reportError();
+    dispose();
+  });
+  return dispose;
+}
+
+/**
  * Stops the session, cleans up and exits when the run is cancelled or times out. The
  * steps are synchronous, and each runs whether or not the ones before it failed. Once
  * isFinishing returns true, only the runner's second signal does this.

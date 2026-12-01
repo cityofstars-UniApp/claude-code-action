@@ -9,6 +9,10 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import type { ParsedSdkOptions } from "./parse-sdk-options";
 import { writeExecutionFile } from "./execution-file";
+import {
+  isClaudeTerminalSuccess,
+  claudeResultExceedsMaxTurns,
+} from "./backends/claude/terminal";
 
 export type ClaudeRunResult = {
   executionFile?: string;
@@ -288,10 +292,8 @@ export async function runClaudeWithSdk(
   }
 
   if (
-    resultMessage.subtype === "success" &&
-    !resultMessage.is_error &&
-    sdkOptions.maxTurns !== undefined &&
-    resultMessage.num_turns > sdkOptions.maxTurns
+    isClaudeTerminalSuccess(resultMessage) &&
+    claudeResultExceedsMaxTurns(resultMessage, sdkOptions.maxTurns)
   ) {
     const message = `Claude reported a successful result after ${resultMessage.num_turns} turns, exceeding the configured maximum of ${sdkOptions.maxTurns}`;
     core.error(message);
@@ -300,8 +302,7 @@ export async function runClaudeWithSdk(
 
   // subtype "success" with is_error:true means the run errored without producing
   // a real result — treat it as failure so CI does not show a misleading green check.
-  const isSuccess =
-    resultMessage.subtype === "success" && !resultMessage.is_error;
+  const isSuccess = isClaudeTerminalSuccess(resultMessage);
   result.conclusion = isSuccess ? "success" : "failure";
 
   // Handle structured output

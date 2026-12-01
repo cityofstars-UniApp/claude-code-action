@@ -1205,3 +1205,76 @@ git diff --check
 最终定向及旧兼容验收 **223 pass / 0 fail**（7 文件、1549 断言）；其中四个步骤 2 文件 **196 pass / 0 fail**。根及独立包 typecheck、独立包 format:check 和 diff 检查通过。此前完整独立包为 **404 pass / 3 fail**（407 tests / 19 files），3 项仍是步骤 0 的 Windows console/CWD 和两个 POSIX mode 基线失败；最终复核后未重复该平台失败套件，不宣称全套全绿。新增恢复、脱敏、verifier、相对配置与终态优先级回归均纳入最终定向验收。
 
 本步不重复真实模型或 CodeBuddy 调用，不连接真实 GitHub，不修改个人 CLI/全局 Git 配置。步骤 3 将实现 lifecycle/cleanup/取消及 Claude adapter；未验证的策略组合继续拒绝。
+
+### 步骤 3：生命周期、取消与 Claude runner（2026-12-02）
+
+步骤 2 提交为 `c089d36`。本步以已实现生命周期与离线组合验收收口；真实策略、完整进程树及模型资格仍未开放，不作为已通过能力。以下证据区分离线实现、真实 SDK 协议与尚未开放的生产能力，不将 fake transport 计作模型或宿主策略验证。历史中间结果保留供追溯，最终证据见本节末尾。
+
+已实施的本地边界：
+
+- `base-action/src/run-agent.ts` 统一 prepare、execute、暂定结果、逆序 cleanup 和最终提交；宿主取消优先于 timeout，保留较早主错误及部分 session。提交开始时冻结决定，拒绝终态后事件；setup/execute 取消等待有界 grace，cleanup 使用独立期限，关键清理失败使暂定成功失败。
+- `runtime/cleanup.ts` 对 drain 中的迟到注册共同收敛，终态后的迟到清理通过宿主观察器报告，不重写已提交 manifest。`runtime/environment.ts` 构造显式白名单环境，凭据 ref 必须有精确宿主授权；`resolve-executable.ts` 只进行离线文件与 pin 检查，不安装、不搜索 PATH、不执行版本探针。
+- `runtime/process.ts` 对本次直接子进程提供有界等待、取消与清理，使用 SDK 公共 spawn hook，精确允许固定 Claude SDK 的 metadata；未证明 Linux process group 或 Windows Job Object/后代清理。真实固定 SDK 的独立子进程测试只证明 hook 请求在 spawn 前通过验证，不证明完整 CLI 生命周期或策略隔离。
+- `backends/claude/execution.ts` 显式接收 context/request 文件，输出规范化事件，按存在性保留结构化 `false`、`0`、`null`，首个 terminal 即停止读取；校验终态/session，必需 MCP 在首个 prompt 前进行有界 readiness 轮询。interrupt/close 失败作为关键清理错误，不伪造 SDK 未提供的退出码。
+- 旧 `runClaude()` 保持 execution-only、导出与异常语义，固定 execution 文件名及 JSON 数组不变；新旧路径只共享纯 terminal 判断，不把新契约的标量语义强加给 legacy。
+- `cancel.ts` 新增可注销异步信号桥接，不自行退出或终止无关进程；旧同步 `onCancel()` 保留。独立入口 `index.ts` 的迁移和移除 `process.exit(1)` 属于步骤 4，当前尚未实施。
+- WIF 新增显式可变环境、独占 token 目录与严格清理选项；默认保留旧接口。取消后禁止迟到写入，清理只恢复仍由自身持有的环境值、删除自己独占的目录；失败可重试且不泄漏原始异常。忽略 abort 的 OIDC 客户端不启动重叠请求，真实 socket 取消仍未验证。
+- 插件安装复用原解析与串行流程，新增宿主内部执行器，不回退真实 spawn；先验证全部输入，再产生副作用。新路径关闭原输入日志并将验证错误改为固定消息，旧无 context 的错误文本保留。
+
+退出码问题已独立复现：Bun `1.4.5` 执行 `process.exitCode = 1; process.exitCode = undefined` 后仍读回 `1`、最终退出 `1`。legacy schema 负例真实调用 `core.setFailed()`，因此此前存在断言全通过但退出失败。现仅在该负例 spy `setFailed()` 并验证两次失败调用/异常，移除 adapter 测试无关的退出码重置；不修改 legacy 缺失或零值输出的生产失败语义，也不全局强制退出码为零。修复后新旧 Claude 两文件 **51 pass / 0 fail / exit 0**。
+
+最终离线分层验收（Windows x64、Bun `1.4.5`、Node `26.13.0`；不连接模型、GitHub、OIDC 或 MCP）：
+
+| 范围                                                                                                                               | 实际结果                                                            | 证据限制                                                                                                                                 |
+| ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| 初始化/兼容六文件组合：`claude-initialization`、`claude-adapter`、`run-agent`、`validate-env`、`install-plugins`、`run-claude-sdk` | 225 pass / 0 fail，888 断言，exit 0                                 | worker 复验；fake query/隔离夹具，runtime-process 仅验证 spawn hook 请求，不证明生产 prepare、完整进程树或宿主策略                       |
+| runner 与 WIF 过滤组合（排除两个既有 `0600` 断言）                                                                                 | 122 pass / 2 filtered / 0 fail，572 断言，exit 0                    | parent 复验；过滤只针对既有 POSIX mode 断言，不证明 NTFS ACL                                                                             |
+| 初始化内部测试 `claude-initialization`                                                                                             | 23 tests                                                            | 只验证离线 seam；settings 全部拒绝，不替代生产 `createClaudeBackend()` 或 runtime 集成                                                   |
+| 独立包全套 `C:/Users/Admin/.bun/bin/bun.exe test --cwd base-action`                                                                | 661 pass / 2 skip / 3 fail，3362 断言，666 tests / 26 files，exit 1 | 3 项均为既有基线：`log.test.ts` 的 Windows URL pathname cwd `ENOENT`/stdout `undefined`，以及两个 WIF 期望 `0600`、实际 `0666`；不是全绿 |
+| 根与独立包 typecheck、独立包 format:check、本文及 `test/cancel.test.ts` 定向 format、`git diff --check`                            | 全部 exit 0；编辑器诊断无问题                                       | 只证明本地静态检查与格式；不证明运行时能力                                                                                               |
+
+console 基线另行最小确认：Windows `new URL(...).pathname` 作为 cwd 时子进程返回 `ENOENT`、stdout 为 undefined；同目录经 `fileURLToPath()` 后离线子进程退出 0、stdout 为字符串。两个 WIF 权限断言仍是期望 `0600`、实际 `0666`，不能用它们证明 NTFS ACL。runtime 的 POSIX executable mode 与 SIGTERM/SIGKILL 升级两项在 Windows 跳过。
+
+最终检查命令（同一 Bun `1.4.5`；最终全套实际使用绝对路径 `C:/Users/Admin/.bun/bin/bun.exe test --cwd base-action` 执行）：
+
+```powershell
+$env:PATH = "$env:USERPROFILE/.bun/bin;C:/Program Files/Git/bin;" + $env:PATH
+bun test --cwd base-action
+bun run typecheck
+bun run --cwd base-action typecheck
+bun run --cwd base-action format:check
+bun x --no-install prettier --check MULTI_CLI_ARCHITECTURE.md test/cancel.test.ts
+bun test ./base-action/test/claude-initialization.test.ts ./base-action/test/claude-adapter.test.ts ./base-action/test/run-agent.test.ts ./base-action/test/validate-env.test.ts ./base-action/test/install-plugins.test.ts ./base-action/test/run-claude-sdk.test.ts
+bun test --cwd base-action --test-name-pattern '^(?!.*(?:escapeConsoleOutput escapes what console writes|writes the identity token file and exports its path|writes a minimal federation profile and selects it)).*$'
+bun test ./test/cancel.test.ts
+```
+
+最终过滤回归已由主任务完成：独立包排除上述三项既有失败后为 **661 pass / 2 skip / 0 fail**（3351 断言、663 tests / 26 files、exit 0）；根 `test/cancel.test.ts` 为 **11 pass / 8 skip / 0 fail**（38 断言、exit 0）。仅通过命令行过滤，不修改或放宽原断言，不将过滤结果称作完整全绿。本文使用本地 Prettier `3.5.3` 格式化，不改变本步未完成状态。
+
+待收口与不支持声明：
+
+1. 新生命周期内的 Claude 初始化组合已实现离线 seam：只使用隔离配置、显式授权凭据、WIF 与宿主注入插件执行器；不调用旧 helper 写个人 home 或开启全部项目 MCP。认证仅支持显式授权 direct API key/OAuth 或显式 federation，Bedrock/Vertex/Foundry 尚未接入新组合。新 settings 尚无已验证安全子集，全部明确拒绝并声明为 unsupported，旧 settings helper 不变。
+   - 初始化输入来源与输出品牌绑定本次 run/context/config/env/signal/executable，callback 不能通过复制旧环境重新包装凭据；不从 callback 环境合并认证字段。
+   - WIF 取消与文件释放分离：宿主内部 `deferFileCleanupOnAbort` 停止刷新/请求及迟到写入，但保留 token/profile 供 stream interrupt/close；随后 critical cleanup 调用 `stop()` 完整释放。setup 自身失败/取消仍立即清理，不遗留待 query 使用的文件。
+   - 默认产物根 preflight 已观察宿主取消并移除监听；writer 尚未创建时受控抛出 `CANCELLED`，不为记录结果而额外创建目录。每个 native I/O 后检查存活状态，观察迟到拒绝，但不能撤销已发起的 native mkdir。显式 artifactRoot 的预取消仍返回带当前 run 产物的取消 outcome。
+2. 生产 `createClaudeBackend()` 的 prepare gate 仍在 SDK/CLI/setup 前拒绝 candidate profile，不能通过注入 fake query 绕过。共享 `prepareClaudeExecution()` 接通固定版本/执行文件检查、固定 SDK 动态加载、诚实 descriptor 和 one-shot execute，再委托 `executeClaude()` 的显式宿主 runtime（受控初始化、插件与 query 两个固定 cwd supervisor）。离线测试调用同一共享 prepare，不证明 registry 资格或完整后代清理。
+3. Linux 行为、完整后代清理、宿主策略资格、真实 Claude 登录/schema/MCP/resume 均未补证；不得仅删除 gate 或将 direct-child-only 宣称为 process-tree-qualified。
+4. 本轮未调用真实 CLI 或模型（未重试真实 Claude/CodeBuddy 模型调用），未请求真实 GitHub/OIDC/MCP；没有修改个人 CLI/全局 Git 配置，没有 push、发布或远程 runner 操作。真实 CodeBuddy 的沙箱阻塞继续保持暂停。
+
+本次续作补齐的共享 runtime 边界（仍为步骤 3）：
+
+- `executeClaude()` 的 host-only `runtime` 复用现有初始化、执行文件解析和 supervisor，不从 Action 输入或 `backendOptions` 接收回调，不提供 qualification bypass；显式 runtime 与自定义 initializer 互斥，初始化只执行一次。插件 stdout/stderr 丢弃，插件执行与 query 共享冻结的鉴权环境，但 cwd 分别锁定配置目录与已验证的 canonical workspace；合法 cwd 别名不会在 SDK spawn 门禁被误拒绝。
+- `buildClaudeRuntimeEnvironment()` 只从已授权的 runtime 环境派生，身份字段使用闭集，保留来源标记；同时固定 Windows home/AppData 与 run-local temp。不能用复制对象或身份字段通道注入 API key、PATH、NODE_OPTIONS。旧 `runClaude()` 不迁移、不改变行为。
+- 固定 SDK 的 JS runtime token `node` 仅对 Claude 已解析 Node entry 映射为宿主确认的绝对 Node 路径，实际执行从不搜索 PATH；JS entry 恰好出现一次。SDK 不正确分类的 `.cjs`/大写扩展明确拒绝，不自动回退。非 Claude/native entry 不能借此映射到 `node`。
+- 取消先进入共享 cleanup，给 interrupt 有界窗口，再 abort/close、并行 dispose 本次两个直接子进程 scope，最后释放 WIF/配置。修复真实 SDK 取消时 supervisor 抢先 kill 导致 interrupt 失败的竞态；cleanup 总期限独立、有界，关键失败仍阻止暂定成功。SDK 延迟调用 spawn 时还必须通过宿主 signal/cleanup 状态检查，不能在清理后获取新子进程。
+- DeepSeek 执行子代理补充 WIF 和插件运行期边界，主任务审读并重验。真实固定 SDK + Node 启动假 CLI 共七种场景：API key 成功、查询取消、插件非零退出、插件等待超时、插件运行中取消、WIF 成功、WIF 查询取消；校验进程 PID 已退出、run 配置和 WIF 文件已删除、issuer 凭据不传子进程。假 issuer 拦截只返回本地 fixture，不请求真实 OIDC；不将这些证据称为真实 CLI/模型、真实 MCP、完整进程树或 runner 资格。插件自身等待超时当前为受控 `ADAPTER_ERROR`，不冒充 runner 总期限的 `TIMEOUT`。
+
+续作最终验证（同一 Windows x64 / Bun `1.4.5` / Node `26.13.0`）：
+
+- 六文件定向组合 `claude-initialization`、`claude-adapter`、`runtime-process`、`runtime-environment`、`run-agent`、`run-claude-sdk` 曾为 **155 pass / 1 skip / 0 fail**（1003 断言）；随后新增 Node token 拒绝、插件超时/取消测试，并纳入最终独立包全套。
+- `C:/Users/Admin/.bun/bin/bun.exe test --cwd base-action --only-failures`：**670 pass / 2 skip / 3 fail**（3606 断言、675 tests / 26 files、exit 1）。失败仍仅为本节记录的 Windows console cwd 和两个 POSIX `0600` 断言，未修改或弱化断言。不能称全套全绿。
+- 根 `typecheck`、独立包 `typecheck` 和 `format:check` 均 exit 0；本轮七个源码/测试文件编辑器诊断无问题。最终本文 Prettier 检查及 `git diff --check` 均通过。
+- 最终迁移后的七场景真实 SDK+假 CLI 测试经过共享 `prepareClaudeExecution()` → `createAgentRunner()` → artifact writer/cleanup；验证当前持久化 result、唯一 `run.finished`、清理结果、直接子进程退出及配置/WIF 释放。`claude-initialization.test.ts` **30 pass / 0 fail**（407 断言、exit 0）。这是固定真实 SDK 与假 CLI 的生产组合代码证据，不是通过 registry gate 的真实生产入口或模型资格。
+- 新增 native Claude 绝对 command（native entry 拒绝 SDK 的 `node` token）、清理/取消后迟到 spawn 拒绝、`.cjs`/大写 JS 扩展拒绝及 runtime/initializer 互斥。隔离 fake unkillable child 验证有界 `TERMINATION_FAILED`、critical cleanup、禁止重启和 late exit 释放；不终止无关进程，不证明真实 OS 无法终止进程的行为。
+- 最终九文件运行：**276 pass / 2 skip / 2 fail**（1314 断言、exit 1），失败仅为既有 WIF POSIX mode 两项。最终独立包完整回归：**677 pass / 2 skip / 3 fail**（3663 断言、682 tests / 26 files、exit 1），仍为相同三个基线失败。根/独立包 typecheck、独立包 format:check 及 `git diff --check` 通过。未修改失败断言，不宣称全绿。
+- 步骤 3 的生命周期实现与离线验收已完成，可进入步骤 4；生产资格门禁、Linux/完整进程树、真实模型/MCP/schema/resume 仍明确未验证或不支持。按用户最新要求，全部实现完成前不再进行实战模型调用。

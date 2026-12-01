@@ -351,6 +351,263 @@ describe("installPlugins", () => {
     expect(spy).not.toHaveBeenCalled();
   });
 
+  describe("internal execution context", () => {
+    let logSpy: ReturnType<typeof spyOn> | undefined;
+
+    afterEach(() => {
+      logSpy?.mockRestore();
+    });
+
+    test("should execute sequentially with explicit arguments and no default spawn or logs", async () => {
+      const spawn = createMockSpawn();
+      logSpy = spyOn(console, "log").mockImplementation(() => {});
+      const controller = new AbortController();
+      const events: string[] = [];
+      const execute = mock(
+        async (
+          _executable: string,
+          args: string[],
+          _errorContext: string,
+          _signal?: AbortSignal,
+        ) => {
+          events.push(`start:${args.at(-1)}`);
+          await Promise.resolve();
+          events.push(`end:${args.at(-1)}`);
+        },
+      );
+      const executable = "/isolated/claude";
+
+      await installPlugins(
+        " ./local-private-market \n\n https://example.com/private.git ",
+        " plugin-v1.0.2 \n\n @scope/plugin \n plugin-v1.0.2 ",
+        executable,
+        { signal: controller.signal, execute },
+      );
+
+      expect(execute.mock.calls).toEqual([
+        [
+          executable,
+          ["plugin", "marketplace", "add", "./local-private-market"],
+          "Failed to add marketplace",
+          controller.signal,
+        ],
+        [
+          executable,
+          ["plugin", "marketplace", "add", "https://example.com/private.git"],
+          "Failed to add marketplace",
+          controller.signal,
+        ],
+        [
+          executable,
+          ["plugin", "install", "plugin-v1.0.2"],
+          "Failed to install plugin",
+          controller.signal,
+        ],
+        [
+          executable,
+          ["plugin", "install", "@scope/plugin"],
+          "Failed to install plugin",
+          controller.signal,
+        ],
+        [
+          executable,
+          ["plugin", "install", "plugin-v1.0.2"],
+          "Failed to install plugin",
+          controller.signal,
+        ],
+      ]);
+      expect(events).toEqual([
+        "start:./local-private-market",
+        "end:./local-private-market",
+        "start:https://example.com/private.git",
+        "end:https://example.com/private.git",
+        "start:plugin-v1.0.2",
+        "end:plugin-v1.0.2",
+        "start:@scope/plugin",
+        "end:@scope/plugin",
+        "start:plugin-v1.0.2",
+        "end:plugin-v1.0.2",
+      ]);
+      expect(spawn).not.toHaveBeenCalled();
+      expect(logSpy).not.toHaveBeenCalled();
+    });
+
+    test("should reject an already cancelled request before parsing or side effects", async () => {
+      const spawn = createMockSpawn();
+      logSpy = spyOn(console, "log").mockImplementation(() => {});
+      const controller = new AbortController();
+      const reason = new Error("installation cancelled");
+      controller.abort(reason);
+      const execute = mock(async () => {});
+
+      // Invalid input would throw a validation error if parsed before cancellation.
+      await expect(
+        installPlugins(
+          "invalid-marketplace",
+          "invalid plugin",
+          "/isolated/claude",
+          {
+            signal: controller.signal,
+            execute,
+          },
+        ),
+      ).rejects.toBe(reason);
+      await expect(
+        installPlugins(undefined, undefined, "/isolated/claude", {
+          signal: controller.signal,
+          execute,
+        }),
+      ).rejects.toBe(reason);
+      expect(execute).not.toHaveBeenCalled();
+      expect(spawn).not.toHaveBeenCalled();
+      expect(logSpy).not.toHaveBeenCalled();
+    });
+
+    for (const cancelAfter of [1, 2, 3, 4]) {
+      test(`should stop after cancellation during command ${cancelAfter}, including the final command`, async () => {
+        const spawn = createMockSpawn();
+        logSpy = spyOn(console, "log").mockImplementation(() => {});
+        const controller = new AbortController();
+        const reason = new Error("installation cancelled");
+        let calls = 0;
+        const execute = mock(async () => {
+          await Promise.resolve();
+          if (++calls === cancelAfter) controller.abort(reason);
+        });
+
+        await expect(
+          installPlugins(
+            "./market1\n./market2",
+            "plugin1\nplugin2",
+            "/isolated/claude",
+            {
+              signal: controller.signal,
+              execute,
+            },
+          ),
+        ).rejects.toBe(reason);
+        expect(execute).toHaveBeenCalledTimes(cancelAfter);
+        expect(spawn).not.toHaveBeenCalled();
+        expect(logSpy).not.toHaveBeenCalled();
+      });
+    }
+
+    for (const failAt of [1, 2, 3, 4]) {
+      test(`should propagate command ${failAt} failure without executing subsequent commands`, async () => {
+        const spawn = createMockSpawn();
+        logSpy = spyOn(console, "log").mockImplementation(() => {});
+        const failure = new Error("executor failed");
+        let calls = 0;
+        const execute = mock(async () => {
+          if (++calls === failAt) throw failure;
+        });
+
+        await expect(
+          installPlugins(
+            "./market1\n./market2",
+            "plugin1\nplugin2",
+            "/isolated/claude",
+            {
+              execute,
+            },
+          ),
+        ).rejects.toBe(failure);
+        expect(execute).toHaveBeenCalledTimes(failAt);
+        expect(spawn).not.toHaveBeenCalled();
+        expect(logSpy).not.toHaveBeenCalled();
+      });
+    }
+
+    test("should require an explicit executable instead of falling back to PATH", async () => {
+      const spawn = createMockSpawn();
+      const execute = mock(async () => {});
+      for (const executable of [undefined, ""]) {
+        await expect(
+          installPlugins("./market", "plugin", executable, { execute }),
+        ).rejects.toThrow("requires an explicit executable");
+      }
+      expect(execute).not.toHaveBeenCalled();
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
+    test("should never fall back to spawn when the executor is missing at runtime", async () => {
+      const spawn = createMockSpawn();
+      await expect(
+        installPlugins(
+          "./market",
+          "plugin",
+          "/isolated/claude",
+          {} as NonNullable<Parameters<typeof installPlugins>[3]>,
+        ),
+      ).rejects.toThrow("requires an execute callback");
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ["https://user:CANARY_SECRET@example.test/private", "plugin"],
+      ["./market", "invalid CANARY_SECRET plugin"],
+    ])(
+      "validation does not expose sensitive input (%s)",
+      async (marketplace, plugin) => {
+        const spawn = createMockSpawn();
+        const execute = mock(async () => {});
+        const error = await installPlugins(
+          marketplace,
+          plugin,
+          "/isolated/claude",
+          { execute },
+        ).catch((error: unknown) => error);
+        expect(error).toBeInstanceOf(Error);
+        expect(String(error)).not.toContain("CANARY_SECRET");
+        expect(error).not.toHaveProperty("cause");
+        expect(execute).not.toHaveBeenCalled();
+        expect(spawn).not.toHaveBeenCalled();
+      },
+    );
+
+    test("should skip empty input without execution or logs", async () => {
+      const spawn = createMockSpawn();
+      logSpy = spyOn(console, "log").mockImplementation(() => {});
+      const execute = mock(async () => {});
+      await installPlugins(" \n ", " \n ", "/isolated/claude", { execute });
+      expect(execute).not.toHaveBeenCalled();
+      expect(spawn).not.toHaveBeenCalled();
+      expect(logSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  for (const useContext of [false, true]) {
+    describe(`prevalidation ${useContext ? "with context" : "with legacy spawn"}`, () => {
+      for (const [marketplaces, plugins, message] of [
+        [
+          "./valid-market\ninvalid-market",
+          "valid-plugin",
+          "Invalid marketplace URL format",
+        ],
+        [
+          "./valid-market",
+          "valid-plugin\ninvalid plugin",
+          "Invalid plugin name format",
+        ],
+      ]) {
+        test(`should validate all inputs before side effects: ${message}`, async () => {
+          const spawn = createMockSpawn();
+          const execute = mock(async () => {});
+          await expect(
+            installPlugins(
+              marketplaces,
+              plugins,
+              "/isolated/claude",
+              useContext ? { execute } : undefined,
+            ),
+          ).rejects.toThrow(message);
+          expect(spawn).not.toHaveBeenCalled();
+          expect(execute).not.toHaveBeenCalled();
+        });
+      }
+    });
+  }
+
   // Marketplace functionality tests
   test("should add a single marketplace before installing plugins", async () => {
     const spy = createMockSpawn();

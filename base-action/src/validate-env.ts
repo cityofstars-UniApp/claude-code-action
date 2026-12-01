@@ -2,14 +2,16 @@
  * Validates the environment variables required for running Claude Code
  * based on the selected provider (Anthropic API, AWS Bedrock, Google Vertex AI, or Microsoft Foundry)
  */
-export function validateEnvironmentVariables() {
-  const useBedrock = process.env.CLAUDE_CODE_USE_BEDROCK === "1";
-  const useVertex = process.env.CLAUDE_CODE_USE_VERTEX === "1";
-  const useFoundry = process.env.CLAUDE_CODE_USE_FOUNDRY === "1";
-  const anthropicApiKey = process.env.ANTHROPIC_API_KEY;
-  const claudeCodeOAuthToken = process.env.CLAUDE_CODE_OAUTH_TOKEN;
-  const federationRuleId = process.env.ANTHROPIC_FEDERATION_RULE_ID;
-  const federationOrganizationId = process.env.ANTHROPIC_ORGANIZATION_ID;
+export function validateEnvironmentVariables(
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  const useBedrock = env.CLAUDE_CODE_USE_BEDROCK === "1";
+  const useVertex = env.CLAUDE_CODE_USE_VERTEX === "1";
+  const useFoundry = env.CLAUDE_CODE_USE_FOUNDRY === "1";
+  const anthropicApiKey = env.ANTHROPIC_API_KEY;
+  const claudeCodeOAuthToken = env.CLAUDE_CODE_OAUTH_TOKEN;
+  const federationRuleId = env.ANTHROPIC_FEDERATION_RULE_ID;
+  const federationOrganizationId = env.ANTHROPIC_ORGANIZATION_ID;
   const hasWorkloadIdentity = Boolean(
     federationRuleId && federationOrganizationId,
   );
@@ -40,10 +42,10 @@ export function validateEnvironmentVariables() {
       }
     }
   } else if (useBedrock) {
-    const awsRegion = process.env.AWS_REGION;
-    const awsAccessKeyId = process.env.AWS_ACCESS_KEY_ID;
-    const awsSecretAccessKey = process.env.AWS_SECRET_ACCESS_KEY;
-    const awsBearerToken = process.env.AWS_BEARER_TOKEN_BEDROCK;
+    const awsRegion = env.AWS_REGION;
+    const awsAccessKeyId = env.AWS_ACCESS_KEY_ID;
+    const awsSecretAccessKey = env.AWS_SECRET_ACCESS_KEY;
+    const awsBearerToken = env.AWS_BEARER_TOKEN_BEDROCK;
 
     // AWS_REGION is always required for Bedrock
     if (!awsRegion) {
@@ -61,8 +63,8 @@ export function validateEnvironmentVariables() {
     }
   } else if (useVertex) {
     const requiredVertexVars = {
-      ANTHROPIC_VERTEX_PROJECT_ID: process.env.ANTHROPIC_VERTEX_PROJECT_ID,
-      CLOUD_ML_REGION: process.env.CLOUD_ML_REGION,
+      ANTHROPIC_VERTEX_PROJECT_ID: env.ANTHROPIC_VERTEX_PROJECT_ID,
+      CLOUD_ML_REGION: env.CLOUD_ML_REGION,
     };
 
     Object.entries(requiredVertexVars).forEach(([key, value]) => {
@@ -71,8 +73,8 @@ export function validateEnvironmentVariables() {
       }
     });
   } else if (useFoundry) {
-    const foundryResource = process.env.ANTHROPIC_FOUNDRY_RESOURCE;
-    const foundryBaseUrl = process.env.ANTHROPIC_FOUNDRY_BASE_URL;
+    const foundryResource = env.ANTHROPIC_FOUNDRY_RESOURCE;
+    const foundryBaseUrl = env.ANTHROPIC_FOUNDRY_BASE_URL;
 
     // Either resource name or base URL is required
     if (!foundryResource && !foundryBaseUrl) {

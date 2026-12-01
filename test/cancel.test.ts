@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, mock, spyOn } from "bun:test";
+import { onCancel, registerAsyncCancellation } from "../base-action/src/cancel";
 import { execFileSync } from "child_process";
 import {
   chmodSync,
@@ -252,6 +253,184 @@ describe.skipIf(process.platform === "win32")("a cancelled run", () => {
     },
     20_000,
   );
+});
+
+describe("registerAsyncCancellation", () => {
+  test.each([
+    "SIGINT",
+    "SIGTERM",
+    ...(process.platform === "win32" ? ["SIGBREAK"] : []),
+  ] as NodeJS.Signals[])(
+    "aborts once for %s without exiting or stopping children",
+    async (name) => {
+      const controller = new AbortController();
+      const aborted = mock(() => {});
+      controller.signal.addEventListener("abort", aborted);
+      const exit = spyOn(process, "exit").mockImplementation((() => {}) as any);
+      const kill = spyOn(process, "kill").mockImplementation(() => true);
+      let finish!: () => void;
+      const finished = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      const dispose = registerAsyncCancellation({ controller, finished });
+      try {
+        process.emit(name, name);
+        process.emit(name, name);
+        process.emit("SIGTERM", "SIGTERM");
+        expect(aborted).toHaveBeenCalledTimes(1);
+        expect(exit).not.toHaveBeenCalled();
+        expect(kill).not.toHaveBeenCalled();
+        finish();
+        await finished;
+      } finally {
+        dispose();
+        exit.mockRestore();
+        kill.mockRestore();
+      }
+    },
+  );
+
+  test("ignores SIGINT while finishing and still accepts SIGTERM", () => {
+    const controller = new AbortController();
+    const dispose = registerAsyncCancellation({
+      controller,
+      finished: new Promise(() => {}),
+      isFinishing: () => true,
+    });
+    try {
+      process.emit("SIGINT", "SIGINT");
+      expect(controller.signal.aborted).toBe(false);
+      process.emit("SIGTERM", "SIGTERM");
+      expect(controller.signal.aborted).toBe(true);
+    } finally {
+      dispose();
+    }
+  });
+
+  test("dispose removes exactly its listeners and is synchronous and idempotent", () => {
+    const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGBREAK"];
+    const other = () => {};
+    process.on("SIGINT", other);
+    const before = signals.map((name) => process.listeners(name));
+    const controller = new AbortController();
+    const dispose = registerAsyncCancellation({
+      controller,
+      finished: new Promise(() => {}),
+    });
+    try {
+      expect(dispose()).toBeUndefined();
+      dispose();
+      expect(signals.map((name) => process.listeners(name))).toEqual(before);
+      expect(controller.signal.aborted).toBe(false);
+    } finally {
+      dispose();
+      process.removeListener("SIGINT", other);
+    }
+  });
+
+  test("observes finished rejection, contains reporting errors, and removes listeners", async () => {
+    const before = process.listeners("SIGTERM");
+    const onError = mock(() => {
+      throw new Error("reporter failed");
+    });
+    const dispose = registerAsyncCancellation({
+      controller: new AbortController(),
+      finished: Promise.reject(new Error("sensitive error")),
+      onError,
+    });
+    await Bun.sleep(0);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError.mock.calls[0]).toEqual([]);
+    expect(process.listeners("SIGTERM")).toEqual(before);
+    dispose();
+  });
+
+  test.each([false, true])(
+    "throwing finishing check and reporter preserve other signal listeners (async=%s)",
+    async (asyncReporter) => {
+      const controller = new AbortController();
+      const failure = new Error("private-callback-error");
+      const onError = mock(
+        asyncReporter
+          ? async () => {
+              throw failure;
+            }
+          : () => {
+              throw failure;
+            },
+      );
+      const isFinishing = mock((): boolean => {
+        throw failure;
+      });
+      const dispose = registerAsyncCancellation({
+        controller,
+        finished: new Promise(() => {}),
+        onError,
+        isFinishing,
+      });
+      const other = mock(() => {});
+      process.on("SIGINT", other);
+      try {
+        expect(() => process.emit("SIGINT", "SIGINT")).not.toThrow();
+        expect(controller.signal.aborted).toBe(true);
+        expect(other).toHaveBeenCalledTimes(1);
+        process.emit("SIGINT", "SIGINT");
+        expect(isFinishing).toHaveBeenCalledTimes(1);
+        expect(onError).toHaveBeenCalledTimes(1);
+        expect(other).toHaveBeenCalledTimes(2);
+        await Bun.sleep(0);
+        dispose();
+        expect(process.listeners("SIGINT")).toContain(other);
+      } finally {
+        dispose();
+        process.removeListener("SIGINT", other);
+      }
+    },
+  );
+
+  test("observes async reporter rejection when finished rejects", async () => {
+    const before = process.listeners("SIGTERM");
+    const onError = mock(async () => {
+      throw new Error("private-async-error");
+    });
+    registerAsyncCancellation({
+      controller: new AbortController(),
+      finished: Promise.reject(new Error("failed")),
+      onError,
+    });
+    await Bun.sleep(0);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(process.listeners("SIGTERM")).toEqual(before);
+  });
+
+  test("observes late rejection after disposal without invoking the reporter", async () => {
+    let reject!: (error: Error) => void;
+    const finished = new Promise((_, fail) => {
+      reject = fail;
+    });
+    const onError = mock(() => {});
+    registerAsyncCancellation({
+      controller: new AbortController(),
+      finished,
+      onError,
+    })();
+    reject(new Error("late failure"));
+    await Bun.sleep(0);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  test("legacy onCancel remains synchronously callable", () => {
+    const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM", "SIGBREAK"];
+    const before = signals.map((name) => process.listeners(name));
+    expect(onCancel([])).toBeUndefined();
+    signals.forEach((name, index) => {
+      const added = process
+        .listeners(name)
+        .filter((listener) => !before[index]!.includes(listener));
+      expect(added).toHaveLength(1);
+      added.forEach((listener) => process.removeListener(name, listener));
+    });
+  });
 });
 
 describe("onCancel", () => {

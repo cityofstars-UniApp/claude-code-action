@@ -634,6 +634,8 @@ describe("runClaudeWithSdk", () => {
   test("fails when a requested JSON schema produced no structured_output", async () => {
     silenceConsole();
     spyOn(core, "info").mockImplementation(() => {});
+    const exitCodeBefore = process.exitCode;
+    const setFailedSpy = spyOn(core, "setFailed").mockImplementation(() => {});
     const missingMessage =
       "--json-schema was provided but Claude did not return structured_output. Result subtype: success";
 
@@ -653,9 +655,8 @@ describe("runClaudeWithSdk", () => {
         hasJsonSchema: true,
       }),
     ).rejects.toThrow(missingMessage);
-    // core.setFailed() ran, so the process exit code is set until afterEach
-    // restores it.
-    expect(process.exitCode).toBe(1);
+    expect(setFailedSpy).toHaveBeenNthCalledWith(1, missingMessage);
+    expect(process.exitCode).toBe(exitCodeBefore);
 
     // A falsy scalar keeps the old truthiness behaviour: it counts as missing.
     const { promptPath: promptWithZeroOutput } = await createRunnerTemp();
@@ -673,6 +674,9 @@ describe("runClaudeWithSdk", () => {
         hasJsonSchema: true,
       }),
     ).rejects.toThrow(missingMessage);
+    expect(setFailedSpy).toHaveBeenNthCalledWith(2, missingMessage);
+    expect(setFailedSpy).toHaveBeenCalledTimes(2);
+    expect(process.exitCode).toBe(exitCodeBefore);
   });
 
   test("accepts a successful result whose turn count equals maxTurns", async () => {
