@@ -1168,3 +1168,40 @@ bun run base-action/scripts/qualify-local.ts --backend claude --timeout-ms 90000
 步骤 1 最终验收：定向注册表/工具/旧兼容测试 **68 pass / 0 fail**（336 断言）；独立真实 SDK fixture **24 pass / 0 fail**（161 断言）；实际外层入口相关 3 文件 **44 pass / 0 fail**；默认独立包 **250 pass / 3 fail**（253 tests / 15 files），3 项均为步骤 0 相同的 Windows console/CWD 和 POSIX mode 基线失败，没有新增失败。根与独立包 typecheck、format:check、显式工具 tsc、编辑器诊断、diff 空白检查和 17 job hardening 均通过。未重复运行已记录的根全部平台密集测试；不得将本次定向通过描述成根全套通过。
 
 步骤 1 以固定版本和正/负证据收口：缺少 Claude 登录、CodeBuddy 沙箱授权及 Linux 环境不阻塞独立离线实现；未验证的策略/schema/MCP/resume 能力不开放，后续步骤按该边界实施。真实 CodeBuddy 重试须由操作者解决沙箱限制后明确要求，本步不提供绕过方案。
+
+### 步骤 2：公共契约、输入和规范化产物（2026-12-01）
+
+步骤 1 提交为 `5b6c0ed`。本步新增 `src/contracts/`、`src/compat/legacy-inputs.ts`、`src/artifacts/writer.ts` 和 `schema-validation.ts` 及四个测试文件；路径相对于 `base-action/`。独立包固定 `zod@3.25.76` 和 `ajv@8.17.1`，同步其 lock；根包暂不新增依赖，独立复制安装边界在步骤 8 验收。未接入生产入口、未更改旧 `runClaude()` API、固定 legacy 文件名及 JSON 数组结构，也未开放新 backend/profile。
+
+契约及输入边界：
+
+- 运行时校验 request/outcome、adapter events、backend options、resume、MCP、host policy 和路径；适配器不能发出 runner 自有的开始/结束事件。结构化值按属性存在性处理，保留 `false`、`0`、`null`。
+- 可信上下文使用模块私有 WeakSet 身份及 WeakMap 授权状态，深冻结独立快照；spread/序列化副本不可信。external-control 记录必须经真实 verifier 接受，不能仅凭字符串声明；同步构造器拒绝异步 verifier，并观察已启动 Promise 的拒绝，避免额外未处理异常。
+- `toolEnvGrants` 仅授权环境变量名称；新增 host-build-only `credentialGrants` 分别授权 ref 对应的 env/header 名称，权威副本不暴露给调用方。该细化补足 §4 类型草案中引用授权关系，用户配置不得提供这些宿主授权。
+- 保留旧 Claude opaque `claude_args`，默认 false/空 argv 不意外切换契约；Codex/CodeBuddy 始终走新契约并要求显式 profile。拒绝未知/保留 argv、冲突和未支持的旧字段。相对 `agent_config` 按选定工作目录解析；旧 prompt 与 prompt_file 仍互斥，新契约按设计文件优先。
+- realpath 后检查 cwd、prompt、schema、executable 和 MCP cwd 边界；Windows junction 逃逸回归实际通过。输入诊断使用受控文本，不回显任意动态 ID、路径或原始异常 cause。
+
+产物与恢复边界：
+
+- 每个 run 独占目录和 `run.meta.json`，增量单调序号 events，原子 result/effective-config，默认关闭 native。finalize 立即封口并排空已接受的 events/native/config 写入；唯一终态、相同结果的提交重试和写入超时均有回归。
+- 恢复同时核对 marker、result、events、config、native 的适用 run/backend 身份及序号/生命周期。已提交结果恢复为 sealed；只有 run.finished 而无匹配 result、残缺尾行或损坏记录均 fail-closed，不静默续写或切换 outcome。
+- start 元数据、完整 outcome、events、native、config 均经过结构过滤及可选已知凭据 redactor；默认删除 reasoning 和可识别秘密动态 key，敏感字段替换。自定义 redactor 同时接收 key 字符串，改变的 key 条目删除而非重命名；不宣称通用秘密扫描。使用 data properties 避免 `__proto__` setter 副作用，底层错误不通过 cause 外泄。
+- events/config 持久化失败使暂定成功失败；已有 failure/cancelled/timed_out 保留主状态、phase、error 并添加 warning。Windows native 需要 host-verified private storage；POSIX mode 不作为 NTFS ACL 证据。
+- 文件系统 Promise 超时不能取消底层 I/O；迟到临时写入在操作结束后再次尽力清理精确的本次 tmp 路径。进程崩溃、持久宿主锁/ACL/隔离与跨进程并发恢复不在本步验收范围。
+
+固定 Ajv 使用离线 draft-07 严格模式，不进行远程引用加载、异步 schema 或自然语言 JSON 提取；区分真实 subschema 与 enum/const/default/examples 字面数据，错误不保留原始 Ajv cause 或敏感 instancePath。
+
+验证环境仍为 Windows x64、Bun `1.4.5`、Node `26.13.0`；无需模型或 GitHub 凭据：
+
+```powershell
+$env:PATH = "$env:USERPROFILE/.bun/bin;C:/Program Files/Git/bin;" + $env:PATH
+bun test base-action/test/contracts.test.ts base-action/test/legacy-inputs.test.ts base-action/test/artifact-writer.test.ts base-action/test/schema-validation.test.ts base-action/test/run-claude-sdk.test.ts base-action/test/run-claude.test.ts base-action/test/execution-file.test.ts
+bun run --cwd base-action typecheck
+bun run typecheck
+bun run --cwd base-action format:check
+git diff --check
+```
+
+最终定向及旧兼容验收 **223 pass / 0 fail**（7 文件、1549 断言）；其中四个步骤 2 文件 **196 pass / 0 fail**。根及独立包 typecheck、独立包 format:check 和 diff 检查通过。此前完整独立包为 **404 pass / 3 fail**（407 tests / 19 files），3 项仍是步骤 0 的 Windows console/CWD 和两个 POSIX mode 基线失败；最终复核后未重复该平台失败套件，不宣称全套全绿。新增恢复、脱敏、verifier、相对配置与终态优先级回归均纳入最终定向验收。
+
+本步不重复真实模型或 CodeBuddy 调用，不连接真实 GitHub，不修改个人 CLI/全局 Git 配置。步骤 3 将实现 lifecycle/cleanup/取消及 Claude adapter；未验证的策略组合继续拒绝。
