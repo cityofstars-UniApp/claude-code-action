@@ -49,11 +49,61 @@ test("execGit throws when git fails, and logs why", () => {
 test("execGit doesn't wait for a process that a hook leaves running", () => {
   mkdirSync(join(dir, ".git/hooks"), { recursive: true });
   const hook = join(dir, ".git/hooks/post-checkout");
-  writeFileSync(hook, "#!/bin/sh\nsleep 20 &\necho $! > pid\n", {
-    mode: 0o755,
-  });
-  const start = Date.now();
-  execGit(["checkout", "main", "--"]);
-  process.kill(Number(readFileSync(join(dir, "pid"), "utf8")));
-  expect(Date.now() - start).toBeLessThan(10_000);
+  const nodeExecutable = execFileSync("node", ["-p", "process.execPath"], {
+    encoding: "utf8",
+  }).trim();
+  const childScript = join(dir, "linger.cjs");
+  const launcherScript = join(dir, "launch.cjs");
+  writeFileSync(childScript, "setTimeout(() => {}, 20_000);\n");
+  // ChildProcess.pid is a native PID; Git Bash's $! is an MSYS PID on Windows.
+  // Keep the output descriptors inherited so this still detects pipe draining.
+  writeFileSync(
+    launcherScript,
+    `const { spawn } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
+const child = spawn(process.execPath, [${JSON.stringify(childScript)}], {
+  stdio: "inherit",
+  detached: true,
 });
+child.once("spawn", () => {
+  writeFileSync("pid", String(child.pid));
+  child.unref();
+});
+`,
+  );
+  const shellQuote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  writeFileSync(
+    hook,
+    `#!/bin/sh\nexec ${shellQuote(nodeExecutable.replaceAll("\\", "/"))} ${shellQuote(launcherScript.replaceAll("\\", "/"))}\n`,
+    { mode: 0o755 },
+  );
+  const start = Date.now();
+  let childPid: number | undefined;
+  try {
+    execGit(["checkout", "main", "--"]);
+    const duration = Date.now() - start;
+    childPid = Number(readFileSync(join(dir, "pid"), "utf8"));
+    expect(Number.isSafeInteger(childPid) && childPid > 0).toBe(true);
+    expect(process.kill(childPid, 0)).toBe(true);
+    expect(duration).toBeLessThan(10_000);
+  } finally {
+    if (childPid === undefined) {
+      try {
+        childPid = Number(readFileSync(join(dir, "pid"), "utf8"));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+    if (
+      childPid !== undefined &&
+      Number.isSafeInteger(childPid) &&
+      childPid > 0
+    ) {
+      try {
+        process.kill(childPid);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+      }
+    }
+  }
+}, 30_000);

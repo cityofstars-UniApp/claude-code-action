@@ -1,6 +1,6 @@
 # base-action 多 CLI 分发架构
 
-状态：步骤 0–8 的离线实现、独立分发检查与文档收口已完成，各步分别本地提交（5a/5b 分开）。全套测试中仍有明确记录的平台失败与时序波动，不声明全绿。所有 backend/platform/profile 仍为关闭的 candidate，没有真实模型或生产资格声明。具体证据与限制见第 18 节，设计要求不代表已验证支持。
+状态：步骤 0–8 的离线实现、独立分发检查与文档收口已完成，各步分别本地提交（5a/5b 分开）。根适用全套已通过（1344 pass / 0 fail / 8 skip / 171 个原始基线对照的平台排除）；先前 exec-git 未定失败经原始对照与 MSYS/native PID 实证解决，保留未过滤全套的平台失败记录，不声明所有平台全绿。所有 backend/platform/profile 仍为关闭的 candidate，没有真实模型或生产资格声明。具体证据与限制见第 18 节，设计要求不代表已验证支持。
 
 日期：2026-12-01。
 
@@ -1414,6 +1414,17 @@ harness 隔离与事故记录：早期进程内入口 harness 曾错误使用主
 
 **测试副作用与恢复**：早期逐文件验证的 temp 位于主仓库 node_modules 下，`session-guard` 的“outside a repository”用例实际仍会向上发现主仓库 `.git`，从而新增本地 `core.fsmonitor=false` 和 `core.hooksPath=/dev/null`。个人 `~/.gitconfig` 前后哈希未变；三项 `filemode/symlinks/ignorecase` 原本存在，不能误删。主任务只读重建并精确匹配测试前配置 SHA-256 后，仅撤销上述新增两项；恢复后的 `.git/config` 已与测试前哈希完全一致，提交钩子不再被禁用。恢复后重新运行 README 公开的外层 50 项测试全部通过，仓库配置哈希仍与基线一致，个人配置仍未变。第二轮改用仓库外 temp 后没有继续改写 `.git/config`。硬编码 `/tmp` 的旧测试还可能在 `C:/tmp` 创建测试资源，未擅自清理仓库外目录；这属于已记录的隔离限制，不是完整无副作用声明。外层新 harness 的保护文件/配置哈希断言只证明该新 harness，不替代旧全套测试的隔离问题。
 
+**步骤 8 验收补证：原始基线、PID 根因与适用全套（2026-12-02）**
+
+`e3bf159` 收口后，复核指出上述 `exec-git` 原因未定，故重新打开步骤 8，不再以任务状态作为完成证据。前文 1304/171/8 和“未定”保留为当时实录，以下结果取代其未定结论；不改写历史日志，也不宣称未过滤全套全绿。
+
+1. **原始版本受控复现**：将 `4411a9e` 与 `e3bf159` 的完整导入源码分别归档，在相同 Bun、Git、依赖布局、私有 HOME/global/system Git 配置及仓库外 temp 中交替运行。两版旧测试与 `branch.ts` 字节一致；只通过 preload 把危险 `process.kill(pid)` 改成不终止进程的 `process.kill(pid, 0)`，两版各四轮均 **2 pass / 1 fail**，失败均为第 57 行 `ESRCH`，`execGit` 本身约 0.37–0.40 秒返回。该控制改变了清理信号，不是原始未修改测试的全绿证据；首轮缺少归档 `base-action/src/retry` 的模块加载错误已作废。有效日志：`node_modules/exec-git-controlled-y1v4wqgz/`。
+2. **Windows 根因实证**：独立 deepseek 探针显示同一 hook 后代 `$! = 1758`、`ps PID = 1758`、`WINPID = 102132`；Windows 仅在 102132 下看到 `sleep.exe`，1758 的 signal 0 报 ESRCH。另一原生 Node 自报 `process.pid = 90372` 而 shell `$! = 988`。即 MSYS PID 不能交给原生 `process.kill`；旧夹具既可能报错，也可能碰撞无关 Windows 进程，不能继续运行这种清理。探针还证实 MSYS sleep 在 `execGit` 返回后存活；非 detached 原生孙进程消失也能在无 Git/Bun 的 sh/Node 控制下复现，不能归咎于生产 runner。旧 HEAD 某次通过因未记录 PID，确切原因不可追溯，不再用其作为正确性证据。探针资料：`node_modules/.cache/pid-probe/`。
+3. **只修测试夹具，不改生产实现**：`test/exec-git.test.ts` 用 Node launcher 启动 detached 的有限寿命子进程，通过 `ChildProcess.pid` 记录自有 native PID；仍继承 stdout/stderr，先断言子进程存活及 `execGit < 10s`，再在 finally 清理该子进程；异常路径也尝试读取该 run 的 PID。没有跳过用例、吞掉存活断言或放宽 10 秒门槛。将同一修正版测试用于原始/当前实现，各四轮均 **3 pass / 0 fail，6 断言**。负控仅在隔离副本把 `spawnSync` 输出改为 pipe，第三例约 20.45 秒后失败，证明仍可发现原来的 pipe-drain 阻塞；负控的另两例也因日志去向改变失败，不计为正常失败。日志：`node_modules/exec-git-fixed-controls-q2r0nke5/`。独立只读审查确认断言强度，并据其建议补齐 finally 的失败路径清理。
+4. **其余失败逐项原始对照**：对 `4411a9e` 与 `e3bf159` 的 action-metadata、config-branch、config-paths、fetch-depth、git-config、git-wrappers、image-downloader、session-guard、ssh-signing、tool-config 在同一隔离环境逐文件运行，**169 个失败的名称逐项一致**；session-guard 为 7 fail，较早的第八项因 temp 位于主仓库而产生，不再复现。最终适用扫描发现 restore-config 的两项 symlink 断言受当前隔离配置影响，随后也以原始/当前对照证实均 **20 pass / 2 fail**、失败名称一致。故最终明确的平台排除集合为 **171 例**，不是把 `exec-git` 未定项并入过滤。对照日志：`node_modules/step8-original-failures-32xl7h1j/`、`step8-original-failures-8eu9r47q/`。两归档使用同一已安装依赖以隔离源码差异，未重新安装原始 lock，不能外推所有历史依赖组合。
+5. **完整根适用门禁**：当前冻结源码加修正版 exec-git，逐文件运行全部 **67 个 `test/**/\*.test.ts` 文件，1344 pass / 0 fail / 8 skip / 171 filtered**；全部文件 exit 0，包括实际入口 40 例与修复后 exec-git 3 例。过滤以原始/当前一致的失败用例清单生成，逐文件核对过滤数量，不跳过整个失败文件；Bun 匹配实际测试名称的语义经验证，早期误用完整 describe 路径导致未正确过滤的运行不作为通过证据。精确清单与结果：`node_modules/step8-applicable-root-ihmbkes7/exact-exclusions.json`、`summary.json`及各文件日志（包含最终 finally 修复）；执行脚本`node_modules/.step8-applicable-root.py`。仓库/个人 Git 配置哈希前后不变。该结果证明本地 Windows 的适用离线门禁没有未解决失败，171 项明确的平台排除与 Linux/真实服务验证仍未通过。
+6. **独立包门禁复验**：精确排除前文三个已记录 Windows 失败后，仍为 **792 pass / 0 fail / 2 skip，4306 断言**；两包完整 typecheck 通过。最终格式、hardening、diff、提交及配置保护结果在补证提交前核验，不改变任何资格门禁。
+
 **能力证据矩阵（离线，不改变 registry）**：
 
 | OS / backend / mode / profile                       | 已有证据                                                                           | 未开放/未证明                                                                                |
@@ -1429,15 +1440,16 @@ harness 隔离与事故记录：早期进程内入口 harness 曾错误使用主
 
 本地提交映射（步骤 8 自身提交 ID 由最终交付报告给出，不为回填自身 ID 追加提交）：
 
-| 步骤 | 本地提交     | 范围                                      |
-| ---- | ------------ | ----------------------------------------- |
-| 0    | `a8b3a73`    | 兼容基线、环境与架构记录                  |
-| 1    | `5b6c0ed`    | 固定 SDK/runtime 布局与离线资格证据       |
-| 2    | `c089d36`    | 公共契约、规范化输入和产物                |
-| 3    | `0518d32`    | 生命周期、取消清理与 Claude runtime       |
-| 4    | `03d2d9e`    | 独立 base-action 接入                     |
-| 5a   | `0906600`    | Codex adapter 与离线组合                  |
-| 5b   | `5ea0e83`    | CodeBuddy adapter 与有界离线生命周期      |
-| 6    | `32b2039`    | 外层 agent 接线、权限取消与报告依赖       |
-| 7    | `1d2f123`    | 报告消费者、MCP/inline buffer 与 tag 策略 |
-| 8    | 本节所在提交 | 独立分发复核、README、证据矩阵及平台限制  |
+| 步骤   | 本地提交     | 范围                                           |
+| ------ | ------------ | ---------------------------------------------- |
+| 0      | `a8b3a73`    | 兼容基线、环境与架构记录                       |
+| 1      | `5b6c0ed`    | 固定 SDK/runtime 布局与离线资格证据            |
+| 2      | `c089d36`    | 公共契约、规范化输入和产物                     |
+| 3      | `0518d32`    | 生命周期、取消清理与 Claude runtime            |
+| 4      | `03d2d9e`    | 独立 base-action 接入                          |
+| 5a     | `0906600`    | Codex adapter 与离线组合                       |
+| 5b     | `5ea0e83`    | CodeBuddy adapter 与有界离线生命周期           |
+| 6      | `32b2039`    | 外层 agent 接线、权限取消与报告依赖            |
+| 7      | `1d2f123`    | 报告消费者、MCP/inline buffer 与 tag 策略      |
+| 8      | `e3bf159`    | 独立分发复核、README、证据矩阵及平台限制       |
+| 8 补证 | 本节所在提交 | exec-git 原生 PID 夹具、原始基线及完整适用门禁 |
