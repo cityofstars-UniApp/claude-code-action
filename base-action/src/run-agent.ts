@@ -2,6 +2,7 @@ import { mkdir, realpath, stat } from "fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "path";
 import { createClaudeBackend } from "./backends/claude/adapter";
 import { createCodexBackend } from "./backends/codex/adapter";
+import { createCodeBuddyBackend } from "./backends/codebuddy/adapter";
 import {
   ArtifactWriterError,
   createArtifactWriter,
@@ -644,12 +645,15 @@ export function createAgentRunner(
 const productionRunners = {
   claude: createAgentRunner({ backend: createClaudeBackend() }),
   codex: createAgentRunner({ backend: createCodexBackend() }),
+  codebuddy: createAgentRunner({ backend: createCodeBuddyBackend() }),
 };
 
 export const runAgent: RunAgent = (request, options) => {
   const selected =
     request?.backend === "codex"
       ? productionRunners.codex
-      : productionRunners.claude;
+      : request?.backend === "codebuddy"
+        ? productionRunners.codebuddy
+        : productionRunners.claude;
   return selected(request, options);
 };

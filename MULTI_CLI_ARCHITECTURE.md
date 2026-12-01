@@ -1317,3 +1317,21 @@ metadata 验证进程需要 `C:/Program Files/Git/bin` 与 Bun bin 在当前进�
 - 独立包 typecheck、Codex/runner 限定 Prettier、限定编辑器诊断通过。根 typecheck 在并行步骤 6 的入口 harness 重构中发现两项类型错误，未把其算为通过，交由步骤 6 修正并在最终全套复验。
 
 未调用真实模型、GitHub/OIDC 或远程 runner。CodeBuddy、外层入口、报告和最终分发文档改动不纳入本步提交。
+
+### 步骤 5b：CodeBuddy 适配器（2026-12-02）
+
+步骤 5a 提交为 `0906600`。新增独立 CodeBuddy prepare/execution、归约器、fake query fixture，并在共享 runner 中注册明确的 CodeBuddy 选择；不复用 Claude parser，不改旧 API、legacy 文件或安装器。
+
+- 固定 SDK `@tencent-ai/agent-sdk@0.3.308`，CLI `2.188.0`。一次性 query 映射明确的 executable/cwd/model/system append、default permission、空 tools/allowedTools、strictMcpConfig、空 settingSources、persistSession false 和 abortController；后台任务强制关闭。不接受 raw argv/任意 backendOptions，也不使用 SDK 私有字段。
+- 首条 assistant/user 携带 session 时保留 session.started，再发内容事件；归约 text/tool/usage/result/is_error/max-turns/缺失终态，未知原生消息为固定诊断，原始异常不泄漏。structured 值按存在性处理，但生产 schema 请求因固定 SDK 未实际传递 outputFormat 而明确拒绝；不以 extraArgs 绕过。resume 因 persistSession false 拒绝，MCP/readiness/native controls/native capture 同样在 query 前拒绝。
+- cleanup 注册早于分配；共享 allocation promise 覆盖迟到 mkdtemp。取消后的 pending next 独立观察 late done/reject，确认停止后才能释放目录；late value 或永不响应的流保持未验证，不删除在用配置/凭据，critical cleanup 有界失败。interrupt ACK 不是子进程或进程树退出证据，exitCode 不猜测。
+- `createCodeBuddyBackend()` 全部 candidate 仍拒绝；即使将来 registry 验证，`prepareCodeBuddyExecution()` 仍因 ambient env merge、无有界取消和无公开进程监督三个硬缺口拒绝。fake query 只由显式 test backend 直接委托 execution，不存在 Action 输入、环境开关或生产 override。
+
+主任务离线验收（Windows x64、Bun `1.4.5`、Node `26.13.0`）：
+
+- `bun test --cwd base-action test/codebuddy-adapter.test.ts test/run-agent.test.ts --only-failures`：**95 pass / 0 fail，465 断言**（CodeBuddy 31 tests + runner 64 tests）。包含真实 runner 的成功、is_error 失败、超时，验证当前 result/events、唯一 run.finished、session 与清理。生产 prepare 对同一测试请求仍拒绝。
+- 确定性 allocation/abort/drain 交错验证 query 未启动、目录最终删除；late done/reject 均释放；不响应取消的流不假报退出/释放。独立包 typecheck、四个 CodeBuddy 文件与 runner 文件 Prettier、diff 空白检查通过。
+- 固定真实 SDK + 假 CLI 的协议/环境缺陷证据沿用步骤 1 的离线 qualification fixture；本步适配器组合使用 fake query，未把它算为真实 SDK transport 验证。真实 SDK 在所需隔离控制上的不足是保持生产关闭的原因，不能为了追加成功场景而跳过 capability gate。
+- 本轮独立包全套检查（之后 CodeBuddy 又增加了边界用例，非最终冻结结果）：**791 pass / 2 skip / 3 fail，4314 断言**；三个失败与步骤 0/3 的 Windows log URL cwd 和两个 POSIX mode 基线一致，未弱化断言，最终步骤 8 再复验。
+
+未运行真实模型、GitHub/OIDC 或远程 runner。外层入口、报告及 README 改动留待各自步骤独立验收提交。
