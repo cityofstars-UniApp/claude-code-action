@@ -1,0 +1,8 @@
+{
+  "name": "@anthropic-ai/claude-code-base-action-runtime-codex",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@openai/codex-sdk": "0.172.0"
+  }
+}

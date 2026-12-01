@@ -1,0 +1,8 @@
+# bun install runs from this directory in action.yml, so Bun picks up this file.
+#
+# optional = false keeps that install from downloading this platform's Claude
+# Agent SDK native CLI package. base-action passes an explicit Claude Code
+# executable path, so that bundled binary is never used, and a missing path
+# fails instead of quietly falling back to it.
+[install]
+optional = false

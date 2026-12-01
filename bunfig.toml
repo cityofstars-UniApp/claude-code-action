@@ -1,2 +1,9 @@
 # Intentionally minimal. action.yml pins --config to this file so bun resolves
 # its runtime config from the action directory rather than the workspace.
+#
+# optional = false keeps `bun install` in this directory from downloading this
+# platform's Claude Agent SDK native CLI package. The action passes an explicit
+# Claude Code executable path, so that bundled binary is never used, and a
+# missing path fails instead of quietly falling back to it.
+[install]
+optional = false

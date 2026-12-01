@@ -1102,3 +1102,69 @@ CodeBuddy 配置必须选择已验证的 profile；不支持时有意失败，�
 Windows 既有平台限制单列：metadata 的两个 SIGINT 清理测试超时（Git Bash 可运行其余 17 项）；`cancel.test.ts` 自行跳过 8 项；config/fetch-depth 的 `file:///tmp/...` 被 Git for Windows 解释为不存在的网络样式路径；config-paths/tool-config/restore-config 的链接、大小写和 `mkdir('.')` 行为不同；git wrappers 的 POSIX shell/PID 与路径语义、session-guard 的 mode/FIFO/链接、SSH 的 POSIX mode、image-downloader 的斜杠期望不成立。未将这些测试跳过或放宽断言来制造全绿。
 
 已知待迁移问题：独立 `src/index.ts` 的 catch 调用 `process.exit(1)`，不能依赖其 finally 清理联合身份；在步骤 3/4 改为等待清理并设置退出码。旧结构化顶层 falsy 行为保持兼容，新契约另行支持 false/0/null。步骤 1 的 SDK/CLI 执行资格、模型凭据和本地 MCP 尚未验收；本步证据不开放任何新 backend/profile。
+
+### 步骤 1：SDK/CLI 配套与依赖资格（2026-12-01）
+
+步骤 0 提交为 `a8b3a73`。本步固定候选版本、实现预置 SDK 解析/显式准备工具，并新增真实 SDK + 假 CLI 的可重复协议资格测试。用户已另行安装 Bun，确认 `C:/Users/Admin/.bun/bin/bun.exe` 为 `1.4.5`；后续命令使用此版本，Node 为 `26.13.0`。尚未在 workflow 所固定的 Bun `1.4.4` 或 Linux 上运行，本步不更改 workflow 或既有 CLI 安装版本。
+
+| backend   | 固定 SDK                                 | 本地 CLI                                 | Windows 协议 fixture                          | 本地真实模型                                                      | profile 支持声明                                                |
+| --------- | ---------------------------------------- | ---------------------------------------- | --------------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------- |
+| Claude    | `@anthropic-ai/claude-agent-sdk@0.3.333` | `2.1.333`                                | 通过，含权限回调与 MCP status 模拟响应        | 失败：CLI 返回未登录；未重试                                      | 三种 profile 均 candidate                                       |
+| Codex     | `@openai/codex-sdk@0.172.0`              | `0.172.0`                                | 通过，含 Bun 导入、schema 文件、resume 与取消 | 一次只读往返返回 `QUALIFY-LOCAL-OK`，约 8.2 秒；另有 1 秒超时观察 | 三种 profile 均 candidate；模型往返不证明隔离                   |
+| CodeBuddy | `@tencent-ai/agent-sdk@0.3.308`          | `2.188.0`，bundled manifest 匹配全局安装 | 通过，包含明确的能力缺口断言                  | 因先前个人认证/日志路径沙箱拒绝而跳过，不绕过、不重试             | 三种 profile 均 candidate，静默取消缺口阻止开放需有界监管的组合 |
+
+Linux 的全部 backend/profile 组合未验证。Windows 持久运行与完整进程树监管标记 unsupported；其余组合未验证。注册表的 18 个 OS/backend/profile 条目均未开放，`verified` 和 `realControlVerified` 为 false。此矩阵只记录证据，不把 CLI 参数、模拟 ACK 或模型回复当作真实策略保证。
+
+依赖布局与固定版本：
+
+- 根和独立包固定 Claude SDK `0.3.333`，lock 同步；两个 `bunfig.toml` 设置 `[install] optional = false`，省略 SDK 可选平台 CLI。执行入口仍使用现有显式 Claude 路径。旧公开 `runClaude()` 的可选路径类型保持不变；不将它无路径时的 SDK 行为算作新 preinstalled 保证。
+- Codex 和 CodeBuddy 分别位于 `base-action/runtime-sdks/<backend>`，各自有独立 manifest/lock。基础安装不会安装这两个 backend。Codex SDK 自身不包含平台 CLI；CodeBuddy SDK 实际包含完整 CLI，准备时会下载，未剥离包内容。
+- `scripts/prepare-sdk.ts <backend>` 是操作者显式准备步骤，不由执行代码调用；复用注册表版本，执行冻结 lock、禁止生命周期脚本、忽略 optional 的安装，子环境只保留系统/代理/证书白名单，不转发模型、GitHub 或 IDE token。
+- `resolveSdkModule()` 只读取固定本地布局、核对包名/版本/入口及真实路径边界；缺失或不匹配即失败，不安装、不向上搜索、不切 backend。Codex 仅 ESM `exports.import` 不能使用 CommonJS resolve，已改为读取固定包 manifest 的声明入口；被 exports 隐藏的根入口不回退到 main。
+- 普通 action 的既有 CLI pin 仍为 `2.1.332`；本步仅证明本地 `2.1.333` 的协议/导入和未登录结果，不宣称 managed pin 已验收。新版本选择与 managed 安装将在入口迁移时统一，未验证组合继续拒绝。
+
+可在仓库根运行（PowerShell 将用户 Bun bin 加到当前进程 PATH；不修改个人配置）：
+
+```powershell
+$env:PATH = "$env:USERPROFILE/.bun/bin;C:/Program Files/Git/bin;" + $env:PATH
+bun install --frozen-lockfile --ignore-scripts --omit optional
+bun run base-action/scripts/prepare-sdk.ts claude
+bun run base-action/scripts/prepare-sdk.ts codex
+bun run base-action/scripts/prepare-sdk.ts codebuddy
+bun test base-action/test/backend-registry.test.ts base-action/test/qualify-local.test.ts base-action/test/run-claude-sdk.test.ts base-action/test/run-claude.test.ts base-action/test/execution-file.test.ts
+bun test ./base-action/test/sdk-qualification.ts
+bun run typecheck
+bun run --cwd base-action typecheck
+bun x --no-install tsc --noEmit --strict --noUnusedLocals --noUnusedParameters --noUncheckedIndexedAccess --target ESNext --module ESNext --moduleResolution bundler --lib ESNext --types bun,node --skipLibCheck base-action/scripts/prepare-sdk.ts base-action/scripts/qualify-local.ts
+```
+
+根/独立包/两个可选 SDK 的冻结 lock 安装全部退出 0、无需 lock 改写；准备脚本再运行显示 no changes。定向兼容/注册表/工具用例最初 67 pass，随后工具追加部分事件回归；真实 SDK 协议用例 24 pass / 0 fail，161 个断言，两包类型检查及独立工具 tsc 通过。最终提交前的完整适用检查结果另见本节结尾。
+
+`test/sdk-qualification.ts` 必须显式带 `./` 单独运行：它不使用默认 test 文件名，避免选装 SDK 缺失影响默认套件，也避免旧测试的进程级 `mock.module()` 替换真实 Claude SDK。Codex 假可执行入口在 Windows 使用 Node `module.registerHooks` 测试代理，原 SDK 不打补丁；该代理要求 Node 22.15+/23.5+，缺少时明确 skip，不能据此声称旧 Node 已通过。测试使用隔离目录、仅记录白名单环境及模拟消息；取消检查真实 fixture PID 退出，并区分 fixture 30 秒自停，不声称完整进程树已回收。
+
+本次协议发现及后续适配约束：
+
+- Claude 的 `is_error` result 不自动抛异常，须自行归约失败；取消直接子进程约需 7 秒，宿主不能提前退出。schema 用公共 `outputFormat` 或旧兼容参数；无模型登录，真实 schema/MCP/resume 尚未验证。
+- Codex 的 env 替换宿主环境；工作目录经 `--cd` 传输，进程 cwd 本身沿用宿主。`turn.failed` 且退出 0 仍是失败；必须排空流才能观察 SDK 的非零退出错误，部分事件在流末异常时也保留。schema 临时文件与 resume 参数传输通过，不证明真实 session 恢复或 schema 执行能力。
+- CodeBuddy 的 env 合并宿主变量，且调用方可将后台禁用值覆盖为 0；适配器须剥离未批准变量并强制 `CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS=1`。`settingSources` 省略和空数组都传 `none`，与 Claude 的区别已覆盖。
+- CodeBuddy `outputFormat` 虽有类型声明但未传到 transport；公共 `extraArgs` 可传 `--json-schema`，仅 fixture 证明传输，真实 CLI 接受/执行该参数未验证。schema 功能不得据此开放。
+- CodeBuddy 非零退出且无 result 时可静默 EOF，必须要求成功终态。静默子进程不会因 abort、interrupt ACK 或 Query.return 而结束；一次性 Query 没有公开 close，测试由宿主对本次 fixture PID 收尾。此为真实 SDK 对假 CLI 的负面证据，不能靠私有字段或把 ACK 当退出绕过。
+- canUseTool 允许/拒绝、request ID 关联和 MCP connected/failed 状态均有模拟控制协议证据；真实规则覆盖、配置发现、MCP readiness/工具执行及本地 session 存储仍待对应适配器阶段验收。
+
+真实调用工具仅覆盖 win32-x64 的已观察 npm 布局，默认不调用模型：
+
+```powershell
+bun run base-action/scripts/qualify-local.ts --preflight --backend claude
+bun run base-action/scripts/qualify-local.ts --preflight --backend codex
+# 以下显式连接模型服务，不属于默认测试
+bun run base-action/scripts/qualify-local.ts --backend codex --timeout-ms 90000
+bun run base-action/scripts/qualify-local.ts --backend claude --timeout-ms 90000
+```
+
+工具不输出自由模型文本或原始 SDK stderr/错误，仅记录标识匹配、固定错误码与受控诊断；单元测试覆盖日志隐私、终态后异常、部分事件、工具事件审计。最初 Codex 真实成功发生于工具最终审查修正前；修正后只运行离线 preflight/单测，不重复消耗模型额度，也不将旧调用冒充最终工具的真实复验。Claude 的现有登录文件存在不代表凭据有效，真实结果为未登录。
+
+个人现有登录未被复制或打印，GitHub/IDE token 不转发给模型 CLI。Codex 的个人 home 配置仍可能被加载，本工具的 read-only/never 和“勿调用工具”prompt 不提供配置或 MCP 隔离；观察到工具事件会判资格失败，不能撤销已经发生的工具行为。因此成功仅证明模型往返，不开放 profile。Codex 没有 persistSession 开关，真实调用在个人 `~/.codex` 写入会话 rollout/sqlite 状态；没有修改个人配置或全局 Git。严格 session/配置隔离仍是后续准入条件。
+
+步骤 1 最终验收：定向注册表/工具/旧兼容测试 **68 pass / 0 fail**（336 断言）；独立真实 SDK fixture **24 pass / 0 fail**（161 断言）；实际外层入口相关 3 文件 **44 pass / 0 fail**；默认独立包 **250 pass / 3 fail**（253 tests / 15 files），3 项均为步骤 0 相同的 Windows console/CWD 和 POSIX mode 基线失败，没有新增失败。根与独立包 typecheck、format:check、显式工具 tsc、编辑器诊断、diff 空白检查和 17 job hardening 均通过。未重复运行已记录的根全部平台密集测试；不得将本次定向通过描述成根全套通过。
+
+步骤 1 以固定版本和正/负证据收口：缺少 Claude 登录、CodeBuddy 沙箱授权及 Linux 环境不阻塞独立离线实现；未验证的策略/schema/MCP/resume 能力不开放，后续步骤按该边界实施。真实 CodeBuddy 重试须由操作者解决沙箱限制后明确要求，本步不提供绕过方案。
