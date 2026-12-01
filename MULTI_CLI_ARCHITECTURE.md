@@ -1,6 +1,6 @@
 # base-action 多 CLI 分发架构
 
-状态：实施中。步骤 0 正在验收兼容基线；多 backend 运行时尚未实现。具体执行记录见第 18 节，设计要求不代表已验证支持。
+状态：实施中。步骤 0–5b 已分别本地提交，共享 runner 与三个适配器已完成离线实现；步骤 6 正在验收外层接线。所有 backend/platform/profile 仍为关闭的 candidate，没有真实模型或生产资格声明。具体证据与限制见第 18 节，设计要求不代表已验证支持。
 
 日期：2026-12-01。
 
@@ -1335,3 +1335,23 @@ metadata 验证进程需要 `C:/Program Files/Git/bin` 与 Bun bin 在当前进�
 - 本轮独立包全套检查（之后 CodeBuddy 又增加了边界用例，非最终冻结结果）：**791 pass / 2 skip / 3 fail，4314 断言**；三个失败与步骤 0/3 的 Windows log URL cwd 和两个 POSIX mode 基线一致，未弱化断言，最终步骤 8 再复验。
 
 未运行真实模型、GitHub/OIDC 或远程 runner。外层入口、报告及 README 改动留待各自步骤独立验收提交。
+
+### 步骤 6：实际外层 agent mode 本地集成（2026-12-02）
+
+步骤 5b 提交为 `5ea0e83`。根 metadata 对齐中立 inputs/outputs；外层保留 GitHub 身份、actor/bot/write 授权、fork 判断、可信配置恢复和 Git/session 保护，显式 agent 分支调用 `executeAgentContract()` → 真实共享 runner，不重复执行旧 Claude 安装、WIF/settings/plugins。默认输入仍走 legacy Claude，保留旧输出、异常和固定 execution 数组；未知 backend 在任何 token/API/prepare/install 之前明确 `INVALID_INPUT`，不静默回退。
+
+- 宿主上下文仅由调用方显式注入的 branded 对象提供；不能从 cwd、`GITHUB_WORKSPACE`、`RUNNER_TEMP`、配置文件或模型登录推导授权。资格覆盖必须同时有显式 fake backend/runner。生产无 host，18 个平台/backend/profile 组合仍 candidate、`realControlVerified: false`，因此本步是离线编排接线，不是生产开放。
+- prepare 返回中立 prompt/MCP 意图，agent 请求不写旧固定 prompt 文件；未映射 MCP、tag 契约、不可信 checkout 或无法表达的 native deny 规则在模型前明确拒绝。没有静默丢弃 MCP 或弱化命令限制。因 MCP 被拒绝，外层不预分配 run buffer，也不宣称新 backend 评论生产链路已通。
+- 可注销异步取消桥覆盖 setup/prepare/runner；token 获取前和各异步边界检查取消。失败/取消/超时输出必须是非成功。注入 runner 若取消后仍返回 success 则拒绝发布，不重写已提交 manifest；真实 runner 自己将取消终态持久化为 cancelled。私有 fork 持有新增模型凭据时仍经过 actor/write 授权；静态云凭据也防守识别，不输出值。CodeBuddy 名称识别不等于真实凭据读取已验证。
+- 规范化报告 reader 和 `update-comment-link` 的 outcome 分支作为本步编译依赖一并提交。只读当前 runId/backend/marker/manifest/events，校验真实目录（包含 symlink/junction 边界），不把 manifest 当 `Turn[]`；未知费用不填零。usage 重复 turn 快照只替换当前贡献，不丢此前回合或独立 delta；无 turnId 且新回合完全不产生活动时无法确定边界，保留明确限制。agent 模式目前没有 commentId，tag 契约又关闭，所以 normalized tracking comment 接线当前不可达，仅组件 mock 验证；step summary 是实际入口可达消费端。
+- 独立 `always()` token 撤销与 SSH 清理配置保留；本地 metadata 不能证明真实 GitHub runner 的 always 保证。prepare 已写入的 Git 认证配置不由后置 session 快照回滚，沿用 legacy 生命周期，不把它算作新增的凭据清理证明。
+
+harness 隔离与事故记录：早期进程内入口 harness 曾错误使用主仓库 cwd，配置恢复影响了 tracked 配置、主仓库 Git 与测试全局 insteadOf。已按原始证据恢复受影响 tracked 文件、origin 与 remote ref，移除新增本地身份/exclude；仅用户明确授权的测试全局规则被移除。该危险 harness 已替换，不再使用。最终每个场景都在独立子进程和临时 Git checkout 中运行，显式隔离 HOME/USERPROFILE/GIT 配置，14 个关键文件、主仓库 `.git/config` 和用户 `.gitconfig` 前后哈希不变；fetch/http/https 只允许一个 loopback GitHub 替身 origin，未知请求失败。未删除项目 `.codebuddy`。
+
+主任务复验（Windows x64 / Bun `1.4.5` / Node `26.13.0`，全部离线）：
+
+- `bun test test/agent-entrypoint.test.ts test/modes/agent.test.ts test/create-prompt.test.ts test/github-context.test.ts test/agent-mode-moderation.test.ts test/normalized-report.test.ts test/update-comment-link.test.ts --only-failures`：**196 pass / 0 fail，672 断言**。覆盖三 backend ID fake backend + 真实 runner、成功/失败/取消/超时、当前产物/唯一终态、无 host/资格/profile/tag/MCP/untrusted 拒绝、未知 backend、权限及 fork 凭据边界；不代表三个真实 SDK 均经过外层入口。
+- `bun test test/action-metadata.test.ts base-action/test/readme.test.ts --test-name-pattern '^(?!.*should let Bun clean up when the step is interrupted).*$' --only-failures`：**32 pass / 2 filtered / 0 fail，189 断言**。两个精确过滤项仍是既有 Windows SIGINT 超时，不改失败断言。`bun test test/cancel.test.ts --only-failures`：**11 pass / 8 skip / 0 fail，38 断言**，八项为 POSIX 限制。
+- 根/独立包 typecheck、根/独立包完整 Prettier、限定编辑器诊断通过；workflow hardening：**17 jobs 通过**（使用工作区局部 PyYAML）。本步改动经限定暂存和 `git diff --check` 后本地提交，报告/inline/tag 其余实现留步骤 7，README 和独立分发证据留步骤 8。
+
+本阶段真实模型、本地已登录 CLI 实战、真实 GitHub/OIDC、远程 runner 均按用户最新约束暂缓；本地 MCP 协议和评论替身组件验证在步骤 7 另记，不冒充外层生产能力。

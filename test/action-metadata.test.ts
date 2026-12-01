@@ -146,12 +146,17 @@ async function runStep(path: string, fakeBun: string, interrupt = false) {
     writeFileSync(join(dir, "bun"), `#!/bin/bash\n${fakeBun}\n`, {
       mode: 0o755,
     });
+    const shell = Bun.which("bash");
+    if (shell === null) throw new Error("metadata harness requires Git Bash");
+    const shellDir = shell.replace(/[\\/][^\\/]+$/, "");
     const child = spawn(
-      "bash",
+      shell,
       ["--noprofile", "--norc", "-e", "-o", "pipefail", join(dir, "step.sh")],
       {
         env: {
-          PATH: `${dir}:${process.env.PATH}`,
+          PATH: [dir, shellDir, process.env.PATH ?? ""].join(
+            process.platform === "win32" ? ";" : ":",
+          ),
           STEP: join(dir, "step.sh"),
         },
         stdio: ["ignore", "pipe", "inherit"],
@@ -210,6 +215,11 @@ describe("action metadata", () => {
       github_token: "run.github_token",
       structured_output: "run.structured_output",
       session_id: "run.session_id",
+      backend: "run.backend",
+      run_status: "run.run_status",
+      result_file: "run.result_file",
+      events_file: "run.events_file",
+      native_execution_file: "run.native_execution_file",
     });
   });
 

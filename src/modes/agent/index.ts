@@ -1,5 +1,6 @@
 import { mkdir, rm, writeFile } from "fs/promises";
 import { prepareMcpConfig } from "../../mcp/install-mcp-server";
+import { AgentRunCancelledError } from "../../agent-execution";
 import { parseAllowedTools } from "./parse-tools";
 import {
   configureGitAuth,
@@ -45,13 +46,39 @@ export async function prepareAgentMode({
   context,
   octokit,
   githubToken,
+  writePromptFile = true,
+  signal,
+  inlineCommentBufferPath,
 }: {
   context: GitHubContext;
   octokit: Octokits;
   githubToken: string;
+  /**
+   * Write the legacy fixed prompt file. The backend-neutral contract passes the
+   * prompt text in its request instead and lets the shared runner own a private
+   * request file, so it must not rely on this implicit file.
+   */
+  writePromptFile?: boolean;
+  /**
+   * Host lifecycle signal. It is checked before and after every asynchronous
+   * side effect, so a cancelled run stops preparing instead of continuing to
+   * configure git or write files and MCP definitions.
+   */
+  signal?: AbortSignal;
+  /**
+   * Absolute, run-owned inline comment buffer path. The entry point chooses it
+   * before prepare, because the MCP server definitions are written here.
+   */
+  inlineCommentBufferPath?: string;
 }) {
+  const throwIfCancelled = () => {
+    if (signal?.aborted) throw new AgentRunCancelledError();
+  };
+
+  throwIfCancelled();
   // Check if actor is human (prevents bot-triggered loops)
   await checkHumanActor(octokit.rest, context);
+  throwIfCancelled();
 
   // Configure git authentication for agent mode (same as tag mode)
   // SSH signing takes precedence if provided
@@ -61,6 +88,7 @@ export async function prepareAgentMode({
   if (useSshSigning) {
     // Setup SSH signing for commits
     await setupSshSigning(context.inputs.sshSigningKey);
+    throwIfCancelled();
 
     // Still configure git auth for push operations (user/email and remote URL)
     const user = {
@@ -73,6 +101,7 @@ export async function prepareAgentMode({
       console.error("Failed to configure git authentication:", error);
       // Continue anyway - git operations may still work with default config
     }
+    throwIfCancelled();
   } else if (!useApiCommitSigning) {
     // Use bot_id and bot_name from inputs directly
     const user = {
@@ -87,6 +116,7 @@ export async function prepareAgentMode({
       console.error("Failed to configure git authentication:", error);
       // Continue anyway - git operations may still work with default config
     }
+    throwIfCancelled();
   } else {
     // Commits go through the GitHub API, so no git user setup is needed, but
     // the credential actions/checkout left in git config should still be
@@ -97,21 +127,27 @@ export async function prepareAgentMode({
       console.error("Failed to configure git credentials:", error);
       // Continue anyway - git operations may still work with default config
     }
+    throwIfCancelled();
   }
 
   // Create prompt directory. Clear any stale files from a prior invocation first —
   // see src/create-prompt/index.ts for context (non-ephemeral self-hosted runners
   // do not reliably honor the RUNNER_TEMP cleanup contract).
-  const promptDir = `${process.env.RUNNER_TEMP || "/tmp"}/claude-prompts`;
-  await rm(promptDir, { recursive: true, force: true });
-  await mkdir(promptDir, { recursive: true });
-
+  //
   // Write the prompt file - use the user's prompt directly
   const promptContent =
     context.inputs.prompt ||
     `Repository: ${context.repository.owner}/${context.repository.repo}`;
 
-  await writeFile(`${promptDir}/claude-prompt.txt`, promptContent);
+  if (writePromptFile) {
+    const promptDir = `${process.env.RUNNER_TEMP || "/tmp"}/claude-prompts`;
+    throwIfCancelled();
+    await rm(promptDir, { recursive: true, force: true });
+    await mkdir(promptDir, { recursive: true });
+    throwIfCancelled();
+    await writeFile(`${promptDir}/claude-prompt.txt`, promptContent);
+    throwIfCancelled();
+  }
 
   // Parse allowed tools from user's claude_args
   const userClaudeArgs = process.env.CLAUDE_ARGS || "";
@@ -130,6 +166,7 @@ export async function prepareAgentMode({
     defaultBranch;
 
   // Get our GitHub MCP servers config
+  throwIfCancelled();
   const ourMcpConfig = await prepareMcpConfig({
     githubToken,
     owner: context.repository.owner,
@@ -140,7 +177,9 @@ export async function prepareAgentMode({
     allowedTools,
     mode: "agent",
     context,
+    ...(inlineCommentBufferPath !== undefined && { inlineCommentBufferPath }),
   });
+  throwIfCancelled();
 
   // Build final claude_args with multiple --mcp-config flags. The user's come last,
   // so another --permission-mode there wins.
@@ -162,6 +201,20 @@ export async function prepareAgentMode({
       baseBranch: baseBranch,
       currentBranch: baseBranch, // Use base branch as current when creating new branch
       claudeBranch: claudeBranch,
+    },
+    /**
+     * Neutral prompt intent: the text this run must execute, including the
+     * repository fallback. The Claude path reads it through `claudeArgs` and a
+     * prompt file; a backend-neutral run passes it as its own request.
+     */
+    prompt: { text: promptContent },
+    /**
+     * Neutral MCP intent. `serverIds` are the action's own servers; empty is
+     * the only value a run without a trusted MCP mapping may proceed with.
+     */
+    mcp: {
+      serverIds: Object.keys(ourConfig.mcpServers ?? {}) as string[],
+      configuredByUser: /(^|\s)--mcp-config(\s|=|$)/.test(userClaudeArgs),
     },
     mcpConfig: ourMcpConfig,
     claudeArgs,

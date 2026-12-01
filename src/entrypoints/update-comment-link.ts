@@ -17,6 +17,8 @@ import { GITHUB_SERVER_URL } from "../github/api/config";
 import { checkAndCommitOrDeleteBranch } from "../github/operations/branch-cleanup";
 import { updateClaudeComment } from "../github/operations/comments/update-claude-comment";
 import { encodeBranchNameForUrl } from "../github/operations/comments/common";
+import { parseAgentRunOutcome } from "../../base-action/src/contracts";
+import type { AgentRunOutcome } from "../../base-action/src/contracts";
 
 export type UpdateCommentLinkParams = {
   commentId: number;
@@ -37,7 +39,57 @@ export type UpdateCommentLinkParams = {
    * commits the revert onto the PR author's branch.
    */
   restoredConfigPaths?: string[];
+  /**
+   * Validated normalized outcome for the current run. When provided, status
+   * and duration (and the optional cost below) replace the legacy
+   * execution-file array; the old array is not read. It is re-validated here
+   * so a malformed value cannot silently render a wrong status.
+   */
+  agentOutcome?: AgentRunOutcome;
+  /**
+   * Cost known for this run, from normalized usage events. Omitted when the
+   * backend did not report it: an unknown cost is never shown as zero.
+   */
+  agentCostUsd?: number;
 };
+
+export type AgentOutcomeCommentDetails = {
+  actionFailed: boolean;
+  executionDetails: {
+    total_cost_usd?: number;
+    duration_ms: number;
+  };
+  errorDetails?: string;
+};
+
+/**
+ * Derives the comment's status, duration and optional cost from a validated
+ * outcome. Kept separate from the legacy execution-file array: the outcome is
+ * the runner's final word, and an absent cost stays absent.
+ */
+export function agentOutcomeCommentDetails(
+  outcome: AgentRunOutcome,
+  agentCostUsd?: number,
+): AgentOutcomeCommentDetails {
+  if (agentCostUsd !== undefined) {
+    if (!Number.isFinite(agentCostUsd) || agentCostUsd < 0) {
+      throw new Error(
+        "agentCostUsd must be a non-negative finite number when provided",
+      );
+    }
+  }
+
+  return {
+    actionFailed: outcome.status !== "success",
+    executionDetails: {
+      duration_ms: outcome.durationMs,
+      ...(agentCostUsd !== undefined && { total_cost_usd: agentCostUsd }),
+    },
+    ...(outcome.error && {
+      errorDetails: `${outcome.error.code}: ${outcome.error.message}`,
+    }),
+  };
+}
 
 export async function updateCommentLink(
   params: UpdateCommentLinkParams,
@@ -170,7 +222,9 @@ export async function updateCommentLink(
     }
   }
 
-  // Check if action failed and read output file for execution details
+  // Check if action failed and read execution details. A normalized outcome
+  // is authoritative when present, so the legacy execution-file array is not
+  // read at all: its status can disagree with the runner's real outcome.
   let executionDetails: {
     total_cost_usd?: number;
     duration_ms?: number;
@@ -179,9 +233,22 @@ export async function updateCommentLink(
   let actionFailed = false;
   let errorDetails: string | undefined;
 
+  const agentOutcome =
+    params.agentOutcome !== undefined
+      ? parseAgentRunOutcome(params.agentOutcome)
+      : undefined;
+  const agentDetails =
+    agentOutcome !== undefined
+      ? agentOutcomeCommentDetails(agentOutcome, params.agentCostUsd)
+      : undefined;
+
   if (!params.prepareSuccess && params.prepareError) {
     actionFailed = true;
     errorDetails = params.prepareError;
+  } else if (agentDetails) {
+    actionFailed = agentDetails.actionFailed;
+    executionDetails = agentDetails.executionDetails;
+    errorDetails = agentDetails.errorDetails;
   } else {
     // Check for existence of output file and parse it if available
     try {

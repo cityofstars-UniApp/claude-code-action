@@ -174,12 +174,69 @@ inputs:
     required: false
     default: ""
 
+  # Backend-neutral agent contract (candidate). The names and defaults match the
+  # standalone base action so a workflow can move between the two. Nothing here
+  # is qualified yet: a run that selects this contract is refused before a
+  # backend is prepared, installed or asked for a model response.
+  agent_backend:
+    description: "Agent backend to run ('claude', 'cc', 'codex' or 'codebuddy'). Choosing a non-Claude backend selects the backend-neutral contract (candidate)."
+    required: false
+    default: "claude"
+  agent_version:
+    description: "Version of the selected backend to use. Empty selects the version verified for that backend instead of resolving 'latest' (candidate)."
+    required: false
+    default: ""
+  path_to_agent_executable:
+    description: "Optional path to a custom backend executable. Skips the download, but the path, version and policy are still verified (candidate)."
+    required: false
+    default: ""
+  install_policy:
+    description: "Backend installation policy: 'auto', 'managed' or 'preinstalled' (candidate)."
+    required: false
+    default: "auto"
+  agent_args:
+    description: "JSON array of supported argument tokens for the selected backend, not a shell command (candidate). Defaults to no arguments."
+    required: false
+    default: "[]"
+  agent_config:
+    description: "Path to a versioned, non-secret JSON configuration file. Required by the backend-neutral contract, which refuses to run without an explicit policy.profile (candidate)."
+    required: false
+    default: ""
+  working_directory:
+    description: "Explicit working directory for the run (candidate). Legacy Claude runs keep CLAUDE_WORKING_DIR and the workspace fallback."
+    required: false
+    default: ""
+  model:
+    description: "Backend-native model ID. No cross-backend model name translation is performed (candidate)."
+    required: false
+    default: ""
+  timeout_seconds:
+    description: "Positive integer run deadline for the backend-neutral contract. Empty keeps the job-controlled legacy timing (candidate)."
+    required: false
+    default: ""
+  output_schema_file:
+    description: "Path to a JSON Schema file used for native constrained output and local validation (candidate)."
+    required: false
+    default: ""
+  resume_session:
+    description: "JSON object with 'backend' and 'id' used to resume a prior session of that backend (candidate)."
+    required: false
+    default: ""
+  execution_format:
+    description: "Execution format: 'auto', 'legacy-claude' or 'normalized-v1' (candidate). 'auto' keeps legacy Claude output and selects normalized-v1 for other backends."
+    required: false
+    default: "auto"
+  capture_native_output:
+    description: "Capture a credential-filtered local native record for debugging. The record is never uploaded (candidate)."
+    required: false
+    default: "false"
+
 outputs:
   conclusion:
     description: "Execution status of Claude Code ('success' or 'failure')"
     value: ${{ steps.run.outputs.conclusion }}
   execution_file:
-    description: "Path to the Claude Code execution output file"
+    description: "Path to the Claude Code execution output file. On the backend-neutral contract this points at the normalized result manifest; read result_file instead of guessing the format"
     value: ${{ steps.run.outputs.execution_file }}
   branch_name:
     description: "The branch created by Claude Code for this execution"
@@ -193,6 +250,21 @@ outputs:
   session_id:
     description: "The Claude Code session ID that can be used with --resume to continue this conversation"
     value: ${{ steps.run.outputs.session_id }}
+  backend:
+    description: "Normalized backend ID that ran ('claude', 'codex' or 'codebuddy') (candidate)"
+    value: ${{ steps.run.outputs.backend }}
+  run_status:
+    description: "Normalized run status ('success', 'failure', 'cancelled' or 'timed_out') (candidate)"
+    value: ${{ steps.run.outputs.run_status }}
+  result_file:
+    description: "Path to the run's normalized result manifest. Read this on the backend-neutral contract instead of guessing a format (candidate)"
+    value: ${{ steps.run.outputs.result_file }}
+  events_file:
+    description: "Path to the run's normalized events file (candidate)"
+    value: ${{ steps.run.outputs.events_file }}
+  native_execution_file:
+    description: "Path to the optional, credential-filtered native execution record (candidate)"
+    value: ${{ steps.run.outputs.native_execution_file }}
 
 runs:
   using: "composite"
@@ -344,6 +416,23 @@ runs:
         INPUT_PLUGINS: ${{ inputs.plugins }}
         INPUT_PLUGIN_MARKETPLACES: ${{ inputs.plugin_marketplaces }}
         PATH_TO_CLAUDE_CODE_EXECUTABLE: ${{ inputs.path_to_claude_code_executable }}
+
+        # Backend-neutral agent contract inputs (candidate). The same names as
+        # the standalone base action; the entry point refuses the contract until
+        # a host-qualified backend exists.
+        INPUT_AGENT_BACKEND: ${{ inputs.agent_backend }}
+        INPUT_AGENT_VERSION: ${{ inputs.agent_version }}
+        INPUT_PATH_TO_AGENT_EXECUTABLE: ${{ inputs.path_to_agent_executable }}
+        INPUT_INSTALL_POLICY: ${{ inputs.install_policy }}
+        INPUT_AGENT_ARGS: ${{ inputs.agent_args }}
+        INPUT_AGENT_CONFIG: ${{ inputs.agent_config }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working_directory }}
+        INPUT_MODEL: ${{ inputs.model }}
+        INPUT_TIMEOUT_SECONDS: ${{ inputs.timeout_seconds }}
+        INPUT_OUTPUT_SCHEMA_FILE: ${{ inputs.output_schema_file }}
+        INPUT_RESUME_SESSION: ${{ inputs.resume_session }}
+        INPUT_EXECUTION_FORMAT: ${{ inputs.execution_format }}
+        INPUT_CAPTURE_NATIVE_OUTPUT: ${{ inputs.capture_native_output }}
 
         # Model configuration
         NODE_VERSION: ${{ env.NODE_VERSION }}

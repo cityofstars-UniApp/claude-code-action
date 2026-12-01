@@ -32,7 +32,7 @@ import {
   isPullRequestReviewCommentEvent,
   isWorkflowRunEvent,
 } from "../github/context";
-import type { GitHubContext } from "../github/context";
+import type { GitHubContext, GitHubContextSource } from "../github/context";
 import { detectMode } from "../modes/detector";
 import { prepareTagMode } from "../modes/tag";
 import { prepareAgentMode } from "../modes/agent";
@@ -76,11 +76,49 @@ import { validateEnvironmentVariables } from "../../base-action/src/validate-env
 import { setupClaudeCodeSettings } from "../../base-action/src/setup-claude-code-settings";
 import { installPlugins } from "../../base-action/src/install-plugins";
 import { preparePrompt } from "../../base-action/src/prepare-prompt";
-import { onCancel } from "../../base-action/src/cancel";
+import {
+  onCancel,
+  registerAsyncCancellation,
+} from "../../base-action/src/cancel";
 import { escapeConsoleOutput } from "../../base-action/src/log";
 import { runClaude } from "../../base-action/src/run-claude";
 import type { ClaudeRunResult } from "../../base-action/src/run-claude-sdk";
 import { setExecutionFileOutputIfPresent } from "../../base-action/src/execution-file";
+import {
+  collectActionInputs,
+  readActionInput,
+  requiresTrustedHostContext,
+} from "../../base-action/src/action-inputs";
+import { ContractValidationError } from "../../base-action/src/contracts";
+import type { AgentRunOutcome } from "../../base-action/src/contracts";
+import {
+  AgentRunCancelledError,
+  agentContractErrorText,
+  executeAgentContract,
+  publishAgentOutcome,
+} from "../agent-execution";
+import type { AgentContractSeams } from "../agent-execution";
+import {
+  formatNormalizedReport,
+  readNormalizedRunReport,
+} from "./normalized-report";
+
+/**
+ * Host-owned collaborators for a local harness. Production calls `run()` with
+ * no arguments: it has no trusted host, so the agent contract is refused
+ * rather than authorized from the cwd or `RUNNER_TEMP`. There is no
+ * environment-variable bypass.
+ */
+export interface RunDependencies extends AgentContractSeams {
+  /** Environment-style input snapshot; defaults to the process environment. */
+  readonly inputs?: Readonly<Record<string, string | undefined>>;
+  /** Absolute base directory; defaults to `process.cwd()`. */
+  readonly cwd?: string;
+  /** Explicit event source; defaults to `@actions/github`'s context. */
+  readonly context?: GitHubContextSource;
+  /** Registrable cancellation bridge; the default is the production one. */
+  readonly registerCancellation?: typeof registerAsyncCancellation;
+}
 
 // Exported for unit testing. `set -o pipefail` makes curl's non-zero exit
 // propagate through the pipe so the install retry logic actually triggers
@@ -183,12 +221,175 @@ async function writeStepSummary(executionFile: string): Promise<void> {
   }
 }
 
+interface Deferred<T> {
+  readonly promise: Promise<T>;
+  resolve(value: T): void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((ok) => {
+    resolve = ok;
+  });
+  return { promise, resolve };
+}
+
+/**
+ * Reads the committed normalized report for this run, or `undefined` when the
+ * manifest is not readable. A missing report must never fail the step: it is a
+ * reporting concern, and the outcome itself is already published.
+ */
+function tryReadAgentReport(
+  outcome: AgentRunOutcome,
+): ReturnType<typeof readNormalizedRunReport> | undefined {
+  const resultFile = outcome.artifacts.resultFile;
+  if (resultFile === undefined) return undefined;
+  try {
+    return readNormalizedRunReport({
+      resultFile,
+      expectedRunId: outcome.runId,
+    });
+  } catch (error) {
+    console.error(`Failed to read the agent run report (${String(error)})`);
+    return undefined;
+  }
+}
+
+/**
+ * Write the step summary for a normalized agent-contract run, using the
+ * normalized report reader. It reads the current run's manifest by its own
+ * `runId`, so a stale or foreign file is rejected. Usage and cost are rendered
+ * as unknown rather than zero.
+ */
+async function writeAgentStepSummary(outcome: AgentRunOutcome): Promise<void> {
+  const summaryFile = process.env.GITHUB_STEP_SUMMARY;
+  if (!summaryFile) return;
+
+  const report = tryReadAgentReport(outcome);
+  if (report !== undefined) {
+    try {
+      await appendFile(summaryFile, `${formatNormalizedReport(report)}\n`);
+      console.log("Wrote the agent run report");
+      return;
+    } catch (error) {
+      console.error(`Failed to write the agent run report (${String(error)})`);
+    }
+  }
+
+  // The manifest is authoritative for status, so a bounded fallback is still
+  // honest. It never uses the legacy `Turn[]` reader.
+  const fallback =
+    "## Agent Run\n\n" +
+    `- Status: \`${outcome.status}\`\n` +
+    `- Backend: \`${outcome.backend}\`\n` +
+    (outcome.error === undefined
+      ? ""
+      : `- Error: \`${outcome.error.code}\`\n`) +
+    "\nToken usage and cost are unknown for this run.\n";
+  try {
+    await appendFile(summaryFile, fallback);
+  } catch {
+    console.error("Failed to write the agent run report");
+  }
+}
+
 const FORK_REFUSED =
   "Skipped, because allow_fork_prs is not true and this pull request or workflow run is from a fork. To allow forks, read 'Pull requests from forks' in docs/security.md in anthropics/claude-code-action, then set allow_fork_prs: \"true\".";
 
-async function run() {
+/**
+ * Credentials and provider configuration that let a run reach a model. A run
+ * holding any of them could act on the repository, so a private-repository fork
+ * event must go through the actor checks instead of being skipped as
+ * credential-free. Names only; the values are never read here, compared or
+ * printed. The cloud-provider names are the ones `action.yml` and
+ * `validate-env.ts` already accept; they are a legacy gap beyond the backend
+ * credentials this step covers, but recognising them fails closed.
+ */
+const CREDENTIAL_ENV_NAMES: readonly string[] = [
+  // Claude
+  "ANTHROPIC_API_KEY",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  // Codex
+  "CODEX_API_KEY",
+  "OPENAI_API_KEY",
+  // CodeBuddy: defensive recognition of the documented names only. The adapter
+  // does not read them yet, so this is not a claim that they authenticate.
+  "CODEBUDDY_API_KEY",
+  "CODEBUDDY_AUTH_TOKEN",
+  // Static cloud-provider credentials already injected by action.yml
+  "AWS_ACCESS_KEY_ID",
+  "AWS_SECRET_ACCESS_KEY",
+  "AWS_SESSION_TOKEN",
+  "AWS_BEARER_TOKEN_BEDROCK",
+  "GOOGLE_APPLICATION_CREDENTIALS",
+  "ANTHROPIC_FOUNDRY_API_KEY",
+  "ANTHROPIC_FOUNDRY_RESOURCE",
+];
+
+/** Backend names this entry point routes. `cc` is the legacy Claude alias. */
+const KNOWN_AGENT_BACKEND_NAMES: ReadonlySet<string> = new Set([
+  "claude",
+  "cc",
+  "codex",
+  "codebuddy",
+]);
+
+/**
+ * Refuses a non-empty backend name this entry point cannot route.
+ *
+ * `requiresTrustedHostContext()` leaves an unknown value to the normalizer, and
+ * this entry point has no standalone normalizer preflight: without this check a
+ * typo would fall through to the legacy Claude path and install/run Claude
+ * instead of failing.
+ */
+function assertRoutableAgentBackend(
+  inputs: Readonly<Record<string, string | undefined>>,
+): void {
+  const requested = readActionInput(inputs, "agent_backend")
+    .value?.trim()
+    .toLowerCase();
+  if (requested === undefined || KNOWN_AGENT_BACKEND_NAMES.has(requested)) {
+    return;
+  }
+  // The value is not echoed: it is caller-controlled text.
+  throw new Error(
+    `INVALID_INPUT: Unknown agent_backend value; expected one of ${[...KNOWN_AGENT_BACKEND_NAMES].join(", ")}`,
+  );
+}
+
+/**
+ * Whether this run holds credentials that can act on the repository. A fork's
+ * event without them is skipped before a token is needed; with any of them the
+ * run goes through the actor checks first, because the job's credentials could
+ * be used by later steps. Exported for the credential classification test.
+ */
+export function hasRepositoryCredentials(
+  context: GitHubContext,
+  env: Readonly<Record<string, string | undefined>>,
+): boolean {
+  return (
+    isWorkflowRunEvent(context) ||
+    // The parser maps `pull_request_target` to `pull_request`, so only the raw
+    // environment name can tell them apart.
+    env.GITHUB_EVENT_NAME === "pull_request_target" ||
+    ((context.payload.repository as { private?: boolean } | undefined)
+      ?.private === true &&
+      (Boolean(env.OVERRIDE_GITHUB_TOKEN) ||
+        Boolean(env.ACTIONS_ID_TOKEN_REQUEST_URL) ||
+        CREDENTIAL_ENV_NAMES.some((name) => Boolean(env[name]))))
+  );
+}
+
+export async function run(dependencies: RunDependencies = {}): Promise<void> {
   // Bun has read this by now, and it's only for the action's own scripts
   delete process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH;
+
+  const actionInputs = dependencies.inputs ?? collectActionInputs(process.env);
+  const cwd = dependencies.cwd ?? process.cwd();
+  // Whether the backend-neutral agent contract was requested. This decides the
+  // path only; the request itself is normalized after the GitHub preflight, so
+  // the permission/trigger/fork behaviour stays exactly where it was.
+  const agentContractRequested = requiresTrustedHostContext(actionInputs);
 
   let githubToken: string | undefined;
   let commentId: number | undefined;
@@ -210,31 +411,73 @@ async function run() {
   let restoreSessionFiles: (() => void) | undefined;
   let hadSession = false;
   let isFinishing = false;
+  // The finalized outcome of an agent-contract run, when one exists.
+  let agentOutcome: AgentRunOutcome | undefined;
 
   // Revoking the app token depends on this output. A session can write it, and what it
   // wrote is still there if the file could not be restored.
   const keepRevocationOn = () =>
     core.setOutput("skipped_due_to_workflow_validation_mismatch", "false");
 
-  onCancel(
-    [
-      () => restoreSessionFiles?.(),
-      () => restoreSessionFiles && keepRevocationOn(),
-      // The step that revokes the app token reads it from here.
-      () => githubToken && core.setOutput("github_token", githubToken),
-      () => core.setOutput("branch_name", claudeBranch),
-      // The same goes for this one.
-      () => core.setOutput("conclusion", claudeSuccess ? "success" : "failure"),
-      clearSessionState,
-      () => workloadIdentity?.stop(),
-    ],
-    () => isFinishing,
-  );
+  // The agent contract's lifecycle signal covers the whole run: identity,
+  // prepare, config restore and execution. The bridge is registrable and never
+  // exits; the runner and the entry point's finally do the bounded cleanup.
+  const agentController = new AbortController();
+  const agentLifecycle = deferred<void>();
+  let disposeAgentBridge: (() => void) | undefined;
+  if (agentContractRequested) {
+    disposeAgentBridge = (
+      dependencies.registerCancellation ?? registerAsyncCancellation
+    )({
+      controller: agentController,
+      finished: agentLifecycle.promise,
+      isFinishing: () => isFinishing,
+    });
+  }
+
+  /**
+   * Phase boundary for a cancelled agent-contract run. Every await on this path
+   * is followed by this check, so a cancelled run stops before the next side
+   * effect instead of continuing through setup, prepare or config restore. The
+   * cancelled step itself is left to finish; nothing is abandoned mid-flight.
+   */
+  const assertAgentNotCancelled = (): void => {
+    if (agentContractRequested && agentController.signal.aborted) {
+      throw new AgentRunCancelledError();
+    }
+  };
+
+  // The legacy path keeps its synchronous bridge, which exits 130. The agent
+  // contract registers a registrable async bridge around its own execution
+  // instead, so the runner's cleanup and the action's finally can complete.
+  if (!agentContractRequested) {
+    onCancel(
+      [
+        () => restoreSessionFiles?.(),
+        () => restoreSessionFiles && keepRevocationOn(),
+        // The step that revokes the app token reads it from here.
+        () => githubToken && core.setOutput("github_token", githubToken),
+        () => core.setOutput("branch_name", claudeBranch),
+        // The same goes for this one.
+        () =>
+          core.setOutput("conclusion", claudeSuccess ? "success" : "failure"),
+        clearSessionState,
+        () => workloadIdentity?.stop(),
+      ],
+      () => isFinishing,
+    );
+  }
 
   try {
     // Phase 1: Prepare
     const actionInputsPresent = collectActionInputsPresence();
-    context = parseGitHubContext();
+    // Before the path split: an unroutable backend name must fail instead of
+    // silently taking the legacy Claude path.
+    assertRoutableAgentBackend(actionInputs);
+    context = parseGitHubContext(dependencies.context);
+    // Checked before any credential is minted or any REST call is made: a run
+    // the host cancelled while it was registering must not acquire a token.
+    assertAgentNotCancelled();
 
     // A fork's event with no credentials is skipped before a token is needed. One that
     // has them goes through the actor checks first: a run those refuse must fail, as
@@ -242,18 +485,7 @@ async function run() {
     // workflow_run always have them. Other events from forks can have them only in a
     // private repository, depending on its settings.
     const isRefusedFork = isRefusedForkEvent(context);
-    const hasRepositoryCredentials =
-      isWorkflowRunEvent(context) ||
-      process.env.GITHUB_EVENT_NAME === "pull_request_target" ||
-      ((context.payload.repository as { private?: boolean } | undefined)
-        ?.private === true &&
-        !!(
-          process.env.OVERRIDE_GITHUB_TOKEN ||
-          process.env.ACTIONS_ID_TOKEN_REQUEST_URL ||
-          process.env.ANTHROPIC_API_KEY ||
-          process.env.CLAUDE_CODE_OAUTH_TOKEN
-        ));
-    if (isRefusedFork && !hasRepositoryCredentials) {
+    if (isRefusedFork && !hasRepositoryCredentials(context, process.env)) {
       core.warning(FORK_REFUSED);
       return;
     }
@@ -273,6 +505,9 @@ async function run() {
       }
       throw error;
     }
+    // A token created before the cancellation is published in the finally, so
+    // the revoke step can still use it.
+    assertAgentNotCancelled();
 
     octokit = createOctokit(githubToken);
 
@@ -296,6 +531,7 @@ async function run() {
         );
       }
     }
+    assertAgentNotCancelled();
 
     // Check trigger conditions
     const containsTrigger =
@@ -323,6 +559,7 @@ async function run() {
         "A bot acted on this pull request, but its author does not have write access",
       );
     }
+    assertAgentNotCancelled();
 
     // Before the action checks anything out
     if (
@@ -331,8 +568,31 @@ async function run() {
     ) {
       // Prepare would have refused a bot that isn't allowed
       await checkHumanActor(octokit.rest, context);
+      // A cancellation that landed in either lookup must be reported as
+      // cancelled, not end as a quiet "skipped".
+      assertAgentNotCancelled();
       core.warning(FORK_REFUSED);
       return;
+    }
+    assertAgentNotCancelled();
+
+    // The agent contract is wired for agent mode only. Refuse it here — after
+    // the GitHub permission, trigger and fork checks, but before prepare,
+    // install or any model request. A trusted host is a host decision: this
+    // entry point never derives one from the cwd or `RUNNER_TEMP`.
+    if (agentContractRequested) {
+      if (modeName !== "agent") {
+        throw new ContractValidationError(
+          "UNSUPPORTED_CAPABILITY",
+          "The agent contract is not implemented for tag mode yet",
+        );
+      }
+      if (dependencies.host === undefined) {
+        throw new ContractValidationError(
+          "UNSUPPORTED_POLICY",
+          "The agent contract requires a trusted host context; this entry point was not given one",
+        );
+      }
     }
 
     // Run prepare
@@ -342,6 +602,19 @@ async function run() {
     const untrustedPrDisallowedTools = isEntityContext(context)
       ? await getUntrustedPrDisallowedTools(octokit.rest, context)
       : [];
+    assertAgentNotCancelled();
+
+    // A checkout from an author without write access is only safe with the
+    // native tool deny rules above. The agent contract has no verified
+    // equivalent, so it refuses such a checkout before prepare — restoring
+    // config afterwards is not an authorization.
+    if (agentContractRequested && untrustedPrDisallowedTools.length > 0) {
+      throw new ContractValidationError(
+        "UNSUPPORTED_POLICY",
+        "The agent contract cannot run on a checkout from an author without write access: it has no verified equivalent of the native tool deny rules",
+      );
+    }
+
     const hooksOff = untrustedPrDisallowedTools.length > 0;
     disableGitPrograms({ hooks: hooksOff });
     clearSessionState();
@@ -357,180 +630,291 @@ async function run() {
             githubToken,
             skipLfsDownloads: hooksOff,
           })
-        : await prepareAgentMode({ context, octokit, githubToken });
+        : await prepareAgentMode({
+            context,
+            octokit,
+            githubToken,
+            // The agent contract passes the prompt text explicitly; the legacy
+            // Claude path keeps reading the fixed prompt file.
+            writePromptFile: !agentContractRequested,
+            signal: agentContractRequested ? agentController.signal : undefined,
+          });
+    assertAgentNotCancelled();
 
     commentId = prepareResult.commentId;
     claudeBranch = prepareResult.branchInfo.claudeBranch;
     baseBranch = prepareResult.branchInfo.baseBranch;
     prepareCompleted = true;
 
-    // Phase 2: Install Claude Code CLI
-    const claudeExecutable = await installClaudeCode();
+    /**
+     * Restores the trusted config from the PR's base branch, before any
+     * backend, plugin or hook can read the checkout's version. It returns the
+     * protections the execution needs. Both paths call this exactly once.
+     */
+    const restoreTrustedConfig = () => {
+      // Tag mode sets claudeBranch only when it branched from the base instead of
+      // checking out the PR's head, as for a closed or merged PR.
+      const checkedOutPrHead = modeName !== "tag" || !claudeBranch;
+      const isUntrustedCheckout =
+        checkedOutPrHead && untrustedPrDisallowedTools.length > 0;
+      let restoredToolConfig: string[] = [];
+      let configPathDenyRules: string[] = [];
 
-    // Phase 3: Run Claude (import base-action directly)
-    // Set env vars needed by the base-action code
-    process.env.INPUT_ACTION_INPUTS_PRESENT = actionInputsPresent;
-    process.env.CLAUDE_CODE_ACTION = "1";
-    process.env.DETAILED_PERMISSION_MESSAGES = "1";
-
-    // When workload identity federation is configured, fetch the GitHub OIDC
-    // identity token and expose it to the CLI before validating auth env vars.
-    workloadIdentity = await setupWorkloadIdentity();
-
-    validateEnvironmentVariables();
-
-    // Tag mode sets claudeBranch only when it branched from the base instead of
-    // checking out the PR's head, as for a closed or merged PR.
-    const checkedOutPrHead = modeName !== "tag" || !claudeBranch;
-    const isUntrustedCheckout =
-      checkedOutPrHead && untrustedPrDisallowedTools.length > 0;
-    let restoredToolConfig: string[] = [];
-    let configPathDenyRules: string[] = [];
-
-    // On PRs, .claude/ and .mcp.json in the checkout are attacker-controlled.
-    // Restore them from a trusted branch before the CLI reads them.
-    //
-    // We read pull_request.base.ref from the payload directly because agent
-    // mode's branchInfo.baseBranch defaults to the repo's default branch rather
-    // than the PR's actual target (agent/index.ts). For issue_comment on a PR the payload
-    // lacks base.ref, so we fall back to the mode-provided value — tag mode
-    // fetches it from GraphQL; agent mode on issue_comment is an edge case
-    // that at worst restores from the wrong trusted branch (still secure).
-    if (isEntityContext(context) && context.isPR) {
-      let restoreBase = baseBranch;
-      if (
-        isPullRequestEvent(context) ||
-        isPullRequestReviewEvent(context) ||
-        isPullRequestReviewCommentEvent(context)
-      ) {
-        restoreBase = context.payload.pull_request.base.ref;
-        validateBranchName(restoreBase);
-      }
-      if (restoreBase) {
-        const { isFork }: BranchInfo = prepareResult.branchInfo;
-        const configBranch = chooseConfigBranch(
-          context,
-          restoreBase,
-          untrustedPrDisallowedTools.length > 0,
-          isFork,
-        );
-        const isOtherBranch = configBranch !== restoreBase;
-        if (isOtherBranch) {
-          core.warning(
-            `Claude's config comes from ${configBranch}, not from the base branch ${restoreBase}, because the pull request's author is not confirmed to have write access. See docs/security.md in anthropics/claude-code-action.`,
-          );
+      // On PRs, .claude/ and .mcp.json in the checkout are attacker-controlled.
+      // Restore them from a trusted branch before the CLI reads them.
+      //
+      // We read pull_request.base.ref from the payload directly because agent
+      // mode's branchInfo.baseBranch defaults to the repo's default branch rather
+      // than the PR's actual target (agent/index.ts). For issue_comment on a PR the payload
+      // lacks base.ref, so we fall back to the mode-provided value — tag mode
+      // fetches it from GraphQL; agent mode on issue_comment is an edge case
+      // that at worst restores from the wrong trusted branch (still secure).
+      if (context !== undefined && isEntityContext(context) && context.isPR) {
+        let restoreBase = baseBranch;
+        if (
+          isPullRequestEvent(context) ||
+          isPullRequestReviewEvent(context) ||
+          isPullRequestReviewCommentEvent(context)
+        ) {
+          restoreBase = context.payload.pull_request.base.ref;
+          validateBranchName(restoreBase);
         }
-        const restoreHeadHistory = isOtherBranch
-          ? keepHeadHistory()
-          : undefined;
-        restoredConfigPaths = restoreConfigFromBase(configBranch);
-        // Before plugins are installed, which can already start package managers here.
-        if (isUntrustedCheckout) {
-          restoredToolConfig = restoreToolConfigFromBase(configBranch);
-          const configPaths = restoreConfigPathsFromBase(
-            configBranch,
-            namedConfigPaths(prepareResult.claudeArgs),
+        if (restoreBase) {
+          const { isFork }: BranchInfo = prepareResult.branchInfo;
+          const configBranch = chooseConfigBranch(
+            context,
+            restoreBase,
+            untrustedPrDisallowedTools.length > 0,
+            isFork,
           );
-          configPathDenyRules = configPaths.denyRules;
-          restoredConfigPaths.push(
-            ...restoredToolConfig,
-            ...configPaths.replaced,
-          );
-        }
-        if (isOtherBranch) {
-          // A branch from the base has none of the pull request's version of them.
-          if (checkedOutPrHead) pinRestoredPaths(restoredConfigPaths);
-          // Claude still compares the pull request with its base.
-          restoreHeadHistory?.();
-          fetchBranch(restoreBase);
+          const isOtherBranch = configBranch !== restoreBase;
+          if (isOtherBranch) {
+            core.warning(
+              `Claude's config comes from ${configBranch}, not from the base branch ${restoreBase}, because the pull request's author is not confirmed to have write access. See docs/security.md in anthropics/claude-code-action.`,
+            );
+          }
+          const restoreHeadHistory = isOtherBranch
+            ? keepHeadHistory()
+            : undefined;
+          restoredConfigPaths = restoreConfigFromBase(configBranch);
+          // Before plugins are installed, which can already start package managers here.
+          if (isUntrustedCheckout) {
+            restoredToolConfig = restoreToolConfigFromBase(configBranch);
+            const configPaths = restoreConfigPathsFromBase(
+              configBranch,
+              namedConfigPaths(prepareResult.claudeArgs),
+            );
+            configPathDenyRules = configPaths.denyRules;
+            restoredConfigPaths.push(
+              ...restoredToolConfig,
+              ...configPaths.replaced,
+            );
+          }
+          if (isOtherBranch) {
+            // A branch from the base has none of the pull request's version of them.
+            if (checkedOutPrHead) pinRestoredPaths(restoredConfigPaths);
+            // Claude still compares the pull request with its base.
+            restoreHeadHistory?.();
+            fetchBranch(restoreBase);
+          }
         }
       }
-    }
 
-    await setupClaudeCodeSettings(process.env.INPUT_SETTINGS);
+      return { isUntrustedCheckout, restoredToolConfig, configPathDenyRules };
+    };
 
-    await installPlugins(
-      process.env.INPUT_PLUGIN_MARKETPLACES,
-      process.env.INPUT_PLUGINS,
-      claudeExecutable,
-    );
-
-    const promptFile =
-      process.env.INPUT_PROMPT_FILE ||
-      `${process.env.RUNNER_TEMP}/claude-prompts/claude-prompt.txt`;
-    const promptConfig = await preparePrompt({
-      prompt: "",
-      promptFile,
-    });
-
-    // Passed separately because text added to claudeArgs can be lost: a comment at
-    // the end of the user's claude_args would swallow it.
-    const disallowedTools = isUntrustedCheckout
-      ? [
-          ...untrustedPrDisallowedTools,
-          ...toolConfigDenyRules(restoredToolConfig),
-          ...configPathDenyRules,
-        ]
-      : [];
-
-    // A hook runs in the session's current directory, and only the repository root's tool
-    // config comes from the base branch. This keeps Bash from moving the session.
-    if (isUntrustedCheckout) {
-      process.env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = "1";
-    }
-
-    restoreSessionFiles = snapshotSessionFiles(() =>
-      prepareGitForSession({ hooks: hooksOff }),
-    );
-
-    let claudeResult: ClaudeRunResult;
-    hadSession = true;
-    try {
-      claudeResult = await runClaude(promptConfig.path, {
-        claudeArgs: prepareResult.claudeArgs,
-        disallowedTools: disallowedTools.join(","),
-        appendSystemPrompt: process.env.APPEND_SYSTEM_PROMPT,
-        model: process.env.ANTHROPIC_MODEL,
-        pathToClaudeCodeExecutable: claudeExecutable,
-        showFullOutput: process.env.INPUT_SHOW_FULL_OUTPUT,
-        // Tag mode has no allow rules for file edits, so it needs a mode that allows them.
-        ...(modeName === "tag" && { fallbackPermissionMode: "acceptEdits" }),
-      });
-    } finally {
-      restoreSessionFiles();
+    /**
+     * Stops the session guard once the execution ends, whatever its result.
+     */
+    const finishSession = () => {
+      restoreSessionFiles?.();
       // The action's own git commands from here on hold the job's credentials,
       // and the session could have edited a tracked hook.
       disableGitPrograms({ hooks: true });
       keepRevocationOn();
       restoreSessionFiles = undefined;
-    }
+    };
 
-    claudeSuccess = claudeResult.conclusion === "success";
-    executionFile = claudeResult.executionFile;
+    if (agentContractRequested) {
+      // Agent mode returns the neutral intents the run needs. A run without a
+      // trusted prompt is a wiring error, not something to guess.
+      if (!("prompt" in prepareResult)) {
+        throw new ContractValidationError(
+          "INVALID_INPUT",
+          "Agent mode did not return the neutral prompt intent",
+        );
+      }
+      // MCP definitions have no trusted mapping in the contract yet. Refusing
+      // is the only honest option: silently dropping them would run a different
+      // agent than the workflow asked for.
+      if (
+        prepareResult.mcp.serverIds.length > 0 ||
+        prepareResult.mcp.configuredByUser
+      ) {
+        throw new ContractValidationError(
+          "UNSUPPORTED_CAPABILITY",
+          "MCP servers cannot be mapped to the agent contract yet; a run that needs them must use the legacy Claude backend",
+        );
+      }
 
-    // Set action-level outputs
-    if (claudeResult.executionFile) {
-      core.setOutput("execution_file", claudeResult.executionFile);
+      // The same config restore and Git/session protection as the legacy path.
+      // The Claude-only installation, workload identity, settings, plugins and
+      // prompt file are not repeated: the shared runner owns backend
+      // initialization and the run-owned request file.
+      //
+      // The returned protections are checked rather than assumed: a checkout
+      // that needs native tool deny rules is refused, because the contract has
+      // no equivalent of them.
+      const protections = restoreTrustedConfig();
+      if (
+        protections.isUntrustedCheckout ||
+        protections.restoredToolConfig.length > 0 ||
+        protections.configPathDenyRules.length > 0
+      ) {
+        throw new ContractValidationError(
+          "UNSUPPORTED_POLICY",
+          "This checkout needs native tool deny rules that the agent contract cannot enforce yet",
+        );
+      }
+      restoreSessionFiles = snapshotSessionFiles(() =>
+        prepareGitForSession({ hooks: hooksOff }),
+      );
+      try {
+        agentOutcome = await executeAgentContract({
+          host: dependencies.host,
+          agentBackend: dependencies.agentBackend,
+          runAgent: dependencies.runAgent,
+          isBackendQualified: dependencies.isBackendQualified,
+          privateStorage: dependencies.privateStorage,
+          inputs: actionInputs,
+          promptText: prepareResult.prompt.text,
+          cwd,
+          signal: agentController.signal,
+        });
+      } finally {
+        finishSession();
+      }
+      // After the session guard restored `GITHUB_OUTPUT`: a session can write
+      // step outputs, so the action's own outputs are published afterwards.
+      publishAgentOutcome(agentOutcome);
+      claudeSuccess = agentOutcome.conclusion === "success";
+      executionFile = agentOutcome.artifacts.resultFile;
+    } else {
+      // Phase 2: Install Claude Code CLI
+      const claudeExecutable = await installClaudeCode();
+
+      // Phase 3: Run Claude (import base-action directly)
+      // Set env vars needed by the base-action code
+      process.env.INPUT_ACTION_INPUTS_PRESENT = actionInputsPresent;
+      process.env.CLAUDE_CODE_ACTION = "1";
+      process.env.DETAILED_PERMISSION_MESSAGES = "1";
+
+      // When workload identity federation is configured, fetch the GitHub OIDC
+      // identity token and expose it to the CLI before validating auth env vars.
+      workloadIdentity = await setupWorkloadIdentity();
+
+      validateEnvironmentVariables();
+
+      const { isUntrustedCheckout, restoredToolConfig, configPathDenyRules } =
+        restoreTrustedConfig();
+
+      await setupClaudeCodeSettings(process.env.INPUT_SETTINGS);
+
+      await installPlugins(
+        process.env.INPUT_PLUGIN_MARKETPLACES,
+        process.env.INPUT_PLUGINS,
+        claudeExecutable,
+      );
+
+      const promptFile =
+        process.env.INPUT_PROMPT_FILE ||
+        `${process.env.RUNNER_TEMP}/claude-prompts/claude-prompt.txt`;
+      const promptConfig = await preparePrompt({
+        prompt: "",
+        promptFile,
+      });
+
+      // Passed separately because text added to claudeArgs can be lost: a comment at
+      // the end of the user's claude_args would swallow it.
+      const disallowedTools = isUntrustedCheckout
+        ? [
+            ...untrustedPrDisallowedTools,
+            ...toolConfigDenyRules(restoredToolConfig),
+            ...configPathDenyRules,
+          ]
+        : [];
+
+      // A hook runs in the session's current directory, and only the repository root's tool
+      // config comes from the base branch. This keeps Bash from moving the session.
+      if (isUntrustedCheckout) {
+        process.env.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = "1";
+      }
+
+      restoreSessionFiles = snapshotSessionFiles(() =>
+        prepareGitForSession({ hooks: hooksOff }),
+      );
+
+      let claudeResult: ClaudeRunResult;
+      hadSession = true;
+      try {
+        claudeResult = await runClaude(promptConfig.path, {
+          claudeArgs: prepareResult.claudeArgs,
+          disallowedTools: disallowedTools.join(","),
+          appendSystemPrompt: process.env.APPEND_SYSTEM_PROMPT,
+          model: process.env.ANTHROPIC_MODEL,
+          pathToClaudeCodeExecutable: claudeExecutable,
+          showFullOutput: process.env.INPUT_SHOW_FULL_OUTPUT,
+          // Tag mode has no allow rules for file edits, so it needs a mode that allows them.
+          ...(modeName === "tag" && { fallbackPermissionMode: "acceptEdits" }),
+        });
+      } finally {
+        finishSession();
+      }
+
+      claudeSuccess = claudeResult.conclusion === "success";
+      executionFile = claudeResult.executionFile;
+
+      // Set action-level outputs
+      if (claudeResult.executionFile) {
+        core.setOutput("execution_file", claudeResult.executionFile);
+      }
+      if (claudeResult.sessionId) {
+        core.setOutput("session_id", claudeResult.sessionId);
+      }
+      if (claudeResult.structuredOutput) {
+        core.setOutput("structured_output", claudeResult.structuredOutput);
+      }
+      core.setOutput("conclusion", claudeResult.conclusion);
     }
-    if (claudeResult.sessionId) {
-      core.setOutput("session_id", claudeResult.sessionId);
-    }
-    if (claudeResult.structuredOutput) {
-      core.setOutput("structured_output", claudeResult.structuredOutput);
-    }
-    core.setOutput("conclusion", claudeResult.conclusion);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
-    executionFile ??= setExecutionFileOutputIfPresent();
+    // The agent contract never reads the legacy fixed execution file: it has its
+    // own run-owned artifacts, and nothing is exposed when no outcome exists.
+    if (!agentContractRequested) {
+      executionFile ??= setExecutionFileOutputIfPresent();
+    }
     // Only mark as prepare failure if we haven't completed the prepare phase
     if (!prepareCompleted) {
       prepareSuccess = false;
       prepareError = errorMessage;
     }
-    core.setFailed(`Action failed with error: ${redactSecrets(errorMessage)}`);
+    if (agentContractRequested && agentController.signal.aborted) {
+      // No backend outcome exists, but the host cancellation itself is known.
+      core.setOutput("run_status", "cancelled");
+      core.setOutput("conclusion", "failure");
+    }
+    const reported =
+      error instanceof AgentRunCancelledError
+        ? error.message
+        : agentContractRequested
+          ? agentContractErrorText(error, errorMessage)
+          : errorMessage;
+    core.setFailed(`Action failed with error: ${redactSecrets(reported)}`);
   } finally {
     // Phase 4: Cleanup (always runs)
     isFinishing = true;
+    agentLifecycle.resolve();
+    disposeAgentBridge?.();
     clearSessionState();
 
     // Stop refreshing the workload identity token file and delete the token
@@ -546,6 +930,20 @@ async function run() {
       octokit
     ) {
       try {
+        // A normalized outcome is authoritative when it exists; the legacy
+        // execution-file array is then neither passed nor read. The cost comes
+        // from the committed report and stays absent when unknown.
+        //
+        // Reachability: agent mode's prepare returns no tracking comment id,
+        // and the tag contract is refused before prepare, so no comment is
+        // updated from an agent outcome today. This is the wiring a future
+        // tracked agent comment will use; it does not claim that production
+        // tracking comment is connected.
+        const report =
+          agentOutcome === undefined
+            ? undefined
+            : tryReadAgentReport(agentOutcome);
+        const agentCostUsd = report?.usage.costUsd;
         await updateCommentLink({
           commentId,
           githubToken,
@@ -555,19 +953,27 @@ async function run() {
           context,
           octokit,
           claudeSuccess,
-          outputFile: executionFile,
+          outputFile: agentOutcome === undefined ? executionFile : undefined,
           prepareSuccess,
           prepareError,
           useCommitSigning: context.inputs.useCommitSigning,
           restoredConfigPaths,
+          ...(agentOutcome !== undefined && { agentOutcome }),
+          ...(agentCostUsd !== undefined && { agentCostUsd }),
         });
       } catch (error) {
         console.error("Error updating comment with job link:", error);
       }
     }
 
-    // Write step summary (unless display_report is set to false)
-    if (
+    // Write step summary (unless display_report is set to false). The agent
+    // contract uses its own safe summary: the legacy reader parses Claude-shaped
+    // `Turn[]` records and would misreport another backend.
+    if (agentOutcome !== undefined) {
+      if (process.env.DISPLAY_REPORT !== "false") {
+        await writeAgentStepSummary(agentOutcome);
+      }
+    } else if (
       executionFile &&
       existsSync(executionFile) &&
       process.env.DISPLAY_REPORT !== "false"
@@ -581,7 +987,14 @@ async function run() {
 
     // Last, because the step that revokes the app token needs the outputs. This isn't a
     // step of its own, so that only the run step is given the API key.
-    if (hadSession && context?.inputs.classifyInlineComments && githubToken) {
+    // The buffered inline-comment policy is still the legacy Claude one; the
+    // agent contract has no verified buffering path yet.
+    if (
+      !agentContractRequested &&
+      hadSession &&
+      context?.inputs.classifyInlineComments &&
+      githubToken
+    ) {
       try {
         await postBufferedInlineComments({ context, githubToken });
       } catch (error) {

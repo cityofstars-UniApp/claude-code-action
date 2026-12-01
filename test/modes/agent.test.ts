@@ -128,6 +128,9 @@ describe("Agent Mode", () => {
         currentBranch: "main",
         claudeBranch: undefined,
       },
+      // Neutral intents the backend-neutral run consumes directly.
+      prompt: { text: "Repository: test-owner/test-repo" },
+      mcp: { serverIds: [], configuredByUser: false },
       mcpConfig: expect.any(String),
       claudeArgs:
         "--permission-mode auto --model claude-sonnet-4 --max-turns 10",

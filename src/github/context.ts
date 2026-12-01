@@ -131,45 +131,68 @@ export type AutomationContext = BaseContext & {
 // Union type for all contexts
 export type GitHubContext = ParsedGitHubContext | AutomationContext;
 
-export function parseGitHubContext(): GitHubContext {
+/**
+ * Where `parseGitHubContext()` reads a run from.
+ *
+ * The default source is the runner environment and `@actions/github`'s
+ * singleton context, exactly as before. The entry point can pass an explicit
+ * source so an offline harness drives the real business flow without an event
+ * file: the values still go through this module's parsing and type guards.
+ */
+export interface GitHubContextSource {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly eventName?: string;
+  readonly payload?: Record<string, any>;
+  readonly repo?: { readonly owner: string; readonly repo: string };
+  readonly actor?: string;
+}
+
+export function parseGitHubContext(
+  source: GitHubContextSource = {},
+): GitHubContext {
   const context = github.context;
+  const env = source.env ?? process.env;
+  const eventName = source.eventName ?? context.eventName;
+  const eventPayload = source.payload ?? context.payload;
+  const repo = source.repo ?? context.repo;
+  const actor = source.actor ?? context.actor;
 
   const commonFields = {
-    runId: process.env.GITHUB_RUN_ID!,
-    eventAction: context.payload.action,
+    runId: env.GITHUB_RUN_ID!,
+    eventAction: eventPayload.action,
     repository: {
-      owner: context.repo.owner,
-      repo: context.repo.repo,
-      full_name: `${context.repo.owner}/${context.repo.repo}`,
-      default_branch: context.payload.repository?.default_branch,
+      owner: repo.owner,
+      repo: repo.repo,
+      full_name: `${repo.owner}/${repo.repo}`,
+      default_branch: eventPayload.repository?.default_branch,
     },
-    actor: context.actor,
+    actor,
     inputs: {
-      prompt: process.env.PROMPT || "",
-      triggerPhrase: process.env.TRIGGER_PHRASE ?? "@claude",
-      assigneeTrigger: process.env.ASSIGNEE_TRIGGER ?? "",
-      labelTrigger: process.env.LABEL_TRIGGER ?? "",
-      baseBranch: process.env.BASE_BRANCH,
-      branchPrefix: process.env.BRANCH_PREFIX ?? "claude/",
-      branchNameTemplate: process.env.BRANCH_NAME_TEMPLATE,
-      useStickyComment: process.env.USE_STICKY_COMMENT === "true",
-      classifyInlineComments: process.env.CLASSIFY_INLINE_COMMENTS !== "false",
-      useCommitSigning: process.env.USE_COMMIT_SIGNING === "true",
-      sshSigningKey: process.env.SSH_SIGNING_KEY || "",
-      botId: process.env.BOT_ID ?? String(CLAUDE_APP_BOT_ID),
-      botName: process.env.BOT_NAME ?? CLAUDE_BOT_LOGIN,
-      allowedBots: process.env.ALLOWED_BOTS ?? "",
-      allowedNonWriteUsers: process.env.ALLOWED_NON_WRITE_USERS ?? "",
-      trackProgress: process.env.TRACK_PROGRESS === "true",
-      includeFixLinks: process.env.INCLUDE_FIX_LINKS === "true",
-      includeCommentsByActor: process.env.INCLUDE_COMMENTS_BY_ACTOR ?? "",
-      excludeCommentsByActor: process.env.EXCLUDE_COMMENTS_BY_ACTOR ?? "",
+      prompt: env.PROMPT || "",
+      triggerPhrase: env.TRIGGER_PHRASE ?? "@claude",
+      assigneeTrigger: env.ASSIGNEE_TRIGGER ?? "",
+      labelTrigger: env.LABEL_TRIGGER ?? "",
+      baseBranch: env.BASE_BRANCH,
+      branchPrefix: env.BRANCH_PREFIX ?? "claude/",
+      branchNameTemplate: env.BRANCH_NAME_TEMPLATE,
+      useStickyComment: env.USE_STICKY_COMMENT === "true",
+      classifyInlineComments: env.CLASSIFY_INLINE_COMMENTS !== "false",
+      useCommitSigning: env.USE_COMMIT_SIGNING === "true",
+      sshSigningKey: env.SSH_SIGNING_KEY || "",
+      botId: env.BOT_ID ?? String(CLAUDE_APP_BOT_ID),
+      botName: env.BOT_NAME ?? CLAUDE_BOT_LOGIN,
+      allowedBots: env.ALLOWED_BOTS ?? "",
+      allowedNonWriteUsers: env.ALLOWED_NON_WRITE_USERS ?? "",
+      trackProgress: env.TRACK_PROGRESS === "true",
+      includeFixLinks: env.INCLUDE_FIX_LINKS === "true",
+      includeCommentsByActor: env.INCLUDE_COMMENTS_BY_ACTOR ?? "",
+      excludeCommentsByActor: env.EXCLUDE_COMMENTS_BY_ACTOR ?? "",
     },
   };
 
-  switch (context.eventName) {
+  switch (eventName) {
     case "issues": {
-      const payload = context.payload as IssuesEvent;
+      const payload = eventPayload as IssuesEvent;
       return {
         ...commonFields,
         eventName: "issues",
@@ -179,7 +202,7 @@ export function parseGitHubContext(): GitHubContext {
       };
     }
     case "issue_comment": {
-      const payload = context.payload as IssueCommentEvent;
+      const payload = eventPayload as IssueCommentEvent;
       return {
         ...commonFields,
         eventName: "issue_comment",
@@ -190,7 +213,7 @@ export function parseGitHubContext(): GitHubContext {
     }
     case "pull_request":
     case "pull_request_target": {
-      const payload = context.payload as PullRequestEvent;
+      const payload = eventPayload as PullRequestEvent;
       return {
         ...commonFields,
         eventName: "pull_request",
@@ -200,7 +223,7 @@ export function parseGitHubContext(): GitHubContext {
       };
     }
     case "pull_request_review": {
-      const payload = context.payload as PullRequestReviewEvent;
+      const payload = eventPayload as PullRequestReviewEvent;
       return {
         ...commonFields,
         eventName: "pull_request_review",
@@ -210,7 +233,7 @@ export function parseGitHubContext(): GitHubContext {
       };
     }
     case "pull_request_review_comment": {
-      const payload = context.payload as PullRequestReviewCommentEvent;
+      const payload = eventPayload as PullRequestReviewCommentEvent;
       return {
         ...commonFields,
         eventName: "pull_request_review_comment",
@@ -223,32 +246,32 @@ export function parseGitHubContext(): GitHubContext {
       return {
         ...commonFields,
         eventName: "workflow_dispatch",
-        payload: context.payload as unknown as WorkflowDispatchEvent,
+        payload: eventPayload as unknown as WorkflowDispatchEvent,
       };
     }
     case "repository_dispatch": {
       return {
         ...commonFields,
         eventName: "repository_dispatch",
-        payload: context.payload as unknown as RepositoryDispatchEvent,
+        payload: eventPayload as unknown as RepositoryDispatchEvent,
       };
     }
     case "schedule": {
       return {
         ...commonFields,
         eventName: "schedule",
-        payload: context.payload as unknown as ScheduleEvent,
+        payload: eventPayload as unknown as ScheduleEvent,
       };
     }
     case "workflow_run": {
       return {
         ...commonFields,
         eventName: "workflow_run",
-        payload: context.payload as unknown as WorkflowRunEvent,
+        payload: eventPayload as unknown as WorkflowRunEvent,
       };
     }
     default:
-      throw new Error(`Unsupported event type: ${context.eventName}`);
+      throw new Error(`Unsupported event type: ${eventName}`);
   }
 }
 
