@@ -59,7 +59,7 @@ jobs:
       pull-requests: read
     # Pin a real workflow revision separately from its internal action revision.
     # A later reviewed commit can update this pin without a self-reference.
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@4a035f34e1018b3488e24a625774fef6f7fb4dfa
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@99ac2dcf6f796b11bc385bf03e9237b5c449953c
     # Variables are passed explicitly so it is clear that these are this
     # repository's values, not the engine repository's defaults.
     with:
