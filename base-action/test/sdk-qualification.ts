@@ -43,8 +43,7 @@
  * runtime SDKs installable and green for the default run.
  *
  * Environment requirements, all satisfied by the checked-in project tree:
- *   - `base-action/node_modules/@anthropic-ai/claude-agent-sdk@0.3.333`,
- *   - `base-action/runtime-sdks/{codex,codebuddy}/node_modules`,
+ *   - all three pinned SDKs under `base-action/node_modules`,
  *   - a Node.js 22.15+/23.5+ on PATH for the Codex entry proxy. Without one the
  *     four Codex cases are skipped and every other case still runs.
  */
@@ -569,27 +568,23 @@ describe("registry pins used by this qualification", () => {
     ).toBe(true);
   });
 
-  test("resolves the installed CodeBuddy SDK from runtime-sdks/codebuddy", () => {
+  test("resolves the installed CodeBuddy SDK from the base-action dependency", () => {
     const resolved = resolveSdkModule("codebuddy");
 
     expect(resolved.version).toBe(BACKEND_CANDIDATES.codebuddy.sdkVersion);
     expect(resolved.packageName).toBe("@tencent-ai/agent-sdk");
     expect(
-      resolved.modulePath.startsWith(
-        join(BASE_ACTION_ROOT, "runtime-sdks", "codebuddy"),
-      ),
+      resolved.modulePath.startsWith(join(BASE_ACTION_ROOT, "node_modules")),
     ).toBe(true);
   });
 
-  test("resolves the installed Codex SDK from runtime-sdks/codex", () => {
+  test("resolves the installed Codex SDK from the base-action dependency", () => {
     const resolved = resolveSdkModule("codex");
 
     expect(resolved.version).toBe(BACKEND_CANDIDATES.codex.sdkVersion);
     expect(resolved.packageName).toBe("@openai/codex-sdk");
     expect(
-      resolved.modulePath.startsWith(
-        join(BASE_ACTION_ROOT, "runtime-sdks", "codex"),
-      ),
+      resolved.modulePath.startsWith(join(BASE_ACTION_ROOT, "node_modules")),
     ).toBe(true);
   });
 

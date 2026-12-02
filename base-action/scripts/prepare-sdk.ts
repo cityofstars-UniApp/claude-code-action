@@ -2,71 +2,75 @@
 /**
  * Operator-only SDK preparation for base-action.
  *
- * Prepares exactly one backend's SDK from the manifest and lockfile committed in
- * this repository, so a machine can run that backend offline. It is never part
- * of an execution: a preinstalled (or any other) agent run must neither download
- * nor upgrade an SDK, and nothing under `src/` imports this file.
+ * Prepares every pinned backend SDK from the single manifest and lockfile
+ * committed in base-action, so a machine can run any backend offline. It is
+ * never part of an execution: a preinstalled (or any other) agent run must
+ * neither download nor upgrade an SDK, and nothing under `src/` imports this
+ * file.
  *
  * Usage: bun run base-action/scripts/prepare-sdk.ts <claude|codex|codebuddy>
  *
- * The SDK version is fixed here and re-checked against the manifest, so a run
- * cannot install a version this repository has not pinned. The install always
- * uses the committed lockfile (`--frozen-lockfile`), skips package lifecycle
- * scripts (`--ignore-scripts`) and omits optional dependencies
- * (`--omit optional`).
+ * The `<backend>` argument is kept for compatibility with existing operator
+ * commands. It is validated but does not limit the install: one base-action
+ * install prepares all three pinned SDKs together, so no per-backend
+ * manifest/lock directory is used or assumed.
  *
- * Backends differ in what a prepared package contains:
+ * All three pins are re-checked against base-action/package.json before the
+ * install, so a run cannot install a version this repository has not pinned.
+ * The install always uses the committed lockfile (`--frozen-lockfile`), skips
+ * package lifecycle scripts (`--ignore-scripts`) and omits optional
+ * dependencies (`--omit optional`).
  *
- * - `claude` prepares base-action's own manifest. The optional per-platform
- *   Claude Agent SDK package carries a bundled CLI binary that stays out, since
- *   every run passes an explicit Claude Code executable path.
- * - `codex` prepares only the Codex SDK package; the `codex` CLI binary is a
- *   separate optional platform package and is not installed here.
- * - `codebuddy` prepares the complete upstream `@tencent-ai/agent-sdk` package,
- *   which ships the CodeBuddy CLI itself. Nothing is stripped from that package;
- *   this step is preparation, not the preinstalled execution path.
+ * One install covers all three backends, with different package contents:
+ *
+ * - Claude's optional per-platform Claude Agent SDK package carries a bundled
+ *   CLI binary that stays out, since every run passes an explicit Claude Code
+ *   executable path.
+ * - The `codex` CLI binary is a separate optional platform package and is not
+ *   installed here; only the Codex SDK package is prepared.
+ * - The complete upstream `@tencent-ai/agent-sdk` package ships the CodeBuddy
+ *   CLI itself. Nothing is stripped from that package; this step is
+ *   preparation, not the preinstalled execution path.
  */
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { BACKEND_CANDIDATES, type BackendId } from "../src/backends/registry";
 
-interface SdkManifest {
-  sdkPackage: string;
+interface SdkPin {
+  readonly backend: BackendId;
+  readonly sdkPackage: string;
   /** Exact version this repository validated against a backend CLI. */
-  sdkVersion: string;
-  /** Directory whose package.json declares `sdkPackage`. */
-  manifestDir: string;
-  /** What the prepared package does and does not contain. */
-  contents: string;
+  readonly sdkVersion: string;
 }
 
 const BASE_ACTION_DIR = join(import.meta.dir, "..");
 
 const BACKEND_IDS = ["claude", "codex", "codebuddy"] as const;
 
-const SDK_MANIFESTS: Record<BackendId, SdkManifest> = {
-  claude: {
-    ...BACKEND_CANDIDATES.claude,
-    manifestDir: BASE_ACTION_DIR,
-    contents:
-      "base-action's own manifest; the bundled optional platform CLI binary is omitted because every run passes an explicit Claude Code executable path",
-  },
-  codex: {
-    ...BACKEND_CANDIDATES.codex,
-    manifestDir: join(BASE_ACTION_DIR, "runtime-sdks", "codex"),
-    contents:
-      "the Codex SDK; the codex CLI is a separate optional platform package and is not prepared here",
-  },
-  codebuddy: {
-    ...BACKEND_CANDIDATES.codebuddy,
-    manifestDir: join(BASE_ACTION_DIR, "runtime-sdks", "codebuddy"),
-    contents:
-      "the complete upstream SDK package, which includes the CodeBuddy CLI; nothing is stripped from it",
-  },
-};
+/**
+ * Every candidate pin owned by base-action's single dependency manifest. The
+ * list is fixed here so the preparation step cannot silently select a subset.
+ */
+export const SDK_PINS: readonly SdkPin[] = Object.freeze(
+  BACKEND_IDS.map((backend) => {
+    const candidate = BACKEND_CANDIDATES[backend];
+    return Object.freeze({
+      backend,
+      sdkPackage: candidate.sdkPackage,
+      sdkVersion: candidate.sdkVersion,
+    });
+  }),
+);
 
-const INSTALL_ARGS = [
+/**
+ * What the one unified install does and does not contain. Kept in one place so
+ * every compatibility invocation reports the same preparation scope.
+ */
+const CONTENTS =
+  "one base-action install: the optional Claude platform CLI binary is omitted; the Codex CLI is a separate optional platform package and is not installed; the CodeBuddy package includes its CLI and is not stripped";
+
+export const INSTALL_ARGS = [
   "install",
   "--frozen-lockfile",
   "--ignore-scripts",
@@ -74,34 +78,35 @@ const INSTALL_ARGS = [
   "optional",
 ] as const;
 
-class PrepareSdkError extends Error {}
+export class PrepareSdkError extends Error {}
 
 /** Bad command line, where the usage text is the useful part of the message. */
-class UsageError extends PrepareSdkError {}
+export class UsageError extends PrepareSdkError {}
 
 function isBackendId(value: string): value is BackendId {
   return (BACKEND_IDS as readonly string[]).includes(value);
 }
 
 function usage(): string {
-  const backends = BACKEND_IDS.map(
-    (id) =>
-      `  ${id.padEnd(10)} ${SDK_MANIFESTS[id].sdkPackage}@${SDK_MANIFESTS[id].sdkVersion}`,
+  const pins = SDK_PINS.map(
+    (pin) => `  ${pin.backend.padEnd(10)} ${pin.sdkPackage}@${pin.sdkVersion}`,
   ).join("\n");
   return [
     "Usage: bun run base-action/scripts/prepare-sdk.ts <backend>",
     "",
-    "Operator preparation only. Installs one backend's SDK from its committed",
-    "manifest and lockfile so later runs need no download. A preinstalled run",
-    "never calls this script.",
+    "Operator preparation only. One base-action install prepares all three",
+    "pinned SDKs from the committed manifest and lockfile so later runs need",
+    "no download. The <backend> argument is kept for compatibility; it does",
+    "not limit which SDKs are installed. A preinstalled run never calls this",
+    "script.",
     "",
-    "Backends (exactly one; the SDK version is fixed by this repository):",
-    backends,
+    "Backends (exactly one requested for compatibility; all three prepared):",
+    pins,
   ].join("\n");
 }
 
-/** Returns the selected backend, or "help" when help was requested. */
-function selectBackend(args: readonly string[]): BackendId | "help" {
+/** Returns the requested backend, or "help" when help was requested. */
+export function selectBackend(args: readonly string[]): BackendId | "help" {
   const positional: string[] = [];
   for (const arg of args) {
     if (arg === "--help" || arg === "-h") {
@@ -170,28 +175,30 @@ function readDeclaredVersion(manifestDir: string, sdkPackage: string): string {
   return declared;
 }
 
-function verifyManifest(manifest: SdkManifest): string {
-  if (!existsSync(manifest.manifestDir)) {
-    throw new PrepareSdkError(
-      `manifest directory ${manifest.manifestDir} does not exist`,
-    );
+/**
+ * Checks the single base-action manifest and lockfile, then every pinned SDK
+ * version. A missing lockfile, missing package or mismatched pin fails before
+ * any install starts.
+ */
+export function verifySdkPins(): void {
+  const manifestPath = join(BASE_ACTION_DIR, "package.json");
+  if (!existsSync(manifestPath)) {
+    throw new PrepareSdkError(`manifest ${manifestPath} does not exist`);
   }
-  if (!existsSync(join(manifest.manifestDir, "bun.lock"))) {
+  if (!existsSync(join(BASE_ACTION_DIR, "bun.lock"))) {
     throw new PrepareSdkError(
-      `${manifest.manifestDir} has no bun.lock; --frozen-lockfile cannot run`,
+      `${BASE_ACTION_DIR} has no bun.lock; --frozen-lockfile cannot run`,
     );
   }
 
-  const declared = readDeclaredVersion(
-    manifest.manifestDir,
-    manifest.sdkPackage,
-  );
-  if (declared !== manifest.sdkVersion) {
-    throw new PrepareSdkError(
-      `${manifest.sdkPackage} is declared as ${declared} in ${manifest.manifestDir} but this repository pins ${manifest.sdkVersion}`,
-    );
+  for (const pin of SDK_PINS) {
+    const declared = readDeclaredVersion(BASE_ACTION_DIR, pin.sdkPackage);
+    if (declared !== pin.sdkVersion) {
+      throw new PrepareSdkError(
+        `${pin.sdkPackage} is declared as ${declared} in ${BASE_ACTION_DIR} but this repository pins ${pin.sdkVersion}`,
+      );
+    }
   }
-  return declared;
 }
 
 /** Public packages need no model, GitHub or IDE credentials during preparation. */
@@ -225,21 +232,26 @@ function installerEnvironment(): Record<string, string> {
   );
 }
 
-function runInstall(manifest: SdkManifest): number {
+function runInstall(requestedBackend: BackendId): number {
   if (typeof Bun === "undefined") {
     throw new PrepareSdkError("run this script with Bun");
   }
 
   console.log(
-    `prepare-sdk: installing ${manifest.sdkPackage}@${manifest.sdkVersion}`,
+    `prepare-sdk: requested backend ${requestedBackend} (compatibility argument; one install prepares all pinned SDKs)`,
   );
-  console.log(`prepare-sdk: manifest ${manifest.manifestDir}`);
-  console.log(`prepare-sdk: contents ${manifest.contents}`);
+  console.log(`prepare-sdk: manifest ${BASE_ACTION_DIR}`);
+  for (const pin of SDK_PINS) {
+    console.log(
+      `prepare-sdk: pin ${pin.backend} ${pin.sdkPackage}@${pin.sdkVersion}`,
+    );
+  }
+  console.log(`prepare-sdk: contents ${CONTENTS}`);
   console.log(`prepare-sdk: bun ${INSTALL_ARGS.join(" ")}`);
 
   const result = Bun.spawnSync({
     cmd: [process.execPath, ...INSTALL_ARGS],
-    cwd: manifest.manifestDir,
+    cwd: BASE_ACTION_DIR,
     env: installerEnvironment(),
     stdio: ["inherit", "inherit", "inherit"],
   });
@@ -258,19 +270,18 @@ function main(args: readonly string[]): number {
       return 0;
     }
 
-    const manifest = SDK_MANIFESTS[backend];
-    verifyManifest(manifest);
+    verifySdkPins();
 
-    const exitCode = runInstall(manifest);
+    const exitCode = runInstall(backend);
     if (exitCode !== 0) {
       console.error(
-        `prepare-sdk: bun install failed with exit code ${exitCode}; ${backend} was not prepared`,
+        `prepare-sdk: bun install failed with exit code ${exitCode}; no pinned SDK was prepared`,
       );
       return exitCode;
     }
 
     console.log(
-      `prepare-sdk: prepared ${manifest.sdkPackage}@${manifest.sdkVersion} for ${backend}. Runs must not call this script.`,
+      `prepare-sdk: prepared all three pinned SDKs for base-action (requested ${backend}). Runs must not call this script.`,
     );
     return 0;
   } catch (error) {
@@ -287,4 +298,6 @@ function main(args: readonly string[]): number {
   }
 }
 
-process.exitCode = main(process.argv.slice(2));
+if (import.meta.main) {
+  process.exitCode = main(process.argv.slice(2));
+}

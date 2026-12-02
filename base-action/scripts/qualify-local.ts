@@ -745,6 +745,9 @@ interface Preflight {
 
 async function runPreflight(backend: RunnableBackend): Promise<Preflight> {
   assertVerifiedPlatform();
+  // All three SDKs share base-action/node_modules. The registry's default
+  // root is this base-action checkout, so no per-backend runtime directory is
+  // assumed here; the CLI stays the preinstalled one resolved below.
   const sdk = resolveSdkModule(backend);
   const cli = resolveCli(backend);
   const isolation = prepareIsolation();
