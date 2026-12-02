@@ -209,7 +209,7 @@ runs:
       shell: bash
       run: |
         cd ${GITHUB_ACTION_PATH}
-        bun install --production
+        bun install --production --frozen-lockfile --ignore-scripts --omit optional
 
     - name: Preflight agent inputs
       id: preflight
