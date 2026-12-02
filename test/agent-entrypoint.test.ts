@@ -8,6 +8,8 @@
  * - a complete, explicit environment (nothing inherited), with private
  *   `HOME`/`USERPROFILE` and `GIT_CONFIG_GLOBAL`/`GIT_CONFIG_SYSTEM` pointing at
  *   throwaway files, so no git command can write a user configuration;
+ * - `GIT_CEILING_DIRECTORIES` set to the scenario temp root, so git never walks
+ *   above the throwaway checkout/harness root looking for a repository;
  * - a loopback GitHub REST stand-in; the worker refuses any other outbound
  *   request before the entry point is imported.
  *
@@ -15,6 +17,20 @@
  * and a fake `AgentBackend`. The runner is the real `createAgentRunner()`, so
  * run directories, events, the result manifest and cleanup are production
  * code. No model, CLI, OIDC or remote runner is contacted.
+ *
+ * Isolation regressions (kept in this file, not in production code):
+ * - A checkout-free scenario still reaches the production git configuration
+ *   path, which runs `git config user.name` / `git remote set-url origin` and
+ *   deliberately continues when git fails. When the OS temp directory pointed
+ *   inside this repository (`node_modules/verify-final-* /iso/tmp`), the
+ *   workspace had no `.git`, so git discovered this repository's `.git` by
+ *   walking up and wrote it: `origin` became the loopback bot URL and a bot
+ *   identity was added. Nothing failed loudly. The harness now sets
+ *   `GIT_CEILING_DIRECTORIES` both for the worker and for the helper `git`
+ *   calls, and the regression tests below put the temp root back under
+ *   `node_modules` (and above a disposable nested parent repository) and
+ *   assert those git configs are byte-identical. The repository config is never
+ *   used as the negative control.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "child_process";
@@ -194,6 +210,12 @@ interface HarnessOptions {
   readonly responseDelayMs?: number;
   /** Delay only these path prefixes; omitted delays every request. */
   readonly responseDelayPaths?: readonly string[];
+  /**
+   * Parent directory for the scenario temp root. Defaults to the OS temp
+   * directory; the isolation regression tests use a directory inside this
+   * repository to prove that git discovery cannot escape the scenario root.
+   */
+  readonly tempParent?: string;
   /** Extra child environment, for inputs read outside the collected snapshot. */
   readonly extraEnv?: Readonly<Record<string, string>>;
   /** Leave the job token unset, so the run has no repository credentials. */
@@ -235,8 +257,18 @@ function readOutputs(file: string): Record<string, string> {
   return outputs;
 }
 
-/** Runs one git command with an explicit cwd and isolated configuration. */
-function git(args: string[], cwd: string, home: string): void {
+/**
+ * Runs one git command with an explicit cwd, isolated configuration and a
+ * discovery ceiling.
+ *
+ * `ceiling` is the scenario temp root. `GIT_CEILING_DIRECTORIES` stops git from
+ * walking above it while looking for a repository, so a command run in a
+ * checkout-free workspace fails as "not a repository" instead of silently
+ * writing an enclosing repository's config (the harness temp root can live
+ * under this repository, e.g. when TEMP points at node_modules/verify-final-*).
+ * The same ceiling is set for the worker process.
+ */
+function git(args: string[], cwd: string, home: string, ceiling: string): void {
   execFileSync("git", args, {
     cwd,
     stdio: "ignore",
@@ -247,6 +279,7 @@ function git(args: string[], cwd: string, home: string): void {
       GIT_CONFIG_GLOBAL: join(home, ".gitconfig"),
       GIT_CONFIG_SYSTEM: join(home, "gitconfig-system"),
       GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CEILING_DIRECTORIES: ceiling,
       GIT_TERMINAL_PROMPT: "0",
       GIT_AUTHOR_NAME: "harness",
       GIT_AUTHOR_EMAIL: "harness@example.invalid",
@@ -286,13 +319,15 @@ function writeGlobalConfig(home: string, origin: string | null): void {
 /** A local-only checkout: `origin` is a bare repository beside the workspace. */
 function initGitCheckout(base: string, workspace: string, home: string): void {
   const origin = join(base, "origin.git");
-  git(["init", "--bare", "-b", "main", origin], base, home);
-  git(["init", "-b", "main"], workspace, home);
+  // `base` is the ceiling for every helper command: git may create/use the
+  // repositories below it but must never discover one above it.
+  git(["init", "--bare", "-b", "main", origin], base, home, base);
+  git(["init", "-b", "main"], workspace, home, base);
   writeFileSync(join(workspace, "README.md"), "base\n");
-  git(["add", "README.md"], workspace, home);
-  git(["commit", "-m", "base"], workspace, home);
-  git(["remote", "add", "origin", origin], workspace, home);
-  git(["push", "origin", "main"], workspace, home);
+  git(["add", "README.md"], workspace, home, base);
+  git(["commit", "-m", "base"], workspace, home, base);
+  git(["remote", "add", "origin", origin], workspace, home, base);
+  git(["push", "origin", "main"], workspace, home, base);
   writeGlobalConfig(home, origin);
   // A pull request can add these; the restore must remove them before any
   // backend or hook reads them.
@@ -397,7 +432,9 @@ async function runHarness(
   responseDelayMs = options.responseDelayMs ?? 0;
   responseDelayPaths = options.responseDelayPaths ?? [];
 
-  const base = mkdtempSync(join(tmpdir(), "agent-entrypoint-"));
+  const base = mkdtempSync(
+    join(options.tempParent ?? tmpdir(), "agent-entrypoint-"),
+  );
   tempDirs.push(base);
   const workspace = join(base, "workspace");
   const home = join(base, "home");
@@ -483,6 +520,11 @@ async function runHarness(
     GIT_CONFIG_GLOBAL: join(home, ".gitconfig"),
     GIT_CONFIG_SYSTEM: join(home, "gitconfig-system"),
     GIT_CONFIG_NOSYSTEM: "1",
+    // The workspace may have no `.git` of its own (no checkout scenario), and
+    // `base` can sit under this repository when the OS temp directory does.
+    // The ceiling makes git stop at the scenario root instead of discovering
+    // and rewriting an enclosing repository's config.
+    GIT_CEILING_DIRECTORIES: base,
     GIT_TERMINAL_PROMPT: "0",
     RUNNER_TEMP: base,
     GITHUB_WORKSPACE: workspace,
@@ -1235,6 +1277,84 @@ describe("isolation boundaries", () => {
           request.path.includes("/collaborators/"),
       ),
     ).toBe(true);
+  });
+
+  test("a checkout-free scenario cannot reach this repository's config", async () => {
+    // Regression for the observed mutation: with TEMP/TMP/TMPDIR pointing
+    // inside this repository (`node_modules/verify-final-*/iso/tmp`), the
+    // scenario temp root was created under `node_modules`, and the workspace
+    // had no `.git` of its own. The contract path still configures git
+    // unconditionally (`git config user.name`, `git remote set-url origin`)
+    // and intentionally continues when git fails, so git walked up, found this
+    // repository's `.git` and wrote it: `origin` became the loopback bot URL
+    // and a bot identity was added, silently.
+    //
+    // Containment is a harness property, not a production change: the worker
+    // and the helper get `GIT_CEILING_DIRECTORIES` = the scenario temp root
+    // (the workspace's parent). This scenario restores the dangerous layout by
+    // putting its temp root under `node_modules` and asserts this repository's
+    // config is byte-identical afterwards.
+    const repositoryConfig = join(repositoryRoot, ".git", "config");
+    const before = digestFile(repositoryConfig);
+    const isolationRoot = mkdtempSync(
+      join(repositoryRoot, "node_modules", "agent-entrypoint-isolation-"),
+    );
+    // Cleaned up with the other scenario roots, even when an assertion fails.
+    tempDirs.push(isolationRoot);
+
+    const result = await runHarness({
+      inputs: contractInputs(),
+      agentConfig,
+      tempParent: isolationRoot,
+    });
+
+    expect(result.completed).toBe(true);
+    expect(result.exitCode).toBe(0);
+    // The success path really ran the git configuration attempt.
+    expect(result.backendCalls).toEqual(["prepare", "execute"]);
+    expect(result.workspace.startsWith(isolationRoot)).toBe(true);
+    expect(digestFile(repositoryConfig)).toBe(before);
+  });
+
+  test("a checkout-free scenario cannot reach a nested parent repository's config", async () => {
+    // Fail-closed negative control. A disposable parent repository is created
+    // in a temp directory and the scenario root is nested inside it. Without
+    // the ceiling the same production writes would land in the parent's
+    // `.git/config` (origin and user identity); proving it stays untouched
+    // means a lost ceiling fails here, against a throwaway repository, and can
+    // never reach this repository's config again.
+    const parentRoot = mkdtempSync(
+      join(tmpdir(), "agent-entrypoint-parent-repo-"),
+    );
+    tempDirs.push(parentRoot);
+    const parentHome = join(parentRoot, "home");
+    mkdirSync(parentHome);
+    writeGlobalConfig(parentHome, null);
+    // The helper's own ceiling is the repository it is creating; the current
+    // working directory is still discovered as a repository.
+    git(["init", "-b", "main"], parentRoot, parentHome, parentRoot);
+    const sentinelOrigin = "https://sentinel.invalid/nested/parent.git";
+    git(
+      ["remote", "add", "origin", sentinelOrigin],
+      parentRoot,
+      parentHome,
+      parentRoot,
+    );
+    const parentConfig = join(parentRoot, ".git", "config");
+    const before = digestFile(parentConfig);
+
+    const result = await runHarness({
+      inputs: contractInputs(),
+      agentConfig,
+      tempParent: parentRoot,
+    });
+
+    expect(result.completed).toBe(true);
+    expect(result.exitCode).toBe(0);
+    expect(result.workspace.startsWith(parentRoot)).toBe(true);
+    expect(digestFile(parentConfig)).toBe(before);
+    // The sentinel origin survives; the loopback bot URL never replaced it.
+    expect(readFileSync(parentConfig, "utf8")).toContain(sentinelOrigin);
   });
 
   // Last, so it covers every scenario above. It reports names and states only,
