@@ -1,0 +1,365 @@
+# Reusable agent workflow for this fork.
+#
+# A business repository keeps only its triggers, a pinned `uses:` line and its
+# repository configuration; this workflow checks the caller out, picks the
+# backend and runs the fork's action. Copy examples/agent-run.yml rather than
+# calling this file by branch: the caller's `uses:`, the action steps below and
+# the checkout step are one set of reviewed revisions.
+#
+# `workflow_call` is the only trigger. Every job that runs the agent must stay on
+# the egress-firewall runner and keep its permissions read-only.
+name: Reusable agent run
+
+on:
+  workflow_call:
+    inputs:
+      agent_backend:
+        description: "Backend for this run: 'repository-default', 'claude', 'codex' or 'codebuddy'. Empty means 'repository-default'."
+        required: false
+        type: string
+        default: "repository-default"
+      prompt:
+        description: "Task text for the agent. It travels as an input, never as shell text."
+        required: true
+        type: string
+      repository_default_backend:
+        description: "The calling repository's default backend, normally its AGENT_BACKEND variable. Empty means 'claude'."
+        required: false
+        type: string
+        default: ""
+      agent_config:
+        description: "Path to the calling repository's non-secret agent configuration. The backend contract requires it for 'codex' and 'codebuddy'."
+        required: false
+        type: string
+        default: ""
+      install_policy:
+        description: "Backend installation policy: 'auto', 'managed' or 'preinstalled'."
+        required: false
+        type: string
+        default: "auto"
+      agent_args:
+        description: "JSON array of backend argument tokens, never a shell command. Empty keeps no arguments."
+        required: false
+        type: string
+        default: "[]"
+      timeout_seconds:
+        description: "Run deadline in seconds for the backend contract. Empty keeps the action's timing."
+        required: false
+        type: string
+        default: ""
+      claude_model:
+        description: "Claude model ID. Empty keeps the action's default."
+        required: false
+        type: string
+        default: ""
+      codex_model:
+        description: "Codex model ID. Empty keeps the action's default."
+        required: false
+        type: string
+        default: ""
+      codebuddy_model:
+        description: "CodeBuddy model ID. Empty keeps the action's default."
+        required: false
+        type: string
+        default: ""
+      claude_cli_path:
+        description: "Absolute path to a Claude Code executable on the runner. Empty uses the action's installer."
+        required: false
+        type: string
+        default: ""
+      codex_cli_path:
+        description: "Absolute path to a Codex executable on the runner. Empty uses the action's candidate policy."
+        required: false
+        type: string
+        default: ""
+      codebuddy_cli_path:
+        description: "Absolute path to a CodeBuddy executable on the runner. Empty uses the action's candidate policy."
+        required: false
+        type: string
+        default: ""
+      claude_cli_version:
+        description: "Unsupported for the Claude backend, which pins an executable path instead of a version; a non-empty value fails the run."
+        required: false
+        type: string
+        default: ""
+      codex_cli_version:
+        description: "Codex version to verify. Empty keeps the action's candidate pin."
+        required: false
+        type: string
+        default: ""
+      codebuddy_cli_version:
+        description: "CodeBuddy version to verify. Empty keeps the action's candidate pin."
+        required: false
+        type: string
+        default: ""
+    secrets:
+      anthropic_api_key:
+        description: "Anthropic API key for the Claude backend, the same interface as the action's anthropic_api_key input."
+        required: false
+      claude_code_oauth_token:
+        description: "Claude Code OAuth token for the Claude backend, as an alternative to anthropic_api_key."
+        required: false
+      github_token:
+        description: "Token for the calling repository. Leave unset to use the workflow's token."
+        required: false
+    # Non-sensitive scalars only. Paths inside the job's runner are not outputs:
+    # a later job cannot read the files they name.
+    outputs:
+      backend:
+        description: "Backend the run selected: 'claude', 'codex' or 'codebuddy'."
+        value: ${{ jobs.agent-run.outputs.backend }}
+      conclusion:
+        description: "Conclusion of the selected backend's step: 'success' or 'failure'."
+        value: ${{ jobs.agent-run.outputs.conclusion }}
+      run_status:
+        description: "Normalized run status when the backend contract reports one: 'success', 'failure', 'cancelled' or 'timed_out'."
+        value: ${{ jobs.agent-run.outputs.run_status }}
+      session_id:
+        description: "Session ID for the run, when the backend reports one."
+        value: ${{ jobs.agent-run.outputs.session_id }}
+      branch_name:
+        description: "Branch the run created, when it created one."
+        value: ${{ jobs.agent-run.outputs.branch_name }}
+
+permissions:
+  contents: read
+
+jobs:
+  agent-run:
+    name: Agent run
+    # This job runs the agent, so it stays on GitHub's egress-firewall runner.
+    # The host allow list that applies is the calling repository's
+    # .github/egress-firewall.yaml, not this repository's copy.
+    runs-on: ubuntu-24.04-firewall
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      backend: ${{ steps.select.outputs.backend }}
+      conclusion: ${{ steps.claude.outputs.conclusion || steps.codex.outputs.conclusion || steps.codebuddy.outputs.conclusion }}
+      run_status: ${{ steps.claude.outputs.run_status || steps.codex.outputs.run_status || steps.codebuddy.outputs.run_status }}
+      session_id: ${{ steps.claude.outputs.session_id || steps.codex.outputs.session_id || steps.codebuddy.outputs.session_id }}
+      branch_name: ${{ steps.claude.outputs.branch_name || steps.codex.outputs.branch_name || steps.codebuddy.outputs.branch_name }}
+    steps:
+      # Fails closed: a fork pull request, an unreadable pull request or an actor
+      # without write access never reaches the checkout or the action. A caller
+      # that passes a broader event set still gets this check.
+      - name: Check the actor and the fork status
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          PR_NUMBER: ${{ github.event.pull_request.number || (github.event.issue.pull_request && github.event.issue.number) || '' }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "${PR_NUMBER}" ]; then
+            for attempt in 1 2 3; do
+              if same_repo=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.head.repo.id == .base.repo.id'); then
+                break
+              fi
+              if [ "${attempt}" -eq 3 ]; then
+                echo "::error::Cannot tell whether pull request #${PR_NUMBER} comes from a fork, so the agent does not run." >&2
+                exit 1
+              fi
+              sleep 5
+            done
+            if [ "${same_repo}" != "true" ]; then
+              echo "::error::The agent does not run on pull requests from forks." >&2
+              exit 1
+            fi
+          fi
+
+          if ! permission=$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${ACTOR}/permission" --jq '.permission'); then
+            echo "::error::Could not read the permission of '${ACTOR}', so the agent does not run." >&2
+            exit 1
+          fi
+          case "${permission}" in
+            admin|maintain|write) ;;
+            *)
+              echo "::error::'${ACTOR}' has permission '${permission:-unknown}'; write access is required to run the agent." >&2
+              exit 1
+              ;;
+          esac
+          echo "Permission check passed for '${ACTOR}' (${permission})."
+
+      # Inline Python (standard library only) so the selector travels with this
+      # workflow file: a script in this repository would not exist in the
+      # caller's checkout. The test in test/reusable-workflow.test.ts extracts
+      # and runs this block, so the checks below and their tests cannot drift.
+      - name: Select the backend
+        id: select
+        shell: bash
+        env:
+          AGENT_BACKEND_CHOICE: ${{ inputs.agent_backend }}
+          REPOSITORY_DEFAULT_BACKEND: ${{ inputs.repository_default_backend }}
+          PROMPT: ${{ inputs.prompt }}
+          CLAUDE_MODEL: ${{ inputs.claude_model }}
+          CODEX_MODEL: ${{ inputs.codex_model }}
+          CODEBUDDY_MODEL: ${{ inputs.codebuddy_model }}
+          CLAUDE_CLI_PATH: ${{ inputs.claude_cli_path }}
+          CODEX_CLI_PATH: ${{ inputs.codex_cli_path }}
+          CODEBUDDY_CLI_PATH: ${{ inputs.codebuddy_cli_path }}
+          CLAUDE_CLI_VERSION: ${{ inputs.claude_cli_version }}
+          CODEX_CLI_VERSION: ${{ inputs.codex_cli_version }}
+          CODEBUDDY_CLI_VERSION: ${{ inputs.codebuddy_cli_version }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import posixpath
+          import sys
+
+          BACKENDS = ("claude", "codex", "codebuddy")
+          REPOSITORY_DEFAULT = "repository-default"
+
+
+          def fail(message):
+              print(f"::error::{message}", file=sys.stderr)
+              raise SystemExit(1)
+
+
+          def raw(name):
+              # The value exactly as the job received it. Trimming happens in
+              # single_line() after the character check, so a trailing CRLF is
+              # rejected instead of being silently absorbed.
+              return os.environ.get(name, "")
+
+
+          def single_line(name, text):
+              if any(character in text for character in ("\0", "\r", "\n")):
+                  fail(f"{name} must not contain NUL, CR or LF")
+              return text.strip()
+
+
+          def runner_path(name, text):
+              if text and not posixpath.isabs(text):
+                  fail(f"{name} must be an absolute path on the runner, not a path from another machine")
+              return text
+
+
+          # The prompt is only checked for presence: it is never echoed, split or
+          # rewritten, and it reaches the action through its prompt input.
+          if not raw("PROMPT").strip():
+              fail("prompt is required for an agent run")
+
+          choice = single_line("agent_backend", raw("AGENT_BACKEND_CHOICE"))
+          if not choice:
+              choice = REPOSITORY_DEFAULT
+          # No message repeats a rejected value: a workflow log command starts
+          # with '::', so an arbitrary input must never reach the log.
+          if choice != REPOSITORY_DEFAULT and choice not in BACKENDS:
+              fail(
+                  "agent_backend must be 'repository-default' or one of "
+                  + ", ".join(BACKENDS)
+              )
+
+          # An explicit choice wins over the repository default, and only the
+          # backend this run adopts is read and validated: a variable the run
+          # does not consult cannot fail it.
+          backend = choice
+          if backend == REPOSITORY_DEFAULT:
+              repository_default = single_line(
+                  "repository_default_backend", raw("REPOSITORY_DEFAULT_BACKEND")
+              )
+              if repository_default and repository_default not in BACKENDS:
+                  fail(
+                      "the repository default backend must be empty or one of "
+                      + ", ".join(BACKENDS)
+                  )
+              if repository_default:
+                  backend = repository_default
+              else:
+                  backend = "claude"
+
+          # Only the selected backend's values are read, so a model, path or
+          # version configured for another backend never reaches this run.
+          prefix = backend.upper()
+          model = single_line(f"{backend}_model", raw(f"{prefix}_MODEL"))
+          cli_path = runner_path(f"{backend}_cli_path", raw(f"{prefix}_CLI_PATH"))
+          cli_version = single_line(
+              f"{backend}_cli_version", raw(f"{prefix}_CLI_VERSION")
+          )
+
+          if backend == "claude" and cli_version:
+              fail(
+                  "claude_cli_version is not supported: the Claude backend pins an executable, "
+                  "not a version. Set claude_cli_path instead or leave claude_cli_version empty"
+              )
+
+          outputs = {
+              "backend": backend,
+              "model": model,
+              "cli_path": cli_path,
+              "cli_version": "" if backend == "claude" else cli_version,
+          }
+
+          destination = os.environ.get("GITHUB_OUTPUT")
+          if not destination:
+              fail("GITHUB_OUTPUT is not set; this step runs only inside a GitHub Actions job")
+
+          with open(destination, "a", encoding="utf-8", newline="\n") as handle:
+              for key in ("backend", "model", "cli_path", "cli_version"):
+                  handle.write(f"{key}={outputs[key]}\n")
+
+          print(f"Selected backend: {backend}")
+          PY
+
+      # The action runs against the caller's checkout, so its workspace, prompt
+      # files and git state are the caller's, never this repository's.
+      - name: Checkout the calling repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      # Separate conditional steps, one per backend, so hardening review can see
+      # which arguments each backend receives. Claude keeps the legacy contract
+      # and its explicit auto permission mode; the other backends never receive
+      # Claude-only arguments or credentials.
+      - name: Run the Claude backend
+        id: claude
+        if: steps.select.outputs.backend == 'claude'
+        uses: cityofstars-UniApp/claude-code-action@fac100feac6fa598ad04990b92606def26b3e369
+        with:
+          agent_backend: claude
+          prompt: ${{ inputs.prompt }}
+          anthropic_api_key: ${{ secrets.anthropic_api_key }}
+          claude_code_oauth_token: ${{ secrets.claude_code_oauth_token }}
+          github_token: ${{ secrets.github_token }}
+          path_to_claude_code_executable: ${{ steps.select.outputs.cli_path }}
+          claude_args: |
+            --permission-mode auto
+        env:
+          ANTHROPIC_MODEL: ${{ steps.select.outputs.model }}
+
+      - name: Run the Codex backend
+        id: codex
+        if: steps.select.outputs.backend == 'codex'
+        uses: cityofstars-UniApp/claude-code-action@fac100feac6fa598ad04990b92606def26b3e369
+        with:
+          agent_backend: codex
+          prompt: ${{ inputs.prompt }}
+          github_token: ${{ secrets.github_token }}
+          agent_config: ${{ inputs.agent_config }}
+          install_policy: ${{ inputs.install_policy }}
+          agent_args: ${{ inputs.agent_args }}
+          timeout_seconds: ${{ inputs.timeout_seconds }}
+          model: ${{ steps.select.outputs.model }}
+          path_to_agent_executable: ${{ steps.select.outputs.cli_path }}
+          agent_version: ${{ steps.select.outputs.cli_version }}
+
+      - name: Run the CodeBuddy backend
+        id: codebuddy
+        if: steps.select.outputs.backend == 'codebuddy'
+        uses: cityofstars-UniApp/claude-code-action@fac100feac6fa598ad04990b92606def26b3e369
+        with:
+          agent_backend: codebuddy
+          prompt: ${{ inputs.prompt }}
+          github_token: ${{ secrets.github_token }}
+          agent_config: ${{ inputs.agent_config }}
+          install_policy: ${{ inputs.install_policy }}
+          agent_args: ${{ inputs.agent_args }}
+          timeout_seconds: ${{ inputs.timeout_seconds }}
+          model: ${{ steps.select.outputs.model }}
+          path_to_agent_executable: ${{ steps.select.outputs.cli_path }}
+          agent_version: ${{ steps.select.outputs.cli_version }}
