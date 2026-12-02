@@ -6,7 +6,10 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
@@ -75,6 +78,67 @@ function expectResolutionError(
 
   throw new Error(`Expected SdkResolutionError with code ${code}`);
 }
+
+/** The canonical path `resolveSdkModule` returns for an existing fixture. */
+function canonical(target: string): string {
+  return realpathSync.native(target);
+}
+
+/**
+ * Directory links are junctions on Windows. A junction does not need the
+ * symlink privilege, so the containment rule can be exercised there too; on
+ * other platforms the same fixture is a normal directory symlink.
+ */
+function linkDirectory(target: string, linkPath: string): void {
+  mkdirSync(dirname(linkPath), { recursive: true });
+  symlinkSync(
+    target,
+    linkPath,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+}
+
+function linkFile(target: string, linkPath: string): void {
+  mkdirSync(dirname(linkPath), { recursive: true });
+  symlinkSync(target, linkPath, "file");
+}
+
+/** Only a missing OS privilege may turn a link test into a skip. */
+function isLinkPermissionError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "EPERM" || code === "EACCES" || code === "UNKNOWN";
+}
+
+/**
+ * Probes the platform once. An unsupported privilege skips the link tests that
+ * need it, but any other failure is a real fixture defect and is rethrown so a
+ * broken test setup cannot hide behind a skip.
+ */
+function canCreateLinks(kind: "dir" | "file"): boolean {
+  const probeRoot = mkdtempSync(join(tmpdir(), "backend-registry-link-probe-"));
+
+  try {
+    const target = join(probeRoot, "target");
+    if (kind === "dir") {
+      mkdirSync(target);
+      linkDirectory(target, join(probeRoot, "link"));
+    } else {
+      writeFileSync(target, "probe\n");
+      linkFile(target, join(probeRoot, "link"));
+    }
+    return true;
+  } catch (error) {
+    if (isLinkPermissionError(error)) {
+      return false;
+    }
+    throw error;
+  } finally {
+    rmSync(probeRoot, { recursive: true, force: true });
+  }
+}
+
+const canLinkDirectories = canCreateLinks("dir");
+const canLinkFiles = canCreateLinks("file");
 
 afterEach(() => {
   for (const root of tempRoots) {
@@ -210,7 +274,7 @@ describe("resolveSdkModule", () => {
 
     expect(resolveSdkModule("claude", root)).toEqual({
       backend: "claude",
-      modulePath: join(packageRoot, "index.mjs"),
+      modulePath: canonical(join(packageRoot, "index.mjs")),
       packageName: "@anthropic-ai/claude-agent-sdk",
       version: "0.3.333",
     });
@@ -226,7 +290,7 @@ describe("resolveSdkModule", () => {
 
     expect(resolveSdkModule("codex", root)).toEqual({
       backend: "codex",
-      modulePath: join(packageRoot, "index.mjs"),
+      modulePath: canonical(join(packageRoot, "index.mjs")),
       packageName: "@openai/codex-sdk",
       version: "0.172.0",
     });
@@ -242,7 +306,7 @@ describe("resolveSdkModule", () => {
 
     expect(resolveSdkModule("codebuddy", root)).toEqual({
       backend: "codebuddy",
-      modulePath: join(packageRoot, "index.mjs"),
+      modulePath: canonical(join(packageRoot, "index.mjs")),
       packageName: "@tencent-ai/agent-sdk",
       version: "0.3.308",
     });
@@ -267,13 +331,13 @@ describe("resolveSdkModule", () => {
     });
 
     expect(resolveSdkModule("claude", root).modulePath).toBe(
-      join(claudeRoot, "index.mjs"),
+      canonical(join(claudeRoot, "index.mjs")),
     );
     expect(resolveSdkModule("codex", root).modulePath).toBe(
-      join(codexRoot, "index.mjs"),
+      canonical(join(codexRoot, "index.mjs")),
     );
     expect(resolveSdkModule("codebuddy", root).modulePath).toBe(
-      join(codeBuddyRoot, "index.mjs"),
+      canonical(join(codeBuddyRoot, "index.mjs")),
     );
   });
 
@@ -297,10 +361,10 @@ describe("resolveSdkModule", () => {
     );
 
     expect(resolveSdkModule("codex", firstRoot).modulePath).toBe(
-      join(firstPackage, "index.mjs"),
+      canonical(join(firstPackage, "index.mjs")),
     );
     expect(resolveSdkModule("codex", secondRoot).modulePath).toBe(
-      join(secondPackage, "dist", "second-entry.mjs"),
+      canonical(join(secondPackage, "dist", "second-entry.mjs")),
     );
   });
 
@@ -329,7 +393,7 @@ describe("resolveSdkModule", () => {
 
     expect(resolveSdkModule("codex", root)).toEqual({
       backend: "codex",
-      modulePath: join(packageRoot, "dist", "index.js"),
+      modulePath: canonical(join(packageRoot, "dist", "index.js")),
       packageName: "@openai/codex-sdk",
       version: "0.172.0",
     });
@@ -356,7 +420,7 @@ describe("resolveSdkModule", () => {
 
     expect(resolveSdkModule("claude", root)).toEqual({
       backend: "claude",
-      modulePath: join(packageRoot, "sdk.mjs"),
+      modulePath: canonical(join(packageRoot, "sdk.mjs")),
       packageName: "@anthropic-ai/claude-agent-sdk",
       version: "0.3.333",
     });
@@ -499,6 +563,270 @@ describe("resolveSdkModule", () => {
 });
 
 /**
+ * Links are followed and then contained. A package directory, a `node_modules`
+ * tree, a manifest or an entry that resolves outside its owning distribution
+ * package must fail even when the linked content carries the pinned name and
+ * version. Links that stay inside the distribution — Bun's `node_modules/.bun`
+ * store in particular — must keep working, and the returned entry must be the
+ * canonical file. Windows uses junctions for directory fixtures so the suite
+ * does not need the symlink privilege; file links are probed once and skipped
+ * only when the OS refuses to create them.
+ */
+describe("link containment in the dependency layout", () => {
+  test.skipIf(!canLinkDirectories)(
+    "rejects a package directory link that resolves outside the distribution",
+    () => {
+      const externalRoot = createRoot();
+      const externalPackage = writePackage(externalRoot, CODEX_PACKAGE_DIR, {
+        name: "@openai/codex-sdk",
+        version: "0.172.0",
+        main: "index.mjs",
+      });
+
+      const root = createRoot();
+      linkDirectory(
+        externalPackage,
+        join(root, ...CODEX_PACKAGE_DIR.split("/")),
+      );
+
+      const error = expectResolutionError("SDK_NOT_FOUND", () =>
+        resolveSdkModule("codex", root),
+      );
+      expect(error.message).toContain("@openai/codex-sdk");
+      // Rejecting the link must not delete or rewrite the external package.
+      expect(existsSync(join(externalPackage, "index.mjs"))).toBe(true);
+    },
+  );
+
+  test.skipIf(!canLinkDirectories)(
+    "rejects a node_modules link that resolves outside the distribution",
+    () => {
+      const externalRoot = createRoot();
+      writePackage(externalRoot, CODEX_PACKAGE_DIR, {
+        name: "@openai/codex-sdk",
+        version: "0.172.0",
+        main: "index.mjs",
+      });
+
+      const root = createRoot();
+      linkDirectory(
+        join(externalRoot, "node_modules"),
+        join(root, "node_modules"),
+      );
+
+      expectResolutionError("SDK_NOT_FOUND", () =>
+        resolveSdkModule("codex", root),
+      );
+    },
+  );
+
+  test.skipIf(!canLinkDirectories)(
+    "accepts a node_modules link that stays inside the distribution",
+    () => {
+      const root = createRoot();
+      const storedPackage = writePackage(
+        root,
+        "store/node_modules/@openai/codex-sdk",
+        {
+          name: "@openai/codex-sdk",
+          version: "0.172.0",
+          main: "index.mjs",
+        },
+      );
+      linkDirectory(
+        join(root, "store", "node_modules"),
+        join(root, "node_modules"),
+      );
+
+      expect(resolveSdkModule("codex", root).modulePath).toBe(
+        canonical(join(storedPackage, "index.mjs")),
+      );
+    },
+  );
+
+  test.skipIf(!canLinkDirectories)(
+    "allows a package link that stays inside node_modules, like Bun's store",
+    () => {
+      const root = createRoot();
+      const storeDirectory =
+        "node_modules/.bun/@openai+codex-sdk@0.172.0/node_modules/@openai/codex-sdk";
+      const storedPackage = writePackage(
+        root,
+        storeDirectory,
+        {
+          name: "@openai/codex-sdk",
+          version: "0.172.0",
+          exports: { ".": "./dist/index.js" },
+        },
+        "dist/index.js",
+      );
+      linkDirectory(storedPackage, join(root, ...CODEX_PACKAGE_DIR.split("/")));
+
+      const resolved = resolveSdkModule("codex", root);
+
+      expect(resolved).toEqual({
+        backend: "codex",
+        modulePath: canonical(join(storedPackage, "dist", "index.js")),
+        packageName: "@openai/codex-sdk",
+        version: "0.172.0",
+      });
+      expect(
+        resolved.modulePath.startsWith(
+          canonical(join(root, "node_modules")) + sep,
+        ),
+      ).toBe(true);
+      // The returned entry is canonical: no link segment survives.
+      expect(realpathSync.native(resolved.modulePath)).toBe(
+        resolved.modulePath,
+      );
+    },
+  );
+
+  test.skipIf(!canLinkFiles)(
+    "rejects a manifest link that resolves outside the package",
+    () => {
+      const externalRoot = createRoot();
+      const externalManifest = join(externalRoot, "package.json");
+      writeFileSync(
+        externalManifest,
+        JSON.stringify({
+          name: "@openai/codex-sdk",
+          version: "0.172.0",
+          main: "index.mjs",
+        }),
+      );
+
+      const root = createRoot();
+      const packageRoot = writePackage(root, CODEX_PACKAGE_DIR, {
+        name: "@openai/codex-sdk",
+        version: "0.172.0",
+        main: "index.mjs",
+      });
+      const manifestPath = join(packageRoot, "package.json");
+      rmSync(manifestPath);
+      linkFile(externalManifest, manifestPath);
+
+      expectResolutionError("SDK_MANIFEST_NOT_FOUND", () =>
+        resolveSdkModule("codex", root),
+      );
+    },
+  );
+
+  test.skipIf(!canLinkFiles)(
+    "allows a manifest link that stays inside the package",
+    () => {
+      const root = createRoot();
+      const packageRoot = writePackage(root, CLAUDE_PACKAGE_DIR, {
+        name: "@anthropic-ai/claude-agent-sdk",
+        version: "0.3.333",
+        main: "index.mjs",
+      });
+      const manifestPath = join(packageRoot, "package.json");
+      const realManifest = join(packageRoot, "manifest.json");
+      renameSync(manifestPath, realManifest);
+      linkFile(realManifest, manifestPath);
+
+      expect(resolveSdkModule("claude", root)).toEqual({
+        backend: "claude",
+        modulePath: canonical(join(packageRoot, "index.mjs")),
+        packageName: "@anthropic-ai/claude-agent-sdk",
+        version: "0.3.333",
+      });
+    },
+  );
+
+  test.skipIf(!canLinkFiles)(
+    "rejects an entry link that resolves outside the owning package",
+    () => {
+      const externalRoot = createRoot();
+      const externalEntry = join(externalRoot, "external.mjs");
+      writeFileSync(externalEntry, "export default 'external';\n");
+
+      const root = createRoot();
+      const packageRoot = writePackage(root, CODEX_PACKAGE_DIR, {
+        name: "@openai/codex-sdk",
+        version: "0.172.0",
+        main: "index.mjs",
+      });
+      const entryPath = join(packageRoot, "index.mjs");
+      rmSync(entryPath);
+      linkFile(externalEntry, entryPath);
+
+      expectResolutionError("SDK_NOT_FOUND", () =>
+        resolveSdkModule("codex", root),
+      );
+    },
+  );
+
+  test.skipIf(!canLinkFiles)(
+    "rejects an entry link into a sibling package in the same node_modules",
+    () => {
+      const root = createRoot();
+      const sibling = writePackage(root, CODEBUDDY_PACKAGE_DIR, {
+        name: "@tencent-ai/agent-sdk",
+        version: "0.3.308",
+        main: "index.mjs",
+      });
+      const packageRoot = writePackage(root, CODEX_PACKAGE_DIR, {
+        name: "@openai/codex-sdk",
+        version: "0.172.0",
+        main: "index.mjs",
+      });
+      const entryPath = join(packageRoot, "index.mjs");
+      rmSync(entryPath);
+      linkFile(join(sibling, "index.mjs"), entryPath);
+
+      expectResolutionError("SDK_NOT_FOUND", () =>
+        resolveSdkModule("codex", root),
+      );
+    },
+  );
+
+  test.skipIf(!canLinkFiles)(
+    "allows an entry link that stays inside the package and returns the real file",
+    () => {
+      const root = createRoot();
+      const packageRoot = writePackage(root, CODEX_PACKAGE_DIR, {
+        name: "@openai/codex-sdk",
+        version: "0.172.0",
+        main: "index.mjs",
+      });
+      const realEntry = join(packageRoot, "dist", "real.mjs");
+      mkdirSync(dirname(realEntry), { recursive: true });
+      writeFileSync(realEntry, "export default 42;\n");
+      const entryPath = join(packageRoot, "index.mjs");
+      rmSync(entryPath);
+      linkFile(realEntry, entryPath);
+
+      expect(resolveSdkModule("codex", root).modulePath).toBe(
+        canonical(realEntry),
+      );
+    },
+  );
+
+  test.skipIf(!canLinkDirectories)(
+    "accepts a trusted root that is itself a link to the distribution",
+    () => {
+      const realRoot = createRoot();
+      const packageRoot = writePackage(realRoot, CODEX_PACKAGE_DIR, {
+        name: "@openai/codex-sdk",
+        version: "0.172.0",
+        main: "index.mjs",
+      });
+      const linkedRoot = join(createRoot(), "linked-distribution");
+      linkDirectory(realRoot, linkedRoot);
+
+      expect(resolveSdkModule("codex", linkedRoot)).toEqual({
+        backend: "codex",
+        modulePath: canonical(join(packageRoot, "index.mjs")),
+        packageName: "@openai/codex-sdk",
+        version: "0.172.0",
+      });
+    },
+  );
+});
+
+/**
  * The real install layouts, not fixtures. The root distribution's dependencies
  * are installed wherever this suite runs; the base-action package only has its
  * own `node_modules` when that package was installed on its own, so its case is
@@ -521,9 +849,12 @@ describe("installed distribution layouts", () => {
       expect(resolved.packageName).toBe(candidate.sdkPackage);
       expect(resolved.version).toBe(candidate.sdkVersion);
       expect(existsSync(resolved.modulePath)).toBe(true);
+      expect(resolved.modulePath).toBe(
+        realpathSync.native(resolved.modulePath),
+      );
       expect(
         resolved.modulePath.startsWith(
-          join(REPOSITORY_ROOT, "node_modules") + sep,
+          canonical(join(REPOSITORY_ROOT, "node_modules")) + sep,
         ),
       ).toBe(true);
     }
@@ -539,9 +870,12 @@ describe("installed distribution layouts", () => {
         expect(resolved.packageName).toBe(candidate.sdkPackage);
         expect(resolved.version).toBe(candidate.sdkVersion);
         expect(existsSync(resolved.modulePath)).toBe(true);
+        expect(resolved.modulePath).toBe(
+          realpathSync.native(resolved.modulePath),
+        );
         expect(
           resolved.modulePath.startsWith(
-            join(BASE_ACTION_ROOT, "node_modules") + sep,
+            canonical(join(BASE_ACTION_ROOT, "node_modules")) + sep,
           ),
         ).toBe(true);
       }

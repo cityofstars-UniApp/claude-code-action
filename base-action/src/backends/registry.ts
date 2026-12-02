@@ -252,22 +252,44 @@ export function getBackendSupport(
  * the manifest also keeps the pin check independent of an `exports` map that
  * hides `package.json`.
  *
+ * Links are followed, then checked. `node_modules` may be a link only when it
+ * still resolves inside the distribution package, and the SDK package may be a
+ * link only when it still resolves inside that `node_modules`. That second rule
+ * keeps Bun's install layout usable — Bun stores packages under
+ * `node_modules/.bun` and links the package name into place — while a package
+ * directory (or junction) that points outside the dependency tree is rejected
+ * even when it carries a valid name and version. The manifest and the entry
+ * file are checked the same way: their real paths must stay inside the
+ * canonical package, so a linked manifest or entry cannot substitute external
+ * content. The returned `modulePath` is the canonical entry, not the link.
+ *
  * `trustedRoot` replaces the base-action package root and must be absolute.
  * The root action passes its own distribution root; a directly used
  * base-action keeps the default. Any missing package, undeclared entry, entry
- * outside the owning package, wrong package name or version other than the
- * candidate pin throws `SdkResolutionError`.
+ * outside the owning package, linked layout outside the distribution, wrong
+ * package name or version other than the candidate pin throws
+ * `SdkResolutionError`.
  */
 export function resolveSdkModule(
   backend: BackendId,
   trustedRoot?: string,
 ): ResolvedSdkModule {
   const candidate = getBackendCandidate(backend);
-  const packageRoot = join(
-    getResolutionAnchor(trustedRoot),
-    "node_modules",
-    ...candidate.sdkPackage.split("/"),
-  );
+  const anchor = getResolutionAnchor(trustedRoot);
+  const nodeModulesRoot = join(anchor, "node_modules");
+
+  // `node_modules` may be a link (a mirrored install is allowed to do that),
+  // but only into the distribution package it belongs to. A link to any other
+  // tree would let that tree provide every pinned SDK.
+  const canonicalNodeModulesRoot = canonicalPath(nodeModulesRoot);
+  if (!isInside(canonicalPath(anchor), canonicalNodeModulesRoot)) {
+    throw new SdkResolutionError(
+      "SDK_NOT_FOUND",
+      `The dependency layout for ${backend} at ${nodeModulesRoot} resolves outside the distribution package ${anchor}`,
+    );
+  }
+
+  const packageRoot = join(nodeModulesRoot, ...candidate.sdkPackage.split("/"));
 
   if (!existsSync(packageRoot)) {
     throw new SdkResolutionError(
@@ -276,10 +298,21 @@ export function resolveSdkModule(
     );
   }
 
-  const manifest = readCandidateManifest(
-    join(packageRoot, "package.json"),
-    candidate,
-  );
+  // The package itself may be a link, as long as it resolves inside the same
+  // canonical `node_modules`. A package linked from anywhere else is an
+  // injected copy regardless of the name and version it declares.
+  const canonicalPackageRoot = canonicalPath(packageRoot);
+  if (!isInside(canonicalNodeModulesRoot, canonicalPackageRoot)) {
+    throw new SdkResolutionError(
+      "SDK_NOT_FOUND",
+      `The package ${candidate.sdkPackage} for ${backend} at ${packageRoot} resolves outside the dependency layout ${nodeModulesRoot}`,
+    );
+  }
+
+  const manifestPath = join(packageRoot, "package.json");
+  assertManifestInsidePackage(manifestPath, canonicalPackageRoot, candidate);
+
+  const manifest = readCandidateManifest(manifestPath, candidate);
 
   const declaredEntry = findDeclaredEntry(manifest);
   if (declaredEntry === undefined) {
@@ -289,17 +322,28 @@ export function resolveSdkModule(
     );
   }
 
-  const modulePath = resolve(packageRoot, declaredEntry);
-  if (!isInside(packageRoot, modulePath)) {
+  const entryPath = resolve(packageRoot, declaredEntry);
+  if (!isInside(packageRoot, entryPath)) {
     throw new SdkResolutionError(
       "SDK_NOT_FOUND",
       `The declared entry of ${candidate.sdkPackage} for ${backend} is outside the owning package at ${packageRoot}`,
     );
   }
-  if (!existsSync(modulePath)) {
+  if (!existsSync(entryPath)) {
     throw new SdkResolutionError(
       "SDK_NOT_FOUND",
-      `The declared entry of ${candidate.sdkPackage} for ${backend} does not exist at ${modulePath}`,
+      `The declared entry of ${candidate.sdkPackage} for ${backend} does not exist at ${entryPath}`,
+    );
+  }
+
+  // Return the canonical target so a link inside the package (or Bun's store)
+  // resolves to the real file, and reject an entry link that leaves the
+  // canonical package even though its lexical path was inside.
+  const modulePath = canonicalExistingPath(entryPath);
+  if (modulePath === undefined || !isInside(canonicalPackageRoot, modulePath)) {
+    throw new SdkResolutionError(
+      "SDK_NOT_FOUND",
+      `The declared entry of ${candidate.sdkPackage} for ${backend} at ${entryPath} resolves outside the owning package at ${canonicalPackageRoot}`,
     );
   }
 
@@ -309,6 +353,34 @@ export function resolveSdkModule(
     packageName: candidate.sdkPackage,
     version: manifest.version,
   };
+}
+
+/**
+ * Requires the real path of an existing manifest to stay inside the canonical
+ * package root. A manifest that links outside could publish another package's
+ * name, version and entry while the package directory itself looks legitimate.
+ * A missing manifest is left to `readCandidateManifest()`, which reports the
+ * dedicated `SDK_MANIFEST_NOT_FOUND`.
+ */
+function assertManifestInsidePackage(
+  manifestPath: string,
+  canonicalPackageRoot: string,
+  candidate: BackendVersionCandidate,
+): void {
+  if (!existsSync(manifestPath)) {
+    return;
+  }
+
+  const canonicalManifestPath = canonicalExistingPath(manifestPath);
+  if (
+    canonicalManifestPath === undefined ||
+    !isInside(canonicalPackageRoot, canonicalManifestPath)
+  ) {
+    throw new SdkResolutionError(
+      "SDK_MANIFEST_NOT_FOUND",
+      `The package.json for ${candidate.sdkPackage} at ${manifestPath} resolves outside the owning package at ${canonicalPackageRoot}`,
+    );
+  }
 }
 
 /**
@@ -501,5 +573,19 @@ function canonicalPath(target: string): string {
     // The package may not exist yet. The lexical path is enough to reject a
     // resolution that escaped the fixed layout.
     return resolve(target);
+  }
+}
+
+/**
+ * Canonical path of a path that is known to exist. Unlike `canonicalPath()`,
+ * a realpath failure is reported instead of being replaced with the lexical
+ * path: a link that cannot be followed must not be trusted. Every caller turns
+ * `undefined` into a typed `SdkResolutionError`.
+ */
+function canonicalExistingPath(target: string): string | undefined {
+  try {
+    return realpathSync.native(target);
+  } catch {
+    return undefined;
   }
 }
