@@ -45,21 +45,23 @@ Claude-only inputs keep their legacy meaning and cannot be mixed into another ba
 
 A backend-neutral execution never installs or upgrades a backend. The candidate adapters currently accept only `install_policy: preinstalled` plus an explicit `path_to_agent_executable`; `auto` and `managed` are normalized but refused as unavailable, so no managed download path exists yet. Even an explicit path is verified: it must be an absolute file, its version must equal the registry pin, and a JavaScript entry needs an explicitly confirmed host Node executable. A missing path fails instead of falling back to PATH discovery, an SDK-discovered binary or a bundled CLI.
 
-| Backend   | SDK pin                                    | CLI pin                                                                                            | Fixed layout and contents                                                                                                                                                                                       |
-| --------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude    | `@anthropic-ai/claude-agent-sdk` `0.3.333` | `2.1.332` on the legacy installer; `2.1.333` in the candidate registry (deliberate, separate pins) | `node_modules/` of this package. The optional per-platform SDK package that carries a bundled CLI is omitted because an explicit Claude Code path is passed. Only the legacy contract runs the installer today. |
-| Codex     | `@openai/codex-sdk` `0.172.0`              | `0.172.0`                                                                                          | `runtime-sdks/codex/node_modules/`. The `codex` CLI is a separate optional platform package and is not installed here.                                                                                          |
-| CodeBuddy | `@tencent-ai/agent-sdk` `0.3.308`          | `2.188.0` (bundled)                                                                                | `runtime-sdks/codebuddy/node_modules/`. The complete upstream package includes the CodeBuddy CLI; `--omit optional` cannot remove it because it is not an optional dependency.                                  |
+All three SDK pins are ordinary production dependencies of each distribution package. This package and the outer action declare the same three pins in their own `package.json` and lockfile, and each keeps a self-contained `node_modules`. The dependency install therefore carries the SDK library code for all three backends together; it is not a per-backend choice. Dynamic loading only defers loading an adapter that the run did not select: it never downloads, installs, upgrades or relocates a package, and it does not discover a CLI on `PATH`.
 
-The two Claude CLI values are deliberate compatibility choices: the only installer that runs today is the legacy one at `2.1.332`, while the closed agent contract's candidate registry records `2.1.333`. Do not collapse one into the other. Codex and CodeBuddy are deliberately independent manifests: they are not dependencies of this package, and `resolveSdkModule()` looks only under `runtime-sdks/<backend>/node_modules` without upward resolution. An operator prepares exactly one backend from the checked-in manifest and lockfile:
+| Backend   | SDK pin                                    | CLI pin                                                                                            | Dependency layout and contents                                                                                                                                                                                                               |
+| --------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude    | `@anthropic-ai/claude-agent-sdk` `0.3.333` | `2.1.332` on the legacy installer; `2.1.333` in the candidate registry (deliberate, separate pins) | `<distribution root>/node_modules/`. The optional per-platform SDK package that carries a bundled CLI is omitted because an explicit Claude Code path is passed. Only the legacy contract runs the installer today.                          |
+| Codex     | `@openai/codex-sdk` `0.172.0`              | `0.172.0`                                                                                          | `<distribution root>/node_modules/`. The SDK depends on the `@openai/codex` launcher package, but its platform binary packages are optional and are not installed. The candidate adapter still requires an explicit preinstalled executable. |
+| CodeBuddy | `@tencent-ai/agent-sdk` `0.3.308`          | `2.188.0` (bundled)                                                                                | `<distribution root>/node_modules/`. The complete upstream package includes the CodeBuddy CLI; `--omit optional` cannot remove it because it is not an optional dependency.                                                                  |
+
+The two Claude CLI values are deliberate compatibility choices: the only installer that runs today is the legacy one at `2.1.332`, while the closed agent contract's candidate registry records `2.1.333`. Do not collapse one into the other. There is no second manifest or lockfile per backend. `resolveSdkModule()` reads only `<packageRoot>/node_modules/<sdkPackage>`: the outer action passes its own distribution root, while a directly used base-action defaults to this package root. Upward resolution, `PATH` discovery, a parent or sibling copy, an implicit location and a per-backend runtime directory are rejected; a missing package, the wrong package name, a version other than the pin or an entry outside the package fails. Links are followed only when their real paths stay inside the owning distribution's `node_modules`, and the manifest and declared entry must resolve inside the canonical package; a realpath failure or an escape fails instead of falling back. An operator prepares all three from the one checked-in manifest and lockfile:
 
 ```bash
+bun run base-action/scripts/prepare-sdk.ts claude
 bun run base-action/scripts/prepare-sdk.ts codex
 bun run base-action/scripts/prepare-sdk.ts codebuddy
-bun run base-action/scripts/prepare-sdk.ts claude
 ```
 
-Each command runs `bun install --frozen-lockfile --ignore-scripts --omit optional`, rejects a manifest that does not declare the registry pin, and keeps credentials out of the installer environment. It is preparation only: no `src/` file imports it, and an execution never downloads or upgrades an SDK.
+The `<backend>` argument is kept for compatibility with existing operator commands. It is validated but does not limit the install: one invocation runs `bun install --frozen-lockfile --ignore-scripts --omit optional` against this package and prepares all three pins together. The command re-checks every pin against `package.json`, keeps credentials out of the installer environment and is preparation only: no `src/` file imports it, and an execution never downloads or upgrades an SDK.
 
 ### Credentials, policy and isolation limits
 
@@ -676,7 +678,7 @@ bun run --cwd base-action format:check
 
 The outer entry-point harness runs each scenario in an isolated subprocess with a throwaway checkout, an explicit environment, private `HOME`/git config and a loopback-only GitHub REST stand-in. It injects a trusted host and a fake backend but uses the real `createAgentRunner()`; `agent-report-integration` mocks only the GitHub and comment components. It checks that tag-mode requests and untrusted checkouts are refused before prepare, and that unmapped MCP configuration is refused before runner/backend execution. It does not contact a real model, CLI, GitHub, OIDC, MCP server or runner. Tracking-comment behavior currently has component-mock coverage only: agent-mode prepare returns no comment id, so an agent outcome does not update a tracking comment today.
 
-The SDK transmission harness is explicit-only because it must not share a process with tests that mock an SDK. It drives the real installed SDKs against fake CLIs and needs `base-action/node_modules/@anthropic-ai/claude-agent-sdk`, `base-action/runtime-sdks/{codex,codebuddy}/node_modules`, and a Node.js 22.15+/23.5+ on `PATH` for the Codex entry proxy:
+The SDK transmission harness is explicit-only because it must not share a process with tests that mock an SDK. It drives the real installed SDKs against fake CLIs and needs all three pinned SDKs in `base-action/node_modules` (the one unified install) plus a Node.js 22.15+/23.5+ on `PATH` for the Codex entry proxy:
 
 ```bash
 bun test ./base-action/test/sdk-qualification.ts
@@ -689,14 +691,12 @@ To verify the standalone distribution without touching the network, copy `base-a
 ```bash
 MIRROR=$(mktemp -d "$PWD/node_modules/.distribution-mirror.XXXXXX")
 tar -C base-action --exclude=node_modules -cf - . | tar -C "$MIRROR" -xf -
-for dir in "$MIRROR" "$MIRROR/runtime-sdks/codex" "$MIRROR/runtime-sdks/codebuddy"; do
-  (cd "$dir" && bun install --offline --frozen-lockfile --ignore-scripts \
-    --omit optional --backend copyfile)
-done
+(cd "$MIRROR" && bun install --offline --frozen-lockfile --ignore-scripts \
+  --omit optional --backend copyfile)
 (cd "$MIRROR" && bun run typecheck)
 ```
 
-`--offline` resolves only from the local cache; if a package is missing, the command fails and the cache must be prepared separately. Do not replace it with a network install to make the check pass. The checked-in locks must remain byte-identical after the installs. A run that selects the agent contract still refuses before preparation, and no real GitHub event, OIDC exchange, MCP server or model request is part of this verification.
+The outer action root keeps its own install of the same three pins, so neither root resolves an SDK upward into the other; the mirror check must install inside the copy instead of borrowing `node_modules` from the parent checkout. `--offline` resolves only from the local cache; if a package is missing, the command fails and the cache must be prepared separately. Do not replace it with a network install to make the check pass. The checked-in locks must remain byte-identical after the install. A run that selects the agent contract still refuses before preparation, and no real GitHub event, OIDC exchange, MCP server or model request is part of this verification.
 
 ## License
 

@@ -1,6 +1,6 @@
 # base-action 多 CLI 分发架构
 
-状态：步骤 0–8 的离线实现、独立分发检查与文档收口已完成，各步分别本地提交（5a/5b 分开）。根适用全套已通过（1344 pass / 0 fail / 8 skip / 171 个原始基线对照的平台排除）；先前 exec-git 未定失败经原始对照与 MSYS/native PID 实证解决，保留未过滤全套的平台失败记录，不声明所有平台全绿。所有 backend/platform/profile 仍为关闭的 candidate，没有真实模型或生产资格声明。具体证据与限制见第 18 节，设计要求不代表已验证支持。
+状态：步骤 0–8 的离线实现、独立分发检查与文档收口已完成，各步分别本地提交（5a/5b 分开）。根适用全套已通过（1344 pass / 0 fail / 8 skip / 171 个原始基线对照的平台排除）；先前 exec-git 未定失败经原始对照与 MSYS/native PID 实证解决，保留未过滤全套的平台失败记录，不声明所有平台全绿。所有 backend/platform/profile 仍为关闭的 candidate，没有真实模型或生产资格声明。具体证据与限制见第 18 节，设计要求不代表已验证支持。步骤 8 之后另有统一三个 SDK 生产依赖、按拥有分发包动态解析以及固定 reusable workflow 的迁移；当前迁移状态见第 18 节末尾，历史 0–8 证据保持原样，候选资格结论不变。
 
 日期：2026-12-01。
 
@@ -641,6 +641,8 @@ SDK 不意味着没有 CLI 安装。Codex 当前 SDK 从 `@openai/codex` 和平�
 
 动态导入只限制执行耦合，不保证安装阶段不下载其他 backend 的运行时。审计各 SDK 安装依赖；若普通依赖安装已携带多个 CLI，需调整为经验证的按需安装或预置布局，确保 preinstalled 路径不产生下载/升级。可安装未执行的 SDK 库代码，但不能因此宣称只下载了所选 CLI。首版不为规避此约束拆成三个发布 action。
 
+当前实现（步骤 8 后迁移）采用统一布局：根 action 与独立 `base-action` 各自在 `dependencies` 固定三个 SDK，并各自持有 `node_modules` 和 lock；不再有 `runtime-sdks/<backend>` 独立 manifest/lock。动态导入只决定执行时加载哪个适配器，不决定安装内容，安装始终包含三个 SDK 库代码。CodeBuddy 包自身带 CLI；Claude 的 optional 平台 CLI 包和 Codex 的 optional 平台二进制未安装。该布局不改变 preinstalled 执行不下载、不升级的约束，也不构成 Codex CLI 已准备的声明。
+
 ### 10.1 平台启动与运行时
 
 使用一个 composite action，条件选择 Linux Bash 与 Windows PowerShell step。共享 setup action 可在支持时准备兼容 Node/Bun；Windows 前置依赖通常由操作者预先准备。以真实 `runner.os`/`process.platform` 和架构判断，安装或模型访问前拒绝不支持平台。
@@ -1018,6 +1020,8 @@ CodeBuddy 配置必须选择已验证的 profile；不支持时有意失败，�
 ```
 
 第 15.2 节仅为 step 片段，宿主选择沿用第 15.1 节及对应准入/网络策略，并采用最小 workflow 权限。模型生成 JSON 通过环境变量或文件消费，不直接插入 shell 源码。
+
+第 15.1、15.2 是早期拟议模板，不是当前可直接复制的调用方式。步骤 8 后的当前调用方示例为 `examples/agent-run.yml`，它调用 `.github/workflows/agent-run.yml`；两者仍是 candidate，`codex`/`codebuddy` 在模型请求前拒绝。仓库现有的 `claude.yml` 与 `claude-review.yml` 仍调用上游 action，未切换到该 reusable workflow。迁移细节与两个独立 pin 的说明见第 18 节末尾。
 
 ## 16. 设计决定与剩余验证
 
@@ -1453,3 +1457,28 @@ harness 隔离与事故记录：早期进程内入口 harness 曾错误使用主
 | 7      | `1d2f123`    | 报告消费者、MCP/inline buffer 与 tag 策略      |
 | 8      | `e3bf159`    | 独立分发复核、README、证据矩阵及平台限制       |
 | 8 补证 | 本节所在提交 | exec-git 原生 PID 夹具、原始基线及完整适用门禁 |
+
+### 步骤 8 后迁移：统一 SDK 依赖与固定 reusable workflow（2026-12-02）
+
+以下只记录步骤 8 之后的实现迁移，不重写上面的历史证据，也不把任何 candidate 提升为 verified。上面步骤 1 的 `runtime-sdks/<backend>` 描述是当时实录，已被本节取代；其余历史日志、失败记录和平台限制保持不变。
+
+- **统一依赖布局（历史实现提交，不是当前调用 pin）**：`edc78de` 在根 action 与独立 `base-action` 的 `package.json` 和各自 lock 中同时固定三个 SDK：`@anthropic-ai/claude-agent-sdk@0.3.333`、`@openai/codex-sdk@0.172.0`、`@tencent-ai/agent-sdk@0.3.308`。`fac100f` 删除 `runtime-sdks/*` 的独立 manifest/lock，准备与资格工具改用这一份清单。两个分发根各自安装、各自持有 `node_modules`；没有按 backend 的第二套安装目录。
+- **安装内容**：一次安装同时准备三个 SDK 库代码，不是按 backend 选择安装。Claude 的 optional 平台包自带 CLI，但被 `--omit optional` 省略；Codex SDK 依赖 `@openai/codex` 启动器包，其平台二进制属于 optional 包且未安装；CodeBuddy 的完整上游包自带 CLI，`--omit optional` 不能剥离，也没有在准备步骤中裁掉。安装三个 SDK 库不等于三个 CLI 都可用于执行：Codex/CodeBuddy 仍要求显式 preinstalled 可执行文件并核对 pin。
+- **动态加载不等于选择安装**：`0bcb35b` 让 `resolveSdkModule()` 只从拥有该 SDK 的分发包根读取 `<packageRoot>/node_modules/<sdkPackage>`。外层 action 传入 `DISTRIBUTION_PACKAGE_ROOT`，直接使用独立 `base-action` 时默认本包根。禁止向上查找父目录、`PATH`、同级副本；只接受宿主显式传入的绝对分发根，缺失、包名不符、版本非 pin 或入口越界都失败；`363ae8d` 进一步要求链接的 realpath 仍位于该分发 `node_modules` 内，manifest 和声明入口必须落在 canonical package 内，realpath 失败或逃逸直接失败，不退回词法路径。导入只发生在所选 backend 执行时，不安装、不升级、不准备 runtime。
+- **准备命令兼容**：`bun run base-action/scripts/prepare-sdk.ts <claude|codex|codebuddy>` 仍接受单个 backend 参数，但该参数只做校验，不限制安装范围；每次调用都执行一次冻结 lock、禁止生命周期脚本、忽略 optional 的安装，并同时准备三个 pin。子环境仍只保留系统/代理/证书白名单。`src/` 仍不导入该脚本，执行路径仍不调用它。
+- **固定 reusable workflow**：`4a035f3` 新增 `.github/workflows/agent-run.yml`（唯一触发器为 `workflow_call`）和 `test/reusable-workflow.test.ts`；当前工作区另提供可复制的 `examples/agent-run.yml`。选择顺序为：显式 `agent_backend` 输入优先；否则 `repository-default` 读取调用方传入的 `repository_default_backend`（通常为仓库变量 `AGENT_BACKEND`）；仍为空则 `claude`。只读取所选 backend 的模型、路径和版本，其他 backend 的值不会进入本次运行，也不会让本次运行失败；`*_CLI_PATH` 必须是 runner 上的绝对路径，且含 NUL、CR 或 LF 时直接失败，避免路径值注入额外的 step output 行；Claude 的 `CLAUDE_CLI_VERSION` 不受支持，非空值直接失败并提示改用 `CLAUDE_CLI_PATH`。选择器还按与 hardening 相同的规则强制 `claude_model` 支持 auto 模式：4.6 及以上版本或 `opus`/`sonnet`/`default` 别名可用，更旧版本（如 `claude-sonnet-4-5`）、裸 `haiku` 别名和非 Claude 标识均拒绝；codex/codebuddy 的模型不套用该限制。
+- **调用方与权限**：示例只申请 `contents: read` 与 `pull-requests: read`，不推送；被调用 job 保持 `ubuntu-24.04-firewall`，并在 checkout/action 前重新检查 actor 与 fork 状态。适用的网络白名单是调用方仓库自己的 `.github/egress-firewall.yaml`，不是本仓库的副本，需覆盖 `api.github.com`、`api.anthropic.com`、`registry.npmjs.org`、`downloads.claude.ai` 等实际依赖。私有 fork 还必须允许调用方仓库访问其 Actions。secrets 逐个显式映射 `anthropic_api_key`、`claude_code_oauth_token`、`github_token`，没有整体透传，也没有已批准的 Codex/CodeBuddy 凭据接口。
+- **两个独立 pin**：示例文件的 reusable workflow 引用为 `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@99ac2dcf6f796b11bc385bf03e9237b5c449953c`（本地提交，含 selector 边界修复），workflow 内 action step 的引用为 `cityofstars-UniApp/claude-code-action@363ae8d68a3d4de212919f730da974e4510fc84f`（本地提交，含 SDK/symlink realpath 边界修复）。两者是独立固定引用；workflow 不能引用添加它自身的提交，因此不能写成同一个 SHA，也不能改成 branch。这两个提交都只在本地、尚未 push：GitHub 当前无法解析它们，可达性未测试，也未发布；在 push 并确认调用方仓库可访问该 fork 之前，不要声称示例可直接运行。替换时只能换成包含所调用文件的已审查提交，并保持 action step 的独立 pin。
+- **hardening**：脚本现在识别上游 action（`anthropics/claude-code-action`、其 `/base-action`、`anthropics/claude-code-base-action`）、本 fork 的 action（`cityofstars-UniApp/claude-code-action` 及 `/base-action`）、声明 `claude_args` 的本地 action，以及 federation 标记。本地 composite action 会被递归跟进到 `runs.steps`，藏在 wrapper 后的 Claude step 在真实执行处检查；本地 action 路径越界、缺少 action 文件或本地 action 调用环均 fail-closed。job 级 reusable 调用会被跟进：仅接受 `./.github/workflows/<file>` 或 fork 的 `cityofstars-UniApp/claude-code-action/.github/workflows/<file>@<40 位 commit>`；fork 引用必须从本仓库本地 Git 对象按该精确提交读取，不能读工作区副本，branch、tag 或缺失对象均 fail-closed，并以 `GIT_NO_LAZY_FETCH=1`、`GIT_TERMINAL_PROMPT=0` 禁止 partial clone 懒取。pinned workflow 内引用的本地 action 也按同一 revision 读取（历史 nested 同 revision），工作区同名文件不能替代。因此不能声称任意远程 `main` 会按本工作区内容通过；只有本地存在且被精确 pin 的提交可离线核验。调用方 job 不得设置 `runs-on`，未知远端、越界路径、非 YAML、缺失文件或调用环均 fail-closed。每个 step 必须使用字面量 `agent_backend`；动态或未知值拒绝。Claude step 仍需 auto 模式；codex/codebuddy step 不得收到 Claude 专用 `with:` 输入或 `ANTHROPIC_*`/`CLAUDE_*` 环境变量。
+- **YAML 解析回退**：hardening 依次使用 PyYAML、`yq`、最后才用本地 `bun -e` 调用 `Bun.YAML.parse`。Bun 回退只读取传入的标准输入文本，不复制文件、不访问网络；三者都不可用时明确失败并给出准备指令，不跳过检查。不应改用需要网络的解析器或把 workflow 文件复制到别处来绕过。
+- **现有 workflow 不切换**：仓库自己的 `claude.yml` 与 `claude-review.yml` 仍调用上游 `anthropics/claude-code-action`，本迁移只新增 reusable workflow 和调用方示例。`codex`/`codebuddy` 仍在候选契约处被拒绝，生产入口仍无 trusted host，不能据此宣称已生产可用。
+- **证据边界**：以上迁移只涉及依赖布局、动态解析、准备命令、固定 reusable workflow 和 hardening 规则；没有运行真实模型、真实 CLI、GitHub/OIDC、远程 runner 或网络。第 18 节上面的 candidate 结论、失败记录和 171 项平台排除继续有效。
+
+#### 本次迁移的最终离线验收
+
+- 当前工作树根包 69 个测试文件逐文件独立进程运行：**1453 pass / 0 fail / 8 skip / 171 filtered**。原有 67 文件为 1349 pass；新增 workflow/selector/hardening 两文件为 104 pass。沿用步骤 8 的逐项排除清单，没有扩大排除。
+- 独立包适用测试：**824 pass / 0 fail / 2 skip**，仅排除此前确认的三个 Windows 环境用例；真实固定 SDK + 假 CLI 的显式资格套件另计 **24 pass / 0 fail**。
+- 根与 base-action 的 `typecheck`、`format:check` 均通过；hardening 实际检查 **18 jobs** 通过。完整逐文件结果与配置保护检查为 `node_modules/verify-final-zcflv5n9/summary.json`（`allChecksPassed: true`）。
+- 两份没有 `node_modules` 的独立分发副本，分别以 `--offline --production --frozen-lockfile --ignore-scripts --omit optional` 从本地缓存安装成功；根副本安装 170 包，独立 base-action 副本安装 110 包。三个真实 SDK 均可从各自副本导入，解析入口不指向原仓库依赖；缺失 SDK 拒绝且不向上回退。证据为 `node_modules/.acceptance-final/acceptance-summary.json`（`ok: true`）。这是冷目录/热缓存验证，不是冷网络下载验证。实际 Bun 为 **1.4.5**；Action 固定的 1.4.4 在本机不可用，未实测其安装兼容性。
+- 首轮综合验收失败暴露了入口夹具的 Git discovery 隔离缺口：当 TEMP 位于本工作树内，无 checkout 的 scenario 会向上发现父仓库并修改其 `.git/config`。已精准恢复原配置；`3e45850` 给 worker/helper 设置 scenario 根的 `GIT_CEILING_DIRECTORIES`，并增加工作区内临时目录与临时父仓库两个回归。修复后入口测试 **43 pass**，最终综合验收前后仓库配置与个人配置 hash 均未变化。失败首轮不作为通过证据。
+- 本次没有修改生产 `configureGitAuth` 的非仓库容错行为；真实宿主仍必须提供有效 checkout，不能据测试隔离修复宣称生产端新增了 Git discovery 约束。18 个支持矩阵条目继续全为 candidate / verified:false / realControlVerified:false；未做生产资格或跨仓库远程验收。

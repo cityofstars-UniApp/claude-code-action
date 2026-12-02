@@ -38,10 +38,10 @@ because it must not share a process with tests that call `mock.module()`:
 bun test ./base-action/test/sdk-qualification.ts
 ```
 
-It needs the installed Claude SDK, both `runtime-sdks/*/node_modules`, and a
-Node.js 22.15+/23.5+ on `PATH` for the Codex entry proxy. It drives real SDKs
-against fake CLIs; it does not prove a real model, credential, policy or GitHub
-run.
+It needs all three pinned SDKs under `base-action/node_modules` (one unified
+install) and a Node.js 22.15+/23.5+ on `PATH` for the Codex entry proxy. It
+drives real SDKs against fake CLIs; it does not prove a real model, credential,
+policy or GitHub run.
 
 ### Legacy action testing (network/model, not the offline harness)
 
@@ -58,6 +58,9 @@ distribution check.
 `action.yml` is a composite action:
 
 1. Install Node/Bun, then `bun install --production` in the action directory.
+   That one install provides all three pinned SDKs as ordinary dependencies;
+   each copy of the package keeps its own `node_modules` and never resolves one
+   from a parent checkout.
 2. Run `src/input-preflight.ts`, which normalizes the raw inputs and publishes
    only the contract mode (`legacy-claude` or `agent`). It never writes,
    exports or sets up a credential and never creates the prompt file.
@@ -92,12 +95,20 @@ distribution check.
 Supporting modules:
 
 - `src/backends/registry.ts`: fixed SDK/CLI pins, the candidate support matrix,
-  and `resolveSdkModule()`. Claude resolves from this package's
-  `node_modules/`; Codex and CodeBuddy resolve only from
-  `runtime-sdks/<backend>/node_modules/`, with no upward fallback.
+  and `resolveSdkModule()`. All three SDKs are dependencies of the owning
+  distribution package, so resolution is
+  `<distribution root>/node_modules/<package>` only. A directly used
+  base-action roots at this package; the outer action passes its own
+  distribution root. There is no upward fallback, `PATH` lookup, second layout
+  or install during resolution. Links are followed only while their real paths
+  stay inside that `node_modules`, and the manifest and declared entry must
+  resolve inside the canonical package; a realpath failure or escape fails
+  instead of falling back.
 - `src/backends/{claude,codex,codebuddy}/`: adapters and execution. Each
   adapter requires `install_policy: preinstalled`, an explicit executable path
   and the exact registry CLI pin. `auto`/`managed` are refused as unavailable.
+  The SDK is imported dynamically from its resolved package only when that
+  backend runs; that import does not select, download or prepare an install.
 - `src/contracts/` and `src/contracts/schemas.ts`: typed request/outcome
   contracts and validation.
 - `src/artifacts/writer.ts`: one run directory with `result.json`,
@@ -106,8 +117,10 @@ Supporting modules:
 - `src/cancel.ts`: Linux signal bridge for `exec bun`; real process-tree
   control is still unverified. On Windows it does not discover descendants and
   relies on the runner's console signals.
-- `scripts/prepare-sdk.ts`: operator-only SDK preparation from the committed
-  manifest and lockfile. It is never imported by `src/`.
+- `scripts/prepare-sdk.ts`: operator-only SDK preparation from the one committed
+  manifest and lockfile. The `<backend>` argument is accepted for compatibility
+  but does not limit the install: one invocation prepares all three pins. It is
+  never imported by `src/`, and execution never calls it.
 
 `runAgent()` owns backend initialization and finalization; legacy `runClaude()`
 stays execute-only. Do not add a public `skipSetup` switch or a resolvable
@@ -136,8 +149,10 @@ stays execute-only. Do not add a public `skipSetup` switch or a resolvable
   targets and that the Claude installer runs only for `legacy-claude`.
 - The README test requires every declared input to appear in the Inputs table
   in the same order and marks all thirteen backend-neutral inputs `candidate`.
-- `test/sdk-qualification.ts` is explicit-only, as described above. A default
-  `bun test` must stay green without the optional runtime SDKs.
+- `test/sdk-qualification.ts` is explicit-only, as described above. It requires
+  the three pinned SDKs in this package's unified `node_modules` and must not
+  be part of a default run that mocks an SDK. A default `bun test` must stay
+  green without it.
 - Real GitHub events, OIDC, deployed MCP servers, Windows runners and model
   requests are deferred. Local MCP protocol tests use linked in-memory
   transports and a loopback REST stand-in; they do not qualify a deployment.
