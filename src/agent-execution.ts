@@ -15,7 +15,8 @@
  */
 import * as core from "@actions/core";
 import { randomUUID } from "crypto";
-import { isAbsolute, join } from "path";
+import { dirname, isAbsolute, join, resolve } from "path";
+import { fileURLToPath } from "url";
 
 import type { PrivateStoragePolicy } from "../base-action/src/artifacts/writer";
 import { getBackendSupport } from "../base-action/src/backends/registry";
@@ -38,6 +39,20 @@ import type {
   TrustedHostContext,
 } from "../base-action/src/contracts";
 import { createAgentRunner } from "../base-action/src/run-agent";
+
+/**
+ * The root distribution's package root, derived from this module's own location
+ * — the engine repository, not the checkout the action runs in. The root action
+ * installs the three pinned SDK dependencies there, so this is the only layout
+ * its engine-owned code may hand to an adapter or to the legacy Claude chain.
+ * Neither the cwd, an Action input, a request field nor an environment variable
+ * can move it, and it never selects a fallback location: a standalone
+ * base-action keeps its own package root instead.
+ */
+export const DISTRIBUTION_PACKAGE_ROOT = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+);
 
 /** Host-owned collaborators. Every one of them is a host decision, not input. */
 export interface AgentContractSeams {

@@ -32,11 +32,11 @@ export type PolicyProfile =
 export type VerificationState = "candidate" | "verified" | "unsupported";
 
 /**
- * Claude is resolved as a normal dependency of the base-action package. Codex
- * and CodeBuddy are resolved from their own preinstalled runtime layouts so
- * that installing base-action cannot select a different copy of their SDK.
+ * Every backend's SDK is resolved as a normal dependency of the distribution
+ * package that owns it, so one install layout describes all three backends.
+ * There is no per-backend runtime directory and no second layout to select.
  */
-export type SdkLocation = "dependency" | "runtime-sdks";
+export type SdkLocation = "dependency";
 
 export interface BackendVersionCandidate {
   readonly backend: BackendId;
@@ -107,7 +107,8 @@ const PROFILES: readonly PolicyProfile[] = [
 /**
  * Candidate pins only. The CodeBuddy SDK's bundled `cli/package.json` was
  * audited and matches the observed global CLI version, but none of these
- * pairs has been run against a model or a real runner yet.
+ * pairs has been run against a model or a real runner yet. Each pin lives in
+ * the owning distribution package's `dependencies`, exactly like Claude's.
  */
 export const BACKEND_CANDIDATES: Readonly<
   Record<BackendId, BackendVersionCandidate>
@@ -128,7 +129,7 @@ export const BACKEND_CANDIDATES: Readonly<
     sdkPackage: "@openai/codex-sdk",
     sdkVersion: "0.172.0",
     cliVersion: "0.172.0",
-    sdkLocation: "runtime-sdks",
+    sdkLocation: "dependency",
     evidence: Object.freeze([
       "local-cli-version-observed",
       "sdk-cli-compatibility-unverified",
@@ -139,7 +140,7 @@ export const BACKEND_CANDIDATES: Readonly<
     sdkPackage: "@tencent-ai/agent-sdk",
     sdkVersion: "0.3.308",
     cliVersion: "2.188.0",
-    sdkLocation: "runtime-sdks",
+    sdkLocation: "dependency",
     evidence: Object.freeze([
       "local-cli-version-observed",
       "bundled-cli-manifest-version-match",
@@ -190,9 +191,11 @@ export const BACKEND_SUPPORT_MATRIX: readonly BackendSupportEntry[] =
 const MODULE_DIRECTORY = dirname(fileURLToPath(import.meta.url));
 
 /**
- * The package root for the checked-in source layout. A caller can pass a
- * different trusted root, for example an installed mirror or an offline test
- * fixture, but that root must use the same layout.
+ * The package root of this checked-in base-action source layout. It is the
+ * default for a directly used base-action only; the root action passes its own
+ * distribution root explicitly. A caller can pass a different trusted root, for
+ * example an installed mirror or an offline test fixture, but that root must
+ * use the same `node_modules` layout.
  */
 const DEFAULT_BASE_ACTION_ROOT = resolve(MODULE_DIRECTORY, "..", "..");
 
@@ -232,11 +235,11 @@ export function getBackendSupport(
 /**
  * Resolves an already-installed SDK package for `backend`.
  *
- * Claude is looked up as a normal dependency of the base-action package. Codex
- * and CodeBuddy are looked up only under
- * `<root>/runtime-sdks/<backend>/node_modules/`. Upward module resolution is
- * deliberately rejected so a missing preinstalled runtime cannot silently use
- * a copy from another directory.
+ * All three backends are looked up as a normal dependency of the distribution
+ * package that owns them, that is
+ * `<packageRoot>/node_modules/<sdkPackage>`. Upward module resolution is
+ * deliberately rejected so a missing dependency cannot silently use a copy from
+ * a parent directory, another package or a caller-provided location.
  *
  * The entry point is read from the installed package's own manifest: the root
  * `exports` entry resolved through the first usable condition, then the legacy
@@ -250,18 +253,18 @@ export function getBackendSupport(
  * hides `package.json`.
  *
  * `trustedRoot` replaces the base-action package root and must be absolute.
- * Any missing package, undeclared entry, entry outside the fixed layout, wrong
- * package name or version other than the candidate pin throws
- * `SdkResolutionError`.
+ * The root action passes its own distribution root; a directly used
+ * base-action keeps the default. Any missing package, undeclared entry, entry
+ * outside the owning package, wrong package name or version other than the
+ * candidate pin throws `SdkResolutionError`.
  */
 export function resolveSdkModule(
   backend: BackendId,
   trustedRoot?: string,
 ): ResolvedSdkModule {
   const candidate = getBackendCandidate(backend);
-  const anchor = getResolutionAnchor(backend, candidate, trustedRoot);
   const packageRoot = join(
-    anchor,
+    getResolutionAnchor(trustedRoot),
     "node_modules",
     ...candidate.sdkPackage.split("/"),
   );
@@ -269,7 +272,7 @@ export function resolveSdkModule(
   if (!existsSync(packageRoot)) {
     throw new SdkResolutionError(
       "SDK_NOT_FOUND",
-      `Unable to find ${candidate.sdkPackage} for ${backend} at the fixed layout ${packageRoot}`,
+      `Unable to find ${candidate.sdkPackage} for ${backend} at the dependency layout ${packageRoot}`,
     );
   }
 
@@ -290,7 +293,7 @@ export function resolveSdkModule(
   if (!isInside(packageRoot, modulePath)) {
     throw new SdkResolutionError(
       "SDK_NOT_FOUND",
-      `The declared entry of ${candidate.sdkPackage} for ${backend} is outside the fixed layout at ${packageRoot}`,
+      `The declared entry of ${candidate.sdkPackage} for ${backend} is outside the owning package at ${packageRoot}`,
     );
   }
   if (!existsSync(modulePath)) {
@@ -308,19 +311,15 @@ export function resolveSdkModule(
   };
 }
 
-function getResolutionAnchor(
-  backend: BackendId,
-  candidate: BackendVersionCandidate,
-  trustedRoot: string | undefined,
-): string {
-  const baseRoot =
-    trustedRoot === undefined
-      ? DEFAULT_BASE_ACTION_ROOT
-      : validateTrustedRoot(trustedRoot);
-
-  return candidate.sdkLocation === "runtime-sdks"
-    ? join(baseRoot, "runtime-sdks", backend)
-    : baseRoot;
+/**
+ * The distribution package root whose `node_modules` owns the pinned SDKs. One
+ * layout serves every backend; a caller can pass its own trusted root, which
+ * must be an absolute path, but nothing selects another directory.
+ */
+function getResolutionAnchor(trustedRoot: string | undefined): string {
+  return trustedRoot === undefined
+    ? DEFAULT_BASE_ACTION_ROOT
+    : validateTrustedRoot(trustedRoot);
 }
 
 function validateTrustedRoot(trustedRoot: string): string {

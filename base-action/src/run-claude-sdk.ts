@@ -1,14 +1,15 @@
 import * as core from "@actions/core";
 import { readFile, access } from "fs/promises";
 import { dirname, join } from "path";
-import { query } from "@anthropic-ai/claude-agent-sdk";
 import type {
+  query,
   SDKMessage,
   SDKResultMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { ParsedSdkOptions } from "./parse-sdk-options";
 import { writeExecutionFile } from "./execution-file";
+import { SdkResolutionError, resolveSdkModule } from "./backends/registry";
 import {
   isClaudeTerminalSuccess,
   claudeResultExceedsMaxTurns,
@@ -20,6 +21,53 @@ export type ClaudeRunResult = {
   conclusion: "success" | "failure";
   structuredOutput?: string;
 };
+
+/**
+ * Loads the pinned Claude Agent SDK `query()` at execution time.
+ *
+ * The value import is deliberately not static: importing the legacy entry
+ * points must not load the SDK, start a CLI or resolve a package. This function
+ * resolves the fixed dependency inside `sdkRoot` (the base-action package root
+ * when omitted) with the same pin, package-name, entry and path-boundary checks
+ * the agent-contract adapters use, then imports that exact module path, so the
+ * legacy chain and the contract chain can never load different SDK instances.
+ * There is no install, PATH lookup or second-location fallback.
+ *
+ * Error messages are fixed text: a resolution failure is reported without
+ * repeating host paths.
+ */
+export async function loadClaudeSdkQuery(
+  sdkRoot?: string,
+): Promise<typeof query> {
+  let modulePath: string;
+  try {
+    modulePath = resolveSdkModule("claude", sdkRoot).modulePath;
+  } catch (error) {
+    if (error instanceof SdkResolutionError) {
+      throw new Error(
+        "The pinned Claude SDK is not installed at the dependency layout",
+      );
+    }
+    throw error;
+  }
+
+  let loaded: unknown;
+  try {
+    loaded = await import(modulePath);
+  } catch {
+    throw new Error("The pinned Claude SDK module could not be loaded");
+  }
+  const moduleQuery =
+    typeof loaded === "object" && loaded !== null
+      ? (loaded as { readonly query?: unknown }).query
+      : undefined;
+  if (typeof moduleQuery !== "function") {
+    throw new Error(
+      "The pinned Claude SDK does not expose the fixed query() export",
+    );
+  }
+  return moduleQuery as typeof query;
+}
 
 /** Filename for the user request file, written by prompt generation */
 const USER_REQUEST_FILENAME = "claude-user-request.txt";
@@ -181,6 +229,10 @@ function sanitizeSdkOutput(
 
 /**
  * Run Claude using the Agent SDK
+ *
+ * `sdkRoot` is the internal layout anchor for the pinned SDK dependency (see
+ * `loadClaudeSdkQuery()`); it is not one of the legacy options and cannot be
+ * set from an Action input.
  */
 export async function runClaudeWithSdk(
   promptPath: string,
@@ -190,6 +242,7 @@ export async function runClaudeWithSdk(
     hasJsonSchema,
     fallbackPermissionMode,
   }: ParsedSdkOptions,
+  sdkRoot?: string,
 ): Promise<ClaudeRunResult> {
   // Create prompt configuration - may be a string or multi-block message
   let releasePrompt = () => {};
@@ -216,11 +269,15 @@ export async function runClaudeWithSdk(
   const { env, extraArgs, ...optionsToLog } = sdkOptions;
   console.log("SDK options:", JSON.stringify(optionsToLog, null, 2));
 
+  // Loaded here, not at module import: an unused or refused run must not load
+  // the SDK, and a load failure must not write an empty execution file.
+  const sdkQuery = await loadClaudeSdkQuery(sdkRoot);
+
   const messages: SDKMessage[] = [];
   let resultMessage: SDKResultMessage | undefined;
 
   try {
-    const session = query({ prompt, options: sdkOptions });
+    const session = sdkQuery({ prompt, options: sdkOptions });
     for await (const message of session) {
       messages.push(message);
 

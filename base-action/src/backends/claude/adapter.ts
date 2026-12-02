@@ -28,6 +28,14 @@ export interface ClaudeBackendOptions {
   readonly query?: typeof query;
   readonly resolveCredential?: (ref: string) => string | Promise<string>;
   /**
+   * The distribution package root whose `node_modules` owns the pinned SDK
+   * dependency. The engine that composes this backend passes it explicitly;
+   * an omitted value keeps the directly used base-action package root. It is
+   * never an Action input, a request field, the working directory or an
+   * environment value.
+   */
+  readonly sdkRoot?: string;
+  /**
    * Explicit host-owned runtime for the executable checks and the SDK spawn
    * hook. A missing runtime is rejected: production never discovers a binary
    * through PATH, installs one, or spawns a version subprocess.
@@ -154,9 +162,10 @@ export async function prepareClaudeExecution(
   }
   context.signal.throwIfAborted();
 
-  // The fixed candidate module is located by pin, then imported by that
-  // resolved path; only `query` is taken from it. No static real-SDK import.
-  const sdkModule = resolveFixedSdkModule();
+  // The fixed candidate module is located by pin inside the owning
+  // distribution package, then imported by that resolved path; only `query` is
+  // taken from it. No static real-SDK import.
+  const sdkModule = resolveFixedSdkModule(options.sdkRoot);
   const sdkQuery =
     options.query ?? (await loadFixedSdkQuery(sdkModule.modulePath));
   context.signal.throwIfAborted();
@@ -232,14 +241,14 @@ function assertResolvableExecutable(
   }
 }
 
-function resolveFixedSdkModule(): ResolvedSdkModule {
+function resolveFixedSdkModule(sdkRoot: string | undefined): ResolvedSdkModule {
   try {
-    return resolveSdkModule("claude");
+    return resolveSdkModule("claude", sdkRoot);
   } catch (error) {
     if (error instanceof SdkResolutionError) {
       throw new ContractValidationError(
         "UNSUPPORTED_CAPABILITY",
-        "The pinned Claude SDK is not installed at the fixed layout",
+        "The pinned Claude SDK is not installed at the dependency layout",
       );
     }
     throw error;

@@ -4,13 +4,32 @@ import * as core from "@actions/core";
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
-import { dirname, join } from "path";
+import { dirname, join, resolve } from "path";
+import { resolveSdkModule } from "../src/backends/registry";
 
 /** User request file the runner looks for next to the prompt file. */
 const USER_REQUEST_FILENAME = "claude-user-request.txt";
 
 /** Execution file name, fixed by the action's output contract. */
 const EXECUTION_FILENAME = "claude-execution-output.json";
+
+/**
+ * The distribution package root whose `node_modules` owns the pinned SDK, as
+ * the engine passes it. These cases use the repository root, because that is
+ * the only layout installed for the whole workspace.
+ */
+const TRUSTED_SDK_ROOT = resolve(import.meta.dir, "..", "..");
+
+/**
+ * The exact module the runner must import at execution time. Mocking this
+ * resolved path (instead of the bare package name) proves the value import
+ * happens through the trusted resolution rather than a second, separate
+ * lookup.
+ */
+const CLAUDE_SDK_MODULE = resolveSdkModule(
+  "claude",
+  TRUSTED_SDK_ROOT,
+).modulePath;
 
 type MockSdkConfig = {
   stream: () => AsyncGenerator<unknown, void, undefined>;
@@ -49,7 +68,7 @@ function mockAgentSdk({ stream, onPrompt, onPermissionMode }: MockSdkConfig) {
   const captured: { prompt?: unknown; options?: Record<string, unknown> } = {};
   const permissionModeCalls: string[] = [];
 
-  mock.module("@anthropic-ai/claude-agent-sdk", () => ({
+  mock.module(CLAUDE_SDK_MODULE, () => ({
     query: (params: { prompt: unknown; options?: Record<string, unknown> }) => {
       captured.prompt = params.prompt;
       captured.options = params.options;
@@ -150,7 +169,7 @@ describe("runClaudeWithSdk", () => {
       model: "claude-sonnet-4-6",
     };
 
-    mock.module("@anthropic-ai/claude-agent-sdk", () => ({
+    mock.module(CLAUDE_SDK_MODULE, () => ({
       query: async function* () {
         yield initMessage;
         throw new Error("Claude Code returned error_max_turns");
@@ -161,11 +180,15 @@ describe("runClaudeWithSdk", () => {
       const { runClaudeWithSdk } = await import("../src/run-claude-sdk");
 
       await expect(
-        runClaudeWithSdk(promptPath, {
-          sdkOptions: {},
-          showFullOutput: false,
-          hasJsonSchema: false,
-        }),
+        runClaudeWithSdk(
+          promptPath,
+          {
+            sdkOptions: {},
+            showFullOutput: false,
+            hasJsonSchema: false,
+          },
+          TRUSTED_SDK_ROOT,
+        ),
       ).rejects.toThrow("SDK execution error");
 
       const executionFile = join(tempDir, "claude-execution-output.json");
@@ -216,7 +239,7 @@ describe("runClaudeWithSdk", () => {
       },
     };
 
-    mock.module("@anthropic-ai/claude-agent-sdk", () => ({
+    mock.module(CLAUDE_SDK_MODULE, () => ({
       query: async function* () {
         yield initMessage;
         yield resultMessage;
@@ -227,11 +250,15 @@ describe("runClaudeWithSdk", () => {
       const { runClaudeWithSdk } = await import("../src/run-claude-sdk");
 
       await expect(
-        runClaudeWithSdk(promptPath, {
-          sdkOptions: {},
-          showFullOutput: false,
-          hasJsonSchema: false,
-        }),
+        runClaudeWithSdk(
+          promptPath,
+          {
+            sdkOptions: {},
+            showFullOutput: false,
+            hasJsonSchema: false,
+          },
+          TRUSTED_SDK_ROOT,
+        ),
       ).resolves.toMatchObject({ conclusion: "success" });
 
       const sanitizedResult = consoleLogSpy.mock.calls
@@ -300,7 +327,7 @@ describe("runClaudeWithSdk", () => {
       permission_denials: [],
     };
 
-    mock.module("@anthropic-ai/claude-agent-sdk", () => ({
+    mock.module(CLAUDE_SDK_MODULE, () => ({
       query: async function* () {
         yield initMessage;
         yield errorResultMessage;
@@ -311,11 +338,15 @@ describe("runClaudeWithSdk", () => {
       const { runClaudeWithSdk } = await import("../src/run-claude-sdk");
 
       await expect(
-        runClaudeWithSdk(promptPath, {
-          sdkOptions: {},
-          showFullOutput: false,
-          hasJsonSchema: false,
-        }),
+        runClaudeWithSdk(
+          promptPath,
+          {
+            sdkOptions: {},
+            showFullOutput: false,
+            hasJsonSchema: false,
+          },
+          TRUSTED_SDK_ROOT,
+        ),
       ).rejects.toThrow("result is_error:true");
 
       const executionFile = join(tempDir, "claude-execution-output.json");
@@ -365,7 +396,7 @@ describe("runClaudeWithSdk", () => {
       permission_denials: [],
     };
 
-    mock.module("@anthropic-ai/claude-agent-sdk", () => ({
+    mock.module(CLAUDE_SDK_MODULE, () => ({
       query: async function* () {
         yield initMessage;
         yield successResultMessage;
@@ -376,11 +407,15 @@ describe("runClaudeWithSdk", () => {
       const { runClaudeWithSdk } = await import("../src/run-claude-sdk");
 
       await expect(
-        runClaudeWithSdk(promptPath, {
-          sdkOptions: { maxTurns: 60 },
-          showFullOutput: false,
-          hasJsonSchema: false,
-        }),
+        runClaudeWithSdk(
+          promptPath,
+          {
+            sdkOptions: { maxTurns: 60 },
+            showFullOutput: false,
+            hasJsonSchema: false,
+          },
+          TRUSTED_SDK_ROOT,
+        ),
       ).rejects.toThrow(
         "Claude reported a successful result after 73 turns, exceeding the configured maximum of 60",
       );
@@ -466,11 +501,15 @@ describe("runClaudeWithSdk", () => {
     });
 
     const { runClaudeWithSdk } = await import("../src/run-claude-sdk");
-    const runResult = await runClaudeWithSdk(promptPath, {
-      sdkOptions: {},
-      showFullOutput: false,
-      hasJsonSchema: false,
-    });
+    const runResult = await runClaudeWithSdk(
+      promptPath,
+      {
+        sdkOptions: {},
+        showFullOutput: false,
+        hasJsonSchema: false,
+      },
+      TRUSTED_SDK_ROOT,
+    );
 
     expect(runResult).toEqual({
       conclusion: "success",
@@ -522,11 +561,15 @@ describe("runClaudeWithSdk", () => {
     });
 
     const { runClaudeWithSdk } = await import("../src/run-claude-sdk");
-    await runClaudeWithSdk(promptPath, {
-      sdkOptions: {},
-      showFullOutput: false,
-      hasJsonSchema: false,
-    });
+    await runClaudeWithSdk(
+      promptPath,
+      {
+        sdkOptions: {},
+        showFullOutput: false,
+        hasJsonSchema: false,
+      },
+      TRUSTED_SDK_ROOT,
+    );
 
     const logged = consoleLogSpy.mock.calls
       .map((args) => args.map(String).join(" "))
@@ -569,11 +612,15 @@ describe("runClaudeWithSdk", () => {
     });
 
     const { runClaudeWithSdk } = await import("../src/run-claude-sdk");
-    await runClaudeWithSdk(promptPath, {
-      sdkOptions: {},
-      showFullOutput: true,
-      hasJsonSchema: false,
-    });
+    await runClaudeWithSdk(
+      promptPath,
+      {
+        sdkOptions: {},
+        showFullOutput: true,
+        hasJsonSchema: false,
+      },
+      TRUSTED_SDK_ROOT,
+    );
 
     const logged = consoleLogSpy.mock.calls
       .map((args) => args.map(String).join(" "))
@@ -598,11 +645,15 @@ describe("runClaudeWithSdk", () => {
     });
 
     const { runClaudeWithSdk } = await import("../src/run-claude-sdk");
-    const runResult = await runClaudeWithSdk(promptPath, {
-      sdkOptions: {},
-      showFullOutput: false,
-      hasJsonSchema: true,
-    });
+    const runResult = await runClaudeWithSdk(
+      promptPath,
+      {
+        sdkOptions: {},
+        showFullOutput: false,
+        hasJsonSchema: true,
+      },
+      TRUSTED_SDK_ROOT,
+    );
 
     expect(runResult.conclusion).toBe("success");
     expect(runResult.structuredOutput).toBe(JSON.stringify(structuredOutput));
@@ -621,11 +672,15 @@ describe("runClaudeWithSdk", () => {
     });
 
     const { runClaudeWithSdk } = await import("../src/run-claude-sdk");
-    const runResult = await runClaudeWithSdk(promptPath, {
-      sdkOptions: {},
-      showFullOutput: false,
-      hasJsonSchema: true,
-    });
+    const runResult = await runClaudeWithSdk(
+      promptPath,
+      {
+        sdkOptions: {},
+        showFullOutput: false,
+        hasJsonSchema: true,
+      },
+      TRUSTED_SDK_ROOT,
+    );
 
     expect(runResult.conclusion).toBe("success");
     expect(runResult.structuredOutput).toBe(JSON.stringify("plain-text"));
@@ -649,11 +704,15 @@ describe("runClaudeWithSdk", () => {
 
     const { runClaudeWithSdk } = await import("../src/run-claude-sdk");
     await expect(
-      runClaudeWithSdk(promptWithoutOutput, {
-        sdkOptions: {},
-        showFullOutput: false,
-        hasJsonSchema: true,
-      }),
+      runClaudeWithSdk(
+        promptWithoutOutput,
+        {
+          sdkOptions: {},
+          showFullOutput: false,
+          hasJsonSchema: true,
+        },
+        TRUSTED_SDK_ROOT,
+      ),
     ).rejects.toThrow(missingMessage);
     expect(setFailedSpy).toHaveBeenNthCalledWith(1, missingMessage);
     expect(process.exitCode).toBe(exitCodeBefore);
@@ -668,11 +727,15 @@ describe("runClaudeWithSdk", () => {
     });
 
     await expect(
-      runClaudeWithSdk(promptWithZeroOutput, {
-        sdkOptions: {},
-        showFullOutput: false,
-        hasJsonSchema: true,
-      }),
+      runClaudeWithSdk(
+        promptWithZeroOutput,
+        {
+          sdkOptions: {},
+          showFullOutput: false,
+          hasJsonSchema: true,
+        },
+        TRUSTED_SDK_ROOT,
+      ),
     ).rejects.toThrow(missingMessage);
     expect(setFailedSpy).toHaveBeenNthCalledWith(2, missingMessage);
     expect(setFailedSpy).toHaveBeenCalledTimes(2);
@@ -693,11 +756,15 @@ describe("runClaudeWithSdk", () => {
     });
 
     const { runClaudeWithSdk } = await import("../src/run-claude-sdk");
-    const runResult = await runClaudeWithSdk(promptPath, {
-      sdkOptions: { maxTurns: 60 },
-      showFullOutput: false,
-      hasJsonSchema: false,
-    });
+    const runResult = await runClaudeWithSdk(
+      promptPath,
+      {
+        sdkOptions: { maxTurns: 60 },
+        showFullOutput: false,
+        hasJsonSchema: false,
+      },
+      TRUSTED_SDK_ROOT,
+    );
 
     expect(runResult.conclusion).toBe("success");
     expect(captured.options?.maxTurns).toBe(60);
@@ -726,11 +793,15 @@ describe("runClaudeWithSdk", () => {
 
     const { runClaudeWithSdk } = await import("../src/run-claude-sdk");
     await expect(
-      runClaudeWithSdk(promptPath, {
-        sdkOptions: { maxTurns: 60 },
-        showFullOutput: false,
-        hasJsonSchema: false,
-      }),
+      runClaudeWithSdk(
+        promptPath,
+        {
+          sdkOptions: { maxTurns: 60 },
+          showFullOutput: false,
+          hasJsonSchema: false,
+        },
+        TRUSTED_SDK_ROOT,
+      ),
     ).rejects.toThrow(
       "Claude execution failed: Reached maximum number of turns (60)",
     );
@@ -759,11 +830,15 @@ describe("runClaudeWithSdk", () => {
 
     const { runClaudeWithSdk } = await import("../src/run-claude-sdk");
     await expect(
-      runClaudeWithSdk(promptPath, {
-        sdkOptions: {},
-        showFullOutput: false,
-        hasJsonSchema: false,
-      }),
+      runClaudeWithSdk(
+        promptPath,
+        {
+          sdkOptions: {},
+          showFullOutput: false,
+          hasJsonSchema: false,
+        },
+        TRUSTED_SDK_ROOT,
+      ),
     ).rejects.toThrow("No result message received from Claude");
 
     expect(coreErrorSpy).toHaveBeenCalledWith(
@@ -786,11 +861,15 @@ describe("runClaudeWithSdk", () => {
     });
 
     const { runClaudeWithSdk } = await import("../src/run-claude-sdk");
-    await runClaudeWithSdk(promptPath, {
-      sdkOptions: {},
-      showFullOutput: false,
-      hasJsonSchema: false,
-    });
+    await runClaudeWithSdk(
+      promptPath,
+      {
+        sdkOptions: {},
+        showFullOutput: false,
+        hasJsonSchema: false,
+      },
+      TRUSTED_SDK_ROOT,
+    );
 
     const prompt = captured.prompt;
     if (!isAsyncIterable(prompt)) {
@@ -824,11 +903,15 @@ describe("runClaudeWithSdk", () => {
       },
     });
 
-    await runClaudeWithSdk(promptWithoutRequest, {
-      sdkOptions: {},
-      showFullOutput: false,
-      hasJsonSchema: false,
-    });
+    await runClaudeWithSdk(
+      promptWithoutRequest,
+      {
+        sdkOptions: {},
+        showFullOutput: false,
+        hasJsonSchema: false,
+      },
+      TRUSTED_SDK_ROOT,
+    );
 
     expect(second.captured.prompt).toBe("plain prompt body");
   });
@@ -855,12 +938,16 @@ describe("runClaudeWithSdk", () => {
     });
 
     const { runClaudeWithSdk } = await import("../src/run-claude-sdk");
-    const runPromise = runClaudeWithSdk(promptPath, {
-      sdkOptions: {},
-      showFullOutput: false,
-      hasJsonSchema: false,
-      fallbackPermissionMode: "acceptEdits",
-    });
+    const runPromise = runClaudeWithSdk(
+      promptPath,
+      {
+        sdkOptions: {},
+        showFullOutput: false,
+        hasJsonSchema: false,
+        fallbackPermissionMode: "acceptEdits",
+      },
+      TRUSTED_SDK_ROOT,
+    );
 
     const prompt = await promptCaptured.promise;
     if (!isAsyncIterable(prompt)) {
@@ -927,12 +1014,16 @@ describe("runClaudeWithSdk", () => {
     });
 
     const { runClaudeWithSdk } = await import("../src/run-claude-sdk");
-    const runResult = await runClaudeWithSdk(promptPath, {
-      sdkOptions: {},
-      showFullOutput: false,
-      hasJsonSchema: false,
-      fallbackPermissionMode: "acceptEdits",
-    });
+    const runResult = await runClaudeWithSdk(
+      promptPath,
+      {
+        sdkOptions: {},
+        showFullOutput: false,
+        hasJsonSchema: false,
+        fallbackPermissionMode: "acceptEdits",
+      },
+      TRUSTED_SDK_ROOT,
+    );
 
     expect(runResult.conclusion).toBe("success");
     expect(permissionModeCalls).toEqual(["acceptEdits"]);
@@ -955,12 +1046,16 @@ describe("runClaudeWithSdk", () => {
     });
 
     const { runClaudeWithSdk } = await import("../src/run-claude-sdk");
-    const runResult = await runClaudeWithSdk(promptPath, {
-      sdkOptions: {},
-      showFullOutput: false,
-      hasJsonSchema: false,
-      fallbackPermissionMode: "plan",
-    });
+    const runResult = await runClaudeWithSdk(
+      promptPath,
+      {
+        sdkOptions: {},
+        showFullOutput: false,
+        hasJsonSchema: false,
+        fallbackPermissionMode: "plan",
+      },
+      TRUSTED_SDK_ROOT,
+    );
 
     expect(runResult.conclusion).toBe("success");
     expect(permissionModeCalls).toEqual([]);

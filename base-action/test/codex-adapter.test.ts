@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { access, chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { realpathSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKEND_CANDIDATES } from "../src/backends/registry";
@@ -948,6 +948,70 @@ describe("Codex offline execution and pure reduction", () => {
     const result = await prepared.execute(f.emit);
     expect(result.status).toBe("success");
     expect(() => prepared.execute(f.emit)).toThrow("one-shot");
+    await drain(f.cleanups);
+  });
+});
+
+describe("Codex SDK layout anchor", () => {
+  /**
+   * Writes a fake pinned Codex SDK into a distribution root. The adapter must
+   * import exactly this file, so the test can tell the layout anchor from any
+   * other lookup.
+   */
+  function writeCodexSdk(root: string, manifest: Record<string, unknown>) {
+    const packageRoot = join(root, "node_modules", "@openai", "codex-sdk");
+    mkdirSync(packageRoot, { recursive: true });
+    writeFileSync(join(packageRoot, "package.json"), JSON.stringify(manifest));
+    writeFileSync(join(packageRoot, "index.mjs"), "export class Codex {}\n");
+    return join(packageRoot, "index.mjs");
+  }
+
+  test("resolves the pinned SDK from the distribution root the engine passes", async () => {
+    const f = await fixture();
+    writeCodexSdk(f.root, {
+      name: "@openai/codex-sdk",
+      version: BACKEND_CANDIDATES.codex.sdkVersion,
+      main: "index.mjs",
+    });
+
+    const prepared = await prepareCodexExecution(f.request, f.context, {
+      sdkRoot: f.root,
+    });
+    expect(prepared.descriptor).toMatchObject({
+      id: "codex",
+      sdkPackage: "@openai/codex-sdk",
+      sdkVersion: BACKEND_CANDIDATES.codex.sdkVersion,
+    });
+    await drain(f.cleanups);
+  });
+
+  test("a root with another SDK version is refused", async () => {
+    const f = await fixture();
+    writeCodexSdk(f.root, {
+      name: "@openai/codex-sdk",
+      version: "0.172.1",
+      main: "index.mjs",
+    });
+
+    await expect(
+      prepareCodexExecution(f.request, f.context, { sdkRoot: f.root }),
+    ).rejects.toMatchObject({
+      code: "UNSUPPORTED_CAPABILITY",
+      message: "The pinned Codex SDK is not installed at the dependency layout",
+    });
+    await drain(f.cleanups);
+  });
+
+  test("a root without the dependency, and a relative root, are refused", async () => {
+    const f = await fixture();
+    mkdirSync(join(f.root, "node_modules"), { recursive: true });
+
+    await expect(
+      prepareCodexExecution(f.request, f.context, { sdkRoot: f.root }),
+    ).rejects.toMatchObject({ code: "UNSUPPORTED_CAPABILITY" });
+    await expect(
+      prepareCodexExecution(f.request, f.context, { sdkRoot: "relative/root" }),
+    ).rejects.toMatchObject({ code: "UNSUPPORTED_CAPABILITY" });
     await drain(f.cleanups);
   });
 });

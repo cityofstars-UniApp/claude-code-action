@@ -1,9 +1,16 @@
 #!/usr/bin/env bun
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "fs";
 import { tmpdir } from "os";
-import { dirname, join } from "path";
+import { dirname, join, resolve, sep } from "path";
 import {
   BACKEND_CANDIDATES,
   BACKEND_SUPPORT_MATRIX,
@@ -19,10 +26,14 @@ import type {
   SdkResolutionErrorCode,
 } from "../src/backends/registry";
 
+/** Every SDK lives in the owning distribution package's own `node_modules`. */
 const CLAUDE_PACKAGE_DIR = "node_modules/@anthropic-ai/claude-agent-sdk";
-const CODEX_PACKAGE_DIR = "runtime-sdks/codex/node_modules/@openai/codex-sdk";
-const CODEBUDDY_PACKAGE_DIR =
-  "runtime-sdks/codebuddy/node_modules/@tencent-ai/agent-sdk";
+const CODEX_PACKAGE_DIR = "node_modules/@openai/codex-sdk";
+const CODEBUDDY_PACKAGE_DIR = "node_modules/@tencent-ai/agent-sdk";
+
+/** The checked-in base-action package and the repository that contains it. */
+const BASE_ACTION_ROOT = resolve(import.meta.dir, "..");
+const REPOSITORY_ROOT = resolve(BASE_ACTION_ROOT, "..");
 
 let tempRoots: string[] = [];
 
@@ -92,15 +103,23 @@ describe("candidate pin registry", () => {
       sdkPackage: "@openai/codex-sdk",
       sdkVersion: "0.172.0",
       cliVersion: "0.172.0",
-      sdkLocation: "runtime-sdks",
+      sdkLocation: "dependency",
     });
     expect(BACKEND_CANDIDATES.codebuddy).toMatchObject({
       backend: "codebuddy",
       sdkPackage: "@tencent-ai/agent-sdk",
       sdkVersion: "0.3.308",
       cliVersion: "2.188.0",
-      sdkLocation: "runtime-sdks",
+      sdkLocation: "dependency",
     });
+    // One dependency layout serves all three backends.
+    expect(
+      new Set(
+        Object.values(BACKEND_CANDIDATES).map(
+          (candidate) => candidate.sdkLocation,
+        ),
+      ),
+    ).toEqual(new Set(["dependency"]));
   });
 
   test("records audit evidence without claiming compatibility", () => {
@@ -197,7 +216,7 @@ describe("resolveSdkModule", () => {
     });
   });
 
-  test("resolves Codex only from runtime-sdks/codex", () => {
+  test("resolves Codex from the package dependency layout", () => {
     const root = createRoot();
     const packageRoot = writePackage(root, CODEX_PACKAGE_DIR, {
       name: "@openai/codex-sdk",
@@ -213,7 +232,7 @@ describe("resolveSdkModule", () => {
     });
   });
 
-  test("resolves CodeBuddy only from runtime-sdks/codebuddy", () => {
+  test("resolves CodeBuddy from the package dependency layout", () => {
     const root = createRoot();
     const packageRoot = writePackage(root, CODEBUDDY_PACKAGE_DIR, {
       name: "@tencent-ai/agent-sdk",
@@ -227,6 +246,62 @@ describe("resolveSdkModule", () => {
       packageName: "@tencent-ai/agent-sdk",
       version: "0.3.308",
     });
+  });
+
+  test("resolves all three backends from one unified layout", () => {
+    const root = createRoot();
+    const claudeRoot = writePackage(root, CLAUDE_PACKAGE_DIR, {
+      name: "@anthropic-ai/claude-agent-sdk",
+      version: "0.3.333",
+      main: "index.mjs",
+    });
+    const codexRoot = writePackage(root, CODEX_PACKAGE_DIR, {
+      name: "@openai/codex-sdk",
+      version: "0.172.0",
+      main: "index.mjs",
+    });
+    const codeBuddyRoot = writePackage(root, CODEBUDDY_PACKAGE_DIR, {
+      name: "@tencent-ai/agent-sdk",
+      version: "0.3.308",
+      main: "index.mjs",
+    });
+
+    expect(resolveSdkModule("claude", root).modulePath).toBe(
+      join(claudeRoot, "index.mjs"),
+    );
+    expect(resolveSdkModule("codex", root).modulePath).toBe(
+      join(codexRoot, "index.mjs"),
+    );
+    expect(resolveSdkModule("codebuddy", root).modulePath).toBe(
+      join(codeBuddyRoot, "index.mjs"),
+    );
+  });
+
+  test("keeps two distribution roots separate", () => {
+    const firstRoot = createRoot();
+    const secondRoot = createRoot();
+    const firstPackage = writePackage(firstRoot, CODEX_PACKAGE_DIR, {
+      name: "@openai/codex-sdk",
+      version: "0.172.0",
+      main: "index.mjs",
+    });
+    const secondPackage = writePackage(
+      secondRoot,
+      CODEX_PACKAGE_DIR,
+      {
+        name: "@openai/codex-sdk",
+        version: "0.172.0",
+        exports: { ".": "./dist/second-entry.mjs" },
+      },
+      "dist/second-entry.mjs",
+    );
+
+    expect(resolveSdkModule("codex", firstRoot).modulePath).toBe(
+      join(firstPackage, "index.mjs"),
+    );
+    expect(resolveSdkModule("codex", secondRoot).modulePath).toBe(
+      join(secondPackage, "dist", "second-entry.mjs"),
+    );
   });
 
   test("resolves an import-only exports map", () => {
@@ -312,7 +387,7 @@ describe("resolveSdkModule", () => {
     );
   });
 
-  test("rejects a declared entry that leaves the fixed layout", () => {
+  test("rejects a declared entry that leaves the owning package", () => {
     const root = createRoot();
     writePackage(root, CODEX_PACKAGE_DIR, {
       name: "@openai/codex-sdk",
@@ -347,17 +422,19 @@ describe("resolveSdkModule", () => {
     );
 
     expect(error.message).toContain("@openai/codex-sdk");
-    expect(error.message).toContain("runtime-sdks");
+    expect(error.message).toContain("node_modules");
     expect(readdirSync(root)).toEqual(before);
   });
 
-  test("does not fall back to a package installed above runtime-sdks", () => {
-    const root = createRoot();
-    writePackage(root, "node_modules/@openai/codex-sdk", {
+  test("does not fall back to a package installed above the distribution root", () => {
+    const outer = createRoot();
+    writePackage(outer, CODEX_PACKAGE_DIR, {
       name: "@openai/codex-sdk",
       version: "0.172.0",
       main: "index.mjs",
     });
+    const root = join(outer, "distribution");
+    mkdirSync(root, { recursive: true });
 
     expectResolutionError("SDK_NOT_FOUND", () =>
       resolveSdkModule("codex", root),
@@ -419,4 +496,55 @@ describe("resolveSdkModule", () => {
       resolveSdkModule("other" as BackendId, createRoot()),
     );
   });
+});
+
+/**
+ * The real install layouts, not fixtures. The root distribution's dependencies
+ * are installed wherever this suite runs; the base-action package only has its
+ * own `node_modules` when that package was installed on its own, so its case is
+ * skipped instead of turning a fixture-only checkout red.
+ */
+describe("installed distribution layouts", () => {
+  const baseActionInstalled = [
+    "@anthropic-ai/claude-agent-sdk",
+    "@openai/codex-sdk",
+    "@tencent-ai/agent-sdk",
+  ].every((name) =>
+    existsSync(join(BASE_ACTION_ROOT, "node_modules", ...name.split("/"))),
+  );
+
+  test("resolves the three pinned SDKs from the root distribution package", () => {
+    for (const backend of ["claude", "codex", "codebuddy"] as const) {
+      const candidate = BACKEND_CANDIDATES[backend];
+      const resolved = resolveSdkModule(backend, REPOSITORY_ROOT);
+
+      expect(resolved.packageName).toBe(candidate.sdkPackage);
+      expect(resolved.version).toBe(candidate.sdkVersion);
+      expect(existsSync(resolved.modulePath)).toBe(true);
+      expect(
+        resolved.modulePath.startsWith(
+          join(REPOSITORY_ROOT, "node_modules") + sep,
+        ),
+      ).toBe(true);
+    }
+  });
+
+  test.skipIf(!baseActionInstalled)(
+    "resolves the three pinned SDKs from the base-action distribution package",
+    () => {
+      for (const backend of ["claude", "codex", "codebuddy"] as const) {
+        const candidate = BACKEND_CANDIDATES[backend];
+        const resolved = resolveSdkModule(backend, BASE_ACTION_ROOT);
+
+        expect(resolved.packageName).toBe(candidate.sdkPackage);
+        expect(resolved.version).toBe(candidate.sdkVersion);
+        expect(existsSync(resolved.modulePath)).toBe(true);
+        expect(
+          resolved.modulePath.startsWith(
+            join(BASE_ACTION_ROOT, "node_modules") + sep,
+          ),
+        ).toBe(true);
+      }
+    },
+  );
 });

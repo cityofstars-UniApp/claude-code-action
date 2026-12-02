@@ -29,16 +29,18 @@ import {
 } from "fs";
 import { createHash } from "crypto";
 import { homedir, tmpdir } from "os";
-import { join } from "path";
+import { isAbsolute, join, resolve } from "path";
 
 import {
   collectActionInputs,
   requiresTrustedHostContext,
 } from "../base-action/src/action-inputs";
+import { BACKEND_CANDIDATES } from "../base-action/src/backends/registry";
 import { parseGitHubContext } from "../src/github/context";
 import { hasRepositoryCredentials } from "../src/entrypoints/run";
 import {
   AgentRunCancelledError,
+  DISTRIBUTION_PACKAGE_ROOT,
   executeAgentContract,
 } from "../src/agent-execution";
 import type { AgentContractExecution } from "../src/agent-execution";
@@ -579,6 +581,23 @@ const contractInputs = (extra: Record<string, string> = {}) => ({
  * ------------------------------------------------------------------------ */
 
 describe("agent contract selection", () => {
+  test("the engine derives its distribution root from its own location", () => {
+    // Not the cwd, not an input and not an environment value: the root is the
+    // engine repository that owns the unified dependency layout.
+    expect(isAbsolute(DISTRIBUTION_PACKAGE_ROOT)).toBe(true);
+    expect(DISTRIBUTION_PACKAGE_ROOT).toBe(resolve(import.meta.dir, ".."));
+
+    const manifest = JSON.parse(
+      readFileSync(join(DISTRIBUTION_PACKAGE_ROOT, "package.json"), "utf8"),
+    ) as { dependencies?: Record<string, string> };
+    for (const backend of ["claude", "codex", "codebuddy"] as const) {
+      const candidate = BACKEND_CANDIDATES[backend];
+      expect(manifest.dependencies?.[candidate.sdkPackage]).toBe(
+        candidate.sdkVersion,
+      );
+    }
+  });
+
   test("keeps legacy Claude inputs on the legacy path", () => {
     expect(
       requiresTrustedHostContext(

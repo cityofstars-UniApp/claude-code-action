@@ -37,12 +37,25 @@ import {
 } from "./execution";
 
 /**
- * Candidate pins are not qualifications. This factory takes no options: in
- * particular, there is no injected query or SDK, so a host cannot turn an
- * unverified profile into a supported one. Use `executeCodeBuddy()` for
+ * Host-only layout anchor. It names the distribution package root whose
+ * `node_modules` owns the pinned SDK dependency, so the engine that composes
+ * this backend can state it explicitly. It is not an Action input, a request
+ * field, the working directory or an environment value, and an omitted value
+ * keeps the directly used base-action package root.
+ */
+export interface CodeBuddyBackendOptions {
+  readonly sdkRoot?: string;
+}
+
+/**
+ * Candidate pins are not qualifications. The only accepted option is the
+ * layout anchor above: there is no injected query or SDK, so a host cannot turn
+ * an unverified profile into a supported one. Use `executeCodeBuddy()` for
  * offline reducer/transport tests.
  */
-export function createCodeBuddyBackend(): AgentBackend {
+export function createCodeBuddyBackend(
+  options: CodeBuddyBackendOptions = {},
+): AgentBackend {
   return {
     id: "codebuddy",
     async prepare(input, context) {
@@ -76,7 +89,7 @@ export function createCodeBuddyBackend(): AgentBackend {
         );
       }
 
-      return prepareCodeBuddyExecution(request, context);
+      return prepareCodeBuddyExecution(request, context, options);
     },
   };
 }
@@ -86,13 +99,15 @@ export function createCodeBuddyBackend(): AgentBackend {
  *
  * It makes no qualification claim on its own: the registry gate belongs to
  * `createCodeBuddyBackend()`. It deliberately takes no SDK, query or capability
- * override. The capability check runs before path validation, the executable
- * probe, the fixed-module import and `query()`, so even a future
- * registry-verified profile stays rejected while a required control is missing.
+ * override; the only option is the layout anchor for the pinned dependency. The
+ * capability check runs before path validation, the executable probe, the
+ * fixed-module import and `query()`, so even a future registry-verified profile
+ * stays rejected while a required control is missing.
  */
 export async function prepareCodeBuddyExecution(
   input: AgentRunRequest,
   context: BackendContext,
+  options: CodeBuddyBackendOptions = {},
 ): Promise<PreparedBackend> {
   context.signal.throwIfAborted();
   const request = parseAgentRunRequest(input);
@@ -117,7 +132,7 @@ export async function prepareCodeBuddyExecution(
   await validateRunRequest(request, context.host);
   context.signal.throwIfAborted();
 
-  const sdkQuery = await loadFixedCodeBuddyQuery();
+  const sdkQuery = await loadFixedCodeBuddyQuery(options.sdkRoot);
   context.signal.throwIfAborted();
 
   // One-shot: a prepared backend starts at most one execution, so a repeated
@@ -166,19 +181,21 @@ function codeBuddyPlatform(): "linux" | "win32" {
 }
 
 /**
- * Resolves the fixed preinstalled package, then imports that exact path. Only
- * the `query` export is taken. No static import of the optional package, no
- * install, PATH search or fallback.
+ * Resolves the fixed dependency inside the owning distribution package, then
+ * imports that exact path. Only the `query` export is taken. No static import
+ * of the optional package, no install, PATH search or fallback.
  */
-async function loadFixedCodeBuddyQuery(): Promise<CodeBuddyQueryFn> {
+async function loadFixedCodeBuddyQuery(
+  sdkRoot: string | undefined,
+): Promise<CodeBuddyQueryFn> {
   let resolved;
   try {
-    resolved = resolveSdkModule("codebuddy");
+    resolved = resolveSdkModule("codebuddy", sdkRoot);
   } catch (error) {
     if (error instanceof SdkResolutionError) {
       throw new ContractValidationError(
         "UNSUPPORTED_CAPABILITY",
-        "The pinned CodeBuddy SDK is not installed at the fixed layout",
+        "The pinned CodeBuddy SDK is not installed at the dependency layout",
       );
     }
     throw error;

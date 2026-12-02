@@ -12,12 +12,26 @@ import {
 } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
-import { join } from "path";
+import { join, resolve } from "path";
+import { resolveSdkModule } from "../src/backends/registry";
 import type { ClaudeOptions } from "../src/run-claude";
 import type { ClaudeRunResult } from "../src/run-claude-sdk";
 
 /** Execution file name, fixed by the action's output contract. */
 const EXECUTION_FILENAME = "claude-execution-output.json";
+
+/**
+ * The distribution package root whose `node_modules` owns the pinned SDK, as
+ * the engine passes it to this facade. The repository root is the layout
+ * installed for the whole workspace.
+ */
+const TRUSTED_SDK_ROOT = resolve(import.meta.dir, "..", "..");
+
+/** The exact module the facade imports once the run starts. */
+const CLAUDE_SDK_MODULE = resolveSdkModule(
+  "claude",
+  TRUSTED_SDK_ROOT,
+).modulePath;
 
 /** Options the SDK runner hands to query(), limited to what these tests read. */
 type CapturedOptions = {
@@ -41,10 +55,12 @@ let captured: CapturedQuery = {};
 /**
  * Replaces only the Agent SDK with a fake query(), so the real
  * runClaudeWithSdk still runs behind runClaude. Mocking the facade's own module
- * would leak into every later test file that imports run-claude-sdk.
+ * would leak into every later test file that imports run-claude-sdk. The target
+ * is the resolved module path, because the runner loads the pinned SDK by the
+ * path the trusted resolution returned rather than by package name.
  */
 function mockAgentSdk() {
-  mock.module("@anthropic-ai/claude-agent-sdk", () => ({
+  mock.module(CLAUDE_SDK_MODULE, () => ({
     query: (params: { prompt: unknown; options?: CapturedOptions }) => {
       captured = { prompt: params.prompt, options: params.options };
       return {
@@ -141,7 +157,11 @@ describe("runClaude", () => {
     expect(typeof runClaude).toBe("function");
     // The real runner builds the result object, so only its shape is part of
     // the facade's contract.
-    const result: ClaudeRunResult = await runClaude(promptPath, options);
+    const result: ClaudeRunResult = await runClaude(
+      promptPath,
+      options,
+      TRUSTED_SDK_ROOT,
+    );
 
     expect(result).toEqual({
       conclusion: "success",
@@ -172,7 +192,7 @@ describe("runClaude", () => {
       ],
     };
 
-    const result = await runClaude(promptPath, options);
+    const result = await runClaude(promptPath, options, TRUSTED_SDK_ROOT);
 
     // --resume reaches the SDK as an extra arg; parseSdkOptions keeps it there.
     expect(captured.options?.extraArgs?.["resume"]).toBe("session-123");
@@ -204,7 +224,7 @@ describe("runClaude", () => {
     const { promptPath } = await createRunnerTemp();
     fakeSession = { messages: [initMessage(), successResult()] };
 
-    await runClaude(promptPath, {});
+    await runClaude(promptPath, {}, TRUSTED_SDK_ROOT);
 
     expect(captured.prompt).toBe("test prompt");
     expect(setOutputSpy).not.toHaveBeenCalled();
@@ -220,7 +240,7 @@ describe("runClaude", () => {
       error: new Error("Claude Code returned error_max_turns"),
     };
 
-    await expect(runClaude(promptPath, {})).rejects.toThrow(
+    await expect(runClaude(promptPath, {}, TRUSTED_SDK_ROOT)).rejects.toThrow(
       "SDK execution error: Error: Claude Code returned error_max_turns",
     );
     // The runner keeps the messages it did receive before failing.

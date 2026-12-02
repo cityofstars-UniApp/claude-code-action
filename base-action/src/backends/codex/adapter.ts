@@ -44,6 +44,13 @@ export interface CodexBackendOptions {
    * Action input.
    */
   readonly sdk?: CodexSdkModule;
+  /**
+   * The distribution package root whose `node_modules` owns the pinned SDK
+   * dependency. The engine that composes this backend passes it explicitly; an
+   * omitted value keeps the directly used base-action package root. Never an
+   * Action input, a request field, the working directory or an env value.
+   */
+  readonly sdkRoot?: string;
   /** Destination env name -> internal credential reference (host-only). */
   readonly credentialRefs?: Readonly<Record<string, string>>;
   readonly resolveCredential?: (ref: string) => string;
@@ -146,7 +153,7 @@ export async function prepareCodexExecution(
 
   const loaded =
     options.sdk === undefined
-      ? await loadFixedCodexSdk()
+      ? await loadFixedCodexSdk(options.sdkRoot)
       : {
           sdk: options.sdk,
           packageName: candidate.sdkPackage,
@@ -210,19 +217,22 @@ interface LoadedCodexSdk {
 }
 
 /**
- * Resolves the fixed preinstalled package, then imports that exact path. The
- * package name/version come from the package's own manifest, not a guess, and
- * only the `Codex` constructor is taken. No install, PATH search or fallback.
+ * Resolves the fixed preinstalled package inside the owning distribution
+ * package, then imports that exact path. The package name/version come from the
+ * package's own manifest, not a guess, and only the `Codex` constructor is
+ * taken. No install, PATH search or fallback.
  */
-async function loadFixedCodexSdk(): Promise<LoadedCodexSdk> {
+async function loadFixedCodexSdk(
+  sdkRoot: string | undefined,
+): Promise<LoadedCodexSdk> {
   let resolved: ResolvedSdkModule;
   try {
-    resolved = resolveSdkModule("codex");
+    resolved = resolveSdkModule("codex", sdkRoot);
   } catch (error) {
     if (error instanceof SdkResolutionError) {
       throw new ContractValidationError(
         "UNSUPPORTED_CAPABILITY",
-        "The pinned Codex SDK is not installed at the fixed layout",
+        "The pinned Codex SDK is not installed at the dependency layout",
       );
     }
     throw error;

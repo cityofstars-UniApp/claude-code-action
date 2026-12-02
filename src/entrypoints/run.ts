@@ -94,6 +94,7 @@ import type { AgentRunOutcome } from "../../base-action/src/contracts";
 import {
   AgentRunCancelledError,
   agentContractErrorText,
+  DISTRIBUTION_PACKAGE_ROOT,
   executeAgentContract,
   publishAgentOutcome,
 } from "../agent-execution";
@@ -857,16 +858,24 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       let claudeResult: ClaudeRunResult;
       hadSession = true;
       try {
-        claudeResult = await runClaude(promptConfig.path, {
-          claudeArgs: prepareResult.claudeArgs,
-          disallowedTools: disallowedTools.join(","),
-          appendSystemPrompt: process.env.APPEND_SYSTEM_PROMPT,
-          model: process.env.ANTHROPIC_MODEL,
-          pathToClaudeCodeExecutable: claudeExecutable,
-          showFullOutput: process.env.INPUT_SHOW_FULL_OUTPUT,
-          // Tag mode has no allow rules for file edits, so it needs a mode that allows them.
-          ...(modeName === "tag" && { fallbackPermissionMode: "acceptEdits" }),
-        });
+        claudeResult = await runClaude(
+          promptConfig.path,
+          {
+            claudeArgs: prepareResult.claudeArgs,
+            disallowedTools: disallowedTools.join(","),
+            appendSystemPrompt: process.env.APPEND_SYSTEM_PROMPT,
+            model: process.env.ANTHROPIC_MODEL,
+            pathToClaudeCodeExecutable: claudeExecutable,
+            showFullOutput: process.env.INPUT_SHOW_FULL_OUTPUT,
+            // Tag mode has no allow rules for file edits, so it needs a mode that allows them.
+            ...(modeName === "tag" && {
+              fallbackPermissionMode: "acceptEdits",
+            }),
+          },
+          // The engine's own distribution root owns the pinned SDK dependency;
+          // it is not derived from the cwd or the caller's checkout.
+          DISTRIBUTION_PACKAGE_ROOT,
+        );
       } finally {
         finishSession();
       }
