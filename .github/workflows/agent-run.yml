@@ -48,7 +48,7 @@ on:
         type: string
         default: ""
       claude_model:
-        description: "Claude model ID. Empty keeps the action's default."
+        description: "Claude model ID. Empty keeps the action's default. A model older than 4.6 fails the run, because Claude Code would leave auto permission mode."
         required: false
         type: string
         default: ""
@@ -207,10 +207,25 @@ jobs:
           python3 - <<'PY'
           import os
           import posixpath
+          import re
           import sys
 
           BACKENDS = ("claude", "codex", "codebuddy")
           REPOSITORY_DEFAULT = "repository-default"
+          # Claude Code runs auto mode only on claude-opus-4-6 and newer models;
+          # on an older one it falls back to its default permission mode. These
+          # rules and the version pattern mirror predates_auto_mode() in
+          # .github/scripts/check_workflow_hardening.py, so the dynamic
+          # claude_model value this workflow forwards obeys the same limit the
+          # static check applies to a literal one.
+          AUTO_MODE_MIN_VERSION = (4, 6)
+          MODEL_VERSION = re.compile(
+              r"claude-(?:(?:opus|sonnet|haiku)-(\d+)(?:-(\d{1,2}))?"
+              r"|(\d+)(?:-(\d{1,2}))?-(?:opus|sonnet|haiku))(?![\d.])"
+          )
+          # A name with no version, like 'opus' or 'default', stands for a
+          # current model. 'haiku' is the exception: it means claude-haiku-4-5.
+          MODEL_ALIASES = ("opus", "sonnet", "default")
 
 
           def fail(message):
@@ -231,7 +246,48 @@ jobs:
               return text.strip()
 
 
+          def predates_auto_mode(model):
+              # Same rule as .github/scripts/check_workflow_hardening.py: a
+              # version older than 4.6, or the bare 'haiku' alias, would leave
+              # auto permission mode.
+              if model.strip().lower() == "haiku":
+                  return True
+              match = MODEL_VERSION.search(model.lower())
+              if not match:
+                  return False
+              major, minor = match.group(1, 2) if match.group(1) else match.group(3, 4)
+              return (int(major), int(minor or 0)) < AUTO_MODE_MIN_VERSION
+
+
+          def claude_model_problem(model):
+              # The static hardening check cannot see this dynamic value, so the
+              # selector has to enforce the same limit itself instead of letting
+              # a model that predates auto mode reach the action.
+              if not model:
+                  return None
+              if predates_auto_mode(model):
+                  return (
+                      "claude_model is a model Claude Code does not run in auto mode: it "
+                      "falls back to the default permission mode. Use claude-opus-4-6 or a "
+                      "newer model"
+                  )
+              lowered = model.lower()
+              if MODEL_VERSION.search(lowered) or "claude" in lowered:
+                  return None
+              if lowered in MODEL_ALIASES:
+                  return None
+              return (
+                  "claude_model is not a Claude model this workflow can verify. Use an empty "
+                  "value, a Claude alias ('opus', 'sonnet' or 'default'), or a claude-* model "
+                  "at 4.6 or newer"
+              )
+
+
           def runner_path(name, text):
+              # Check the raw value first: a newline in a path would otherwise
+              # become an extra GITHUB_OUTPUT line, such as 'backend=claude'. The
+              # strip happens inside single_line(), before the path check.
+              text = single_line(name, text)
               if text and not posixpath.isabs(text):
                   fail(f"{name} must be an absolute path on the runner, not a path from another machine")
               return text
@@ -275,6 +331,10 @@ jobs:
           # version configured for another backend never reaches this run.
           prefix = backend.upper()
           model = single_line(f"{backend}_model", raw(f"{prefix}_MODEL"))
+          if backend == "claude":
+              model_problem = claude_model_problem(model)
+              if model_problem:
+                  fail(model_problem)
           cli_path = runner_path(f"{backend}_cli_path", raw(f"{prefix}_CLI_PATH"))
           cli_version = single_line(
               f"{backend}_cli_version", raw(f"{prefix}_CLI_VERSION")
@@ -319,7 +379,7 @@ jobs:
       - name: Run the Claude backend
         id: claude
         if: steps.select.outputs.backend == 'claude'
-        uses: cityofstars-UniApp/claude-code-action@fac100feac6fa598ad04990b92606def26b3e369
+        uses: cityofstars-UniApp/claude-code-action@363ae8d68a3d4de212919f730da974e4510fc84f
         with:
           agent_backend: claude
           prompt: ${{ inputs.prompt }}
@@ -335,7 +395,7 @@ jobs:
       - name: Run the Codex backend
         id: codex
         if: steps.select.outputs.backend == 'codex'
-        uses: cityofstars-UniApp/claude-code-action@fac100feac6fa598ad04990b92606def26b3e369
+        uses: cityofstars-UniApp/claude-code-action@363ae8d68a3d4de212919f730da974e4510fc84f
         with:
           agent_backend: codex
           prompt: ${{ inputs.prompt }}
@@ -351,7 +411,7 @@ jobs:
       - name: Run the CodeBuddy backend
         id: codebuddy
         if: steps.select.outputs.backend == 'codebuddy'
-        uses: cityofstars-UniApp/claude-code-action@fac100feac6fa598ad04990b92606def26b3e369
+        uses: cityofstars-UniApp/claude-code-action@363ae8d68a3d4de212919f730da974e4510fc84f
         with:
           agent_backend: codebuddy
           prompt: ${{ inputs.prompt }}

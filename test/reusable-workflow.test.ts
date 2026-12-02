@@ -38,6 +38,7 @@ type CallInput = {
   readonly type?: string;
   readonly required?: boolean;
   readonly default?: string;
+  readonly description?: unknown;
 };
 
 type CallContract = {
@@ -405,6 +406,49 @@ const SELECTED_CASES: ReadonlyArray<{
       cli_version: "",
     },
   },
+  {
+    name: "accepts a Claude model at the auto-mode floor",
+    env: { AGENT_BACKEND_CHOICE: "claude", CLAUDE_MODEL: "claude-opus-4-6" },
+    expected: {
+      backend: "claude",
+      model: "claude-opus-4-6",
+      cli_path: "",
+      cli_version: "",
+    },
+  },
+  {
+    name: "accepts the opus alias, which stands for a current model",
+    env: { AGENT_BACKEND_CHOICE: "claude", CLAUDE_MODEL: "opus" },
+    expected: {
+      backend: "claude",
+      model: "opus",
+      cli_path: "",
+      cli_version: "",
+    },
+  },
+  {
+    name: "accepts the default alias, which keeps the action's model",
+    env: { AGENT_BACKEND_CHOICE: "claude", CLAUDE_MODEL: "default" },
+    expected: {
+      backend: "claude",
+      model: "default",
+      cli_path: "",
+      cli_version: "",
+    },
+  },
+  {
+    name: "trims padding around an absolute CLI path before checking it",
+    env: {
+      AGENT_BACKEND_CHOICE: "codex",
+      CODEX_CLI_PATH: "  /usr/local/bin/codex  ",
+    },
+    expected: {
+      backend: "codex",
+      model: "",
+      cli_path: "/usr/local/bin/codex",
+      cli_version: "",
+    },
+  },
 ];
 
 describe("reusable workflow backend selector", () => {
@@ -511,6 +555,58 @@ describe("reusable workflow backend selector", () => {
       message: /codex_cli_path must be an absolute path on the runner/,
     },
     {
+      name: "rejects a newline in a CLI path that would inject another output line",
+      env: {
+        AGENT_BACKEND_CHOICE: "codex",
+        CODEX_CLI_PATH: "/usr/bin/codex\nbackend=claude",
+      },
+      message: /codex_cli_path must not contain NUL, CR or LF/,
+    },
+    {
+      name: "rejects a trailing CRLF on the selected backend's CLI path",
+      env: {
+        AGENT_BACKEND_CHOICE: "claude",
+        CLAUDE_CLI_PATH: "/usr/bin/claude\r\n",
+      },
+      message: /claude_cli_path must not contain NUL, CR or LF/,
+    },
+    {
+      name: "rejects a Claude model older than auto mode",
+      env: { AGENT_BACKEND_CHOICE: "claude", CLAUDE_MODEL: "claude-opus-3" },
+      message: /claude_model is a model Claude Code does not run in auto mode/,
+    },
+    {
+      name: "rejects the legacy 3-5 Sonnet model name",
+      env: {
+        AGENT_BACKEND_CHOICE: "claude",
+        CLAUDE_MODEL: "claude-3-5-sonnet-latest",
+      },
+      message: /claude_model is a model Claude Code does not run in auto mode/,
+    },
+    {
+      name: "rejects Claude Sonnet 4.5, which still predates auto mode",
+      env: {
+        AGENT_BACKEND_CHOICE: "claude",
+        CLAUDE_MODEL: "claude-sonnet-4-5-20250929",
+      },
+      message: /claude_model is a model Claude Code does not run in auto mode/,
+    },
+    {
+      name: "rejects the bare haiku alias, which means claude-haiku-4-5",
+      env: { AGENT_BACKEND_CHOICE: "claude", CLAUDE_MODEL: "haiku" },
+      message: /claude_model is a model Claude Code does not run in auto mode/,
+    },
+    {
+      name: "rejects a haiku model by its version",
+      env: { AGENT_BACKEND_CHOICE: "claude", CLAUDE_MODEL: "claude-haiku-4-5" },
+      message: /claude_model is a model Claude Code does not run in auto mode/,
+    },
+    {
+      name: "rejects a non-Claude identifier for the Claude backend",
+      env: { AGENT_BACKEND_CHOICE: "claude", CLAUDE_MODEL: "gpt-5" },
+      message: /claude_model is not a Claude model this workflow can verify/,
+    },
+    {
       name: "rejects a value carrying a line break",
       env: {
         AGENT_BACKEND_CHOICE: "codex",
@@ -580,6 +676,26 @@ describe("reusable workflow backend selector", () => {
       cli_version: "",
     });
   });
+
+  test("does not apply the Claude model limit to a codex model", () => {
+    const result = runSelector({
+      AGENT_BACKEND_CHOICE: "codex",
+      CODEX_MODEL: "haiku",
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.outputs["model"]).toBe("haiku");
+  });
+
+  test("does not apply the Claude model limit to a codebuddy model", () => {
+    const result = runSelector({
+      AGENT_BACKEND_CHOICE: "codebuddy",
+      CODEBUDDY_MODEL: "gpt-4",
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.outputs["model"]).toBe("gpt-4");
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -600,6 +716,16 @@ describe("reusable agent workflow", () => {
     expect(Object.keys(inputs).sort()).toEqual([...SOURCE_INPUTS]);
     for (const name of SOURCE_INPUTS) {
       expect(inputs[name]?.type).toBe("string");
+    }
+    // Every new input carries a description, so a caller can read the safety
+    // limit its value obeys instead of guessing. Keep each one a bounded single
+    // line, so an accidental newline cannot reshape the caller's view of it.
+    for (const name of SOURCE_INPUTS) {
+      const description = inputs[name]?.description;
+      expect(typeof description).toBe("string");
+      expect((description as string).trim()).not.toBe("");
+      expect(description as string).not.toMatch(/[\r\n]/);
+      expect((description as string).length).toBeLessThanOrEqual(300);
     }
     expect(inputs["agent_backend"]?.default).toBe("repository-default");
     expect(inputs["prompt"]?.required).toBe(true);
