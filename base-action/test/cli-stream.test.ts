@@ -1,0 +1,96 @@
+import { expect, test } from "bun:test";
+import { spawn } from "node:child_process";
+import { executeAgentCli, type CliBackendId } from "../src/backends/cli-stream";
+import type { BackendEvent } from "../src/contracts";
+
+const usage = {
+  input_tokens: 1,
+  cached_input_tokens: 0,
+  cache_write_input_tokens: 0,
+  output_tokens: 1,
+};
+
+const codex = [
+  { type: "thread.started", thread_id: "test-thread" },
+  {
+    type: "item.completed",
+    item: { id: "item", type: "agent_message", text: "fixture-key" },
+  },
+  { type: "turn.completed", usage },
+];
+
+const codebuddy = [
+  { type: "system", subtype: "init", session_id: "test-session" },
+  {
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    session_id: "test-session",
+    result: "fixture-key",
+    num_turns: 1,
+    total_cost_usd: 0,
+    usage,
+  },
+];
+
+async function run(backend: CliBackendId, output: string, code: number) {
+  const proc = spawn(process.execPath, [
+    "-e",
+    [
+      "let input = '';",
+      "process.stdin.on('data', chunk => input += chunk);",
+      "process.stdin.on('end', () => {",
+      backend === "codex"
+        ? "if (input !== 'fixture prompt') process.exit(99);"
+        : "if (JSON.parse(input).message.content[0].text !== 'fixture prompt') process.exit(99);",
+      "process.stdout.write(" + JSON.stringify(output) + ");",
+      "process.exitCode = " + code + "; });",
+    ].join("\n"),
+  ]);
+  const exited = new Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+  }>((resolve) => {
+    proc.on("close", (code, signal) => resolve({ code, signal }));
+  });
+  const events: BackendEvent[] = [];
+  const result = await executeAgentCli(
+    backend,
+    {
+      process: proc,
+      exited,
+      terminate: async () => {
+        proc.kill();
+        await exited;
+      },
+    },
+    "fixture prompt",
+    async (event) => {
+      events.push(event);
+    },
+    new AbortController().signal,
+    "fixture-key",
+  );
+  return { result, events };
+}
+
+for (const [backend, records] of [
+  ["codex", codex],
+  ["codebuddy", codebuddy],
+] as const) {
+  test(backend + " normalizes results and redacts credentials", async () => {
+    const output = records.map((record) => JSON.stringify(record)).join("\r\n");
+    const { result, events } = await run(backend, output, 0);
+    expect(result.status).toBe("success");
+    expect(result.finalText).toBe("[REDACTED]");
+    expect(JSON.stringify(events)).not.toContain("fixture-key");
+    expect((await run(backend, output, 1)).result.status).toBe("failure");
+  });
+}
+
+test("rejects an invalid or unterminated event stream", async () => {
+  for (const text of ["{broken", JSON.stringify(codex[0])]) {
+    const { result } = await run("codex", text, 0);
+    expect(result.error?.code).toBe("PROTOCOL_ERROR");
+  }
+});
