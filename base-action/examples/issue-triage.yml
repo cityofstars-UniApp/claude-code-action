@@ -99,7 +99,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
 
       - name: Run Claude Code for Issue Triage
-        uses: anthropics/claude-code-base-action@beta
+        uses: cityofstars-UniApp/claude-code-action/base-action@codex
         with:
           prompt_file: /tmp/claude-prompts/triage-prompt.txt
           allowed_tools: "Bash(gh label list),mcp__github__get_issue,mcp__github__get_issue_comments,mcp__github__update_issue,mcp__github__search_issues,mcp__github__list_issues"

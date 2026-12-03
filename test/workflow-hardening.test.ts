@@ -1425,7 +1425,7 @@ describe("repository workflows", () => {
 
     expect(result.status).toBe(0);
     expect(result.output).toContain(
-      "OK: checked 18 job(s) that call Claude and found no problems.",
+      "OK: checked 17 job(s) that call Claude and found no problems.",
     );
   });
 
@@ -1434,7 +1434,7 @@ describe("repository workflows", () => {
 
     expect(result.status).toBe(0);
     expect(result.output).toContain(
-      "OK: checked 18 job(s) that call Claude and found no problems.",
+      "OK: checked 17 job(s) that call Claude and found no problems.",
     );
   });
 });

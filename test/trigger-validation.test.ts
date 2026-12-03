@@ -22,6 +22,43 @@ import type {
 } from "@octokit/webhooks-types";
 import type { ParsedGitHubContext } from "../src/github/context";
 
+it("uses @agent in both the comment workflow and its Action input", async () => {
+  const workflow = Bun.YAML.parse(
+    await Bun.file(
+      new URL("../.github/workflows/claude.yml", import.meta.url),
+    ).text(),
+  ) as {
+    jobs: {
+      "fork-check": { if: string };
+      claude: { steps: { id?: string; with?: { trigger_phrase?: string } }[] };
+    };
+  };
+  const gate = workflow.jobs["fork-check"].if;
+  expect(gate).toContain("contains(github.event.comment.body, '@agent')");
+  expect(gate).not.toContain("@claude");
+
+  const triggerPhrase =
+    workflow.jobs.claude.steps.find((step) => step.id === "claude")?.with
+      ?.trigger_phrase ?? "";
+  expect(triggerPhrase).toBe("@agent");
+
+  const context = (body: string) => ({
+    ...mockIssueCommentContext,
+    inputs: { ...mockIssueCommentContext.inputs, triggerPhrase },
+    payload: {
+      ...mockIssueCommentContext.payload,
+      comment: {
+        ...(mockIssueCommentContext.payload as IssueCommentEvent).comment,
+        body,
+      },
+    } as IssueCommentEvent,
+  });
+  expect(checkContainsTrigger(context("@agent please fix the bug"))).toBe(true);
+  expect(checkContainsTrigger(context("@claude please fix the bug"))).toBe(
+    false,
+  );
+});
+
 describe("checkContainsTrigger", () => {
   describe("prompt trigger", () => {
     it("should return true when prompt is provided", () => {

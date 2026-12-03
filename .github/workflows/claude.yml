@@ -16,10 +16,10 @@ jobs:
   # tell, Claude doesn't run.
   fork-check:
     if: |
-      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
-      (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
+      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@agent')) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@agent')) ||
+      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@agent')) ||
+      (github.event_name == 'issues' && (contains(github.event.issue.body, '@agent') || contains(github.event.issue.title, '@agent')))
     runs-on: ubuntu-latest
     permissions:
       pull-requests: read
@@ -68,8 +68,9 @@ jobs:
 
       - name: Run Claude Code
         id: claude
-        uses: anthropics/claude-code-action@main
+        uses: cityofstars-UniApp/claude-code-action@codex
         with:
+          trigger_phrase: "@agent"
           # Authenticate to the Claude API via Workload Identity Federation
           # (the workflow's OIDC token is exchanged for a short-lived access
           # token) instead of a static API key. See docs/setup.md.

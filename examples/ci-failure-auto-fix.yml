@@ -100,7 +100,7 @@ jobs:
 
       - name: Fix CI failures with Claude
         id: claude
-        uses: anthropics/claude-code-action@v1
+        uses: cityofstars-UniApp/claude-code-action@codex
         with:
           prompt: |
             /fix-ci 
