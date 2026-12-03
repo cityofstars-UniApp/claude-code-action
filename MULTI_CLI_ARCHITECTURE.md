@@ -4,9 +4,9 @@
 
 日期：2026-12-01。
 
-范围：`base-action` 既作为独立 GitHub Action，也作为外层 action 直接导入的执行库。目标执行环境包括远程 Linux runner，以及操作者电脑上的原生 Windows 自托管 runner。
+本文涵盖独立 GitHub Action `base-action` 及外层 action 对其执行库的调用。本仓库的 GitHub Agent 任务使用托管 Linux 防火墙 runner。本地开发使用 Git worktree。
 
-修订说明：本版明确“保留外层逻辑”的边界，补齐执行契约、失败语义与分阶段支持条件。双目标路由和平台支持仍是待实现要求，不代表当前 action 已支持原生 Windows。文中的源码路径均相对于本仓库根目录；源码行号对应本次评审时的版本。
+本文记录外层逻辑的边界、执行契约、失败语义和验证条件。第 18 节保留 Windows 本地兼容性测试及其证据边界。源码路径相对于仓库根目录，行号对应各节评审时的版本。
 
 术语：本文将 **cc** 解释为通过 `claude` 启动的 **Claude Code**。规范 backend ID 为 `claude`、`codex`、`codebuddy`，`cc` 仅作为 `claude` 的输入别名。“分发”表示一次运行选择一个 backend，不表示并发调用多个 agent，也不表示跨 backend 转移会话。本文将共享执行协调器称为“共享 runner”，将承载 GitHub job 的机器/应用称为“GitHub runner”。
 
@@ -29,7 +29,7 @@
 1. 独立 `base-action` 能通过可移植的请求/结果契约分发三个 backend。
 2. 外层 action 完成 prompt、MCP、信任控制、报告和可选 Anthropic 后处理适配后，能够分发相应 backend。
 
-完成里程碑 1 不代表完成里程碑 2。两个里程碑都必须分别声明 Linux 远程与 Windows 本地的支持状态；Linux 适配器通过验证，不代表 Windows 对应组合已通过。
+分别记录两个里程碑的支持状态，并按 OS、backend 和 profile 单独验证。
 
 ### 1.1 保留外层逻辑的具体含义
 
@@ -43,39 +43,13 @@
 - 外层要支持多 backend，至少需要第 12 节所列的集成修改，不要求重写 GitHub 编排流程。
 - 不在旧 `runClaude()` 中隐藏多 backend 分发。它保持 Claude 专用、仅负责执行的兼容接口；新的公共入口是 `runAgent()`。
 
-### 1.2 两个独立的分发决定
+### 1.2 GitHub Actions 执行位置
 
-workflow 决定 job **在哪里运行**，action 决定该机器上**运行哪个 CLI**：
+`claude.yml`、`claude-review.yml` 和 `agent-run.yml` 的 Agent job 均指定 `runs-on: ubuntu-24.04-firewall`。checkout、环境准备、CLI 执行和清理都在该托管 runner 上完成，继续使用强制出网白名单和现有权限控制。`agent_backend` 选择在该环境中执行的 backend，每次调用选用一个。
 
-```text
-workflow_dispatch.execution_target
-  linux-remote  -> runs-on: ubuntu-24.04-firewall
-  windows-local -> runs-on: [self-hosted, Windows, X64, harness-local]
-                       |
-                       v
-               base-action.agent_backend
-               claude | codex | codebuddy
-```
+### 1.3 本地开发
 
-`execution_target` 是拟议的 workflow 输入，不是能迁移运行中 job 的 action 输入。GitHub 在 action 启动前，将 checkout、环境准备、CLI 执行和清理一起调度到所选 GitHub runner。共享 runner 不通过 SSH 转发任务，也不将 agent 进程隧道回桌面。每次调用只有一个目标和一个 backend；机器离线时不回退到另一目标。
-
-| 目标            | 实际执行位置                                                     | 环境准备                                                                     | 工作区与状态                                                               | 宿主控制                                                                |
-| --------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `linux-remote`  | 注册为 `ubuntu-24.04-firewall` 的现有远程 runner                 | 按需准备已验证的 Bun/Node，仅安装或复用所选、固定版本的 Linux CLI            | runner checkout 和每次运行的临时文件；不能假设自定义 runner 是一次性的     | 保留强制出站网络白名单、workflow 权限和 backend 策略                    |
-| `windows-local` | 操作者电脑上的原生 Windows runner 应用，优先使用专用非管理员账户 | 预先配置 Git、PowerShell 7、兼容 Bun/Node 和所选原生 CLI，每次验证路径与版本 | 独立的 runner `_work` checkout，与个人开发目录分开；未清理的状态会持久存在 | 可信手动任务、作用域凭据、Windows ACL、backend 控制和单独配置的网络隔离 |
-
-Windows 目标指原生 Windows，不是 WSL 或 Windows 上的 Linux Docker 容器。后两者可在以后作为独立目标验证。自托管标签只是路由信息，不是隔离证明；`harness-local` 是拟分配给指定 runner 的自定义标签，非 x64 机器应使用真实架构标签。
-
-### 1.3 本地 Windows runner 准备
-
-1. 在目标可信仓库打开 **Settings → Actions → Runners → New self-hosted runner**，选择 Windows 和机器架构，按 GitHub 生成的指令注册。短期注册 token 不写入仓库或本文。
-2. 优先使用专用账户和 `C:\actions-runner` 等独立目录。runner 工作目录与个人开发目录分离；checkout 只包含已提交代码，不会自动读取编辑器中尚未提交的改动。
-3. 分配 `harness-local` 标签，并在可用时限制仓库/runner group 访问。首次验证以前台启动。Windows 服务是可选项；安装服务需要管理员权限，job 应使用受限账户。
-4. 在该账户可访问的位置准备 Git、PowerShell 7（`pwsh`）、兼容 Bun/Node 和原生 CLI。服务账户与交互账户可能具有不同 PATH、home、凭据和代理；必须在实际 runner 身份下验证，不能假定 IDE 登录可供服务使用。
-5. 通过 GitHub Actions secrets 或明确配置的 runner 账户凭据源提供所选 backend 的凭据，优先使用每个 job 的环境凭据。不得复制个人用户的整个凭据目录。
-6. 保持电脑唤醒、联网且 runner 在线。离线 job 可以排队，但不能转到其他机器。设置执行超时，主动取消不再需要的排队任务；执行超时不等于排队期限。
-
-注册与机器配置属于操作者部署步骤，本次文档修改不执行这些操作。
+需要交互开发的改动在各自的 Git worktree 和分支内完成。开发者在本机迭代和测试，手动推送分支并开 PR。异地开发时可连接开发机继续使用该 worktree。
 
 ## 2. 当前实现与约束
 
@@ -106,7 +80,7 @@ Windows 目标指原生 Windows，不是 WSL 或 Windows 上的 Linux Docker 容
 - 当前产物恢复只检查固定文件名，可能误读先前运行；新执行只能恢复当前 run 的产物。
 - `structured_output` 需要按字段是否存在判断，不能用真值判断丢弃 `false`、`0`、`null`。
 - 当前报告依赖 Claude 事件，缺失费用时使用零，并使用固定成功展示；规范化报告应按真实状态展示，未知费用不伪造为零。
-- 行内评论缓冲文件目前固定为 `/tmp/inline-comments-buffer.jsonl`，持久 runner 和 Windows 迁移时必须改为当前 run 专属路径，同时修改 MCP 写入端与后处理读取端。
+- 行内评论缓冲文件要求使用本次运行专属路径，MCP 写入端和后处理读取端使用同一路径。离线验证见第 18 节步骤 7。
 - `base-action/CLAUDE.md` 中的产物位置/超时描述已经落后于实现，实施时应以代码和测试为准更新。
 - 运行时仍是 Bun，本设计不要求迁移到 Node 或新增已发布 npm 包。
 
@@ -532,8 +506,8 @@ Claude 与 CodeBuddy 可共享经过双边 fixture 验证的纯文本块处理�
 - 宽限期后终止进程树，必要时强制终止。生成进程后立即登记，准备失败不能留下孤儿进程。
 - 保留部分产物和已观察到的 session ID。
 - 原生进程或产物写入失败也必须执行清理；使用 `process.exitCode`，不提前 `process.exit()`。
-- Linux 保留 composite action 中 `exec bun ...` 的信号路径并扩展 `cancel.ts`。Windows 使用原生 PowerShell step、显式退出码传播和经验证的进程监管器，不能假设存在 POSIX `exec` 或 Unix 信号。
-- 各目标/backend 独立验证进程树取消。Linux 可以在其验证通过后先交付；只有两端均通过的组合才可标为双目标支持。
+- Linux 保留 composite action 中 `exec bun ...` 的信号路径。Windows 本地兼容性验证需检查原生 PowerShell 的退出码传播和进程监管。
+- 按平台和 backend 单独验证进程树取消。
 - 强制终止 GitHub runner 不能保证进程内 finally；外层 GitHub token 撤销和 SSH 清理继续放在独立 `always()` step。
 
 仅对安全的安装下载/token 获取按现有策略重试；工具运行后绝不自动重放整个执行。backend 原生请求重试由 backend 拥有，并在诊断中可见。
@@ -645,45 +619,17 @@ SDK 不意味着没有 CLI 安装。Codex 当前 SDK 从 `@openai/codex` 和平�
 
 ### 10.1 平台启动与运行时
 
-使用一个 composite action，条件选择 Linux Bash 与 Windows PowerShell step。共享 setup action 可在支持时准备兼容 Node/Bun；Windows 前置依赖通常由操作者预先准备。以真实 `runner.os`/`process.platform` 和架构判断，安装或模型访问前拒绝不支持平台。
+GitHub Actions 在 Linux 下启动 Bun，并沿用现有安装和取消流程。运行环境按实际 OS 和架构验证。每次运行使用独立临时目录，路径拼接、PATH 分隔符及可执行文件解析遵循所在平台规则。
 
-启动 step 可分别使用 `run_linux`、`run_windows`，outputs 选择实际运行的 step。抽取期间保留 `run_claude`，引入 Windows 时原子更新全部引用。不同 step 不共享 shell 变量，通过环境传路径并在使用处正确引用。
+Windows 本地兼容性验证需覆盖盘符、空格、Unicode、环境键大小写和 PATH 分隔符。可信显式路径指向绝对 `.exe`，或指向已验证且显式提供运行时的 JS 入口。npm `.cmd` shim 需使用单独验证的启动方式。私有文件保护须有实际 NTFS ACL 证据，进程树终止须覆盖 CLI 和 SDK 的后代。已有测试和未验证项见第 18 节。
 
-| 关注点    | Linux 远程                                 | Windows 本地                                                                                    |
-| --------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------- |
-| 启动      | Bash 末尾 `exec bun run`，正确引用入口路径 | `pwsh` 使用调用运算符启动 Bun，传播 `$LASTEXITCODE`；监管器拥有后代进程                         |
-| CLI 发现  | 可信显式路径或 managed 安装                | 绝对 `.exe`，或已验证 JS 入口配显式运行时；默认 preinstalled                                    |
-| 包启动器  | 使用已验证可执行文件/入口                  | 不能将 npm `.cmd` shim 当 `.exe` 用 `shell: false` 启动；解析真实入口或使用窄范围、已测试启动器 |
-| 路径/环境 | `path.join`、原生临时根、`path.delimiter`  | 同样使用平台 API；覆盖盘符、空格、Unicode、环境键大小写和分号 PATH                              |
-| 私有文件  | 受限目录/文件 mode                         | 为 runner 身份和必要系统主体设置 NTFS ACL；POSIX mode 不足                                      |
-| 终止      | 已验证的进程组/树跟踪，先优雅再强制        | 经验证的原生进程容纳/监管，不能只依赖控制台信号                                                 |
-| 网络      | 现有防火墙 runner 和强制白名单             | 操作者配置防火墙/代理或隔离 VM；Linux YAML 不是 Windows 防火墙配置                              |
+### 10.2 工作区隔离与会话状态
 
-将硬编码 `/tmp/claude-action` 等 prompt 路径改为平台 runner 临时根下的唯一 run 目录。Actions 使用 `RUNNER_TEMP`，仅明确支持非 Actions 调用时才回退 `os.tmpdir()`。Windows 可执行路径不从 `$HOME/.local/bin/claude` 推导；PATH 不用冒号拼接。凭据/config home 来自真实 runner 身份和已验证 override，而非个人交互用户。
-
-当前 `base-action/src/cancel.ts` 在 Windows 跳过后代发现，依赖 runner Ctrl+C 传播。原生支持需要受监管进程树，优先考虑 kill-on-close 的 Windows Job Object，并在后代可能逃逸前原子创建/分配进程。可移植 JS API 不提供此保证，可能需要小型原生 helper；必须兼容 runner 已有 Job Object 的嵌套约束，覆盖 CLI 和 SDK 生成的后代，并验证父进程强制终止。
-
-不能承诺 `child.kill()` 或 PowerShell 包装器能清理整棵树。精确自有 PID 树终止仅是有界回退，不按进程名大范围终止。所需 profile 无法建立进程容纳时预检失败。
-
-审计所有阶段：外层还有 Bash/安装器、PATH、Git/配置恢复、签名和 MCP 进程。Docker MCP 在 Windows 上属于可选能力；必需 server 缺少运行时则失败，或提供独立验证的原生/HTTP 等价实现。独立 prompt 执行通过，不代表完整外层已 Windows 就绪。
-
-### 10.2 持久 runner 隔离与状态
-
-使用 runner 专属 checkout，不将无人值守任务指向个人开发目录；`actions/checkout` 清理不能触及个人工作树。不修改个人 CLI settings、密钥存储、`.codebuddy` 或保存会话。每次运行生成的配置与秘密文件使用受限权限，只删除记录为当前调用拥有的路径。
-
-初期只接受可信默认分支的手动 job，runner 限定到目标仓库。个人电脑路由不接不可信 fork PR 或 `pull_request_target` checkout。若攻击者可以修改 workflow，job 内 actor 检查已经太晚；workflow 权限、runner 访问限制和可信 ref 门槛共同构成准入策略。非管理员账户不等于 OS 沙箱；不可信工作负载应使用独立隔离的一次性机器/VM。
-
-本地 route 使用 workflow concurrency 串行，只有一个预定 runner 实例。新任务排队时不取消进行中的本地任务。该设置不能阻止其他 workflow，仍须限制 runner 访问，避免多个实例共享全局 CLI 配置。
-
-上传产物必须显式选择：可短期保留规范化 result/events，不自动上传 prompt、秘密、stderr 和 native capture。未上传时文件留在本机，远程消费者无法读取其绝对路径；GitHub job 日志仍会离开本机。“Windows 本地”指执行位置，不代表离线推理，CLI 仍访问配置的模型服务。
+GitHub job 使用各自的 checkout 和临时文件。只清理当前运行拥有的路径，显式选择要上传的规范化产物，避免上传 prompt、秘密和原生诊断捕获。
 
 resume 不仅需要 backend ID/session ID，还要求兼容本地状态、配置、身份和工作区。默认移除本次拥有的状态；保留会话须另行 opt-in，规定作用域存储、ACL 和过期策略。首版未完成状态保留资格验证的组合拒绝 resume，不因公开输入存在而宣称可用。不跨 Linux/Windows 透明 resume，不复制旧清单中的绝对产物路径。
 
-强制终止有不同保证：监管器应在 handle 关闭时容纳/终止自有进程，但机器崩溃后不能保证即时删文件。生成秘密文件前，先在 checkout 外、操作者配置的 runner 状态目录中原子记录所有权和有界绝对路径，journal 不保存秘密值，并采用受限权限。
-
-runner 启动与每次 agent 调用前，获取本地锁并恢复未完成运行：验证所有权和路径边界，只移除记录的秘密材料，标记中断结果，不将 prompt 读入日志。不跟随 checkout 可控链接/reparse point，不广泛删除目录树。所有权不明、关键清理失败或外部凭据撤销悬而未决时，隔离状态并阻止新执行，等待操作者修复。此恢复也适用于持久 Linux runner。必须测试崩溃/重启恢复，不能宣称崩溃时文件清理一定完成。
-
-Windows 无法满足某 backend 策略时，将对应矩阵项标记不支持，不静默转 WSL、关闭权限检查或迁移到 Linux。
+对于进程崩溃后的清理，测试应覆盖受限权限下的所有权记录、路径边界校验和对本次运行秘密材料的精确清理。关键清理失败时先隔离状态。
 
 ### 10.3 可信宿主策略交付
 
@@ -691,7 +637,7 @@ Windows 无法满足某 backend 策略时，将对应矩阵项标记不支持，
 
 宿主策略文件包含 `schemaVersion`、target、批准 workspace/temp 根、`requiredControls`、保护 MCP ID、允许工具环境授权、journal 根和外部控制引用。入口验证后转换成 `TrustedHostPolicy`，与 `agent_config` 分开。外部控制须有 verifier、证据引用和有效期；未验证声明不能满足所需隔离/网络控制。backend 能力检查仍然必要。
 
-Windows-local 缺少可信策略时预检失败；迁移期旧 Linux 保留现有策略路径。hardening 校验器要求 Windows workflow 策略引用或仓库规定的书面例外。模板使用仓库变量 `WINDOWS_AGENT_HOST_POLICY_FILE` 指向实际 runner 身份可读的批准文件；变量只提供引用，不携带策略正文或秘密。Linux 继续使用现有防火墙策略，不声称与 Windows 等价。
+缺少可信宿主证据时，要求该证据的执行路径在模型请求前拒绝。GitHub Agent job 继续使用现有防火墙策略。
 
 安装与发布补充要求：
 
@@ -817,11 +763,10 @@ Prompt 采用显式文件：有独立可信触发请求时，context 与 request
 | 新 backend agent mode | 基本执行、可信配置保护、所需 MCP、权限、结果和清理通过验证                         |
 | 新 backend tag mode   | 在上述基础上验证评论更新、Git wrapper/提交方式、编辑边界、工具授权和 fallback 行为 |
 | 不可信 PR checkout    | 单独验证命令 deny、配置写保护、工作目录限制和凭据边界；无法满足时预检拒绝          |
-| Windows 外层模式      | 还需验证 shell/Git/签名/MCP/后处理/独立清理，不能只验证主 CLI                      |
 
-agent mode 不表示输入或 checkout 可信；它仍可运行在 PR 上。Windows 个人电脑 route 的首发准入仍限制可信手动任务，不因矩阵中存在不可信 PR 场景而开放本地执行。
+agent mode 也可在 PR 上使用，必须按 checkout 的可信程度应用对应的安全策略。
 
-保留 Linux firewall runner、强制白名单和最小权限。Windows workflow 单独验证字面量受限标签集、可信默认分支手动准入、串行任务和宿主策略引用。校验器尚未扩展时，新增 Windows workflow 必须遵循现有例外流程并说明具体原因，不弱化 Linux 检查，不将 Linux 防火墙声明视为 Windows 配置。现有 Claude auto mode 要求继续保留，其他 backend 使用各自验证规则。
+GitHub Agent job 使用防火墙 runner、强制出网白名单和最小权限。Claude 继续使用 auto 模式，其他 backend 使用各自的验证规则。
 
 ## 13. 分阶段交付与验收
 
@@ -851,14 +796,6 @@ agent mode 不表示输入或 checkout 可信；它仍可运行在 PR 上。Wind
 
 验收：每个启用模式/backend 的端到端 workflow 保留身份授权、分支处理、作用域 GitHub 权限、评论、报告、Git/session 恢复和独立撤销；未知费用正确展示，失败结果不能产生绿色 step。
 
-### 独立平台阶段 W：原生 Windows 与 workflow 路由
-
-可与 Linux 后续阶段并行推进，但不阻塞已验证 Linux 组合。实现原生 bootstrap、平台路径/ACL、预装解析、进程容纳、持久状态恢复和字面量 `runs-on` 路由；在实际专用 runner 身份下验证。
-
-验收：含空格/Unicode 路径的假 CLI 能执行，退出码、部分产物、取消、强制终止正确。正常最终化无自有残留进程/秘密文件；强制终止父进程仍容纳后代；崩溃重启在下一次调用前移除 journal 记录的秘密材料，失败则阻止执行。离线 Windows 只排队、不回退；操作仅触及 runner checkout，不修改个人开发树/CLI home。
-
-该阶段是任何 Windows backend 支持声明的前提。独立 action 通过后，外层仍须完成其 Windows 全链路审计和模式验收，才能宣布 Windows 外层支持。
-
 ### 稳定与文档阶段
 
 发布版本/能力/模式矩阵和 workflow 示例，验证仅使用 `base-action` 目录的独立镜像安装与运行，更新过时文档，并说明旧产物迁移。废弃 `claude_args` 或改变旧 `execution_file` 默认值属于后续独立重大兼容决策。
@@ -878,10 +815,10 @@ agent mode 不表示输入或 checkout 可信；它仍可运行在 PR 上。Wind
 | 外层        | 各已启用 OS/模式/backend、可信配置、MCP 命名/ready、session 保护、缺失费用、返回失败设置非零退出、独立撤销                                             |
 | 评论/后处理 | 最终正文与跟踪链接区分、评论 MCP 失败、分类策略、缺少分类凭据、每次 run 独立缓冲、失败/取消无跨 run 误发布                                             |
 | 平台        | Linux/Windows bootstrap、空格/Unicode/盘符、PATH 分隔符、exe 与 cmd 解析、CRLF、Windows ACL、服务账户环境、受限账户                                    |
-| 路由        | 两组字面量标签、可信默认分支准入、本地离线、无跨目标回退、本地并发、checkout 与个人工作区分离                                                          |
+| 路由        | GitHub Agent job 固定使用 `ubuntu-24.04-firewall`，核对仓库 workflow 和固定引用的可复用 workflow                                                       |
 | 进程容纳    | Windows 子/孙进程与 SDK 后代、强制终止 step、Linux 进程组、不误杀其他进程、正常清理与崩溃恢复                                                          |
 
-使用不需要网络凭据的 fixture 测试和假可执行文件，覆盖退出、流、信号和背压。有费用的真实 smoke test 单独且最小化，在每个对外声明的组合运行。Linux 保留原防火墙并按 backend 添加所需主机；Windows 使用单独配置的宿主策略和准入控制。
+使用不需要网络凭据的 fixture 测试和假可执行文件，覆盖退出、流、信号和背压。真实模型 smoke test 单独验证。GitHub Agent job 沿用现有防火墙和出网白名单。
 
 发布 Linux/Windows × Claude/Codex/CodeBuddy 六格平台矩阵，列出版本 pin、profile、独立/外层范围和排除项；未验证项不隐含支持。矩阵再关联第 12.3 节的模式/信任场景验收。现有 Linux Claude 行为作为兼容基线，不等同于新契约所有 profile 已通过。
 
@@ -889,94 +826,13 @@ agent mode 不表示输入或 checkout 可信；它仍可运行在 PR 上。Wind
 
 ## 15. 拟议用法
 
-### 15.1 Workflow 层目标路由
+### 15.1 使用固定托管 runner 的 Workflow
 
-使用两个 job 和字面量 runner 标签，便于访问控制与 hardening 检查。只从可信默认分支手动 dispatch。未知目标不调度任何 job，不存在回退。示例两条 route 都选 Codex，以突出执行位置差异；切换 backend 也要替换相应凭据和配置。
+[调用方示例](examples/agent-run.yml) 引用 [可复用 Agent workflow](.github/workflows/agent-run.yml) 的固定提交。可复用 workflow 在 job 中指定 `runs-on: ubuntu-24.04-firewall`。调用方负责提供任务输入和所需凭据。
 
-以下仅是拟议模板，不是已安装 workflow。假设 action 位于 checkout 根下 `base-action`，且 `automation/task.txt`、`automation/agent.codex.json` 是已提交可信文件。仓库变量 `WINDOWS_CODEX_PATH` 指向实际 Windows runner 账户可访问的绝对原生路径，例如 `C:\AgentTools\codex\codex.exe`，未设置即失败。CLI 必须匹配已验证 pin。
+这组固定引用仍处于候选阶段，详见第 18 节。`codex` 和 `codebuddy` 路径在模型请求前拒绝。
 
-实际创建 workflow 时将 checkout/setup action 固定到已审查 commit SHA；为便于阅读，模板使用 major tag。以下路径依赖尚待实现的契约和已部署宿主策略，不能直接视为当前支持证明。
-
-```yaml
-name: 在所选目标运行 agent
-on:
-  workflow_dispatch:
-    inputs:
-      execution_target:
-        description: 执行机器
-        required: true
-        type: choice
-        default: linux-remote
-        options:
-          - linux-remote
-          - windows-local
-
-permissions:
-  contents: read
-
-jobs:
-  linux-remote:
-    if: ${{ inputs.execution_target == 'linux-remote' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-    runs-on: ubuntu-24.04-firewall
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: ./base-action
-        with:
-          agent_backend: codex
-          install_policy: managed
-          prompt_file: ./automation/task.txt
-          agent_config: ./automation/agent.codex.json
-          execution_format: normalized-v1
-          timeout_seconds: "1200"
-        env:
-          CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
-
-  windows-local:
-    if: ${{ inputs.execution_target == 'windows-local' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-    runs-on: [self-hosted, Windows, X64, harness-local]
-    timeout-minutes: 35
-    concurrency:
-      group: harness-windows-local
-      cancel-in-progress: false
-    env:
-      AGENT_HOST_POLICY_FILE: ${{ vars.WINDOWS_AGENT_HOST_POLICY_FILE }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: 检查本地可执行文件配置
-        shell: pwsh
-        env:
-          CODEX_PATH: ${{ vars.WINDOWS_CODEX_PATH }}
-        run: |
-          if ([string]::IsNullOrWhiteSpace($env:CODEX_PATH)) {
-            throw '请设置仓库变量 WINDOWS_CODEX_PATH，指向原生可执行文件。'
-          }
-          if (-not [IO.Path]::IsPathRooted($env:CODEX_PATH)) {
-            throw 'WINDOWS_CODEX_PATH 必须是绝对路径。'
-          }
-          if (-not (Test-Path -LiteralPath $env:CODEX_PATH -PathType Leaf)) {
-            throw '当前 runner 账户无法访问配置的可执行文件。'
-          }
-      - uses: ./base-action
-        with:
-          agent_backend: codex
-          install_policy: preinstalled
-          path_to_agent_executable: ${{ vars.WINDOWS_CODEX_PATH }}
-          prompt_file: ./automation/task.txt
-          agent_config: ./automation/agent.codex.json
-          execution_format: normalized-v1
-          timeout_seconds: "1200"
-        env:
-          CODEX_API_KEY: ${{ secrets.CODEX_API_KEY }}
-```
-
-runner 在自己的 `_work` checkout 执行。其他仓库消费此 action 时，将 `uses: ./base-action` 替换为经过审查的发布引用，并提供该仓库的 prompt/config。示例使用每个 job 的 API key，不需要 OIDC 权限；仅按实际需要扩大权限。若需远程读取产物，显式增加只上传规范化文件的步骤。
-
-### 15.2 在任一目标选择 backend
+### 15.2 Backend 配置示意
 
 以下都是拟议 step 片段，实现和验证完成前不可直接使用。通过可信配置文件显式选择 policy；省略 `agent_version` 表示使用提交的已验证 pin。
 
@@ -1019,9 +875,9 @@ CodeBuddy 配置必须选择已验证的 profile；不支持时有意失败，�
     anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
 
-第 15.2 节仅为 step 片段，宿主选择沿用第 15.1 节及对应准入/网络策略，并采用最小 workflow 权限。模型生成 JSON 通过环境变量或文件消费，不直接插入 shell 源码。
+这些 step 片段沿用第 15.1 节的执行位置和网络策略，并采用最小 workflow 权限。模型生成的 JSON 通过环境变量或文件消费。
 
-第 15.1、15.2 是早期拟议模板，不是当前可直接复制的调用方式。步骤 8 后的当前调用方示例为 `examples/agent-run.yml`，它调用 `.github/workflows/agent-run.yml`；两者仍是 candidate，`codex`/`codebuddy` 在模型请求前拒绝。仓库现有的 `claude.yml` 与 `claude-review.yml` 仍调用上游 action，未切换到该 reusable workflow。迁移细节与两个独立 pin 的说明见第 18 节末尾。
+当前 `claude.yml` 和 `claude-review.yml` 直接调用 `cityofstars-UniApp/claude-code-action@codex`。可复用 workflow 的两个独立 pin 见第 18 节。
 
 ## 16. 设计决定与剩余验证
 
@@ -1034,13 +890,13 @@ CodeBuddy 配置必须选择已验证的 profile；不支持时有意失败，�
 5. 权限属于经验证的能力契约，不是参数重命名。
 6. 公共运行时代码全部位于 base-action；外层保留 GitHub 编排，修改明确的集成边界。
 7. 必须使用经过验证的 pin，未验证 profile 不默认支持。
-8. workflow/job 选择执行机器，适配器不执行机器调度。
+8. GitHub Agent job 使用固定托管防火墙 runner。适配器只负责 backend 执行。
 9. Linux 默认 managed，Windows 默认 preinstalled；逐 OS/backend/profile 验证。
-10. 本地工作区/config/凭据与个人开发环境分离，Windows 支持包括 ACL、后代清理与状态恢复。
+10. 隔离每次运行的工作区、配置和凭据，并按平台验证文件保护、进程终止与状态恢复。
 11. 适配器返回 backend 执行结果，runner 唯一生成最终 outcome；入口对所有非成功状态设置 step 失败。
 12. 新契约必须显式选择 policy。默认 false、空数组和其他禁用值不构成跨 backend 冲突。
 13. 用户 MCP 和宿主 MCP 分开传递，凭据通过内部引用解析；外部控制必须有已核验证据。
-14. Linux 可先交付；Windows 独立设门槛，agent/tag/不可信 PR 分别验收，不能互相推定支持。
+14. 分别验收 agent、tag 和不可信 PR 场景。Windows 离线兼容性证据见第 18 节。
 15. 评论发布和分类属于外层策略，不因执行器切换或环境中出现某个 key 自动改变。
 
 剩余经验验证包括 SDK/CLI 配套版本、依赖分发与按需安装、Bun 兼容性、显式路径覆盖、SDK 环境合并与内部缓冲、Codex 流式失败/鉴权/resume、CodeBuddy 权限回调和 outputFormat/schema 组合、配置 home/session 状态、MCP readiness，以及两个平台的进程树终止。Claude/CodeBuddy 的相似行为逐项验证后再复用，不把产品实现来源作为兼容证据。Windows 须在真实 runner/服务账户下验证，监管器实现和原生 helper 打包先做原型。
@@ -1051,7 +907,6 @@ CodeBuddy 配置必须选择已验证的 profile；不支持时有意失败，�
 
 仓库证据见第 2、12 节。本次 SDK 修订依据 2026-12-01 会话中已查阅的官方 CodeBuddy SDK 文档和 OpenAI Codex TypeScript SDK README/源码。上游 main 及网页会变化，不等于已发布且已锁定版本的兼容承诺；实施时保存配套版本与验证证据。本轮只修订文档，不重复声称已完成运行验证。
 
-- [GitHub：添加自托管 runner](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners)：Windows 注册、可选服务、账户要求、在线状态和仓库访问。注册命令/token 必须从目标仓库设置生成。
 - [Claude Code 编程/无头执行](https://code.claude.com/docs/en/headless)：非交互、结构化/流输出、权限和会话延续。不能假设当前 pin 支持较新文档中的全部参数。
 - [CodeBuddy IDE 概览](https://www.codebuddy.ai/docs/zh/ide/User-guide/Overview)：区分 IDE 内置 CLI 与独立 CLI。本设计面向可在 CI 中运行的独立 `codebuddy`/`cbc`，不是 GUI 启动器。
 - [CodeBuddy 无头模式](https://www.codebuddy.ai/docs/cli/headless)：输出格式、schema、resume、权限注意事项、后台限制与禁用变量。权限说明与部分示例存在差异，需要实测。
@@ -1068,6 +923,8 @@ CodeBuddy 配置必须选择已验证的 profile；不支持时有意失败，�
 设计编写阶段未安装或调用 CLI、未使用凭据、未验证真实 backend 兼容性；实施阶段的实际证据以下述记录为准。本文的接口、模板和验收要求均不代表运行时功能已经实现。
 
 ## 18. 已审阅计划实施记录
+
+原 Windows 自托管 runner 交付阶段已取消。以下保留当时的 Windows 本地离线测试、兼容性限制和候选资格结论。
 
 本节按 `toasty-vortex-turing-1JMkaJZK.md` 的步骤 0 → 1 → 2 → 3 → 4 → 5a → 5b → 6 → 7 → 8 更新。每步验收、记录后创建一次本地提交；不推送、不发布、不触发远程 runner。GitHub context/API/OIDC/MCP 运行时全部使用本地替身；真实模型请求单独显式验证，不计入默认离线测试。Windows 本地开发验证不证明 Linux 或持久 GitHub runner 的进程树、ACL、崩溃恢复及 `always()` 运行保证。
 
@@ -1440,7 +1297,7 @@ harness 隔离与事故记录：早期进程内入口 harness 曾错误使用主
 | Windows / 新契约 tag / 三 backend / workspace-write | 中立策略意图与模型前拒绝回归；legacy Claude wrapper/signing 参数兼容测试           | 新 backend tag Git/签名/不可信 PR 等价控制，不降级开放                                       |
 | Linux / 三 backend / 各模式 / 三 profile            | 可移植纯契约测试代码存在                                                           | 本机未运行 Linux，所有真实能力未验证；远程 runner 暂缓                                       |
 
-三个 backend × 两 OS × 三 profile 共 **18** 条 registry 仍 `candidate / verified:false / realControlVerified:false`。legacy Claude 是兼容路径，不计作新契约资格。计划中的真实模型、本地登录 CLI 实战、GitHub/OIDC/远程 runner/持久宿主阶段 W 继续暂缓；当前交付不包含推送、发布、远程触发或个人 CLI/全局 Git 配置变更。
+三个 backend × 两 OS × 三 profile 共 **18** 条 registry 仍 `candidate / verified:false / realControlVerified:false`。legacy Claude 是兼容路径，不计作新契约资格。当时暂缓真实模型、本地登录 CLI、GitHub/OIDC、远程 runner 和持久宿主验证；当前交付不包含推送、发布、远程触发或个人 CLI/全局 Git 配置变更。
 
 本地提交映射（步骤 8 自身提交 ID 由最终交付报告给出，不为回填自身 ID 追加提交）：
 
