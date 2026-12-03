@@ -189,6 +189,16 @@ inputs:
   codex_api_key:
     description: "API key scoped to the managed Codex execution step."
     required: false
+  codex_gateway_enabled:
+    description: "Use the Action's versioned two-model Responses gateway profile for managed Codex."
+    required: false
+    default: "false"
+  codex_main_api_key:
+    description: "Upstream API key for the Codex gateway's main model."
+    required: false
+  codex_subagent_api_key:
+    description: "Upstream API key for the Codex gateway's subagent model."
+    required: false
   codebuddy_api_key:
     description: "API key scoped to the managed CodeBuddy execution step."
     required: false
@@ -441,7 +451,10 @@ runs:
         # a host-qualified backend exists.
         INPUT_AGENT_BACKEND: ${{ inputs.agent_backend }}
         INPUT_MANAGED_CLI: ${{ inputs.managed_cli }}
-        CODEX_API_KEY: ${{ inputs.agent_backend == 'codex' && inputs.managed_cli == 'true' && inputs.codex_api_key || '' }}
+        INPUT_CODEX_GATEWAY_ENABLED: ${{ inputs.codex_gateway_enabled }}
+        CODEX_API_KEY: ${{ inputs.agent_backend == 'codex' && inputs.managed_cli == 'true' && inputs.codex_gateway_enabled != 'true' && inputs.codex_api_key || '' }}
+        CODEX_MAIN_API_KEY: ${{ inputs.agent_backend == 'codex' && inputs.managed_cli == 'true' && inputs.codex_gateway_enabled == 'true' && inputs.codex_main_api_key || '' }}
+        CODEX_SUBAGENT_API_KEY: ${{ inputs.agent_backend == 'codex' && inputs.managed_cli == 'true' && inputs.codex_gateway_enabled == 'true' && inputs.codex_subagent_api_key || '' }}
         CODEBUDDY_API_KEY: ${{ inputs.agent_backend == 'codebuddy' && inputs.managed_cli == 'true' && inputs.codebuddy_api_key || '' }}
         INPUT_AGENT_VERSION: ${{ inputs.agent_version }}
         INPUT_PATH_TO_AGENT_EXECUTABLE: ${{ inputs.path_to_agent_executable }}

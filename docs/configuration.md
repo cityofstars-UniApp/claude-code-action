@@ -361,6 +361,14 @@ For a complete list of available settings and their descriptions, see the [Claud
 - The `claude_args` input provides direct access to Claude Code CLI arguments and takes precedence over settings.
 - We recommend using `claude_args` for simple configurations and `settings` for complex configurations with hooks and environment variables.
 
+## Managed Codex Responses gateway
+
+The versioned gateway profile lives in `src/codex/gateway-profile.json` in the Action repository. A configured profile contains `main` and `subagent` entries. Each entry has an HTTPS `baseUrl` (including its API prefix, without `/responses`) and a `model` object using the pinned Codex CLI's model catalog format. Use each upstream's actual model ID as `model.slug`. The IDs must be distinct. Use verified model metadata, including `display_name`, `context_window`, and supported reasoning levels. The Action selects classic V1 delegation for both entries and sends Responses over HTTP streaming.
+
+Add the exact upstream domains to the firewall allowlist for the job that runs Codex. Store the two Bearer API keys separately in `CODEX_MAIN_API_KEY` and `CODEX_SUBAGENT_API_KEY`. The gateway uses these keys for its upstream requests. Codex receives a per-run loopback gateway token. An explicit Codex `model` must match the profile's main model when the gateway is enabled.
+
+The shipped profile is `null` pending configuration of the actual upstreams. Only enable the gateway with a configured Action version. The standard managed Codex invocation uses `CODEX_API_KEY` when the gateway input is disabled.
+
 ## Migration from Deprecated Inputs
 
 Many individual input parameters have been consolidated into `claude_args` or `settings`. Here's how to migrate:

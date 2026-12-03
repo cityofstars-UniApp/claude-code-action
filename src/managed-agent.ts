@@ -19,6 +19,7 @@ import {
   realpath,
   rm,
   stat,
+  writeFile,
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -48,6 +49,16 @@ import {
   spawnIsolatedCli,
   type IsolatedCliProcess,
 } from "../base-action/src/runtime/isolated-cli";
+import {
+  CODEX_GATEWAY_TOKEN_ENV,
+  gatewayCliOptions,
+  loadCodexGatewayProfile,
+  type CodexGatewayProfile,
+} from "./codex/gateway-config";
+import {
+  startResponsesGateway,
+  type ResponsesGateway,
+} from "./codex/responses-gateway";
 
 export type ManagedAgentBackend = "codex" | "codebuddy";
 export type ManagedAgentProfile = "read-only" | "workspace-write";
@@ -111,6 +122,7 @@ interface ParsedManagedOptions {
   readonly profile: ManagedAgentProfile;
   readonly installPolicy: "auto" | "managed";
   readonly model?: string;
+  readonly gatewayProfile?: CodexGatewayProfile;
   readonly timeoutSeconds: number;
 }
 
@@ -329,7 +341,25 @@ function parseManagedOptions(
     unsupportedPolicy("Custom MCP configuration is not supported"),
   );
 
-  const model = readInput(options.inputs, "model");
+  let model = readInput(options.inputs, "model");
+  const gatewayEnabled = readInput(options.inputs, "codex_gateway_enabled");
+  let gatewayProfile: CodexGatewayProfile | undefined;
+  if (gatewayEnabled !== undefined && gatewayEnabled !== "false") {
+    if (gatewayEnabled !== "true" || backend !== "codex") {
+      throw invalid(
+        "codex_gateway_enabled requires true or false and can only enable the gateway for managed Codex",
+      );
+    }
+    try {
+      gatewayProfile = loadCodexGatewayProfile();
+    } catch {
+      throw invalid("The Action version has no valid Codex gateway profile");
+    }
+    if (model !== undefined && model !== gatewayProfile.main.model.slug) {
+      throw invalid("model must match the versioned Codex gateway main model");
+    }
+    model = gatewayProfile.main.model.slug;
+  }
   const timeoutRaw = readInput(options.inputs, "timeout_seconds");
   let timeoutSeconds = DEFAULT_TIMEOUT_SECONDS;
   if (timeoutRaw !== undefined) {
@@ -347,6 +377,7 @@ function parseManagedOptions(
     profile: options.profile,
     installPolicy: installPolicy as "auto" | "managed",
     ...(model !== undefined ? { model } : {}),
+    ...(gatewayProfile === undefined ? {} : { gatewayProfile }),
     timeoutSeconds,
   };
 }
@@ -826,6 +857,18 @@ function selectCredential(
   return selected;
 }
 
+function requireGatewayKey(
+  name: "CODEX_MAIN_API_KEY" | "CODEX_SUBAGENT_API_KEY",
+): string {
+  const key = process.env[name];
+  if (!key || !/^[!-~]+$/.test(key)) {
+    throw authError(
+      `Missing or invalid managed Codex gateway credential: ${name}`,
+    );
+  }
+  return key;
+}
+
 async function createRuntimeLayout(
   runDir: string,
   signal: AbortSignal,
@@ -859,6 +902,7 @@ async function createRuntimeLayout(
 function createManagedBackend(
   pin: ManagedAgentPin,
   profile: ManagedAgentProfile,
+  gatewayProfile: CodexGatewayProfile | undefined,
 ): AgentBackend {
   return {
     id: pin.backend,
@@ -881,6 +925,7 @@ function createManagedBackend(
 
       const layout = await createRuntimeLayout(context.runDir, context.signal);
       let activeCli: IsolatedCliProcess | undefined;
+      let gateway: ResponsesGateway | undefined;
       context.registerCleanup(
         async () => {
           let cleanupError: unknown;
@@ -888,6 +933,11 @@ function createManagedBackend(
             await activeCli?.terminate();
           } catch (error) {
             cleanupError = error;
+          }
+          try {
+            await gateway?.stop();
+          } catch (error) {
+            cleanupError ??= error;
           }
           try {
             await rm(layout.root, { recursive: true, force: true });
@@ -991,7 +1041,62 @@ function createManagedBackend(
 
           // Read the credential only after the host probe and pinned executable
           // version probe have both completed without credentials.
-          const credential = selectCredential(pin.backend, pin);
+          let credential: { readonly name: string; readonly value: string };
+          let codexConfigOverrides: string[] | undefined;
+          if (gatewayProfile) {
+            const { main, subagent } = gatewayProfile;
+            const mainKey = requireGatewayKey("CODEX_MAIN_API_KEY");
+            const subagentKey = requireGatewayKey("CODEX_SUBAGENT_API_KEY");
+            const catalogPath = join(
+              layout.runtimeDir,
+              "codex-model-catalog.json",
+            );
+            try {
+              await writeFile(
+                catalogPath,
+                JSON.stringify({ models: [main.model, subagent.model] }),
+                {
+                  flag: "wx",
+                  mode: 0o600,
+                },
+              );
+              assertActive(context.signal);
+              gateway = startResponsesGateway({
+                routes: [
+                  {
+                    model: main.model.slug,
+                    baseUrl: main.baseUrl,
+                    apiKey: mainKey,
+                  },
+                  {
+                    model: subagent.model.slug,
+                    baseUrl: subagent.baseUrl,
+                    apiKey: subagentKey,
+                  },
+                ],
+                signal: context.signal,
+                onRequest: ({ model, host, status }) => {
+                  console.log(
+                    `Codex gateway routed ${model} to ${host} (${status})`,
+                  );
+                },
+              });
+            } catch {
+              assertActive(context.signal);
+              throw backendError("Managed Codex gateway could not be prepared");
+            }
+            credential = {
+              name: CODEX_GATEWAY_TOKEN_ENV,
+              value: gateway.token,
+            };
+            codexConfigOverrides = gatewayCliOptions(
+              gateway.baseUrl,
+              catalogPath,
+              subagent.model.slug,
+            );
+          } else {
+            credential = selectCredential(pin.backend, pin);
+          }
           assertActive(context.signal);
 
           let cli: IsolatedCliProcess;
@@ -1006,6 +1111,7 @@ function createManagedBackend(
                   ? { model: request.model }
                   : {}),
                 readOnly: profile === "read-only",
+                codexConfigOverrides,
               }),
               env: { [credential.name]: credential.value },
               readOnly: profile === "read-only",
@@ -1056,6 +1162,7 @@ export async function runManagedAgent(
   const backend = createManagedBackend(
     MANAGED_AGENT_PINS[parsed.backend],
     parsed.profile,
+    parsed.gatewayProfile,
   );
   const runner = createAgentRunner({ backend, platform: "linux" });
   return runner(request, {

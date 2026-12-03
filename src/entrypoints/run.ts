@@ -318,6 +318,8 @@ const CREDENTIAL_ENV_NAMES: readonly string[] = [
   "CLAUDE_CODE_OAUTH_TOKEN",
   // Codex
   "CODEX_API_KEY",
+  "CODEX_MAIN_API_KEY",
+  "CODEX_SUBAGENT_API_KEY",
   "OPENAI_API_KEY",
   // CodeBuddy: defensive recognition of the documented names only. The adapter
   // does not read them yet, so this is not a claim that they authenticate.
@@ -491,6 +493,19 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     // Before the path split: an unroutable backend name must fail instead of
     // silently taking the legacy Claude path.
     assertRoutableAgentBackend(actionInputs);
+    const codexGateway = readActionInput(
+      actionInputs,
+      "codex_gateway_enabled",
+    ).value;
+    if (
+      codexGateway !== undefined &&
+      codexGateway !== "false" &&
+      (codexGateway !== "true" || managedBackend !== "codex")
+    ) {
+      throw new Error(
+        "codex_gateway_enabled requires true or false and can only enable the gateway for managed Codex",
+      );
+    }
     if (
       managedInput !== undefined &&
       managedInput !== "false" &&

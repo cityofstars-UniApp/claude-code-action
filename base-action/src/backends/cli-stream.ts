@@ -21,7 +21,15 @@ export interface AgentCliProcess {
 
 export function agentCliArguments(
   backend: CliBackendId,
-  { model, readOnly }: { model?: string; readOnly: boolean },
+  {
+    model,
+    readOnly,
+    codexConfigOverrides = [],
+  }: {
+    model?: string;
+    readOnly: boolean;
+    codexConfigOverrides?: readonly string[];
+  },
 ): string[] {
   if (backend === "codex") {
     return [
@@ -36,6 +44,7 @@ export function agentCliArguments(
       "--sandbox",
       readOnly ? "read-only" : "workspace-write",
       ...(model ? ["--model", model] : []),
+      ...codexConfigOverrides,
       "-",
     ];
   }

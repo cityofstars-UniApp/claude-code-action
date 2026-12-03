@@ -26,22 +26,39 @@ function workerSource(fixture: {
   readonly resultFile: string;
   readonly managedModule: string;
   readonly isolatedCliModule: string;
-  readonly scenario: "codex" | "codebuddy" | "missing key" | "timeout";
+  readonly gatewayProfileModule: string;
+  readonly scenario:
+    | "codex"
+    | "codebuddy"
+    | "missing key"
+    | "timeout"
+    | "gateway"
+    | "gateway missing key"
+    | "gateway conflict";
 }): string {
   return `
 import { expect, mock, spyOn, test } from "bun:test";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 
 const fixture = ${JSON.stringify(fixture)};
 const isolatedCalls = [];
+const useGateway = fixture.scenario.startsWith("gateway");
 const backend = fixture.scenario === "codebuddy" ? "codebuddy" : "codex";
 const version = backend === "codebuddy" ? "2.188.1" : "0.173.0";
 const credential = backend === "codebuddy" ? "CODEBUDDY_API_KEY" : "CODEX_API_KEY";
 const profile = backend === "codebuddy" ? "read-only" : "workspace-write";
 let terminated = false;
+let gatewayBaseUrl;
+
+if (useGateway) {
+  mock.module(fixture.gatewayProfileModule, () => ({ default: {
+    main: { baseUrl: "https://main.example/v1", model: { slug: "gpt-test", display_name: "Main", context_window: 32000, multi_agent_version: "v2" } },
+    subagent: { baseUrl: "https://sub.example/v1", model: { slug: "subagent-test", display_name: "Subagent", context_window: 16000 } },
+  } }));
+}
 
 function executable(path, contents) {
   writeFileSync(path, contents, { mode: 0o755 });
@@ -73,6 +90,24 @@ mock.module(fixture.isolatedCliModule, () => ({
     });
     if (options.args.includes("--version")) {
       return makeFakeProcess("cli " + version + "\\n");
+    }
+    if (useGateway) {
+      const option = (key) => JSON.parse(options.args.find((arg) => arg.startsWith(key + "=")).slice(key.length + 1));
+      gatewayBaseUrl = option("model_providers.ci_gateway.base_url");
+      const gatewayUrl = new URL(gatewayBaseUrl);
+      expect(gatewayUrl.protocol).toBe("http:");
+      expect(gatewayUrl.hostname).toBe("127.0.0.1");
+      expect(gatewayUrl.port).not.toBe("");
+      expect(gatewayUrl.pathname).toBe("/v1");
+      expect(option("model_providers.ci_gateway.env_key")).toBe("CODEX_GATEWAY_TOKEN");
+      expect(option("agents.default_subagent_model")).toBe("subagent-test");
+      expect(option("features.multi_agent_v2")).toBe(false);
+      expect(options.args).toContain("--ignore-user-config");
+      const catalog = option("model_catalog_json");
+      expect(catalog).toBe(join(options.runtimeDir, "codex-model-catalog.json"));
+      expect(JSON.parse(readFileSync(catalog, "utf8")).models.map(({ slug, multi_agent_version }) => [slug, multi_agent_version])).toEqual([
+        ["gpt-test", "v1"], ["subagent-test", "v1"],
+      ]);
     }
     if (fixture.scenario === "timeout") return makeFakeProcess();
     if (backend === "codebuddy") {
@@ -170,7 +205,15 @@ Object.defineProperty(process, "platform", {
 });
 delete process.env.CODEX_API_KEY;
 delete process.env.CODEBUDDY_API_KEY;
+delete process.env.CODEX_MAIN_API_KEY;
+delete process.env.CODEX_SUBAGENT_API_KEY;
 if (fixture.scenario !== "missing key") process.env[credential] = "fixture-api-key";
+if (useGateway) {
+  process.env.CODEX_MAIN_API_KEY = "fixture-main-upstream-key";
+  if (fixture.scenario !== "gateway missing key") {
+    process.env.CODEX_SUBAGENT_API_KEY = "fixture-subagent-upstream-key";
+  }
+}
 
 spyOn(Bun, "which").mockImplementation((name) => {
   if (name === "npm") return join(fixture.runtime, "npm");
@@ -186,14 +229,15 @@ test("managed worker fixture", async () => {
   executable(join(fixture.runtime, "bun"), "fake-bun");
 
   const { runManagedAgent } = await import(fixture.managedModule);
-  const outcome = await runManagedAgent({
+  const run = runManagedAgent({
     backend,
     inputs: {
       INPUT_AGENT_BACKEND: backend,
       INPUT_AGENT_CONFIG: "",
       INPUT_AGENT_ARGS: "[]",
       INPUT_INSTALL_POLICY: "managed",
-      INPUT_MODEL: "gpt-test",
+      INPUT_MODEL: fixture.scenario === "gateway conflict" ? "other-model" : useGateway ? "" : "gpt-test",
+      INPUT_CODEX_GATEWAY_ENABLED: useGateway ? "true" : "false",
       INPUT_TIMEOUT_SECONDS: fixture.scenario === "timeout" ? "1" : "30",
     },
     cwd: fixture.workspace,
@@ -202,8 +246,14 @@ test("managed worker fixture", async () => {
     signal: new AbortController().signal,
     profile,
   });
+  if (fixture.scenario === "gateway conflict") {
+    await expect(run).rejects.toMatchObject({ code: "INVALID_INPUT", message: expect.stringContaining("main model") });
+    expect(isolatedCalls).toEqual([]);
+    return;
+  }
+  const outcome = await run;
 
-  if (fixture.scenario === "missing key") {
+  if (fixture.scenario === "missing key" || fixture.scenario === "gateway missing key") {
     expect(outcome.error?.code).toBe("AUTH_ERROR");
     expect(isolatedCalls.map((call) => call.args)).toEqual([["--version"]]);
     return;
@@ -221,7 +271,13 @@ test("managed worker fixture", async () => {
   const versionCall = isolatedCalls.find((call) => call.args.includes("--version"));
   const executionCall = isolatedCalls.find((call) => !call.args.includes("--version"));
   expect(versionCall.env).toEqual({});
-  expect(executionCall.env).toEqual({ [credential]: "fixture-api-key" });
+  if (useGateway) {
+    expect(executionCall.env).toEqual({ CODEX_GATEWAY_TOKEN: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    await expect(fetch(gatewayBaseUrl + "/responses")).rejects.toThrow();
+  } else {
+    expect(executionCall.env).toEqual({ [credential]: "fixture-api-key" });
+    expect(executionCall.args).not.toContain("-c");
+  }
   expect(executionCall.readOnly).toBe(profile === "read-only");
   expect(executionCall.args).toContain("gpt-test");
 
@@ -288,7 +344,15 @@ describe("managed agent", () => {
     ).rejects.toMatchObject({ code: "INVALID_INPUT" });
   });
 
-  test.each(["codex", "codebuddy", "missing key", "timeout"] as const)(
+  test.each([
+    "codex",
+    "codebuddy",
+    "missing key",
+    "timeout",
+    "gateway",
+    "gateway missing key",
+    "gateway conflict",
+  ] as const)(
     "runs the managed %s case through the real runner in an isolated worker",
     async (scenario) => {
       const root = fixtureRoot();
@@ -310,6 +374,10 @@ describe("managed agent", () => {
           resultFile,
           managedModule: MANAGED_MODULE,
           isolatedCliModule: ISOLATED_CLI_MODULE,
+          gatewayProfileModule: resolve(
+            PROJECT_ROOT,
+            "src/codex/gateway-profile.json",
+          ),
           scenario,
         }),
       );
