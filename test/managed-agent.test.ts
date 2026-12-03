@@ -34,6 +34,7 @@ function workerSource(fixture: {
     | "timeout"
     | "gateway"
     | "gateway missing key"
+    | "gateway missing profile"
     | "gateway conflict";
 }): string {
   return `
@@ -54,7 +55,7 @@ let terminated = false;
 let gatewayBaseUrl;
 
 if (useGateway) {
-  mock.module(fixture.gatewayProfileModule, () => ({ default: {
+  mock.module(fixture.gatewayProfileModule, () => ({ default: fixture.scenario === "gateway missing profile" ? null : {
     main: { baseUrl: "https://main.example/v1", model: { slug: "gpt-test", display_name: "Main", context_window: 32000, multi_agent_version: "v2" } },
     subagent: { baseUrl: "https://sub.example/v1", model: { slug: "subagent-test", display_name: "Subagent", context_window: 16000 } },
   } }));
@@ -105,9 +106,23 @@ mock.module(fixture.isolatedCliModule, () => ({
       expect(options.args).toContain("--ignore-user-config");
       const catalog = option("model_catalog_json");
       expect(catalog).toBe(join(options.runtimeDir, "codex-model-catalog.json"));
-      expect(JSON.parse(readFileSync(catalog, "utf8")).models.map(({ slug, multi_agent_version }) => [slug, multi_agent_version])).toEqual([
-        ["gpt-test", "v1"], ["subagent-test", "v1"],
-      ]);
+      const { models } = JSON.parse(readFileSync(catalog, "utf8"));
+      expect(models.map(({ slug }) => slug)).toEqual(["gpt-test", "subagent-test"]);
+      for (const model of models) {
+        expect(model).toMatchObject({
+          tool_mode: "direct",
+          multi_agent_version: "v1",
+          supported_reasoning_levels: [],
+          shell_type: "unified_exec",
+          visibility: "list",
+          supported_in_api: true,
+          priority: 0,
+          support_verbosity: false,
+          truncation_policy: { mode: "tokens", limit: 10000 },
+          experimental_supported_tools: [],
+          base_instructions: expect.any(String),
+        });
+      }
     }
     if (fixture.scenario === "timeout") return makeFakeProcess();
     if (backend === "codebuddy") {
@@ -251,6 +266,11 @@ test("managed worker fixture", async () => {
     expect(isolatedCalls).toEqual([]);
     return;
   }
+  if (fixture.scenario === "gateway missing profile") {
+    await expect(run).rejects.toMatchObject({ code: "INVALID_INPUT", message: expect.stringContaining("gateway profile") });
+    expect(isolatedCalls).toEqual([]);
+    return;
+  }
   const outcome = await run;
 
   if (fixture.scenario === "missing key" || fixture.scenario === "gateway missing key") {
@@ -351,6 +371,7 @@ describe("managed agent", () => {
     "timeout",
     "gateway",
     "gateway missing key",
+    "gateway missing profile",
     "gateway conflict",
   ] as const)(
     "runs the managed %s case through the real runner in an isolated worker",

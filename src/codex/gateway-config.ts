@@ -46,8 +46,20 @@ function readRoute(value: unknown): GatewayRouteConfig {
   return {
     baseUrl: route.baseUrl,
     model: {
+      // Required by Codex 0.173.0 when deserializing an explicit model catalog.
+      supported_reasoning_levels: [],
+      shell_type: "unified_exec",
+      visibility: "list",
+      supported_in_api: true,
+      priority: 0,
+      support_verbosity: false,
+      truncation_policy: { mode: "tokens", limit: 10_000 },
+      experimental_supported_tools: [],
+      base_instructions:
+        "You are a coding assistant. Follow the task instructions and use the available tools to complete the task.",
       ...model,
       slug,
+      tool_mode: "direct",
       multi_agent_version: "v1",
       prefer_websockets: false,
       use_responses_lite: false,
