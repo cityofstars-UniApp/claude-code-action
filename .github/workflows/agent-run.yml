@@ -57,6 +57,11 @@ on:
         required: false
         type: string
         default: ""
+      codex_gateway_enabled:
+        description: "Use the Action version's managed Codex Responses gateway profile."
+        required: false
+        type: boolean
+        default: false
       codebuddy_model:
         description: "CodeBuddy model ID. Empty keeps the action's default."
         required: false
@@ -101,6 +106,12 @@ on:
         required: false
       codex_api_key:
         description: "Codex API key for the codex_api_key Action input."
+        required: false
+      codex_main_api_key:
+        description: "Upstream API key for the managed Codex gateway's main model."
+        required: false
+      codex_subagent_api_key:
+        description: "Upstream API key for the managed Codex gateway's subagent model."
         required: false
       codebuddy_api_key:
         description: "CodeBuddy API key for the codebuddy_api_key Action input."
@@ -429,7 +440,7 @@ jobs:
       - name: Run the Claude backend
         id: claude
         if: steps.select.outputs.backend == 'claude'
-        uses: cityofstars-UniApp/claude-code-action@61597a7f6af4c71b04d745491e8796e2360d5fde
+        uses: cityofstars-UniApp/claude-code-action@7d73a53b4d41bf5b2241a3ac1801d17ba7c5a599
         with:
           agent_backend: claude
           prompt: ${{ inputs.prompt }}
@@ -445,11 +456,14 @@ jobs:
       - name: Run the Codex backend
         id: codex
         if: steps.select.outputs.backend == 'codex'
-        uses: cityofstars-UniApp/claude-code-action@61597a7f6af4c71b04d745491e8796e2360d5fde
+        uses: cityofstars-UniApp/claude-code-action@7d73a53b4d41bf5b2241a3ac1801d17ba7c5a599
         with:
           agent_backend: codex
           managed_cli: "true"
           codex_api_key: ${{ secrets.codex_api_key }}
+          codex_gateway_enabled: ${{ inputs.codex_gateway_enabled && 'true' || 'false' }}
+          codex_main_api_key: ${{ inputs.codex_gateway_enabled && secrets.codex_main_api_key || '' }}
+          codex_subagent_api_key: ${{ inputs.codex_gateway_enabled && secrets.codex_subagent_api_key || '' }}
           prompt: ${{ inputs.prompt }}
           github_token: ${{ secrets.github_token || github.token }}
           install_policy: ${{ steps.select.outputs.install_policy }}
@@ -459,7 +473,7 @@ jobs:
       - name: Run the CodeBuddy backend
         id: codebuddy
         if: steps.select.outputs.backend == 'codebuddy'
-        uses: cityofstars-UniApp/claude-code-action@61597a7f6af4c71b04d745491e8796e2360d5fde
+        uses: cityofstars-UniApp/claude-code-action@7d73a53b4d41bf5b2241a3ac1801d17ba7c5a599
         with:
           agent_backend: codebuddy
           managed_cli: "true"

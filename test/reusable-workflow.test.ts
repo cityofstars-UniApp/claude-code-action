@@ -37,7 +37,7 @@ type Job = {
 type CallInput = {
   readonly type?: string;
   readonly required?: boolean;
-  readonly default?: string;
+  readonly default?: string | boolean;
   readonly description?: unknown;
 };
 
@@ -73,6 +73,7 @@ const SOURCE_INPUTS = [
   "codebuddy_model",
   "codex_cli_path",
   "codex_cli_version",
+  "codex_gateway_enabled",
   "codex_model",
   "install_policy",
   "prompt",
@@ -85,6 +86,8 @@ const SOURCE_SECRETS = [
   "claude_code_oauth_token",
   "codebuddy_api_key",
   "codex_api_key",
+  "codex_main_api_key",
+  "codex_subagent_api_key",
   "github_token",
 ] as const;
 
@@ -906,6 +909,24 @@ describe("comment workflow backend routing", () => {
     expect(codebuddy).not.toContain("CODEX_API_KEY");
   });
 
+  test("passes the optional gateway flag and upstream keys only to Codex", () => {
+    expect(stringWith(commentStep("codex"), "codex_gateway_enabled")).toBe(
+      "${{ vars.CODEX_GATEWAY_ENABLED || 'false' }}",
+    );
+    for (const role of ["main", "subagent"]) {
+      const key = `codex_${role}_api_key`;
+      expect(stringWith(commentStep("codex"), key)).toBe(
+        `\${{ vars.CODEX_GATEWAY_ENABLED == 'true' && secrets.${key.toUpperCase()} || '' }}`,
+      );
+      for (const id of ["claude", "codebuddy"] as const) {
+        expect(stringWith(commentStep(id), key)).toBeUndefined();
+        expect(
+          stringWith(commentStep(id), "codex_gateway_enabled"),
+        ).toBeUndefined();
+      }
+    }
+  });
+
   test("keeps the firewall allow list in enforce mode and allows both backend APIs", () => {
     expect(egressPolicyText).toMatch(/^mode: enforce$/m);
     expect(egressPolicyText).toContain("  - api.openai.com");
@@ -931,7 +952,9 @@ describe("reusable agent workflow", () => {
 
     expect(Object.keys(inputs).sort()).toEqual([...SOURCE_INPUTS]);
     for (const name of SOURCE_INPUTS) {
-      expect(inputs[name]?.type).toBe("string");
+      expect(inputs[name]?.type).toBe(
+        name === "codex_gateway_enabled" ? "boolean" : "string",
+      );
     }
     // Every new input carries a description, so a caller can read the safety
     // limit its value obeys instead of guessing. Keep each one a bounded single
@@ -944,6 +967,7 @@ describe("reusable agent workflow", () => {
       expect((description as string).length).toBeLessThanOrEqual(300);
     }
     expect(inputs["agent_backend"]?.default).toBe("repository-default");
+    expect(inputs["codex_gateway_enabled"]?.default).toBe(false);
     expect(inputs["prompt"]?.required).toBe(true);
     expect(stringEnv(step("select"), "REPOSITORY_DEFAULT_BACKEND")).toBe(
       "${{ vars.AGENT_BACKEND || inputs.repository_default_backend }}",
@@ -979,6 +1003,19 @@ describe("reusable agent workflow", () => {
     expect(stringWith(step("codex"), "codex_api_key")).toBe(
       "${{ secrets.codex_api_key }}",
     );
+    expect(stringWith(step("codex"), "codex_gateway_enabled")).toBe(
+      "${{ inputs.codex_gateway_enabled && 'true' || 'false' }}",
+    );
+    for (const role of ["main", "subagent"]) {
+      const key = `codex_${role}_api_key`;
+      expect(stringWith(step("codex"), key)).toBe(
+        `\${{ inputs.codex_gateway_enabled && secrets.${key} || '' }}`,
+      );
+      for (const id of ["claude", "codebuddy"] as const) {
+        expect(stringWith(step(id), key)).toBeUndefined();
+        expect(stringWith(step(id), "codex_gateway_enabled")).toBeUndefined();
+      }
+    }
     expect(stringWith(step("codebuddy"), "codebuddy_api_key")).toBe(
       "${{ secrets.codebuddy_api_key }}",
     );

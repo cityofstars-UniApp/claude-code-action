@@ -135,6 +135,9 @@ jobs:
           model: ${{ vars.CODEX_MODEL }}
           managed_cli: "true"
           codex_api_key: ${{ secrets.CODEX_API_KEY }}
+          codex_gateway_enabled: ${{ vars.CODEX_GATEWAY_ENABLED || 'false' }}
+          codex_main_api_key: ${{ vars.CODEX_GATEWAY_ENABLED == 'true' && secrets.CODEX_MAIN_API_KEY || '' }}
+          codex_subagent_api_key: ${{ vars.CODEX_GATEWAY_ENABLED == 'true' && secrets.CODEX_SUBAGENT_API_KEY || '' }}
 
       - name: Run CodeBuddy
         id: codebuddy
