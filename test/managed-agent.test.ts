@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import {
   mkdirSync,
   mkdtempSync,
@@ -26,6 +26,7 @@ function workerSource(fixture: {
   readonly resultFile: string;
   readonly managedModule: string;
   readonly isolatedCliModule: string;
+  readonly scenario: "codex" | "codebuddy" | "missing key" | "timeout";
 }): string {
   return `
 import { expect, mock, spyOn, test } from "bun:test";
@@ -36,6 +37,11 @@ import { PassThrough } from "node:stream";
 
 const fixture = ${JSON.stringify(fixture)};
 const isolatedCalls = [];
+const backend = fixture.scenario === "codebuddy" ? "codebuddy" : "codex";
+const version = backend === "codebuddy" ? "2.188.1" : "0.173.0";
+const credential = backend === "codebuddy" ? "CODEBUDDY_API_KEY" : "CODEX_API_KEY";
+const profile = backend === "codebuddy" ? "read-only" : "workspace-write";
+let terminated = false;
 
 function executable(path, contents) {
   writeFileSync(path, contents, { mode: 0o755 });
@@ -46,9 +52,14 @@ function makeFakeProcess(output) {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
   const stderr = new PassThrough();
-  const exited = Promise.resolve({ code: 0, signal: null });
-  queueMicrotask(() => stdout.end(output));
-  return { process: { stdin, stdout, stderr }, exited, terminate: async () => {} };
+  const exited = new Promise((resolveExit) => {
+    stdout.once("finish", () => resolveExit({ code: 0, signal: null }));
+  });
+  if (output !== undefined) queueMicrotask(() => stdout.end(output));
+  return { process: { stdin, stdout, stderr }, exited, terminate: async () => {
+    terminated = true;
+    stdout.end();
+  } };
 }
 
 mock.module(fixture.isolatedCliModule, () => ({
@@ -61,7 +72,16 @@ mock.module(fixture.isolatedCliModule, () => ({
       command: options.command,
     });
     if (options.args.includes("--version")) {
-      return makeFakeProcess("codex-cli 0.173.0\\n");
+      return makeFakeProcess("cli " + version + "\\n");
+    }
+    if (fixture.scenario === "timeout") return makeFakeProcess();
+    if (backend === "codebuddy") {
+      return makeFakeProcess([
+        { type: "system", subtype: "init", session_id: "session-1" },
+        { type: "result", subtype: "success", is_error: false, session_id: "session-1",
+          result: "managed answer", num_turns: 1, total_cost_usd: 0,
+          usage: { input_tokens: 1, cached_input_tokens: 0, cache_write_input_tokens: 0, output_tokens: 1 } },
+      ].map((event) => JSON.stringify(event)).join("\\n"));
     }
     return makeFakeProcess(
       [
@@ -123,6 +143,14 @@ mock.module("node:child_process", () => ({
           }),
         );
         executable(binary, "fake-native-codex");
+      } else if (spec === "@tencent-ai/codebuddy-code@2.188.1") {
+        const packageRoot = join(runtimeDir, "node_modules", "@tencent-ai", "codebuddy-code");
+        const binary = join(packageRoot, "bin", "codebuddy");
+        mkdirSync(join(binary, ".."), { recursive: true });
+        writeFileSync(join(packageRoot, "package.json"), JSON.stringify({
+          name: "@tencent-ai/codebuddy-code", version, bin: { codebuddy: "bin/codebuddy" },
+        }));
+        executable(binary, "#!/usr/bin/env node\\n");
       } else {
         child.exitCode = 1;
         child.emit("exit", 1, null);
@@ -140,7 +168,9 @@ Object.defineProperty(process, "platform", {
   configurable: true,
   value: "linux",
 });
-process.env.CODEX_API_KEY = "test-codex-key";
+delete process.env.CODEX_API_KEY;
+delete process.env.CODEBUDDY_API_KEY;
+if (fixture.scenario !== "missing key") process.env[credential] = "fixture-api-key";
 
 spyOn(Bun, "which").mockImplementation((name) => {
   if (name === "npm") return join(fixture.runtime, "npm");
@@ -157,34 +187,42 @@ test("managed worker fixture", async () => {
 
   const { runManagedAgent } = await import(fixture.managedModule);
   const outcome = await runManagedAgent({
-    backend: "codex",
+    backend,
     inputs: {
-      INPUT_AGENT_BACKEND: "codex",
+      INPUT_AGENT_BACKEND: backend,
       INPUT_AGENT_CONFIG: "",
       INPUT_AGENT_ARGS: "[]",
       INPUT_INSTALL_POLICY: "managed",
       INPUT_MODEL: "gpt-test",
-      INPUT_TIMEOUT_SECONDS: "30",
+      INPUT_TIMEOUT_SECONDS: fixture.scenario === "timeout" ? "1" : "30",
     },
     cwd: fixture.workspace,
     tempRoot: fixture.tempRoot,
     prompt: "perform the task",
     signal: new AbortController().signal,
-    profile: "workspace-write",
+    profile,
   });
 
+  if (fixture.scenario === "missing key") {
+    expect(outcome.error?.code).toBe("AUTH_ERROR");
+    expect(isolatedCalls.map((call) => call.args)).toEqual([["--version"]]);
+    return;
+  }
+  if (fixture.scenario === "timeout") {
+    expect(outcome.status).toBe("timed_out");
+    expect(terminated).toBe(true);
+    return;
+  }
   expect(outcome.status).toBe("success");
-  expect(outcome.backend).toBe("codex");
-  expect(outcome.backendVersion).toBe("0.173.0");
+  expect(outcome.backend).toBe(backend);
+  expect(outcome.backendVersion).toBe(version);
   expect(outcome.finalText).toBe("managed answer");
   expect(isolatedCalls.length).toBeGreaterThanOrEqual(2);
   const versionCall = isolatedCalls.find((call) => call.args.includes("--version"));
   const executionCall = isolatedCalls.find((call) => !call.args.includes("--version"));
   expect(versionCall.env).toEqual({});
-  expect(executionCall.env).toEqual({ CODEX_API_KEY: "test-codex-key" });
-  expect(executionCall.args).toContain("--sandbox");
-  expect(executionCall.args).toContain("workspace-write");
-  expect(executionCall.readOnly).toBe(false);
+  expect(executionCall.env).toEqual({ [credential]: "fixture-api-key" });
+  expect(executionCall.readOnly).toBe(profile === "read-only");
   expect(executionCall.args).toContain("gpt-test");
 
   writeFileSync(
@@ -250,71 +288,76 @@ describe("managed agent", () => {
     ).rejects.toMatchObject({ code: "INVALID_INPUT" });
   });
 
-  test("runs the managed backend through the real runner in an isolated worker", async () => {
-    const root = fixtureRoot();
-    const workspace = join(root, "workspace");
-    const tempRoot = join(root, "temp");
-    const runtime = join(root, "host-runtime");
-    const resultFile = join(root, "result.json");
-    mkdirSync(workspace);
-    mkdirSync(tempRoot);
+  test.each(["codex", "codebuddy", "missing key", "timeout"] as const)(
+    "runs the managed %s case through the real runner in an isolated worker",
+    async (scenario) => {
+      const root = fixtureRoot();
+      const workspace = join(root, "workspace");
+      const tempRoot = join(root, "temp");
+      const runtime = join(root, "host-runtime");
+      const resultFile = join(root, "result.json");
+      mkdirSync(workspace);
+      mkdirSync(tempRoot);
 
-    const workerPath = join(root, "managed-worker.ts");
-    writeFileSync(
-      workerPath,
-      workerSource({
-        root,
-        workspace,
-        tempRoot,
-        runtime,
-        resultFile,
-        managedModule: MANAGED_MODULE,
-        isolatedCliModule: ISOLATED_CLI_MODULE,
-      }),
-    );
-
-    const child = Bun.spawn([process.execPath, "test", workerPath], {
-      cwd: PROJECT_ROOT,
-      env: { ...process.env, NO_COLOR: "1" },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
-    if (exitCode !== 0) {
-      throw new Error(
-        `Managed worker failed (${exitCode})\nstdout:\n${stdout}\nstderr:\n${stderr}`,
+      const workerPath = join(root, "managed-worker.ts");
+      writeFileSync(
+        workerPath,
+        workerSource({
+          root,
+          workspace,
+          tempRoot,
+          runtime,
+          resultFile,
+          managedModule: MANAGED_MODULE,
+          isolatedCliModule: ISOLATED_CLI_MODULE,
+          scenario,
+        }),
       );
-    }
 
-    const result = JSON.parse(readFileSync(resultFile, "utf8")) as {
-      outcome: { status: string; backend: string; backendVersion: string };
-      isolatedCalls: Array<{
-        args: string[];
-        env: Record<string, string>;
-        readOnly: boolean;
-      }>;
-    };
-    expect(result.outcome.status).toBe("success");
-    expect(result.outcome.backend).toBe("codex");
-    expect(result.outcome.backendVersion).toBe("0.173.0");
-    const versionCall = result.isolatedCalls.find((call) =>
-      call.args.includes("--version"),
-    );
-    const executionCall = result.isolatedCalls.find(
-      (call) => !call.args.includes("--version"),
-    );
-    expect(versionCall?.env).toEqual({});
-    expect(executionCall?.env).toEqual({ CODEX_API_KEY: "test-codex-key" });
-    expect(executionCall?.args).toContain("workspace-write");
-    expect(executionCall?.readOnly).toBe(false);
+      const child = Bun.spawn([process.execPath, "test", workerPath], {
+        cwd: PROJECT_ROOT,
+        env: { ...process.env, NO_COLOR: "1" },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [stdout, stderr, exitCode] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      if (exitCode !== 0) {
+        throw new Error(
+          `Managed worker failed (${exitCode})\nstdout:\n${stdout}\nstderr:\n${stderr}`,
+        );
+      }
+      if (scenario !== "codex") return;
 
-    for (const rootToRemove of roots) {
-      rmSync(rootToRemove, { recursive: true, force: true });
-    }
+      const result = JSON.parse(readFileSync(resultFile, "utf8")) as {
+        outcome: { status: string; backend: string; backendVersion: string };
+        isolatedCalls: Array<{
+          args: string[];
+          env: Record<string, string>;
+          readOnly: boolean;
+        }>;
+      };
+      expect(result.outcome.status).toBe("success");
+      expect(result.outcome.backend).toBe("codex");
+      expect(result.outcome.backendVersion).toBe("0.173.0");
+      const versionCall = result.isolatedCalls.find((call) =>
+        call.args.includes("--version"),
+      );
+      const executionCall = result.isolatedCalls.find(
+        (call) => !call.args.includes("--version"),
+      );
+      expect(versionCall?.env).toEqual({});
+      expect(executionCall?.env).toEqual({ CODEX_API_KEY: "fixture-api-key" });
+      expect(executionCall?.args).toContain("workspace-write");
+      expect(executionCall?.readOnly).toBe(false);
+    },
+  );
+
+  afterAll(() => {
+    for (const root of roots) rmSync(root, { recursive: true, force: true });
     roots.length = 0;
   });
 });

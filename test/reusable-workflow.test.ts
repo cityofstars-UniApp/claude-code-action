@@ -94,6 +94,8 @@ const SOURCE_SECRETS = [
 const EXAMPLE_SECRETS = [
   "anthropic_api_key",
   "claude_code_oauth_token",
+  "codebuddy_api_key",
+  "codex_api_key",
   "github_token",
 ] as const;
 
@@ -1244,14 +1246,20 @@ describe("caller example workflow", () => {
   test.skipIf(!ENGINE_COMMITTED)(
     "pins the reusable workflow at a commit that contains it",
     () => {
-      // This repository cannot satisfy the pin until the engine workflow is
-      // committed; once it is, the pinned revision has to carry that workflow.
       const target = commitFile(exampleRevision(), ENGINE_PATH);
-
       expect(target).toBeDefined();
-      expect(
+      const pinnedEngine = Bun.YAML.parse(
         defined(target, "engine workflow at the example's commit"),
-      ).toContain("workflow_call");
+      ) as Workflow;
+      const pinnedCall = defined(
+        pinnedEngine.on?.["workflow_call"] as CallContract | undefined,
+        "pinned workflow_call",
+      );
+      for (const name of Object.keys(
+        defined(callerJob.secrets, "example secrets"),
+      )) {
+        expect(pinnedCall.secrets?.[name]).toBeDefined();
+      }
     },
   );
 
@@ -1301,8 +1309,10 @@ describe("caller example workflow", () => {
       "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}",
     );
     expect(secrets["github_token"]).toBe("${{ secrets.GITHUB_TOKEN }}");
-    expect(Object.keys(secrets)).not.toContain("codex_api_key");
-    expect(Object.keys(secrets)).not.toContain("codebuddy_api_key");
+    expect(secrets["codex_api_key"]).toBe("${{ secrets.CODEX_API_KEY }}");
+    expect(secrets["codebuddy_api_key"]).toBe(
+      "${{ secrets.CODEBUDDY_API_KEY }}",
+    );
     expect(JSON.stringify(example.jobs)).not.toContain("inherit");
   });
 

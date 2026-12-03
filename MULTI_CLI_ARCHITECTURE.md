@@ -1,6 +1,6 @@
 # base-action 多 CLI 分发架构
 
-状态：步骤 0–8 的离线实现、独立分发检查与文档收口已完成，各步分别本地提交（5a/5b 分开）。根适用全套已通过（1344 pass / 0 fail / 8 skip / 171 个原始基线对照的平台排除）；先前 exec-git 未定失败经原始对照与 MSYS/native PID 实证解决，保留未过滤全套的平台失败记录，不声明所有平台全绿。所有 backend/platform/profile 仍为关闭的 candidate，没有真实模型或生产资格声明。具体证据与限制见第 18 节，设计要求不代表已验证支持。步骤 8 之后另有统一三个 SDK 生产依赖、按拥有分发包动态解析以及固定 reusable workflow 的迁移；当前迁移状态见第 18 节末尾，历史 0–8 证据保持原样，候选资格结论不变。
+第 18 节记录 SDK 架构及其离线验收证据。第 19 节记录当前 GitHub workflow 使用的受管 CLI 路径及其验收状态。
 
 日期：2026-12-01。
 
@@ -1339,3 +1339,13 @@ harness 隔离与事故记录：早期进程内入口 harness 曾错误使用主
 - 两份没有 `node_modules` 的独立分发副本，分别以 `--offline --production --frozen-lockfile --ignore-scripts --omit optional` 从本地缓存安装成功；根副本安装 170 包，独立 base-action 副本安装 110 包。三个真实 SDK 均可从各自副本导入，解析入口不指向原仓库依赖；缺失 SDK 拒绝且不向上回退。证据为 `node_modules/.acceptance-final/acceptance-summary.json`（`ok: true`）。这是冷目录/热缓存验证，不是冷网络下载验证。实际 Bun 为 **1.4.5**；Action 固定的 1.4.4 在本机不可用，未实测其安装兼容性。
 - 首轮综合验收失败暴露了入口夹具的 Git discovery 隔离缺口：当 TEMP 位于本工作树内，无 checkout 的 scenario 会向上发现父仓库并修改其 `.git/config`。已精准恢复原配置；`3e45850` 给 worker/helper 设置 scenario 根的 `GIT_CEILING_DIRECTORIES`，并增加工作区内临时目录与临时父仓库两个回归。修复后入口测试 **43 pass**，最终综合验收前后仓库配置与个人配置 hash 均未变化。失败首轮不作为通过证据。
 - 本次没有修改生产 `configureGitAuth` 的非仓库容错行为；真实宿主仍必须提供有效 checkout，不能据测试隔离修复宣称生产端新增了 Git discovery 约束。18 个支持矩阵条目继续全为 candidate / verified:false / realControlVerified:false；未做生产资格或跨仓库远程验收。
+
+## 19. GitHub workflow 的受管 CLI
+
+普通 Issue 的 `@agent` 评论按 `AGENT_BACKEND` 选后端。`agent-run.yml` 优先使用显式选择。仓库变量为空时默认 Codex。直接调用 Action 的默认路径以及 PR 评论和自动 Review 继续使用 Claude。workflow 使用字面量后端和 `ubuntu-24.04-firewall`，每个执行步骤只收到自己的模型凭据。
+
+外层 Action 在 Linux x64 上按固定版本准备 Codex `0.173.0` 和 CodeBuddy `2.188.1`，验证 Bubblewrap 和实际 CLI 版本后启动对应进程。共享 runner 负责超时、取消以及规范化事件与结果。`base-action` 的 SDK 路径继续使用第 18 节的资格策略。
+
+Issue 通过触发、成员权限和 fork 检查后，宿主从 Git 提交导出工作区。CLI 在该工作区编辑和测试，宿主在执行成功且有改动时推送任务分支，并更新跟踪评论和运行摘要。可复用任务使用只读快照并返回规范化运行状态。
+
+本地测试使用 GitHub API 替身、临时 Git 远端和 CLI 进程夹具。真实模型任务及 GitHub 托管 runner 上的安装、鉴权、隔离和取消仍待验收。

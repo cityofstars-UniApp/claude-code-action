@@ -7,25 +7,27 @@
 # adds it. Before the first run:
 #
 #   Repository variables (Settings > Secrets and variables > Actions > Variables)
-#     AGENT_BACKEND        default backend: claude, codex or codebuddy (empty means claude)
+#     AGENT_BACKEND        default backend: claude, codex or codebuddy (empty means codex)
 #     CLAUDE_MODEL         optional, backend-native model ID
 #     CODEX_MODEL          optional, backend-native model ID
 #     CODEBUDDY_MODEL      optional, backend-native model ID
-#     *_CLI_PATH           optional, absolute path to an executable already on the runner
-#     *_CLI_VERSION        optional, backend version to verify (not supported for claude)
-#     AGENT_CONFIG         optional path to the agent configuration file, required by codex/codebuddy
+#     CLAUDE_CLI_PATH      optional legacy Claude executable override
+#     AGENT_INSTALL_POLICY optional managed install policy: auto or managed
+#     Legacy codex/codebuddy path, version, config and args variables are retained
+#     only for compatibility; a non-empty override fails a managed backend run.
 #
 #   Repository secrets
 #     ANTHROPIC_API_KEY         or CLAUDE_CODE_OAUTH_TOKEN, for the Claude backend
+#     CODEX_API_KEY             for the Codex backend
+#     CODEBUDDY_API_KEY         for the international CodeBuddy backend
 #
 # The run needs a runner that provides ubuntu-24.04-firewall, and this fork's
 # workflows and action must be reachable from this repository (public, or Actions
 # access granted when it is private). The host allow list that applies is this
 # repository's .github/egress-firewall.yaml, not the engine's: it must cover what
-# the action needs (such as api.github.com, api.anthropic.com, registry.npmjs.org
-# and downloads.claude.ai). Permissions stay read-only, and codex/codebuddy are
-# still refused by their candidate policy, so selecting them fails instead of
-# running unqualified.
+# the action needs, including package hosts and the chosen provider API
+# (api.openai.com for Codex, www.codebuddy.ai for CodeBuddy). This example uses
+# read-only permissions and the engine stages its own fixed CLI versions.
 name: Agent run
 
 on:
@@ -58,8 +60,7 @@ jobs:
       contents: read
       pull-requests: read
     # Pin a real workflow revision separately from its internal action revision.
-    # A later reviewed commit can update this pin without a self-reference.
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@99ac2dcf6f796b11bc385bf03e9237b5c449953c
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@964f0a1715d914a0b2c7b1ac9af9eb560e52f05b
     # Variables are passed explicitly so it is clear that these are this
     # repository's values, not the engine repository's defaults.
     with:
@@ -79,10 +80,10 @@ jobs:
       install_policy: ${{ vars.AGENT_INSTALL_POLICY || 'auto' }}
       agent_args: ${{ vars.AGENT_ARGS || '[]' }}
       timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
-    # Explicit mapping only: every secret is named here, none is passed on
-    # wholesale, and no codex/codebuddy credential is opened because neither has
-    # an approved interface yet.
+    # Map each provider secret explicitly.
     secrets:
       anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
       claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      codex_api_key: ${{ secrets.CODEX_API_KEY }}
+      codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
       github_token: ${{ secrets.GITHUB_TOKEN }}
