@@ -78,8 +78,8 @@ set -eu
 [ -z "\${HOST_AMBIENT_TOKEN+x}" ]
 [ "$1" = "literal; argument" ]
 printf ok > "$HOME/write-ok"
-if printf no > "$EXPECTED_RUNTIME/write-fail"; then exit 41; fi
-if printf no > "$EXPECTED_WORKSPACE/write-fail"; then exit 42; fi
+if (printf no > "$EXPECTED_RUNTIME/write-fail") 2>/dev/null; then exit 41; fi
+if (printf no > "$EXPECTED_WORKSPACE/write-fail") 2>/dev/null; then exit 42; fi
 printf isolated
 `,
     { mode: 0o755 },
