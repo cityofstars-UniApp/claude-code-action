@@ -23,22 +23,22 @@ on:
         required: true
         type: string
       repository_default_backend:
-        description: "The calling repository's default backend, normally its AGENT_BACKEND variable. Empty means 'claude'."
+        description: "The calling repository's default backend, normally its AGENT_BACKEND variable. Empty means 'codex'."
         required: false
         type: string
         default: ""
       agent_config:
-        description: "Path to the calling repository's non-secret agent configuration. The backend contract requires it for 'codex' and 'codebuddy'."
+        description: "Legacy compatibility input. Managed codex and codebuddy use the engine-pinned fixed config, so any non-empty value is rejected."
         required: false
         type: string
         default: ""
       install_policy:
-        description: "Backend installation policy: 'auto', 'managed' or 'preinstalled'."
+        description: "Managed backend installation policy: 'auto' or 'managed'. Other values are rejected."
         required: false
         type: string
         default: "auto"
       agent_args:
-        description: "JSON array of backend argument tokens, never a shell command. Empty keeps no arguments."
+        description: "Legacy compatibility input. Managed codex and codebuddy accept only an empty array; arbitrary arguments are rejected."
         required: false
         type: string
         default: "[]"
@@ -68,12 +68,12 @@ on:
         type: string
         default: ""
       codex_cli_path:
-        description: "Absolute path to a Codex executable on the runner. Empty uses the action's candidate policy."
+        description: "Legacy compatibility input. Managed Codex uses the engine-pinned CLI, so any non-empty value is rejected."
         required: false
         type: string
         default: ""
       codebuddy_cli_path:
-        description: "Absolute path to a CodeBuddy executable on the runner. Empty uses the action's candidate policy."
+        description: "Legacy compatibility input. Managed CodeBuddy uses the engine-pinned CLI, so any non-empty value is rejected."
         required: false
         type: string
         default: ""
@@ -83,12 +83,12 @@ on:
         type: string
         default: ""
       codex_cli_version:
-        description: "Codex version to verify. Empty keeps the action's candidate pin."
+        description: "Legacy compatibility input. Managed Codex uses the engine-pinned version, so any non-empty value is rejected."
         required: false
         type: string
         default: ""
       codebuddy_cli_version:
-        description: "CodeBuddy version to verify. Empty keeps the action's candidate pin."
+        description: "Legacy compatibility input. Managed CodeBuddy uses the engine-pinned version, so any non-empty value is rejected."
         required: false
         type: string
         default: ""
@@ -98,6 +98,12 @@ on:
         required: false
       claude_code_oauth_token:
         description: "Claude Code OAuth token for the Claude backend, as an alternative to anthropic_api_key."
+        required: false
+      codex_api_key:
+        description: "Codex API key for the codex_api_key Action input."
+        required: false
+      codebuddy_api_key:
+        description: "CodeBuddy API key for the codebuddy_api_key Action input."
         required: false
       github_token:
         description: "Token for the calling repository. Leave unset to use the workflow's token."
@@ -192,7 +198,7 @@ jobs:
         shell: bash
         env:
           AGENT_BACKEND_CHOICE: ${{ inputs.agent_backend }}
-          REPOSITORY_DEFAULT_BACKEND: ${{ inputs.repository_default_backend }}
+          REPOSITORY_DEFAULT_BACKEND: ${{ vars.AGENT_BACKEND || inputs.repository_default_backend }}
           PROMPT: ${{ inputs.prompt }}
           CLAUDE_MODEL: ${{ inputs.claude_model }}
           CODEX_MODEL: ${{ inputs.codex_model }}
@@ -203,8 +209,12 @@ jobs:
           CLAUDE_CLI_VERSION: ${{ inputs.claude_cli_version }}
           CODEX_CLI_VERSION: ${{ inputs.codex_cli_version }}
           CODEBUDDY_CLI_VERSION: ${{ inputs.codebuddy_cli_version }}
+          INSTALL_POLICY: ${{ inputs.install_policy }}
+          AGENT_CONFIG: ${{ inputs.agent_config }}
+          AGENT_ARGS: ${{ inputs.agent_args }}
         run: |
           python3 - <<'PY'
+          import json
           import os
           import posixpath
           import re
@@ -325,7 +335,11 @@ jobs:
               if repository_default:
                   backend = repository_default
               else:
-                  backend = "claude"
+                  backend = "codex"
+
+          install_policy = single_line("install_policy", raw("INSTALL_POLICY"))
+          if install_policy not in ("auto", "managed"):
+              fail("install_policy must be 'auto' or 'managed'")
 
           # Only the selected backend's values are read, so a model, path or
           # version configured for another backend never reaches this run.
@@ -335,22 +349,58 @@ jobs:
               model_problem = claude_model_problem(model)
               if model_problem:
                   fail(model_problem)
-          cli_path = runner_path(f"{backend}_cli_path", raw(f"{prefix}_CLI_PATH"))
+          cli_path = single_line(f"{backend}_cli_path", raw(f"{prefix}_CLI_PATH"))
           cli_version = single_line(
               f"{backend}_cli_version", raw(f"{prefix}_CLI_VERSION")
           )
 
-          if backend == "claude" and cli_version:
-              fail(
-                  "claude_cli_version is not supported: the Claude backend pins an executable, "
-                  "not a version. Set claude_cli_path instead or leave claude_cli_version empty"
-              )
+          if backend == "claude":
+              cli_path = runner_path("claude_cli_path", cli_path)
+              if cli_version:
+                  fail(
+                      "claude_cli_version is not supported: the Claude backend pins an executable, "
+                      "not a version. Set claude_cli_path instead or leave claude_cli_version empty"
+                  )
+          else:
+              # Managed Codex and CodeBuddy use the engine-pinned CLI and fixed
+              # config. Reject legacy overrides instead of silently ignoring them.
+              if cli_path:
+                  fail(
+                      f"{backend}_cli_path is not supported for the managed {backend} backend: "
+                      "it uses the engine-pinned CLI. Leave the override empty"
+                  )
+              if cli_version:
+                  fail(
+                      f"{backend}_cli_version is not supported for the managed {backend} backend: "
+                      "it uses the engine-pinned CLI version. Leave the override empty"
+                  )
+              agent_config = single_line("agent_config", raw("AGENT_CONFIG"))
+              if agent_config:
+                  fail(
+                      "agent_config is not supported for managed codex or codebuddy: "
+                      "the engine supplies a fixed config. Leave it empty"
+                  )
+              agent_args = single_line("agent_args", raw("AGENT_ARGS"))
+              if agent_args:
+                  try:
+                      parsed_args = json.loads(agent_args)
+                  except ValueError:
+                      fail(
+                          "agent_args is not supported for managed codex or codebuddy: "
+                          "leave it empty or set it to []"
+                      )
+                  if parsed_args != []:
+                      fail(
+                          "agent_args is not supported for managed codex or codebuddy: "
+                          "leave it empty or set it to []"
+                      )
 
           outputs = {
               "backend": backend,
               "model": model,
-              "cli_path": cli_path,
-              "cli_version": "" if backend == "claude" else cli_version,
+              "cli_path": "" if backend != "claude" else cli_path,
+              "cli_version": "",
+              "install_policy": install_policy,
           }
 
           destination = os.environ.get("GITHUB_OUTPUT")
@@ -358,7 +408,7 @@ jobs:
               fail("GITHUB_OUTPUT is not set; this step runs only inside a GitHub Actions job")
 
           with open(destination, "a", encoding="utf-8", newline="\n") as handle:
-              for key in ("backend", "model", "cli_path", "cli_version"):
+              for key in ("backend", "model", "cli_path", "cli_version", "install_policy"):
                   handle.write(f"{key}={outputs[key]}\n")
 
           print(f"Selected backend: {backend}")
@@ -379,13 +429,13 @@ jobs:
       - name: Run the Claude backend
         id: claude
         if: steps.select.outputs.backend == 'claude'
-        uses: cityofstars-UniApp/claude-code-action@363ae8d68a3d4de212919f730da974e4510fc84f
+        uses: cityofstars-UniApp/claude-code-action@61597a7f6af4c71b04d745491e8796e2360d5fde
         with:
           agent_backend: claude
           prompt: ${{ inputs.prompt }}
           anthropic_api_key: ${{ secrets.anthropic_api_key }}
           claude_code_oauth_token: ${{ secrets.claude_code_oauth_token }}
-          github_token: ${{ secrets.github_token }}
+          github_token: ${{ secrets.github_token || github.token }}
           path_to_claude_code_executable: ${{ steps.select.outputs.cli_path }}
           claude_args: |
             --permission-mode auto
@@ -395,31 +445,27 @@ jobs:
       - name: Run the Codex backend
         id: codex
         if: steps.select.outputs.backend == 'codex'
-        uses: cityofstars-UniApp/claude-code-action@363ae8d68a3d4de212919f730da974e4510fc84f
+        uses: cityofstars-UniApp/claude-code-action@61597a7f6af4c71b04d745491e8796e2360d5fde
         with:
           agent_backend: codex
+          managed_cli: "true"
+          codex_api_key: ${{ secrets.codex_api_key }}
           prompt: ${{ inputs.prompt }}
-          github_token: ${{ secrets.github_token }}
-          agent_config: ${{ inputs.agent_config }}
-          install_policy: ${{ inputs.install_policy }}
-          agent_args: ${{ inputs.agent_args }}
+          github_token: ${{ secrets.github_token || github.token }}
+          install_policy: ${{ steps.select.outputs.install_policy }}
           timeout_seconds: ${{ inputs.timeout_seconds }}
           model: ${{ steps.select.outputs.model }}
-          path_to_agent_executable: ${{ steps.select.outputs.cli_path }}
-          agent_version: ${{ steps.select.outputs.cli_version }}
 
       - name: Run the CodeBuddy backend
         id: codebuddy
         if: steps.select.outputs.backend == 'codebuddy'
-        uses: cityofstars-UniApp/claude-code-action@363ae8d68a3d4de212919f730da974e4510fc84f
+        uses: cityofstars-UniApp/claude-code-action@61597a7f6af4c71b04d745491e8796e2360d5fde
         with:
           agent_backend: codebuddy
+          managed_cli: "true"
+          codebuddy_api_key: ${{ secrets.codebuddy_api_key }}
           prompt: ${{ inputs.prompt }}
-          github_token: ${{ secrets.github_token }}
-          agent_config: ${{ inputs.agent_config }}
-          install_policy: ${{ inputs.install_policy }}
-          agent_args: ${{ inputs.agent_args }}
+          github_token: ${{ secrets.github_token || github.token }}
+          install_policy: ${{ steps.select.outputs.install_policy }}
           timeout_seconds: ${{ inputs.timeout_seconds }}
           model: ${{ steps.select.outputs.model }}
-          path_to_agent_executable: ${{ steps.select.outputs.cli_path }}
-          agent_version: ${{ steps.select.outputs.cli_version }}

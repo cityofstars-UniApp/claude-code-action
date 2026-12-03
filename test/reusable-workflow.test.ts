@@ -54,7 +54,9 @@ type Workflow = {
 };
 
 const ENGINE_PATH = ".github/workflows/agent-run.yml";
+const COMMENT_WORKFLOW_PATH = ".github/workflows/claude.yml";
 const EXAMPLE_PATH = "examples/agent-run.yml";
+const EGRESS_POLICY_PATH = ".github/egress-firewall.yaml";
 const CONTINUATION = /^cityofstars-UniApp\/claude-code-action@[0-9a-f]{40}$/;
 const REUSABLE =
   /^cityofstars-UniApp\/claude-code-action\/\.github\/workflows\/agent-run\.yml@[0-9a-f]{40}$/;
@@ -79,6 +81,17 @@ const SOURCE_INPUTS = [
 ] as const;
 
 const SOURCE_SECRETS = [
+  "anthropic_api_key",
+  "claude_code_oauth_token",
+  "codebuddy_api_key",
+  "codex_api_key",
+  "github_token",
+] as const;
+
+// The caller example intentionally remains on its reviewed rollout pin. That
+// revision declares only the Claude and GitHub secrets; it must not receive a
+// secret that it does not declare. Roll the pin forward before extending this.
+const EXAMPLE_SECRETS = [
   "anthropic_api_key",
   "claude_code_oauth_token",
   "github_token",
@@ -135,13 +148,22 @@ function isShallowRepository(): boolean {
 const SHALLOW_CHECKOUT = isShallowRepository();
 
 const engine = readWorkflow(ENGINE_PATH);
+const commentWorkflow = readWorkflow(COMMENT_WORKFLOW_PATH);
 const example = readWorkflow(EXAMPLE_PATH);
 const engineText = readFileSync(
   new URL(`../${ENGINE_PATH}`, import.meta.url),
   "utf8",
 );
+const commentWorkflowText = readFileSync(
+  new URL(`../${COMMENT_WORKFLOW_PATH}`, import.meta.url),
+  "utf8",
+);
 const exampleText = readFileSync(
   new URL(`../${EXAMPLE_PATH}`, import.meta.url),
+  "utf8",
+);
+const egressPolicyText = readFileSync(
+  new URL(`../${EGRESS_POLICY_PATH}`, import.meta.url),
   "utf8",
 );
 
@@ -169,6 +191,19 @@ function step(id: string): Step {
   return defined(
     engineSteps().find((candidate) => candidate.id === id),
     `step '${id}'`,
+  );
+}
+
+function commentStep(id: string): Step {
+  const job = defined(
+    defined(commentWorkflow.jobs, "comment workflow jobs")["claude"],
+    "comment workflow job 'claude'",
+  );
+  return defined(
+    defined(job.steps, "comment workflow steps").find(
+      (candidate) => candidate.id === id,
+    ),
+    `comment workflow step '${id}'`,
   );
 }
 
@@ -237,6 +272,9 @@ function selectorSource(): string {
 const SELECTOR_ENV = [
   "AGENT_BACKEND_CHOICE",
   "REPOSITORY_DEFAULT_BACKEND",
+  "INSTALL_POLICY",
+  "AGENT_CONFIG",
+  "AGENT_ARGS",
   "PROMPT",
   "CLAUDE_MODEL",
   "CODEX_MODEL",
@@ -290,6 +328,8 @@ function runSelector(values: Record<string, string>): SelectorResult {
     }
     env.GITHUB_OUTPUT = outputFile;
     env.PROMPT = "Summarize the repository README.";
+    env.INSTALL_POLICY = "auto";
+    env.AGENT_ARGS = "[]";
     Object.assign(env, values);
 
     const result = spawnSync(interpreter, [script], {
@@ -320,9 +360,9 @@ const SELECTED_CASES: ReadonlyArray<{
   readonly expected: Record<string, string>;
 }> = [
   {
-    name: "falls back to claude when no choice and no repository default exist",
+    name: "falls back to codex when no choice and no repository default exist",
     env: {},
-    expected: { backend: "claude", model: "", cli_path: "", cli_version: "" },
+    expected: { backend: "codex", model: "", cli_path: "", cli_version: "" },
   },
   {
     name: "lets the single-run choice win over the repository default",
@@ -331,14 +371,12 @@ const SELECTED_CASES: ReadonlyArray<{
       REPOSITORY_DEFAULT_BACKEND: "claude",
       CLAUDE_MODEL: "claude-opus-4-6",
       CODEX_MODEL: "gpt-5-codex",
-      CODEX_CLI_PATH: "/usr/local/bin/codex",
-      CODEX_CLI_VERSION: "0.9.0",
     },
     expected: {
       backend: "codex",
       model: "gpt-5-codex",
-      cli_path: "/usr/local/bin/codex",
-      cli_version: "0.9.0",
+      cli_path: "",
+      cli_version: "",
     },
   },
   {
@@ -347,15 +385,13 @@ const SELECTED_CASES: ReadonlyArray<{
       AGENT_BACKEND_CHOICE: "repository-default",
       REPOSITORY_DEFAULT_BACKEND: "codebuddy",
       CODEBUDDY_MODEL: "codebuddy-model",
-      CODEBUDDY_CLI_PATH: "/opt/codebuddy/bin/codebuddy",
-      CODEBUDDY_CLI_VERSION: "0.3.308",
       CODEX_MODEL: "gpt-5-codex",
     },
     expected: {
       backend: "codebuddy",
       model: "codebuddy-model",
-      cli_path: "/opt/codebuddy/bin/codebuddy",
-      cli_version: "0.3.308",
+      cli_path: "",
+      cli_version: "",
     },
   },
   {
@@ -437,15 +473,15 @@ const SELECTED_CASES: ReadonlyArray<{
     },
   },
   {
-    name: "trims padding around an absolute CLI path before checking it",
+    name: "keeps the legacy Claude executable override",
     env: {
-      AGENT_BACKEND_CHOICE: "codex",
-      CODEX_CLI_PATH: "  /usr/local/bin/codex  ",
+      AGENT_BACKEND_CHOICE: "claude",
+      CLAUDE_CLI_PATH: "  /usr/local/bin/claude  ",
     },
     expected: {
-      backend: "codex",
+      backend: "claude",
       model: "",
-      cli_path: "/usr/local/bin/codex",
+      cli_path: "/usr/local/bin/claude",
       cli_version: "",
     },
   },
@@ -458,7 +494,10 @@ describe("reusable workflow backend selector", () => {
 
       expect(result.stderr).toBe("");
       expect(result.status).toBe(0);
-      expect(result.outputs).toEqual(expected);
+      expect(result.outputs).toEqual({
+        ...expected,
+        install_policy: "auto",
+      });
       expect(result.stdout).toContain(`Selected backend: ${expected.backend}`);
     });
   }
@@ -508,6 +547,7 @@ describe("reusable workflow backend selector", () => {
       model: "",
       cli_path: "",
       cli_version: "",
+      install_policy: "auto",
     });
   });
 
@@ -550,9 +590,67 @@ describe("reusable workflow backend selector", () => {
       message: /claude_cli_version is not supported/,
     },
     {
-      name: "rejects a CLI path that is not absolute on the runner",
+      name: "rejects a Codex executable override instead of silently ignoring it",
       env: { AGENT_BACKEND_CHOICE: "codex", CODEX_CLI_PATH: "bin/codex" },
-      message: /codex_cli_path must be an absolute path on the runner/,
+      message: /codex_cli_path is not supported for the managed codex backend/,
+    },
+    {
+      name: "rejects a CodeBuddy executable override",
+      env: {
+        AGENT_BACKEND_CHOICE: "codebuddy",
+        CODEBUDDY_CLI_PATH: "/usr/local/bin/codebuddy",
+      },
+      message:
+        /codebuddy_cli_path is not supported for the managed codebuddy backend/,
+    },
+    {
+      name: "rejects a Codex version override",
+      env: { AGENT_BACKEND_CHOICE: "codex", CODEX_CLI_VERSION: "0.9.0" },
+      message:
+        /codex_cli_version is not supported for the managed codex backend/,
+    },
+    {
+      name: "rejects a CodeBuddy version override",
+      env: {
+        AGENT_BACKEND_CHOICE: "codebuddy",
+        CODEBUDDY_CLI_VERSION: "0.3.308",
+      },
+      message:
+        /codebuddy_cli_version is not supported for the managed codebuddy backend/,
+    },
+    {
+      name: "rejects a caller-supplied managed Codex config",
+      env: {
+        AGENT_BACKEND_CHOICE: "codex",
+        AGENT_CONFIG: ".github/agent.json",
+      },
+      message: /agent_config is not supported for managed codex or codebuddy/,
+    },
+    {
+      name: "rejects arbitrary managed CodeBuddy arguments",
+      env: {
+        AGENT_BACKEND_CHOICE: "codebuddy",
+        AGENT_ARGS: '["--dangerously-skip-permissions"]',
+      },
+      message: /agent_args is not supported for managed codex or codebuddy/,
+    },
+    {
+      name: "rejects malformed managed arguments instead of falling back",
+      env: { AGENT_BACKEND_CHOICE: "codex", AGENT_ARGS: "not-json" },
+      message: /agent_args is not supported for managed codex or codebuddy/,
+    },
+    {
+      name: "rejects a preinstalled policy for the managed workflow",
+      env: {
+        AGENT_BACKEND_CHOICE: "codex",
+        INSTALL_POLICY: "preinstalled",
+      },
+      message: /install_policy must be 'auto' or 'managed'/,
+    },
+    {
+      name: "rejects an empty install policy",
+      env: { AGENT_BACKEND_CHOICE: "codex", INSTALL_POLICY: " " },
+      message: /install_policy must be 'auto' or 'managed'/,
     },
     {
       name: "rejects a newline in a CLI path that would inject another output line",
@@ -645,7 +743,7 @@ describe("reusable workflow backend selector", () => {
     const result = runSelector({ PROMPT: "First line.\nSecond line.\n" });
 
     expect(result.status).toBe(0);
-    expect(result.outputs["backend"]).toBe("claude");
+    expect(result.outputs["backend"]).toBe("codex");
     expect(result.stdout).not.toContain("First line.");
   });
 
@@ -674,7 +772,27 @@ describe("reusable workflow backend selector", () => {
       model: "",
       cli_path: "",
       cli_version: "",
+      install_policy: "auto",
     });
+  });
+
+  test("accepts auto and managed policies with an empty managed argument list", () => {
+    for (const installPolicy of ["auto", "managed"]) {
+      const result = runSelector({
+        AGENT_BACKEND_CHOICE: "codex",
+        INSTALL_POLICY: installPolicy,
+        AGENT_ARGS: " [ ] ",
+      });
+
+      expect(result.status).toBe(0);
+      expect(result.outputs).toEqual({
+        backend: "codex",
+        model: "",
+        cli_path: "",
+        cli_version: "",
+        install_policy: installPolicy,
+      });
+    }
   });
 
   test("does not apply the Claude model limit to a codex model", () => {
@@ -695,6 +813,102 @@ describe("reusable workflow backend selector", () => {
 
     expect(result.status).toBe(0);
     expect(result.outputs["model"]).toBe("gpt-4");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Comment workflow routing
+// ---------------------------------------------------------------------------
+
+describe("comment workflow backend routing", () => {
+  test("defaults an ordinary issue comment to codex and validates literal values", () => {
+    const select = commentStep("select");
+
+    expect(select.if).toBe(
+      "github.event_name == 'issue_comment' && github.event.issue.pull_request == null",
+    );
+    expect(stringEnv(select, "AGENT_BACKEND")).toBe(
+      "${{ vars.AGENT_BACKEND }}",
+    );
+    expect(select.run).toContain('backend="${AGENT_BACKEND:-codex}"');
+    expect(select.run).toContain("claude|codex|codebuddy");
+    expect(select.run).toContain(
+      "AGENT_BACKEND must be empty or one of claude, codex, codebuddy.",
+    );
+    expect(select.run).toContain(
+      'echo "backend=${backend}" >> "$GITHUB_OUTPUT"',
+    );
+  });
+
+  test("keeps every other trigger on Claude", () => {
+    const claude = commentStep("claude");
+    const job = defined(
+      defined(commentWorkflow.jobs, "comment workflow jobs")["claude"],
+      "comment workflow job 'claude'",
+    );
+
+    expect(job["runs-on"]).toBe("ubuntu-24.04-firewall");
+    expect(claude.if).toContain("github.event_name != 'issue_comment'");
+    expect(claude.if).toContain("github.event.issue.pull_request != null");
+    expect(claude.if).toContain("steps.select.outputs.backend == 'claude'");
+    expect(stringWith(claude, "agent_backend")).toBe("claude");
+    expect(stringWith(claude, "claude_args")).toContain(
+      "--permission-mode auto",
+    );
+  });
+
+  test("uses separate literal managed steps with only supported inputs", () => {
+    for (const id of ["codex", "codebuddy"] as const) {
+      const backendStep = commentStep(id);
+      const prefix = id.toUpperCase();
+
+      expect(backendStep.if).toContain("github.event_name == 'issue_comment'");
+      expect(backendStep.if).toContain(
+        "github.event.issue.pull_request == null",
+      );
+      expect(backendStep.if).toContain(
+        `steps.select.outputs.backend == '${id}'`,
+      );
+      expect(stringWith(backendStep, "agent_backend")).toBe(id);
+      expect(stringWith(backendStep, "trigger_phrase")).toBe("@agent");
+      expect(stringWith(backendStep, "model")).toBe(
+        `\${{ vars.${prefix}_MODEL }}`,
+      );
+      expect(stringWith(backendStep, "managed_cli")).toBe("true");
+      expect(stringWith(backendStep, `${id}_api_key`)).toBe(
+        `\${{ secrets.${prefix}_API_KEY }}`,
+      );
+      expect(stringWith(backendStep, "github_token")).toBe(
+        "${{ github.token }}",
+      );
+      expect(stringEnv(backendStep, `${prefix}_API_KEY`)).toBeUndefined();
+      for (const unsupported of [
+        "path_to_agent_executable",
+        "agent_version",
+        "agent_config",
+        "agent_args",
+      ]) {
+        expect(stringWith(backendStep, unsupported)).toBeUndefined();
+      }
+    }
+  });
+
+  test("does not expose one backend's credential to another step", () => {
+    const claude = JSON.stringify(commentStep("claude"));
+    const codex = JSON.stringify(commentStep("codex"));
+    const codebuddy = JSON.stringify(commentStep("codebuddy"));
+
+    expect(claude).not.toContain("CODEX_API_KEY");
+    expect(claude).not.toContain("CODEBUDDY_API_KEY");
+    expect(codex).not.toContain("CODEBUDDY_API_KEY");
+    expect(codebuddy).not.toContain("CODEX_API_KEY");
+  });
+
+  test("keeps the firewall allow list in enforce mode and allows both backend APIs", () => {
+    expect(egressPolicyText).toMatch(/^mode: enforce$/m);
+    expect(egressPolicyText).toContain("  - api.openai.com");
+    expect(egressPolicyText).toContain("  - www.codebuddy.ai");
+    expect(commentWorkflowText).toContain("ubuntu-24.04-firewall");
   });
 });
 
@@ -729,6 +943,9 @@ describe("reusable agent workflow", () => {
     }
     expect(inputs["agent_backend"]?.default).toBe("repository-default");
     expect(inputs["prompt"]?.required).toBe(true);
+    expect(stringEnv(step("select"), "REPOSITORY_DEFAULT_BACKEND")).toBe(
+      "${{ vars.AGENT_BACKEND || inputs.repository_default_backend }}",
+    );
     for (const name of [
       "repository_default_backend",
       "agent_config",
@@ -750,12 +967,29 @@ describe("reusable agent workflow", () => {
     }
   });
 
-  test("declares only the existing Claude and GitHub secret interfaces", () => {
+  test("maps each provider secret only to its selected Action step", () => {
     const secrets = defined(call.secrets, "workflow_call secrets");
 
     expect(Object.keys(secrets).sort()).toEqual([...SOURCE_SECRETS]);
     expect(JSON.stringify(engine.jobs)).not.toContain("inherit");
-    expect(engineText).not.toMatch(/codex_api_key|codebuddy_api_key/i);
+    expect(secrets["codex_api_key"]).toBeDefined();
+    expect(secrets["codebuddy_api_key"]).toBeDefined();
+    expect(stringWith(step("codex"), "codex_api_key")).toBe(
+      "${{ secrets.codex_api_key }}",
+    );
+    expect(stringWith(step("codebuddy"), "codebuddy_api_key")).toBe(
+      "${{ secrets.codebuddy_api_key }}",
+    );
+    for (const [id, otherSecret] of [
+      ["codex", "codebuddy_api_key"],
+      ["codebuddy", "codex_api_key"],
+    ] as const) {
+      expect(stringWith(step(id), otherSecret)).toBeUndefined();
+    }
+    expect(stringWith(step("claude"), "codex_api_key")).toBeUndefined();
+    expect(stringWith(step("claude"), "codebuddy_api_key")).toBeUndefined();
+    expect(stringEnv(step("codex"), "CODEX_API_KEY")).toBeUndefined();
+    expect(stringEnv(step("codebuddy"), "CODEBUDDY_API_KEY")).toBeUndefined();
   });
 
   test("publishes non-sensitive scalars only", () => {
@@ -846,23 +1080,28 @@ describe("reusable agent workflow", () => {
   });
 
   test.skipIf(SHALLOW_CHECKOUT)(
-    "pins the action to a commit that contains the inputs its steps pass",
+    "pins the action to a commit that declares every input its steps pass",
     () => {
       const implementation = commitFile(pinnedRevision(), "action.yml");
 
       expect(implementation).toBeDefined();
-      const text = defined(implementation, "action.yml at the pinned commit");
-      // The three action steps hand the backend contract to this revision, so
-      // the commit they pin has to be the one that declares those inputs.
+      const metadata = Bun.YAML.parse(
+        defined(implementation, "action.yml at the pinned commit"),
+      ) as { inputs?: Record<string, unknown> };
+      const declared = new Set(Object.keys(metadata.inputs ?? {}));
+
+      for (const id of ACTION_STEP_IDS) {
+        for (const name of Object.keys(step(id).with ?? {})) {
+          expect(declared.has(name)).toBe(true);
+        }
+      }
+
       for (const name of [
-        "agent_backend:",
-        "agent_version:",
-        "path_to_agent_executable:",
-        "install_policy:",
-        "agent_args:",
-        "agent_config:",
+        "managed_cli",
+        "codex_api_key",
+        "codebuddy_api_key",
       ]) {
-        expect(text).toContain(name);
+        expect(declared.has(name)).toBe(true);
       }
     },
   );
@@ -874,7 +1113,7 @@ describe("reusable agent workflow", () => {
       expect(stringWith(backendStep, "agent_backend")).toBe(id);
       expect(stringWith(backendStep, "prompt")).toBe("${{ inputs.prompt }}");
       expect(stringWith(backendStep, "github_token")).toBe(
-        "${{ secrets.github_token }}",
+        "${{ secrets.github_token || github.token }}",
       );
     }
   });
@@ -929,24 +1168,25 @@ describe("reusable agent workflow", () => {
       expect(stringWith(backendStep, "model")).toBe(
         "${{ steps.select.outputs.model }}",
       );
-      expect(stringWith(backendStep, "path_to_agent_executable")).toBe(
-        "${{ steps.select.outputs.cli_path }}",
-      );
-      expect(stringWith(backendStep, "agent_version")).toBe(
-        "${{ steps.select.outputs.cli_version }}",
-      );
-      expect(stringWith(backendStep, "agent_config")).toBe(
-        "${{ inputs.agent_config }}",
-      );
       expect(stringWith(backendStep, "install_policy")).toBe(
-        "${{ inputs.install_policy }}",
-      );
-      expect(stringWith(backendStep, "agent_args")).toBe(
-        "${{ inputs.agent_args }}",
+        "${{ steps.select.outputs.install_policy }}",
       );
       expect(stringWith(backendStep, "timeout_seconds")).toBe(
         "${{ inputs.timeout_seconds }}",
       );
+      expect(stringWith(backendStep, "managed_cli")).toBe("true");
+      // Managed backends use engine-pinned CLI packages and fixed config. They
+      // must not receive caller overrides that the selector would reject.
+      for (const name of [
+        "path_to_agent_executable",
+        "agent_version",
+        "agent_config",
+        "agent_args",
+      ]) {
+        expect(stringWith(backendStep, name)).toBeUndefined();
+      }
+      expect(stringEnv(backendStep, "CODEX_API_KEY")).toBeUndefined();
+      expect(stringEnv(backendStep, "CODEBUDDY_API_KEY")).toBeUndefined();
     }
   });
 
@@ -1053,7 +1293,7 @@ describe("caller example workflow", () => {
       unknown
     >;
 
-    expect(Object.keys(secrets).sort()).toEqual([...SOURCE_SECRETS]);
+    expect(Object.keys(secrets).sort()).toEqual([...EXAMPLE_SECRETS]);
     expect(secrets["anthropic_api_key"]).toBe(
       "${{ secrets.ANTHROPIC_API_KEY }}",
     );
@@ -1061,6 +1301,8 @@ describe("caller example workflow", () => {
       "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}",
     );
     expect(secrets["github_token"]).toBe("${{ secrets.GITHUB_TOKEN }}");
+    expect(Object.keys(secrets)).not.toContain("codex_api_key");
+    expect(Object.keys(secrets)).not.toContain("codebuddy_api_key");
     expect(JSON.stringify(example.jobs)).not.toContain("inherit");
   });
 

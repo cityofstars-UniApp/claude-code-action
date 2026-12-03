@@ -10,6 +10,12 @@ allow:
   # GitHub API: calls made by the Claude Code action, by gh in scripts/gh.sh and
   # scripts/edit-issue-labels.sh, and by the /review-pr command
   - api.github.com
+  # Codex API: model requests from the managed Codex backend in claude.yml and
+  # the reusable agent workflow
+  - api.openai.com
+  # CodeBuddy international model requests. The fixed CLI 2.188.1 declares
+  # https://www.codebuddy.ai as its default endpoint in product.json.
+  - www.codebuddy.ai
   # Claude Code install script: fetched by the Claude Code action, and by
   # test-custom-executables.yml ("Install Claude Code manually")
   - claude.ai
@@ -22,8 +28,7 @@ allow:
   - registry.npmjs.org
   # Bun install script (test-custom-executables.yml, "Install Bun manually")
   - bun.sh
-  # apt packages bubblewrap and socat, which the Claude Code action installs when a
-  # workflow admits users without write access (issue-triage.yml)
+  # Ubuntu packages, including bubblewrap for the managed CLI isolation preflight.
   - azure.archive.ubuntu.com
   - archive.ubuntu.com
   - security.ubuntu.com
