@@ -7,9 +7,9 @@
  */
 
 import * as core from "@actions/core";
-import { dirname } from "path";
-import { spawn } from "child_process";
-import { appendFile } from "fs/promises";
+import { dirname, isAbsolute, join } from "path";
+import { execFileSync, spawn } from "child_process";
+import { appendFile, mkdtemp, rm } from "fs/promises";
 import { existsSync, readFileSync } from "fs";
 import { setupGitHubToken, WorkflowValidationSkipError } from "../github/token";
 import {
@@ -34,7 +34,12 @@ import {
 } from "../github/context";
 import type { GitHubContext, GitHubContextSource } from "../github/context";
 import { detectMode } from "../modes/detector";
-import { prepareTagMode } from "../modes/tag";
+import { prepareManagedIssueTask, prepareTagMode } from "../modes/tag";
+import {
+  createAgentTaskWorkspace,
+  publishAgentTaskChanges,
+} from "../github/operations/agent-task-changes";
+import { runManagedAgent } from "../managed-agent";
 import { prepareAgentMode } from "../modes/agent";
 import {
   checkContainsTrigger,
@@ -119,6 +124,7 @@ export interface RunDependencies extends AgentContractSeams {
   readonly context?: GitHubContextSource;
   /** Registrable cancellation bridge; the default is the production one. */
   readonly registerCancellation?: typeof registerAsyncCancellation;
+  readonly runManagedAgent?: typeof runManagedAgent;
 }
 
 // Exported for unit testing. `set -o pipefail` makes curl's non-zero exit
@@ -391,6 +397,13 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
   // path only; the request itself is normalized after the GitHub preflight, so
   // the permission/trigger/fork behaviour stays exactly where it was.
   const agentContractRequested = requiresTrustedHostContext(actionInputs);
+  const selectedBackend = readActionInput(actionInputs, "agent_backend").value;
+  const managedInput = readActionInput(actionInputs, "managed_cli").value;
+  const managedBackend =
+    managedInput === "true" &&
+    (selectedBackend === "codex" || selectedBackend === "codebuddy")
+      ? selectedBackend
+      : undefined;
 
   let githubToken: string | undefined;
   let commentId: number | undefined;
@@ -414,6 +427,9 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
   let isFinishing = false;
   // The finalized outcome of an agent-contract run, when one exists.
   let agentOutcome: AgentRunOutcome | undefined;
+  let managedIssue = false;
+  let taskPublished = false;
+  let taskDirectory: string | undefined;
 
   // Revoking the app token depends on this output. A session can write it, and what it
   // wrote is still there if the file could not be restored.
@@ -475,6 +491,13 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     // Before the path split: an unroutable backend name must fail instead of
     // silently taking the legacy Claude path.
     assertRoutableAgentBackend(actionInputs);
+    if (
+      managedInput !== undefined &&
+      managedInput !== "false" &&
+      !managedBackend
+    ) {
+      throw new Error("managed_cli requires the Codex or CodeBuddy backend");
+    }
     context = parseGitHubContext(dependencies.context);
     // Checked before any credential is minted or any REST call is made: a run
     // the host cancelled while it was registering must not acquire a token.
@@ -523,7 +546,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       const hasWritePermissions = await checkWritePermissions(
         octokit.rest,
         context,
-        context.inputs.allowedNonWriteUsers,
+        managedBackend ? undefined : context.inputs.allowedNonWriteUsers,
         !!process.env.OVERRIDE_GITHUB_TOKEN,
       );
       if (!hasWritePermissions) {
@@ -576,6 +599,102 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       return;
     }
     assertAgentNotCancelled();
+
+    if (managedBackend) {
+      managedIssue =
+        modeName === "tag" &&
+        context.eventName === "issue_comment" &&
+        !context.isPR &&
+        context.eventAction === "created";
+      if (
+        !managedIssue &&
+        (modeName !== "agent" ||
+          isEntityContext(context) ||
+          isWorkflowRunEvent(context))
+      ) {
+        throw new Error(
+          "Managed CLI supports ordinary Issue comments and explicit trusted tasks",
+        );
+      }
+      if (
+        context.inputs.allowedNonWriteUsers ||
+        context.inputs.allowedBots ||
+        context.inputs.useCommitSigning ||
+        context.inputs.sshSigningKey
+      ) {
+        throw new Error(
+          "Managed CLI requires a human with standard repository permissions and unsigned task commits",
+        );
+      }
+      const tempRoot = actionInputs.RUNNER_TEMP;
+      if (!tempRoot || !isAbsolute(tempRoot)) {
+        throw new Error(
+          "Managed CLI requires a runner-owned temporary directory",
+        );
+      }
+      const task = managedIssue
+        ? await prepareManagedIssueTask(context, octokit, githubToken, {
+            onTrackingComment: (id) => {
+              commentId = id;
+              assertAgentNotCancelled();
+            },
+            checkCancellation: assertAgentNotCancelled,
+          })
+        : undefined;
+      if (task) {
+        claudeBranch = task.branchInfo.claudeBranch;
+        baseBranch = task.branchInfo.baseBranch;
+        if (!claudeBranch)
+          throw new Error("Issue setup did not assign a task branch");
+      } else {
+        await checkHumanActor(octokit.rest, context);
+      }
+      const prompt = task?.prompt ?? context.inputs.prompt;
+      if (!prompt?.trim()) throw new Error("Managed CLI requires a prompt");
+      assertAgentNotCancelled();
+      const baseSha = execFileSync(
+        "git",
+        ["rev-parse", "--verify", "HEAD^{commit}"],
+        {
+          cwd,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+        },
+      ).trim();
+      taskDirectory = await mkdtemp(join(tempRoot, "managed-agent-"));
+      const workspace = join(taskDirectory, "workspace");
+      await createAgentTaskWorkspace(cwd, workspace, baseSha);
+      const runTempRoot = await mkdtemp(
+        join(tempRoot, "managed-agent-result-"),
+      );
+      prepareCompleted = true;
+      assertAgentNotCancelled();
+      agentOutcome = await (dependencies.runManagedAgent ?? runManagedAgent)({
+        backend: managedBackend,
+        inputs: actionInputs,
+        cwd: workspace,
+        tempRoot: runTempRoot,
+        profile: managedIssue ? "workspace-write" : "read-only",
+        prompt,
+        signal: agentController.signal,
+      });
+      if (agentOutcome.status === "success" && task && claudeBranch) {
+        assertAgentNotCancelled();
+        await task.setUpPublication();
+        assertAgentNotCancelled();
+        taskPublished = await publishAgentTaskChanges({
+          cwd,
+          workspace,
+          baseSha,
+          branch: claudeBranch,
+          signal: agentController.signal,
+        });
+      }
+      claudeSuccess = agentOutcome.status === "success";
+      executionFile = agentOutcome.artifacts.resultFile;
+      publishAgentOutcome(agentOutcome);
+      return;
+    }
 
     // The agent contract is wired for agent mode only. Refuse it here — after
     // the GitHub permission, trigger and fork checks, but before prepare,
@@ -903,13 +1022,17 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       executionFile ??= setExecutionFileOutputIfPresent();
     }
     // Only mark as prepare failure if we haven't completed the prepare phase
-    if (!prepareCompleted) {
+    if (!prepareCompleted || managedBackend) {
       prepareSuccess = false;
-      prepareError = errorMessage;
+      prepareError = redactSecrets(errorMessage);
     }
     if (agentContractRequested && agentController.signal.aborted) {
       // No backend outcome exists, but the host cancellation itself is known.
       core.setOutput("run_status", "cancelled");
+      core.setOutput("conclusion", "failure");
+    } else if (managedBackend) {
+      core.setOutput("backend", managedBackend);
+      core.setOutput("run_status", "failure");
       core.setOutput("conclusion", "failure");
     }
     const reported =
@@ -930,6 +1053,14 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     // material so it doesn't outlive this step
     workloadIdentity?.stop();
 
+    if (taskDirectory) {
+      try {
+        await rm(taskDirectory, { recursive: true, force: true });
+      } catch {
+        core.setFailed("Managed CLI could not clean up its workspace");
+      }
+    }
+
     // Update tracking comment
     if (
       commentId &&
@@ -943,11 +1074,6 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
         // execution-file array is then neither passed nor read. The cost comes
         // from the committed report and stays absent when unknown.
         //
-        // Reachability: agent mode's prepare returns no tracking comment id,
-        // and the tag contract is refused before prepare, so no comment is
-        // updated from an agent outcome today. This is the wiring a future
-        // tracked agent comment will use; it does not claim that production
-        // tracking comment is connected.
         const report =
           agentOutcome === undefined
             ? undefined
@@ -967,6 +1093,9 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
           prepareError,
           useCommitSigning: context.inputs.useCommitSigning,
           restoredConfigPaths,
+          ...(managedIssue && {
+            managedTaskBranch: { published: taskPublished },
+          }),
           ...(agentOutcome !== undefined && { agentOutcome }),
           ...(agentCostUsd !== undefined && { agentCostUsd }),
         });
@@ -990,8 +1119,32 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       await writeStepSummary(executionFile);
     }
 
+    if (managedBackend && process.env.DISPLAY_REPORT !== "false") {
+      const summaryFile = process.env.GITHUB_STEP_SUMMARY;
+      if (summaryFile && (managedIssue || prepareError)) {
+        const delivery = prepareError
+          ? agentController.signal.aborted
+            ? "Cancelled"
+            : "Failed"
+          : agentOutcome?.status === "success"
+            ? taskPublished
+              ? "Task branch published"
+              : "No changes to publish"
+            : "No task branch published";
+        await appendFile(
+          summaryFile,
+          `\n### Managed task delivery\n\n${delivery}.\n`,
+        ).catch(() =>
+          console.error("Failed to write the managed task delivery summary"),
+        );
+      }
+    }
+
     // Set remaining action-level outputs
-    core.setOutput("branch_name", claudeBranch);
+    core.setOutput(
+      "branch_name",
+      managedIssue && !taskPublished ? undefined : claudeBranch,
+    );
     core.setOutput("github_token", githubToken);
 
     // Last, because the step that revokes the app token needs the outputs. This isn't a

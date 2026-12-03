@@ -51,6 +51,7 @@ export type UpdateCommentLinkParams = {
    * backend did not report it: an unknown cost is never shown as zero.
    */
   agentCostUsd?: number;
+  managedTaskBranch?: { published: boolean };
 };
 
 export type AgentOutcomeCommentDetails = {
@@ -169,15 +170,23 @@ export async function updateCommentLink(
   const currentBody = comment.body ?? "";
 
   // Check if we need to add branch link for new branches
-  const { shouldDeleteBranch, branchLink } = await checkAndCommitOrDeleteBranch(
-    octokit,
-    owner,
-    repo,
-    claudeBranch,
-    baseBranch,
-    useCommitSigning,
-    restoredConfigPaths,
-  );
+  const { shouldDeleteBranch, branchLink } = params.managedTaskBranch
+    ? {
+        shouldDeleteBranch: !params.managedTaskBranch.published,
+        branchLink:
+          params.managedTaskBranch.published && claudeBranch
+            ? `${serverUrl}/${owner}/${repo}/tree/${encodeBranchNameForUrl(claudeBranch)}`
+            : "",
+      }
+    : await checkAndCommitOrDeleteBranch(
+        octokit,
+        owner,
+        repo,
+        claudeBranch,
+        baseBranch,
+        useCommitSigning,
+        restoredConfigPaths,
+      );
 
   // Check if we need to add PR URL when we have a new branch
   let prLink = "";
@@ -206,11 +215,14 @@ export async function updateCommentLink(
           (comparison.files && comparison.files.length > 0)
         ) {
           const entityType = context.isPR ? "PR" : "Issue";
+          const backend = params.managedTaskBranch
+            ? params.agentOutcome?.backend
+            : "Claude";
           const prTitle = encodeURIComponent(
-            `${entityType} #${context.entityNumber}: Changes from Claude`,
+            `${entityType} #${context.entityNumber}: Changes from ${backend}`,
           );
           const prBody = encodeURIComponent(
-            `This PR addresses ${entityType.toLowerCase()} #${context.entityNumber}\n\nGenerated with [Claude Code](https://claude.ai/code)`,
+            `This PR addresses ${entityType.toLowerCase()} #${context.entityNumber}\n\nGenerated with ${params.managedTaskBranch ? backend : "[Claude Code](https://claude.ai/code)"}`,
           );
           const prUrl = `${serverUrl}/${owner}/${repo}/compare/${encodeBranchNameForUrl(baseBranch)}...${encodeBranchNameForUrl(claudeBranch)}?quick_pull=1&title=${prTitle}&body=${prBody}`;
           prLink = `\n[Create a PR](${prUrl})`;
@@ -293,7 +305,13 @@ export async function updateCommentLink(
     errorDetails,
   };
 
-  const updatedBody = updateCommentBody(commentInput);
+  const unchanged =
+    params.managedTaskBranch &&
+    !params.managedTaskBranch.published &&
+    !actionFailed;
+  const updatedBody =
+    updateCommentBody(commentInput) +
+    (unchanged ? "\n\nThe task completed without changes to publish." : "");
 
   try {
     await updateClaudeComment(octokit.rest, {

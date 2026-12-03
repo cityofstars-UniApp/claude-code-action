@@ -45,7 +45,7 @@ import {
 } from "fs";
 import { createHash } from "crypto";
 import { homedir, tmpdir } from "os";
-import { isAbsolute, join, resolve } from "path";
+import { dirname, isAbsolute, join, resolve } from "path";
 
 import {
   collectActionInputs,
@@ -81,12 +81,31 @@ let currentActor = "writer";
 let responseDelayMs = 0;
 let responseDelayPaths: readonly string[] = [];
 let unexpectedResponses = 0;
+let checkoutSha = "0".repeat(40);
+let nextCommentId = 1000;
+const issueComments = new Map<
+  number,
+  { id: number; body: string; user: { login: string; type: string } }
+>();
+
+const issueGraphqlData = () => ({
+  title: "Task",
+  body: "please do the task",
+  author: { __typename: "User", login: currentActor },
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-01-01T00:00:00Z",
+  lastEditedAt: null,
+  state: "OPEN",
+  labels: { nodes: [] },
+  comments: { nodes: [] },
+});
 
 const server = Bun.serve({
   port: 0,
   hostname: "127.0.0.1",
   async fetch(request) {
     const url = new URL(request.url);
+    const pathname = decodeURIComponent(url.pathname);
     requests.push({ method: request.method, path: url.pathname });
     if (
       responseDelayMs > 0 &&
@@ -96,11 +115,24 @@ const server = Bun.serve({
       await Bun.sleep(responseDelayMs);
     }
 
-    const user = url.pathname.match(/^\/users\/([^/]+)$/);
+    if (pathname === "/graphql" && request.method === "POST") {
+      const body = (await request.json().catch(() => ({}))) as {
+        query?: unknown;
+      };
+      const query = typeof body.query === "string" ? body.query : "";
+      if (query.includes("user(login:")) {
+        return Response.json({ data: { user: { name: null } } });
+      }
+      return Response.json({
+        data: { repository: { issue: issueGraphqlData() } },
+      });
+    }
+
+    const user = pathname.match(/^\/users\/([^/]+)$/);
     if (user) {
       return Response.json({ login: user[1], type: "User" });
     }
-    const permission = url.pathname.match(
+    const permission = pathname.match(
       /^\/repos\/[^/]+\/[^/]+\/collaborators\/([^/]+)\/permission$/,
     );
     if (permission) {
@@ -110,9 +142,62 @@ const server = Bun.serve({
         user: { login },
       });
     }
+    const repository = pathname.match(/^\/repos\/o\/r$/);
+    if (repository && request.method === "GET") {
+      return Response.json({ default_branch: "main", private: false });
+    }
+    const ref = pathname.match(/^\/repos\/o\/r\/git\/ref\/(.+)$/);
+    if (ref && request.method === "GET") {
+      return Response.json({ object: { sha: checkoutSha, type: "commit" } });
+    }
+    const createComment = pathname.match(
+      /^\/repos\/o\/r\/issues\/\d+\/comments$/,
+    );
+    if (createComment && request.method === "POST") {
+      const body = (await request.json().catch(() => ({}))) as {
+        body?: unknown;
+      };
+      const comment = {
+        id: nextCommentId++,
+        body: typeof body.body === "string" ? body.body : "",
+        user: { login: "codex-bot", type: "Bot" },
+      };
+      issueComments.set(comment.id, comment);
+      return Response.json(comment);
+    }
+    const issueComment = pathname.match(
+      /^\/repos\/o\/r\/issues\/comments\/(\d+)$/,
+    );
+    if (issueComment) {
+      const id = Number(issueComment[1]);
+      let comment = issueComments.get(id);
+      if (!comment) {
+        comment = { id, body: "", user: { login: "codex-bot", type: "Bot" } };
+        issueComments.set(id, comment);
+      }
+      if (request.method === "GET") return Response.json(comment);
+      if (request.method === "PATCH") {
+        const body = (await request.json().catch(() => ({}))) as {
+          body?: unknown;
+        };
+        comment = {
+          ...comment,
+          body: typeof body.body === "string" ? body.body : comment.body,
+        };
+        issueComments.set(id, comment);
+        return Response.json(comment);
+      }
+    }
+    const comparison = pathname.match(/^\/repos\/o\/r\/compare\/(.+)$/);
+    if (comparison && request.method === "GET") {
+      return Response.json({
+        total_commits: 1,
+        files: [{ filename: "managed-check.txt" }],
+      });
+    }
     // A pull request whose head is a fork: the fork refusal looks this up
     // before it will skip the run.
-    const pull = url.pathname.match(/^\/repos\/[^/]+\/[^/]+\/pulls\/\d+$/);
+    const pull = pathname.match(/^\/repos\/[^/]+\/[^/]+\/pulls\/\d+$/);
     if (pull) {
       return Response.json({
         head: { repo: { id: 2, full_name: "outsider/r" } },
@@ -192,6 +277,21 @@ function changedProtectedFiles(): string[] {
  * Harness
  * ------------------------------------------------------------------------ */
 
+interface ManagedCallRecord {
+  readonly backend: "codex" | "codebuddy";
+  readonly profile: "read-only" | "workspace-write";
+  readonly cwd: string;
+  readonly tempRoot: string;
+  readonly prompt: string;
+  readonly wrote: string[];
+  readonly checked?: string;
+}
+
+interface ManagedScenario {
+  readonly edits?: readonly { path: string; contents: string }[];
+  readonly check?: { path: string; expected: string };
+}
+
 interface HarnessOptions {
   readonly inputs?: Readonly<Record<string, string>>;
   readonly eventName?: string;
@@ -220,6 +320,8 @@ interface HarnessOptions {
   readonly extraEnv?: Readonly<Record<string, string>>;
   /** Leave the job token unset, so the run has no repository credentials. */
   readonly omitOverrideToken?: boolean;
+  /** Inject a managed model result that edits the isolated task workspace. */
+  readonly managed?: ManagedScenario;
 }
 
 interface HarnessResult {
@@ -235,7 +337,11 @@ interface HarnessResult {
   readonly childCwd: string;
   readonly runDir: string;
   readonly workspace: string;
+  readonly base: string;
+  readonly home: string;
+  readonly remote: string;
   readonly guardProbes: Record<string, boolean>;
+  readonly managedCalls: ManagedCallRecord[];
 }
 
 function readOutputs(file: string): Record<string, string> {
@@ -268,10 +374,16 @@ function readOutputs(file: string): Record<string, string> {
  * under this repository, e.g. when TEMP points at node_modules/verify-final-*).
  * The same ceiling is set for the worker process.
  */
-function git(args: string[], cwd: string, home: string, ceiling: string): void {
-  execFileSync("git", args, {
+function git(
+  args: string[],
+  cwd: string,
+  home: string,
+  ceiling: string,
+): string {
+  return execFileSync("git", args, {
     cwd,
-    stdio: "ignore",
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
     env: {
       PATH: process.env.PATH ?? "",
       HOME: home,
@@ -286,7 +398,7 @@ function git(args: string[], cwd: string, home: string, ceiling: string): void {
       GIT_COMMITTER_NAME: "harness",
       GIT_COMMITTER_EMAIL: "harness@example.invalid",
     },
-  });
+  }).trimEnd();
 }
 
 /**
@@ -328,6 +440,7 @@ function initGitCheckout(base: string, workspace: string, home: string): void {
   git(["commit", "-m", "base"], workspace, home, base);
   git(["remote", "add", "origin", origin], workspace, home, base);
   git(["push", "origin", "main"], workspace, home, base);
+  checkoutSha = git(["rev-parse", "HEAD"], workspace, home, base);
   writeGlobalConfig(home, origin);
   // A pull request can add these; the restore must remove them before any
   // backend or hook reads them.
@@ -355,8 +468,20 @@ const issueCommentPayload = (
   comment: string,
 ): Record<string, unknown> => ({
   action: "created",
-  issue: { number: 7, title: "Task", body: "body" },
-  comment: { id: 1, body: comment, user: { login: actor, type: "User" } },
+  issue: {
+    number: 7,
+    title: "Task",
+    body: "body",
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+  comment: {
+    id: 1,
+    body: comment,
+    user: { login: actor, type: "User" },
+    created_at: "2026-01-02T00:00:00Z",
+    updated_at: "2026-01-02T00:00:00Z",
+  },
   repository: { default_branch: "main", private: false },
   sender: { login: actor },
 });
@@ -431,6 +556,9 @@ async function runHarness(
   otherPermission = options.otherPermission ?? "write";
   responseDelayMs = options.responseDelayMs ?? 0;
   responseDelayPaths = options.responseDelayPaths ?? [];
+  checkoutSha = "0".repeat(40);
+  issueComments.clear();
+  nextCommentId = 1000;
 
   const base = mkdtempSync(
     join(options.tempParent ?? tmpdir(), "agent-entrypoint-"),
@@ -504,6 +632,7 @@ async function runHarness(
           : { workspaceRoot: workspace, tempRoot: base },
       qualify: options.qualify !== false,
       privateStorage: "host-verified",
+      managed: options.managed,
       loopbackOrigin: apiUrl,
     }),
   );
@@ -575,6 +704,7 @@ async function runHarness(
         aborted: boolean;
         cwd: string;
         guardProbes: Record<string, boolean>;
+        managedCalls?: ManagedCallRecord[];
       })
     : undefined;
 
@@ -591,8 +721,43 @@ async function runHarness(
     childCwd: result?.cwd ?? "",
     runDir: join(base, "agent-runs"),
     workspace,
+    base,
+    home,
+    remote: join(base, "origin.git"),
     guardProbes: result?.guardProbes ?? {},
+    managedCalls: result?.managedCalls ?? [],
   };
+}
+
+function remoteBranches(result: HarnessResult): string[] {
+  return git(
+    [
+      "--git-dir",
+      result.remote,
+      "for-each-ref",
+      "--format=%(refname:short)",
+      "refs/heads",
+    ],
+    result.base,
+    result.home,
+    result.base,
+  )
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .sort();
+}
+
+function remoteFile(
+  result: HarnessResult,
+  branch: string,
+  path: string,
+): string {
+  return git(
+    ["--git-dir", result.remote, "show", `${branch}:${path}`],
+    result.base,
+    result.home,
+    result.base,
+  );
 }
 
 beforeEach(() => {
@@ -615,6 +780,16 @@ const agentConfig = {
 
 const contractInputs = (extra: Record<string, string> = {}) => ({
   agent_backend: "codex",
+  ...extra,
+});
+
+const managedInputs = (extra: Record<string, string> = {}) => ({
+  agent_backend: "codex",
+  managed_cli: "true",
+  install_policy: "managed",
+  agent_args: "[]",
+  execution_format: "normalized-v1",
+  capture_native_output: "false",
   ...extra,
 });
 
@@ -1087,6 +1262,163 @@ describe("agent contract execution", () => {
   );
 });
 
+/* --------------------------------------------------------------------------
+ * Managed Issue task delivery
+ *
+ * The real entry point prepares the task, exports a committed snapshot,
+ * calls an injected managed result, publishes the edit through the isolated
+ * index, and updates the loopback tracking comment. The fake model writes a
+ * real executable check in the task workspace; only the loopback GitHub
+ * stand-in and the rewritten local Git origin are reachable.
+ * ------------------------------------------------------------------------ */
+
+describe("managed Issue task delivery", () => {
+  const checkContents = [
+    'const value = "managed-change";',
+    'if (value !== "managed-change") throw new Error("check failed");',
+    'console.log("managed check passed");',
+    "",
+  ].join("\n");
+
+  test("publishes only the assigned task branch after a real managed check", async () => {
+    const result = await runHarness({
+      inputs: managedInputs(),
+      eventName: "issue_comment",
+      promptText: "",
+      gitCheckout: true,
+      withHost: false,
+      managed: {
+        edits: [{ path: "managed-check.ts", contents: checkContents }],
+        check: { path: "managed-check.ts", expected: checkContents },
+      },
+    });
+
+    expect(result.completed).toBe(true);
+    expect(result.exitCode).toBe(0);
+    expect(result.errors).toEqual([]);
+    expect(result.backendCalls).toEqual([]);
+    expect(result.managedCalls).toHaveLength(1);
+
+    const call = result.managedCalls[0]!;
+    expect(call.backend).toBe("codex");
+    expect(call.profile).toBe("workspace-write");
+    expect(call.prompt).toContain("Triggering comment:");
+    expect(call.cwd).not.toBe(result.workspace);
+    expect(call.cwd.startsWith(join(result.base, "managed-agent-"))).toBe(true);
+    expect(
+      call.tempRoot.startsWith(join(result.base, "managed-agent-result-")),
+    ).toBe(true);
+    expect(call.tempRoot).not.toBe(dirname(call.cwd));
+    expect(call.wrote).toEqual(["managed-check.ts"]);
+    expect(call.checked).toBe("managed-check.ts");
+
+    const branch = result.outputs.branch_name!;
+    expect(branch).toBeTruthy();
+    expect(branch).not.toBe("main");
+    expect(remoteBranches(result)).toEqual(["main", branch].sort());
+    expect(remoteFile(result, "main", "README.md")).toBe("base");
+    expect(remoteFile(result, branch, "managed-check.ts")).toBe(
+      checkContents.trimEnd(),
+    );
+    expect(result.outputs.backend).toBe("codex");
+    expect(result.outputs.run_status).toBe("success");
+    expect(result.summary).toContain("Task branch published.");
+    expect(result.summary).toContain("## Codex Report");
+
+    const trackingComment = [...issueComments.values()].at(-1);
+    expect(trackingComment?.body).toContain(branch);
+    expect(unexpectedResponses).toBe(0);
+    expect(Object.values(result.guardProbes).every(Boolean)).toBe(true);
+  });
+
+  test("reports a successful no-change task without creating or pushing a branch", async () => {
+    const result = await runHarness({
+      inputs: managedInputs(),
+      eventName: "issue_comment",
+      promptText: "",
+      gitCheckout: true,
+      managed: { edits: [] },
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.errors).toEqual([]);
+    expect(result.managedCalls).toHaveLength(1);
+    expect(result.outputs.run_status).toBe("success");
+    expect(result.outputs.branch_name).toBeFalsy();
+    expect(remoteBranches(result)).toEqual(["main"]);
+    expect(result.summary).toContain("No changes to publish.");
+    expect([...issueComments.values()].at(-1)?.body).toContain(
+      "The task completed without changes to publish.",
+    );
+    expect(unexpectedResponses).toBe(0);
+  });
+
+  test("publishes nothing for a failed managed result", async () => {
+    const result = await runHarness({
+      inputs: managedInputs(),
+      eventName: "issue_comment",
+      promptText: "",
+      gitCheckout: true,
+      behaviour: "failure",
+      managed: {
+        edits: [
+          { path: "must-not-exist.ts", contents: "throw new Error();\n" },
+        ],
+      },
+    });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toContain("failure");
+    expect(result.managedCalls).toHaveLength(1);
+    expect(result.managedCalls[0]?.wrote).toEqual([]);
+    expect(result.outputs.run_status).toBe("failure");
+    expect(result.outputs.conclusion).toBe("failure");
+    expect(result.outputs.branch_name).toBeFalsy();
+    expect(remoteBranches(result)).toEqual(["main"]);
+    expect(result.summary).toContain("No task branch published.");
+    expect([...issueComments.values()].at(-1)?.body).toContain(
+      "Claude encountered an error",
+    );
+    expect(unexpectedResponses).toBe(0);
+  });
+
+  test("refuses a read-only actor before preparing or calling managed execution", async () => {
+    const result = await runHarness({
+      inputs: managedInputs(),
+      eventName: "issue_comment",
+      promptText: "",
+      gitCheckout: true,
+      permission: "read",
+      managed: { edits: [] },
+    });
+
+    expect(result.exitCode).toBe(1);
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toContain("write permissions");
+    expect(result.managedCalls).toEqual([]);
+    expect(remoteBranches(result)).toEqual(["main"]);
+    expect(unexpectedResponses).toBe(0);
+  });
+
+  test("refuses a fork comment before preparing or calling managed execution", async () => {
+    const result = await runHarness({
+      inputs: managedInputs(),
+      eventName: "issue_comment",
+      promptText: "",
+      gitCheckout: true,
+      payload: forkCommentPayload(),
+      managed: { edits: [] },
+    });
+
+    expect(result.completed).toBe(true);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("allow_fork_prs");
+    expect(result.managedCalls).toEqual([]);
+    expect(remoteBranches(result)).toEqual(["main"]);
+    expect(unexpectedResponses).toBe(0);
+  });
+});
 /* --------------------------------------------------------------------------
  * Fork credential classification
  *

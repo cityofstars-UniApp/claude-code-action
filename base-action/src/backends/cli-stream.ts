@@ -30,6 +30,8 @@ export function agentCliArguments(
       "exec",
       "--json",
       "--ephemeral",
+      "--ignore-user-config",
+      "--ignore-rules",
       "--skip-git-repo-check",
       "--sandbox",
       readOnly ? "read-only" : "workspace-write",
@@ -37,6 +39,7 @@ export function agentCliArguments(
       "-",
     ];
   }
+  const tools = readOnly ? "Read,Glob,Grep" : "Read,Glob,Grep,Edit,Write,Bash";
   return [
     "--print",
     "--verbose",
@@ -45,10 +48,15 @@ export function agentCliArguments(
     "--input-format",
     "stream-json",
     "--no-session-persistence",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "user",
     "--permission-mode",
     readOnly ? "default" : "acceptEdits",
+    "--tools",
+    tools,
     "--allowedTools",
-    readOnly ? "Read,Glob,Grep" : "Read,Glob,Grep,Edit,Write,Bash",
+    tools,
     ...(model ? ["--model", model] : []),
   ];
 }

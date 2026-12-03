@@ -14,19 +14,33 @@
  * transports all refuse any origin other than the single loopback stand-in
  * named by the scenario.
  */
-import { readFileSync, writeFileSync } from "fs";
-import { createRequire } from "module";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, isAbsolute, join, relative } from "node:path";
 
+import { createArtifactWriter } from "../../../base-action/src/artifacts/writer";
 import {
   createTrustedHostContext,
   parseTrustedHostPolicy,
 } from "../../../base-action/src/contracts";
 import type {
   AgentBackend,
+  AgentRunOutcome,
   BackendEvent,
   BackendExecutionResult,
   TrustedHostContext,
 } from "../../../base-action/src/contracts";
+
+interface ManagedCallRecord {
+  readonly backend: "codex" | "codebuddy";
+  readonly profile: "read-only" | "workspace-write";
+  readonly cwd: string;
+  readonly tempRoot: string;
+  readonly prompt: string;
+  readonly wrote: string[];
+  readonly checked?: string;
+}
 
 interface Scenario {
   readonly behaviour: "success" | "failure" | "cancel" | "hang";
@@ -39,6 +53,11 @@ interface Scenario {
   readonly qualify: boolean;
   /** Attest private storage for the run directory (the harness platform). */
   readonly privateStorage?: "host-verified";
+  /** Inject a managed model result into this scenario. */
+  readonly managed?: {
+    readonly edits?: readonly { path: string; contents: string }[];
+    readonly check?: { path: string; expected: string };
+  };
   /** The one origin this process may contact: the loopback GitHub stand-in. */
   readonly loopbackOrigin: string;
 }
@@ -190,8 +209,104 @@ const host: TrustedHostContext | null =
       );
 
 const calls: string[] = [];
+const managedCalls: ManagedCallRecord[] = [];
 let aborted = false;
 let abort: (() => void) | undefined;
+
+function workspaceTarget(cwd: string, path: string): string {
+  const target = join(cwd, ...path.split("/"));
+  const within = relative(cwd, target);
+  if (
+    !within ||
+    within === ".." ||
+    within.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) ||
+    isAbsolute(within)
+  ) {
+    throw new Error("managed scenario path must stay inside the workspace");
+  }
+  return target;
+}
+
+async function runInjectedManagedAgent(request: {
+  backend: "codex" | "codebuddy";
+  cwd: string;
+  tempRoot: string;
+  prompt: string;
+  signal: AbortSignal;
+  profile: "read-only" | "workspace-write";
+}): Promise<AgentRunOutcome> {
+  const wrote: string[] = [];
+  let checked: string | undefined;
+  const success = scenario.behaviour === "success" && !request.signal.aborted;
+
+  if (success) {
+    for (const edit of scenario.managed?.edits ?? []) {
+      const target = workspaceTarget(request.cwd, edit.path);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, edit.contents);
+      wrote.push(edit.path);
+    }
+    if (scenario.managed?.check) {
+      const target = workspaceTarget(request.cwd, scenario.managed.check.path);
+      const actual = readFileSync(target, "utf8");
+      if (actual !== scenario.managed.check.expected) {
+        throw new Error("managed scenario check did not see the expected file");
+      }
+      execFileSync(process.execPath, ["run", target], {
+        cwd: request.cwd,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      checked = scenario.managed.check.path;
+    }
+  }
+
+  managedCalls.push({
+    backend: request.backend,
+    profile: request.profile,
+    cwd: request.cwd,
+    tempRoot: request.tempRoot,
+    prompt: request.prompt,
+    wrote,
+    ...(checked === undefined ? {} : { checked }),
+  });
+
+  const writer = createArtifactWriter({
+    root: join(request.tempRoot, "agent-runs"),
+    backend: request.backend,
+    platform: process.platform,
+    ...(scenario.privateStorage === undefined
+      ? {}
+      : { privateStorage: scenario.privateStorage }),
+  });
+  await writer.start({ backendVersion: "test-managed-1" });
+
+  const status = success
+    ? "success"
+    : request.signal.aborted || scenario.behaviour === "cancel"
+      ? "cancelled"
+      : "failure";
+  return writer.finalize({
+    schemaVersion: 1,
+    runId: writer.runId,
+    backend: request.backend,
+    backendVersion: "test-managed-1",
+    status,
+    conclusion: status === "success" ? "success" : "failure",
+    phase: "execute",
+    finalText: status === "success" ? "managed task completed" : undefined,
+    durationMs: 0,
+    error:
+      status === "success"
+        ? undefined
+        : status === "cancelled"
+          ? { code: "CANCELLED", message: "managed task cancelled" }
+          : { code: "BACKEND_ERROR", message: "managed task failed" },
+    artifacts: {
+      resultFile: writer.resultFile,
+      eventsFile: writer.eventsFile,
+    },
+  });
+}
 
 const backend: AgentBackend = {
   id: "codex",
@@ -265,6 +380,9 @@ const dependencies = {
   ...(scenario.privateStorage === undefined
     ? {}
     : { privateStorage: scenario.privateStorage }),
+  ...(scenario.managed === undefined
+    ? {}
+    : { runManagedAgent: runInjectedManagedAgent }),
   registerCancellation: ({ controller }: { controller: AbortController }) => {
     abort = () => {
       aborted = true;
@@ -284,7 +402,13 @@ await run(dependencies);
 
 writeFileSync(
   resultPath,
-  JSON.stringify({ calls, aborted, cwd: process.cwd(), guardProbes }),
+  JSON.stringify({
+    calls,
+    managedCalls,
+    aborted,
+    cwd: process.cwd(),
+    guardProbes,
+  }),
   "utf8",
 );
 // A marker after `run()` returns: an early `process.exit` would omit it.

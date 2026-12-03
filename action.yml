@@ -182,6 +182,16 @@ inputs:
     description: "Agent backend to run ('claude', 'cc', 'codex' or 'codebuddy'). Choosing a non-Claude backend selects the backend-neutral contract (candidate)."
     required: false
     default: "claude"
+  managed_cli:
+    description: "Run Codex or CodeBuddy in an isolated Linux workspace with a fixed CLI version."
+    required: false
+    default: "false"
+  codex_api_key:
+    description: "API key scoped to the managed Codex execution step."
+    required: false
+  codebuddy_api_key:
+    description: "API key scoped to the managed CodeBuddy execution step."
+    required: false
   agent_version:
     description: "Version of the selected backend to use. Empty selects the version verified for that backend instead of resolving 'latest' (candidate)."
     required: false
@@ -302,6 +312,15 @@ runs:
         cd ${GITHUB_ACTION_PATH}
         bun install --production --frozen-lockfile --ignore-scripts --omit optional
 
+    - name: Prepare managed CLI isolation
+      if: ${{ inputs.managed_cli == 'true' && runner.os == 'Linux' }}
+      shell: bash
+      run: |
+        if [[ ! -x /usr/bin/bwrap ]]; then
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap
+        fi
+
     - name: Install subprocess isolation dependencies
       # Install subprocess isolation dependencies when processing content from non-write users.
       # Best-effort: skips on non-Linux or when sudo/apt unavailable (self-hosted runners).
@@ -421,6 +440,9 @@ runs:
         # the standalone base action; the entry point refuses the contract until
         # a host-qualified backend exists.
         INPUT_AGENT_BACKEND: ${{ inputs.agent_backend }}
+        INPUT_MANAGED_CLI: ${{ inputs.managed_cli }}
+        CODEX_API_KEY: ${{ inputs.agent_backend == 'codex' && inputs.managed_cli == 'true' && inputs.codex_api_key || '' }}
+        CODEBUDDY_API_KEY: ${{ inputs.agent_backend == 'codebuddy' && inputs.managed_cli == 'true' && inputs.codebuddy_api_key || '' }}
         INPUT_AGENT_VERSION: ${{ inputs.agent_version }}
         INPUT_PATH_TO_AGENT_EXECUTABLE: ${{ inputs.path_to_agent_executable }}
         INPUT_INSTALL_POLICY: ${{ inputs.install_policy }}

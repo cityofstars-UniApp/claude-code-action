@@ -13,6 +13,7 @@ import type { InputSource } from "./compat/legacy-inputs";
 /** Inputs that select or configure the backend-neutral agent contract. */
 export const AGENT_CONTRACT_INPUT_NAMES: readonly string[] = Object.freeze([
   "agent_backend",
+  "managed_cli",
   "agent_version",
   "path_to_agent_executable",
   "install_policy",
