@@ -12,6 +12,7 @@ import {
 } from "../scripts/configure-github-variables";
 import {
   buildActionModelChoices,
+  buildCodeBuddyCnModelChoices,
   buildInteractiveDefinitions,
   interactivePageResponse,
   loadCcSwitchModelChoices,
@@ -325,4 +326,37 @@ test("interactive page wires repository selection and backend-dependent models",
   expect(html).not.toContain('definition.name + ".mode"');
   expect(html).toContain("valueControl.name = definition.name;");
   expect(html).toContain("grid-template-columns: 20px minmax(0, 1fr)");
+});
+
+test("CodeBuddy CN choices include the current domestic CLI catalog", () => {
+  const choices = buildCodeBuddyCnModelChoices();
+  expect(choices).toHaveLength(17);
+  expect(choices).toContainEqual({
+    value: "deepseek-v4.1-flash",
+    label: "DeepSeek · V4.1 Flash",
+    source: "codebuddy-cn",
+  });
+  for (const id of [
+    "hy4free",
+    "glm-5.3",
+    "kimi-k3.1-pro",
+    "minimax-m3.1-flash",
+    "step-5-preview",
+    "mimo-v2.6-pro",
+  ]) {
+    expect(choices.some(({ value }) => value === id)).toBe(true);
+  }
+
+  const [definition] = buildInteractiveDefinitions(
+    [
+      {
+        name: "CODEBUDDY_MODEL",
+        description: "CodeBuddy model",
+        suggestedValue: "deepseek-v4.1-flash",
+      },
+    ],
+    new Map(),
+  );
+  expect(definition?.options).toHaveLength(17);
+  expect(definition?.source).toContain("17 domestic CodeBuddy models");
 });

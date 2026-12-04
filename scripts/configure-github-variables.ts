@@ -55,7 +55,8 @@ const variableHelp: Record<string, Omit<VariableDefinition, "name">> = {
   },
   CODEBUDDY_MODEL: {
     description:
-      "Optional native CodeBuddy model ID. Empty uses the selected CLI default.",
+      "Native CodeBuddy CN model ID. Defaults to deepseek-v4.1-flash.",
+    suggestedValue: "deepseek-v4.1-flash",
   },
   CODEX_MAIN_MODEL: {
     description:

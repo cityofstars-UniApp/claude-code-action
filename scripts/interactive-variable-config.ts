@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import actionCatalog from "../src/providers/model-catalog.json";
+import codebuddyCnModels from "./codebuddy-cn-models.json";
 
 export interface InteractiveVariableDefinition {
   name: string;
@@ -57,13 +58,22 @@ export interface ActionModelChoice {
   source: "action";
 }
 
+export interface CodeBuddyCnModelChoice {
+  value: string;
+  label: string;
+  source: "codebuddy-cn";
+}
+
 export interface LocalModelChoice {
   value: string;
   label: string;
   source: "cc-switch";
 }
 
-type ModelChoice = ActionModelChoice | LocalModelChoice;
+type ModelChoice =
+  | ActionModelChoice
+  | LocalModelChoice
+  | CodeBuddyCnModelChoice;
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -99,6 +109,24 @@ export function buildActionModelChoices(
       protocols,
       source: "action",
     });
+  }
+  return choices.sort((left, right) => left.value.localeCompare(right.value));
+}
+
+export function buildCodeBuddyCnModelChoices(
+  value: unknown = codebuddyCnModels,
+): CodeBuddyCnModelChoice[] {
+  const root = record(value);
+  if (!Array.isArray(root?.models)) return [];
+  const choices: CodeBuddyCnModelChoice[] = [];
+  const seen = new Set<string>();
+  for (const raw of root.models) {
+    const model = record(raw);
+    const id = stringValue(model?.value);
+    const label = stringValue(model?.label);
+    if (!id || !label || seen.has(id)) continue;
+    seen.add(id);
+    choices.push({ value: id, label, source: "codebuddy-cn" });
   }
   return choices.sort((left, right) => left.value.localeCompare(right.value));
 }
@@ -231,6 +259,31 @@ export function buildInteractiveDefinitions(
           { value: "managed", label: "managed", source: "workflow" },
         ],
         source: "Managed install policy",
+      };
+    }
+    if (definition.name === "CODEBUDDY_MODEL") {
+      const codebuddyChoices = buildCodeBuddyCnModelChoices();
+      const options = mergeOptions(codebuddyChoices, localChoices);
+      if (
+        currentValue !== undefined &&
+        currentValue !== "" &&
+        !options.some((option) => option.value === currentValue)
+      ) {
+        options.push({
+          value: currentValue,
+          label: currentValue + " (current GitHub value)",
+          source: "github",
+        });
+      }
+      return {
+        ...base,
+        input: "text" as const,
+        allowCustom: true,
+        options,
+        placeholder: "Select a CodeBuddy CN model or enter a model ID",
+        source:
+          codebuddyChoices.length +
+          " domestic CodeBuddy models from the installed CodeBuddy CN CLI",
       };
     }
     if (definition.name.endsWith("_MODEL")) {
