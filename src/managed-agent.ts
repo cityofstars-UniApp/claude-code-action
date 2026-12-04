@@ -1339,6 +1339,7 @@ function createManagedBackend(
                 ? {
                     CODEBUDDY_INTERNET_ENVIRONMENT:
                       codebuddyInternetEnvironment,
+                    NODE_USE_SYSTEM_CA: "1",
                   }
                 : {}),
             };

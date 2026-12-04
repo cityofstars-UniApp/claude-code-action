@@ -300,6 +300,7 @@ test("managed worker fixture", async () => {
     expect(executionCall.env).toEqual({
       CODEBUDDY_API_KEY: "fixture-api-key",
       CODEBUDDY_INTERNET_ENVIRONMENT: "internal",
+      NODE_USE_SYSTEM_CA: "1",
     });
     expect(executionCall.args).not.toContain("-c");
   } else {
