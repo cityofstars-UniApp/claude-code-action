@@ -179,6 +179,8 @@ test("interactive choices separate Action catalog models by backend protocol", (
     label: "Default (currently Codex)",
     source: "workflow",
   });
+  expect(definitions[1]?.input).toBe("select");
+  expect(definitions[1]?.allowCustom).toBe(false);
   expect(definitions[1]?.options.map(({ value }) => value)).toEqual([
     "allin-ai/gpt-6.2-sol",
     "ccs-opencode/deepseek-v4.1-flash",
@@ -357,6 +359,8 @@ test("CodeBuddy CN choices include the current domestic CLI catalog", () => {
     ],
     new Map(),
   );
+  expect(definition?.input).toBe("select");
+  expect(definition?.allowCustom).toBe(false);
   expect(definition?.options).toHaveLength(17);
   expect(definition?.source).toContain("17 domestic CodeBuddy models");
 });

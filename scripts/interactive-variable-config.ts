@@ -277,10 +277,9 @@ export function buildInteractiveDefinitions(
       }
       return {
         ...base,
-        input: "text" as const,
-        allowCustom: true,
+        input: "select" as const,
+        allowCustom: false,
         options,
-        placeholder: "Select a CodeBuddy CN model or enter a model ID",
         source:
           codebuddyChoices.length +
           " domestic CodeBuddy models from the installed CodeBuddy CN CLI",
@@ -305,14 +304,13 @@ export function buildInteractiveDefinitions(
       }
       return {
         ...base,
-        input: "text" as const,
-        allowCustom: true,
+        input: "select" as const,
+        allowCustom: false,
         options,
-        placeholder: "Type a provider/model reference or select a suggestion",
         source:
           options.length > 0
-            ? "Action catalog and local CC Switch suggestions; custom text is allowed"
-            : "No matching catalog entry; enter a value manually",
+            ? "Action catalog and local CC Switch suggestions"
+            : "No matching catalog entry; add one to the Action catalog first",
       };
     }
     return {
