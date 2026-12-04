@@ -7,6 +7,7 @@ import { collectWorkflowVariables } from "./workflow-variables";
 import {
   buildInteractiveDefinitions,
   runInteractiveConfiguration,
+  type InteractiveRepositoryChoice,
 } from "./interactive-variable-config";
 
 export interface VariableDefinition {
@@ -40,8 +41,7 @@ export interface VariableTargetOptions {
 const variableHelp: Record<string, Omit<VariableDefinition, "name">> = {
   AGENT_BACKEND: {
     description:
-      "Default backend: claude, codex, or codebuddy. Empty also selects codex.",
-    suggestedValue: "codex",
+      "Backend selector: Default (empty, currently Codex), claude, codex, or codebuddy.",
   },
   CLAUDE_MAIN_MODEL: {
     description:
@@ -276,6 +276,93 @@ function existingVariables(target: VariableTarget): Map<string, string> {
   return variables;
 }
 
+interface OrganizationRepository {
+  name: string;
+  archived: boolean;
+}
+
+function interactiveOrganization(org: string | undefined): {
+  org: string;
+  currentRepo: string;
+} {
+  const currentRepo = resolveRepository(undefined);
+  const currentOrg = currentRepo.split("/")[0];
+  if (!currentOrg)
+    throw new Error("Unable to determine the current organization");
+  if (org && org !== currentOrg) {
+    throw new Error(
+      "--interactive only supports the organization that owns the current repository",
+    );
+  }
+  const resolved = runGhChecked([
+    "api",
+    `orgs/${currentOrg}`,
+    "--jq",
+    ".login",
+  ]);
+  return { org: resolved, currentRepo };
+}
+
+function organizationRepositories(org: string): OrganizationRepository[] {
+  const output = runGhChecked([
+    "repo",
+    "list",
+    org,
+    "--limit",
+    "1000",
+    "--json",
+    "nameWithOwner,isArchived",
+  ]);
+  const parsed: unknown = JSON.parse(output);
+  if (!Array.isArray(parsed)) {
+    throw new Error("gh repo list returned an unexpected response");
+  }
+  const repositories: OrganizationRepository[] = [];
+  for (const entry of parsed) {
+    if (!entry || typeof entry !== "object") continue;
+    const record = entry as Record<string, unknown>;
+    if (typeof record.nameWithOwner !== "string") continue;
+    repositories.push({
+      name: record.nameWithOwner,
+      archived: record.isArchived === true,
+    });
+  }
+  return repositories.sort((left, right) =>
+    left.name.localeCompare(right.name),
+  );
+}
+
+function interactiveRepositoryChoices(
+  repositories: readonly OrganizationRepository[],
+  currentRepo: string,
+  requested: string | undefined,
+): InteractiveRepositoryChoice[] {
+  const known = new Set(repositories.map(({ name }) => name));
+  const requestedNames = requested
+    ? requested
+        .split(",")
+        .map((name) => name.trim())
+        .filter(Boolean)
+    : [];
+  const unknown = requestedNames.filter((name) => !known.has(name));
+  if (unknown.length > 0) {
+    throw new Error(
+      `--repos names repositories outside the organization: ${unknown.join(", ")}`,
+    );
+  }
+  const selected = new Set(
+    requestedNames.length > 0
+      ? requestedNames
+      : known.has(currentRepo)
+        ? [currentRepo]
+        : [],
+  );
+  return repositories.map((repository) => ({
+    ...repository,
+    selected: selected.has(repository.name),
+  }));
+}
+
 function selectDefinitions(
   definitions: readonly VariableDefinition[],
   only: string | undefined,
@@ -312,8 +399,12 @@ Target options:
 Other options:
       --only <names>       Comma-separated subset to configure.
       --dry-run            Ask for values and print the plan without changing GitHub.
-  -i, --interactive        Open a local browser UI instead of using terminal prompts.
+  -i, --interactive        Configure organization variables in a local browser UI.
       --no-open            Do not auto-open the browser in interactive mode.
+
+Interactive mode is limited to the organization that owns the current
+repository. Use --repos to pre-select repositories; the browser can change the
+selection. It writes repository-level variables to every selected repository.
   -h, --help               Show this help.
 
 Prompt behavior:
@@ -356,6 +447,58 @@ async function main(): Promise<void> {
     throw new Error("No workflow variables were discovered.");
   }
 
+  if (values.interactive) {
+    if (values.repo) {
+      throw new Error(
+        "--repo is not supported with --interactive; select organization repositories in the browser",
+      );
+    }
+    if (values.visibility && values.visibility !== "selected") {
+      throw new Error(
+        "--interactive only supports organization visibility selected",
+      );
+    }
+    console.log(
+      "GitHub Actions variables are non-secret. Keep API keys in repository secrets.",
+    );
+    const organization = interactiveOrganization(values.org);
+    const repositories = interactiveRepositoryChoices(
+      organizationRepositories(organization.org),
+      organization.currentRepo,
+      values.repos,
+    );
+    if (repositories.length === 0) {
+      throw new Error("The organization has no repositories to configure");
+    }
+    const targetLabel = `Organization: ${organization.org} (repository variables)`;
+    console.log(targetLabel);
+    console.log(
+      "Select the repositories that should each receive the configured repository variables.",
+    );
+    const existing = existingVariables({
+      kind: "repository",
+      repo: organization.currentRepo,
+    });
+    const result = await runInteractiveConfiguration({
+      targetLabel,
+      organization: organization.org,
+      repositories,
+      dryRun: values["dry-run"],
+      definitions: buildInteractiveDefinitions(definitions, existing),
+      openBrowser: !values["no-open"],
+      applyUpdate: (name, value, selectedRepositories) => {
+        for (const repo of selectedRepositories) {
+          runGhChecked(
+            variableSetArguments({ kind: "repository", repo }, name, value),
+          );
+        }
+        return `${name} updated for ${selectedRepositories.join(", ")}`;
+      },
+    });
+    console.log(result.message);
+    return;
+  }
+
   let defaultRepo: string | undefined;
   if (!values.org && !values.repo) {
     defaultRepo = values["dry-run"]
@@ -392,18 +535,6 @@ async function main(): Promise<void> {
     ? new Map<string, string>()
     : existingVariables(target);
 
-  if (values.interactive) {
-    const result = await runInteractiveConfiguration({
-      targetLabel,
-      dryRun: values["dry-run"],
-      definitions: buildInteractiveDefinitions(definitions, existing),
-      openBrowser: !values["no-open"],
-      applyUpdate: (name, value) =>
-        runGhChecked(variableSetArguments(target, name, value)),
-    });
-    console.log(result.message);
-    return;
-  }
   const readline = createInterface({ input, output });
   const updates: { definition: VariableDefinition; value: string }[] = [];
   try {

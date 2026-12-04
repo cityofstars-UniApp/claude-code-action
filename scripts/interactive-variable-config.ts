@@ -30,8 +30,16 @@ export interface InteractiveUpdate {
   value: string;
 }
 
+export interface InteractiveRepositoryChoice {
+  name: string;
+  archived: boolean;
+  selected: boolean;
+}
+
 export interface InteractiveConfigState {
   targetLabel: string;
+  organization: string;
+  repositories: readonly InteractiveRepositoryChoice[];
   dryRun: boolean;
   actionCatalogCount: number;
   ccSwitch: {
@@ -205,6 +213,7 @@ export function buildInteractiveDefinitions(
         input: "select" as const,
         allowCustom: false,
         options: [
+          { value: "", label: "Default (currently Codex)", source: "workflow" },
           { value: "codex", label: "Codex", source: "workflow" },
           { value: "claude", label: "Claude", source: "workflow" },
           { value: "codebuddy", label: "CodeBuddy", source: "workflow" },
@@ -261,6 +270,30 @@ export function buildInteractiveDefinitions(
       source: "Workflow variable",
     };
   });
+}
+
+export function resolveSelectedRepositories(
+  available: readonly InteractiveRepositoryChoice[],
+  selected: unknown,
+): string[] {
+  if (!Array.isArray(selected)) {
+    throw new Error("repositories must be an array");
+  }
+  const known = new Set(available.map(({ name }) => name));
+  const selectedNames: string[] = [];
+  const seen = new Set<string>();
+  for (const value of selected) {
+    if (typeof value !== "string" || !known.has(value)) {
+      throw new Error("Unknown organization repository in selection");
+    }
+    if (seen.has(value)) continue;
+    seen.add(value);
+    selectedNames.push(value);
+  }
+  if (selectedNames.length === 0) {
+    throw new Error("Select at least one organization repository");
+  }
+  return selectedNames.sort();
 }
 
 export function resolveInteractiveDecisions(
@@ -374,17 +407,25 @@ function launchBrowser(url: string): boolean {
 
 export async function runInteractiveConfiguration(options: {
   targetLabel: string;
+  organization: string;
+  repositories: readonly InteractiveRepositoryChoice[];
   dryRun: boolean;
   definitions: readonly InteractiveVariableDefinition[];
   actionChoices?: readonly ActionModelChoice[];
   ccSwitchPath?: string;
   openBrowser?: boolean;
-  applyUpdate: (name: string, value: string) => string;
+  applyUpdate: (
+    name: string,
+    value: string,
+    repositories: readonly string[],
+  ) => string;
 }): Promise<{ message: string; updates: readonly InteractiveUpdate[] }> {
   const local = await loadCcSwitchModelChoices(options.ccSwitchPath);
   const actionChoices = options.actionChoices ?? buildActionModelChoices();
   const state: InteractiveConfigState = {
     targetLabel: options.targetLabel,
+    organization: options.organization,
+    repositories: options.repositories,
     dryRun: options.dryRun,
     actionCatalogCount: actionChoices.length,
     ccSwitch: {
@@ -464,11 +505,16 @@ export async function runInteractiveConfiguration(options: {
       } catch {
         return responseJson(400, { error: "Invalid JSON" });
       }
-      const decisions = record(body)?.decisions;
+      const bodyRecord = record(body);
+      const decisions = bodyRecord?.decisions;
       if (!Array.isArray(decisions)) {
         return responseJson(400, { error: "decisions must be an array" });
       }
       try {
+        const selectedRepositories = resolveSelectedRepositories(
+          options.repositories,
+          bodyRecord?.repositories,
+        );
         const updates = resolveInteractiveDecisions(
           options.definitions,
           decisions as InteractiveDecision[],
@@ -487,27 +533,31 @@ export async function runInteractiveConfiguration(options: {
                 ({ name, value }) =>
                   name + "=" + (value === "" ? "<empty>" : value),
               )
-              .join("\n");
+              .join("\n") +
+            "\nRepositories: " +
+            selectedRepositories.join(", ");
           finish({ message, updates });
           return responseJson(200, { message });
         }
         for (const update of updates) {
-          options.applyUpdate(update.name, update.value);
+          options.applyUpdate(update.name, update.value, selectedRepositories);
         }
         const message =
           "Updated " +
           updates.length +
-          " " +
-          (options.targetLabel.includes("organization")
-            ? "organization"
-            : "repository") +
-          " variable(s).\n" +
+          " variable(s) for " +
+          selectedRepositories.length +
+          " repositor" +
+          (selectedRepositories.length === 1 ? "y" : "ies") +
+          ".\n" +
           updates
             .map(
               ({ name, value }) =>
                 name + "=" + (value === "" ? "<empty>" : value),
             )
-            .join("\n");
+            .join("\n") +
+          "\nRepositories: " +
+          selectedRepositories.join(", ");
         finish({ message, updates });
         return responseJson(200, { message });
       } catch (error) {

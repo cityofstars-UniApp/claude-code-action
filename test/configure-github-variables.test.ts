@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -18,6 +18,7 @@ import {
   parseCcSwitchModelChoices,
   renderInteractivePage,
   resolveInteractiveDecisions,
+  resolveSelectedRepositories,
 } from "../scripts/interactive-variable-config";
 import { repositoryRoot } from "../scripts/generate-docs";
 
@@ -35,8 +36,7 @@ test("discovers repository workflow variables with operator descriptions", async
   expect(definitions.find(({ name }) => name === "AGENT_BACKEND")).toEqual({
     name: "AGENT_BACKEND",
     description:
-      "Default backend: claude, codex, or codebuddy. Empty also selects codex.",
-    suggestedValue: "codex",
+      "Backend selector: Default (empty, currently Codex), claude, codex, or codebuddy.",
   });
   expect(
     definitions.find(({ name }) => name === "CODEX_MAIN_MODEL")?.suggestedValue,
@@ -159,6 +159,7 @@ test("interactive choices separate Action catalog models by backend protocol", (
 
   const definitions = buildInteractiveDefinitions(
     [
+      { name: "AGENT_BACKEND", description: "backend" },
       { name: "CODEX_MAIN_MODEL", description: "codex" },
       { name: "CLAUDE_MAIN_MODEL", description: "claude" },
     ],
@@ -172,12 +173,17 @@ test("interactive choices separate Action catalog models by backend protocol", (
       },
     ],
   );
-  expect(definitions[0]?.options.map(({ value }) => value)).toEqual([
+  expect(definitions[0]?.options).toContainEqual({
+    value: "",
+    label: "Default (currently Codex)",
+    source: "workflow",
+  });
+  expect(definitions[1]?.options.map(({ value }) => value)).toEqual([
     "allin-ai/gpt-6.2-sol",
     "ccs-opencode/deepseek-v4.1-flash",
     "opencode/deepseek-v4.1-flash",
   ]);
-  expect(definitions[1]?.options.map(({ value }) => value)).toEqual([
+  expect(definitions[2]?.options.map(({ value }) => value)).toEqual([
     "ccs-opencode/deepseek-v4.1-flash",
     "opencode/deepseek-v4.1-flash",
   ]);
@@ -257,7 +263,11 @@ test("interactive page injects state safely", () => {
   const page = renderInteractivePage(
     "<script>const state=__STATE_JSON__; const token='__TOKEN__';</script>",
     {
-      targetLabel: "Repository: owner/repo",
+      targetLabel: "Organization: example-org (selected repositories)",
+      organization: "example-org",
+      repositories: [
+        { name: "example-org/repo", archived: false, selected: true },
+      ],
       dryRun: true,
       actionCatalogCount: 2,
       ccSwitch: { path: "local.json", count: 1 },
@@ -268,7 +278,7 @@ test("interactive page injects state safely", () => {
   expect(page).not.toContain("__STATE_JSON__");
   expect(page).not.toContain("__TOKEN__");
   expect(page).toContain("secret-token");
-  expect(page).toContain("Repository: owner/repo");
+  expect(page).toContain("Organization: example-org");
 });
 
 test("interactive page is served as HTML with restrictive browser headers", async () => {
@@ -278,4 +288,38 @@ test("interactive page is served as HTML with restrictive browser headers", asyn
     "default-src 'none'",
   );
   expect(await response.text()).toBe("<html><body>ok</body></html>");
+});
+
+test("organization repository selection is required and restricted to known repos", () => {
+  const repositories = [
+    { name: "example-org/a", archived: false, selected: false },
+    { name: "example-org/b", archived: true, selected: false },
+  ];
+  expect(
+    resolveSelectedRepositories(repositories, [
+      "example-org/b",
+      "example-org/a",
+      "example-org/a",
+    ]),
+  ).toEqual(["example-org/a", "example-org/b"]);
+  expect(() => resolveSelectedRepositories(repositories, [])).toThrow(
+    "Select at least one",
+  );
+  expect(() =>
+    resolveSelectedRepositories(repositories, ["other-org/repo"]),
+  ).toThrow("Unknown organization repository");
+});
+
+test("interactive page wires repository selection and backend-dependent models", () => {
+  const html = readFileSync(
+    join(repositoryRoot, "scripts", "configure-github-variables.html"),
+    "utf8",
+  );
+  expect(html).toContain("form.requestSubmit()");
+  expect(html).toContain("function updateBackendFields()");
+  expect(html).toContain("CODEX_MAIN_MODEL");
+  expect(html).toContain("CLAUDE_MAIN_MODEL");
+  expect(html).toContain("CODEBUDDY_MODEL");
+  expect(html).toContain("selectedRepositories()");
+  expect(html).toContain('call("/api/apply", { decisions, repositories })');
 });

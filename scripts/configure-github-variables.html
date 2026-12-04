@@ -200,6 +200,18 @@
     </header>
     <main>
       <section class="banner" id="banner"></section>
+      <section class="repositories">
+        <h2>Target repositories</h2>
+        <p>
+          The same repository-level variables will be written to every selected
+          repository.
+        </p>
+        <div class="repo-toolbar">
+          <button type="button" id="select-all">Select all</button>
+          <button type="button" id="select-none">Select none</button>
+        </div>
+        <div class="repo-list" id="repo-list"></div>
+      </section>
       <form id="form"></form>
       <div class="actions">
         <button class="danger" type="button" id="cancel">Cancel</button>
@@ -219,6 +231,41 @@
       let datalistId = 0;
 
       document.getElementById("target").textContent = state.targetLabel;
+
+      const repositoryInputs = [];
+      const repoList = document.getElementById("repo-list");
+      state.repositories.forEach((repository) => {
+        const label = document.createElement("label");
+        label.className = "repo-option";
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.value = repository.name;
+        checkbox.checked = repository.selected;
+        const text = document.createElement("span");
+        text.textContent =
+          repository.name + (repository.archived ? " (archived)" : "");
+        label.appendChild(checkbox);
+        label.appendChild(text);
+        repoList.appendChild(label);
+        repositoryInputs.push(checkbox);
+      });
+
+      document.getElementById("select-all").addEventListener("click", () => {
+        repositoryInputs.forEach((checkbox) => {
+          checkbox.checked = true;
+        });
+      });
+      document.getElementById("select-none").addEventListener("click", () => {
+        repositoryInputs.forEach((checkbox) => {
+          checkbox.checked = false;
+        });
+      });
+
+      function selectedRepositories() {
+        return repositoryInputs
+          .filter((checkbox) => checkbox.checked)
+          .map((checkbox) => checkbox.value);
+      }
 
       function appendText(parent, text, className) {
         const element = document.createElement("div");
@@ -343,6 +390,46 @@
       }
 
       const fields = state.definitions.map(buildField);
+      const backendField = fields.find(
+        ({ definition }) => definition.name === "AGENT_BACKEND",
+      );
+      const modelFieldNames = new Map([
+        ["codex", ["CODEX_MAIN_MODEL", "CODEX_SUBAGENT_MODEL"]],
+        ["claude", ["CLAUDE_MAIN_MODEL", "CLAUDE_SUBAGENT_MODEL"]],
+        ["codebuddy", ["CODEBUDDY_MODEL"]],
+      ]);
+      const allModelNames = new Set([...modelFieldNames.values()].flat());
+
+      function effectiveBackend() {
+        if (!backendField) return "codex";
+        const current = backendField.definition.currentValue;
+        if (backendField.mode.value === "set") {
+          return backendField.valueControl.value || "codex";
+        }
+        if (backendField.mode.value === "default" && current) {
+          return current;
+        }
+        return "codex";
+      }
+
+      function updateBackendFields() {
+        const backend = effectiveBackend();
+        const visible = new Set(modelFieldNames.get(backend) || []);
+        fields.forEach(({ definition, mode }) => {
+          if (!allModelNames.has(definition.name)) return;
+          const card = mode.closest(".field");
+          card.classList.toggle("hidden", !visible.has(definition.name));
+        });
+      }
+
+      if (backendField) {
+        backendField.mode.addEventListener("change", updateBackendFields);
+        backendField.valueControl.addEventListener(
+          "change",
+          updateBackendFields,
+        );
+      }
+      updateBackendFields();
 
       function bannerText() {
         const lines = [];
@@ -405,20 +492,32 @@
         return data;
       }
 
+      applyButton.addEventListener("click", () => form.requestSubmit());
+
       form.addEventListener("submit", async (event) => {
         event.preventDefault();
         applyButton.disabled = true;
         cancelButton.disabled = true;
         result.textContent = "Applying...";
         try {
+          const repositories = selectedRepositories();
+          if (repositories.length === 0) {
+            throw new Error("Select at least one target repository.");
+          }
+          const backend = effectiveBackend();
+          const visibleModels = new Set(modelFieldNames.get(backend) || []);
           const decisions = fields.map(
             ({ definition, mode, valueControl }) => ({
               name: definition.name,
-              mode: mode.value,
+              mode:
+                allModelNames.has(definition.name) &&
+                !visibleModels.has(definition.name)
+                  ? "skip"
+                  : mode.value,
               value: valueControl.value,
             }),
           );
-          const data = await call("/api/apply", { decisions });
+          const data = await call("/api/apply", { decisions, repositories });
           result.textContent = data.message;
           applyButton.textContent = "Done";
         } catch (error) {

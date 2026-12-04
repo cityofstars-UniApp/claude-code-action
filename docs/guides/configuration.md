@@ -51,9 +51,9 @@ Run `bun run vars:configure` from the repository root after authenticating GitHu
 - Use `--only AGENT_BACKEND,CODEX_MAIN_MODEL,CODEX_SUBAGENT_MODEL` to configure a subset.
 - Use `--dry-run` to inspect prompts and selected values without changing GitHub.
 - Use `--org <organization> --repos repo-a,repo-b` for organization variables limited to selected repositories, or use `--visibility all|private` explicitly.
-- Use `bun run vars:configure -- -i` to open a local browser form instead of terminal prompts. The server binds only to `127.0.0.1`.
+- Use `bun run vars:configure -- -i` to configure organization variables in a local browser form. Interactive mode is limited to the organization that owns the current repository, lets you choose target repositories, and writes repository-level variables to each selected repository. The server binds only to `127.0.0.1`.
 - The browser form reads current values from the selected GitHub repository or organization, uses `src/providers/model-catalog.json` as the reviewed model list, and optionally imports model names from `~/.codex/cc-switch-model-catalog.json` as local-only suggestions. It never reads API keys.
-- Add `--no-open` when browser auto-launch is not wanted, or combine the browser form with `--dry-run`.
+- Use `--repos repo-a,repo-b` to pre-select repositories; all organization repositories are offered in the browser. Add `--no-open` when browser auto-launch is not wanted, or combine the browser form with `--dry-run`.
 - This helper handles non-secret variables only. Add API keys under repository Actions secrets.
 
 ## Repository variables
