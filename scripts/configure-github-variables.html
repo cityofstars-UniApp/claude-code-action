@@ -273,7 +273,7 @@
       </section>
       <form id="form"></form>
       <div class="actions">
-        <button class="danger" type="button" id="cancel">Cancel</button>
+        <button class="danger" type="button" id="cancel">Close session</button>
         <button class="primary" type="submit" id="apply">
           Apply variables
         </button>
@@ -530,8 +530,12 @@
             value: valueControl.value,
           }));
           const data = await call("/api/apply", { decisions, repositories });
-          result.textContent = data.message;
-          applyButton.textContent = "Done";
+          result.textContent =
+            data.message +
+            "\n\nYou can edit and apply again, or close this session.";
+          applyButton.disabled = false;
+          cancelButton.disabled = false;
+          applyButton.textContent = "Apply variables";
         } catch (error) {
           result.textContent =
             error instanceof Error ? error.message : String(error);
@@ -544,8 +548,8 @@
         applyButton.disabled = true;
         cancelButton.disabled = true;
         try {
-          await call("/api/cancel", {});
-          result.textContent = "Cancelled. No GitHub changes were made.";
+          const data = await call("/api/cancel", {});
+          result.textContent = data.message;
         } catch (error) {
           result.textContent =
             error instanceof Error ? error.message : String(error);

@@ -502,13 +502,17 @@ export async function runInteractiveConfiguration(options: {
     resolveDone = resolve;
   });
   let settled = false;
+  let appliedUpdates = 0;
+  const appliedRepositories = new Set<string>();
   let server: ReturnType<typeof Bun.serve>;
   const timeout = setTimeout(() => {
     if (settled) return;
     settled = true;
     resolveDone({
       message:
-        "Interactive configuration timed out. No GitHub changes were made.",
+        appliedUpdates > 0
+          ? `Interactive configuration timed out after applying ${appliedUpdates} variable(s) to ${appliedRepositories.size} repositor${appliedRepositories.size === 1 ? "y" : "ies"}.`
+          : "Interactive configuration timed out. No GitHub changes were made.",
       updates: [],
     });
     void server.stop(true);
@@ -544,11 +548,12 @@ export async function runInteractiveConfiguration(options: {
         return responseJson(401, { error: "Unauthorized" });
       }
       if (url.pathname === "/api/cancel") {
-        finish({
-          message: "Cancelled. No GitHub changes were made.",
-          updates: [],
-        });
-        return responseJson(200, { message: "Cancelled" });
+        const message =
+          appliedUpdates > 0
+            ? `Session closed after applying ${appliedUpdates} variable(s) to ${appliedRepositories.size} repositor${appliedRepositories.size === 1 ? "y" : "ies"}.`
+            : "Session closed. No GitHub changes were made.";
+        finish({ message, updates: [] });
+        return responseJson(200, { message });
       }
       let body: unknown;
       try {
@@ -571,7 +576,6 @@ export async function runInteractiveConfiguration(options: {
           decisions as InteractiveDecision[],
         );
         if (updates.length === 0) {
-          finish({ message: "No variable changes selected.", updates: [] });
           return responseJson(200, {
             message: "No variable changes selected.",
           });
@@ -587,7 +591,6 @@ export async function runInteractiveConfiguration(options: {
               .join("\n") +
             "\nRepositories: " +
             selectedRepositories.join(", ");
-          finish({ message, updates });
           return responseJson(200, { message });
         }
         for (const update of updates) {
@@ -609,7 +612,6 @@ export async function runInteractiveConfiguration(options: {
             .join("\n") +
           "\nRepositories: " +
           selectedRepositories.join(", ");
-        finish({ message, updates });
         return responseJson(200, { message });
       } catch (error) {
         return responseJson(400, {

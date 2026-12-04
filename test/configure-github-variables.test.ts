@@ -325,6 +325,9 @@ test("interactive page wires repository selection and backend-dependent models",
   expect(html).toContain("CODEBUDDY_MODEL");
   expect(html).toContain("selectedRepositories()");
   expect(html).toContain('call("/api/apply", { decisions, repositories })');
+  expect(html).toContain("Close session");
+  expect(html).not.toContain('applyButton.textContent = "Done"');
+  expect(html).toContain("applyButton.disabled = false;");
   expect(html).not.toContain('definition.name + ".mode"');
   expect(html).toContain("valueControl.name = definition.name;");
   expect(html).toContain("grid-template-columns: 20px minmax(0, 1fr)");
