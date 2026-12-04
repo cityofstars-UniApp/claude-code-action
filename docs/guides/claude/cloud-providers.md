@@ -23,13 +23,13 @@ Use provider-specific model names based on your chosen provider:
 
 ```yaml
 # For direct Anthropic API (default)
-- uses: anthropics/claude-code-action@v1
+- uses: cityofstars-UniApp/claude-code-action@codex
   with:
     anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
     # ... other inputs
 
 # For Amazon Bedrock with OIDC
-- uses: anthropics/claude-code-action@v1
+- uses: cityofstars-UniApp/claude-code-action@codex
   with:
     use_bedrock: "true"
     claude_args: |
@@ -37,7 +37,7 @@ Use provider-specific model names based on your chosen provider:
     # ... other inputs
 
 # For Google Vertex AI with OIDC
-- uses: anthropics/claude-code-action@v1
+- uses: cityofstars-UniApp/claude-code-action@codex
   with:
     use_vertex: "true"
     claude_args: |
@@ -45,7 +45,7 @@ Use provider-specific model names based on your chosen provider:
     # ... other inputs
 
 # For Microsoft Foundry with OIDC
-- uses: anthropics/claude-code-action@v1
+- uses: cityofstars-UniApp/claude-code-action@codex
   with:
     use_foundry: "true"
     claude_args: |
@@ -55,7 +55,7 @@ Use provider-specific model names based on your chosen provider:
 
 ## OIDC Authentication for Cloud Providers
 
-AWS Bedrock, GCP Vertex AI, and Microsoft Foundry all support OIDC authentication.
+AWS Bedrock, GCP Vertex AI, and Microsoft Foundry support model-provider OIDC independently of GitHub repository access. Use the built-in job token for GitHub operations; no app-token step is needed.
 
 ```yaml
 # For AWS Bedrock with OIDC
@@ -65,14 +65,7 @@ AWS Bedrock, GCP Vertex AI, and Microsoft Foundry all support OIDC authenticatio
     role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
     aws-region: us-west-2
 
-- name: Generate GitHub App token
-  id: app-token
-  uses: actions/create-github-app-token@v2
-  with:
-    app-id: ${{ secrets.APP_ID }}
-    private-key: ${{ secrets.APP_PRIVATE_KEY }}
-
-- uses: anthropics/claude-code-action@v1
+- uses: cityofstars-UniApp/claude-code-action@codex
   with:
     use_bedrock: "true"
     claude_args: |
@@ -91,14 +84,7 @@ AWS Bedrock, GCP Vertex AI, and Microsoft Foundry all support OIDC authenticatio
     workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
     service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
 
-- name: Generate GitHub App token
-  id: app-token
-  uses: actions/create-github-app-token@v2
-  with:
-    app-id: ${{ secrets.APP_ID }}
-    private-key: ${{ secrets.APP_PRIVATE_KEY }}
-
-- uses: anthropics/claude-code-action@v1
+- uses: cityofstars-UniApp/claude-code-action@codex
   with:
     use_vertex: "true"
     claude_args: |
@@ -118,14 +104,7 @@ AWS Bedrock, GCP Vertex AI, and Microsoft Foundry all support OIDC authenticatio
     tenant-id: ${{ secrets.AZURE_TENANT_ID }}
     subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-- name: Generate GitHub App token
-  id: app-token
-  uses: actions/create-github-app-token@v2
-  with:
-    app-id: ${{ secrets.APP_ID }}
-    private-key: ${{ secrets.APP_PRIVATE_KEY }}
-
-- uses: anthropics/claude-code-action@v1
+- uses: cityofstars-UniApp/claude-code-action@codex
   with:
     use_foundry: "true"
     claude_args: |

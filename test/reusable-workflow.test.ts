@@ -88,7 +88,6 @@ const SOURCE_SECRETS = [
   "codex_api_key",
   "codex_main_api_key",
   "codex_subagent_api_key",
-  "github_token",
 ] as const;
 
 // The caller example intentionally remains on its reviewed rollout pin. That
@@ -883,9 +882,7 @@ describe("comment workflow backend routing", () => {
       expect(stringWith(backendStep, `${id}_api_key`)).toBe(
         `\${{ secrets.${prefix}_API_KEY }}`,
       );
-      expect(stringWith(backendStep, "github_token")).toBe(
-        "${{ github.token }}",
-      );
+      expect(stringWith(backendStep, "github_token")).toBeUndefined();
       expect(stringEnv(backendStep, `${prefix}_API_KEY`)).toBeUndefined();
       for (const unsupported of [
         "path_to_agent_executable",
@@ -1124,10 +1121,13 @@ describe("reusable agent workflow", () => {
       const implementation = commitFile(pinnedRevision(), "action.yml");
 
       expect(implementation).toBeDefined();
-      const metadata = Bun.YAML.parse(
-        defined(implementation, "action.yml at the pinned commit"),
-      ) as { inputs?: Record<string, unknown> };
+      const source = defined(implementation, "action.yml at the pinned commit");
+      const metadata = Bun.YAML.parse(source) as {
+        inputs?: Record<string, unknown>;
+      };
       const declared = new Set(Object.keys(metadata.inputs ?? {}));
+      expect(declared.has("github_token")).toBe(false);
+      expect(source).toContain("DEFAULT_WORKFLOW_TOKEN: ${{ github.token }}");
 
       for (const id of ACTION_STEP_IDS) {
         for (const name of Object.keys(step(id).with ?? {})) {
@@ -1151,9 +1151,7 @@ describe("reusable agent workflow", () => {
       expect(backendStep.if).toBe(`steps.select.outputs.backend == '${id}'`);
       expect(stringWith(backendStep, "agent_backend")).toBe(id);
       expect(stringWith(backendStep, "prompt")).toBe("${{ inputs.prompt }}");
-      expect(stringWith(backendStep, "github_token")).toBe(
-        "${{ secrets.github_token || github.token }}",
-      );
+      expect(stringWith(backendStep, "github_token")).toBeUndefined();
     }
   });
 

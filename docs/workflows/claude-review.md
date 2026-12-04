@@ -16,4 +16,4 @@ See the [root Action reference](../actions/root-action.md) for the direct Action
 
 ## Results
 
-The review command asks Claude to publish inline findings and a PR summary. The workflow declares no caller outputs. [Review command](../../.claude/commands/review-pr.md)
+The review command asks Claude to publish inline findings and a PR summary. The job token authenticates GitHub writes, so new comments appear as `github-actions[bot]`. The workflow declares no caller outputs. [Review command](../../.claude/commands/review-pr.md)

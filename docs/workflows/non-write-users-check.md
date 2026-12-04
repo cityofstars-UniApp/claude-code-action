@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Warn maintainers when a pull request adds `allowed_non_write_users` to `.github` YAML, because that setting can let users without write access trigger an agent workflow.
+Warn maintainers when a pull request adds `allowed_non_write_users` to `.github` YAML. This fork rejects the setting at runtime.
 
 ## Trigger and filters
 
@@ -22,4 +22,4 @@ The job can read repository contents and write pull-request comments. It exposes
 
 The job inspects the PR diff. It exits successfully unless an added `.github` YAML line contains `allowed_non_write_users`. It then posts at most one security-warning comment, identified by a hidden marker. An existing marker suppresses duplicates.
 
-This is advisory: the job does not fail or block the pull request, and it does not assess whether the existing use is safe.
+This is advisory: the job does not fail or block the pull request, and it does not replace the runtime rejection.

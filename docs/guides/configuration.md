@@ -52,16 +52,15 @@ The example also maps `AGENT_CONFIG`, `AGENT_ARGS`, `CODEX_CLI_PATH`, `CODEBUDDY
 
 Set secrets under **Settings → Secrets and variables → Actions → Secrets**. A reusable caller maps its secrets explicitly under the calling job's `secrets:` block.
 
-| GitHub secret or token                           | Reusable secret and Action input                           | Runtime recipient                                                                                       |
-| ------------------------------------------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `CODEX_API_KEY`                                  | `codex_api_key`                                            | Managed Codex with gateway disabled                                                                     |
-| `CODEX_MAIN_API_KEY`                             | `codex_main_api_key`                                       | Gateway host, Allin AI route                                                                            |
-| `CODEX_SUBAGENT_API_KEY`                         | `codex_subagent_api_key`                                   | Gateway host, OpenCode Go route                                                                         |
-| `CODEBUDDY_API_KEY`                              | `codebuddy_api_key`                                        | Managed CodeBuddy                                                                                       |
-| `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` | `anthropic_api_key` or `claude_code_oauth_token`           | Reusable Claude step or a direct Claude Action call using that credential                               |
-| Job `GITHUB_TOKEN`                               | Optional reusable `github_token` and Action `github_token` | Root Action for GitHub operations. The reusable workflow uses its job token when the mapping is omitted |
+| GitHub secret or token                           | Reusable secret and Action input                 | Runtime recipient                                                         |
+| ------------------------------------------------ | ------------------------------------------------ | ------------------------------------------------------------------------- |
+| `CODEX_API_KEY`                                  | `codex_api_key`                                  | Managed Codex with gateway disabled                                       |
+| `CODEX_MAIN_API_KEY`                             | `codex_main_api_key`                             | Gateway host, Allin AI route                                              |
+| `CODEX_SUBAGENT_API_KEY`                         | `codex_subagent_api_key`                         | Gateway host, OpenCode Go route                                           |
+| `CODEBUDDY_API_KEY`                              | `codebuddy_api_key`                              | Managed CodeBuddy                                                         |
+| `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` | `anthropic_api_key` or `claude_code_oauth_token` | Reusable Claude step or a direct Claude Action call using that credential |
 
-The repository's managed Issue steps pass the built-in job token. The bundled Claude Issue and PR workflows use Anthropic federation and allow the root Action to obtain its GitHub App token. [Claude setup](../setup.md#using-a-custom-github-app)
+All root Action entry points use the built-in job `GITHUB_TOKEN`; there is no GitHub credential to configure or map. Use the job's `permissions:` block to grant GitHub access. The bundled Claude Issue and PR workflows still use [Anthropic federation](../setup.md#workload-identity-federation) for model access.
 
 ## Workflow and Action references
 

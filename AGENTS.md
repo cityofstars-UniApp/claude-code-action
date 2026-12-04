@@ -15,15 +15,15 @@ A GitHub Action that lets Codex respond to `@Codex` mentions on issues/PRs (tag 
 
 ## How It Runs
 
-Single entrypoint: `src/entrypoints/run.ts` orchestrates everything — prepare (auth, permissions, trigger check, branch/comment creation), install Codex CLI, execute Codex via `base-action/` functions (imported directly, not subprocess), then cleanup (update tracking comment, write step summary). SSH signing cleanup and token revocation are separate `always()` steps in `action.yml`.
+Single entrypoint: `src/entrypoints/run.ts` orchestrates everything — prepare (auth, permissions, trigger check, branch/comment creation), install Codex CLI, execute Codex via `base-action/` functions (imported directly, not subprocess), then cleanup (update tracking comment, write step summary). SSH signing cleanup remains a separate `always()` step in `action.yml`.
 
-`.github/workflows/agent-run.yml` is a `workflow_call`-only reusable agent workflow; `examples/agent-run.yml` is its caller template. The example pins the workflow at `99ac2dcf6f796b11bc385bf03e9237b5c449953c`, and the workflow pins its backend steps at `363ae8d68a3d4de212919f730da974e4510fc84f`. Both commits are in the `codex` branch history. The reusable workflow is a candidate: every backend/profile is unverified, no trusted host is supplied, and `codex`/`codebuddy` are refused before a model request. This repository's `claude.yml` and `claude-review.yml` call the fork's Action at `codex`. The comment workflow passes `@agent` as its trigger phrase.
+`.github/workflows/agent-run.yml` is a `workflow_call`-only reusable agent workflow; `examples/agent-run.yml` is its caller template. The example pins the workflow at `964f0a1715d914a0b2c7b1ac9af9eb560e52f05b`, and the workflow pins its backend steps at `e80b2cc66def614edaab004711619b1e226ac856`. Both commits are in the `codex` branch history. The reusable workflow is a candidate: every backend/profile is unverified, no trusted host is supplied, and `codex`/`codebuddy` are refused before a model request. This repository's `claude.yml` and `claude-review.yml` call the fork's Action at `codex`. The comment workflow passes `@agent` as its trigger phrase.
 
 `base-action/` is also published standalone as `@anthropic-ai/Codex-base-action`. Don't break its public API. It reads config from `INPUT_`-prefixed env vars (set by `action.yml`), not from action inputs directly.
 
 ## Key Concepts
 
-**Auth priority**: `github_token` input (user-provided) > GitHub App OIDC token (default). The `claude_code_oauth_token` and `anthropic_api_key` are for the Codex API, not GitHub. Token setup lives in `src/github/token.ts`.
+**GitHub auth**: The root Action uses `${{ github.token }}` only, scoped by the job's `permissions:` block. Model secrets and Anthropic API OIDC are separate. Token setup lives in `src/github/token.ts`.
 
 **Mode lifecycle**: `detectMode()` in `src/modes/detector.ts` picks the mode name ("tag" or "agent"). Trigger checking and prepare dispatch are inlined in `run.ts`: tag mode calls `prepareTagMode()` from `src/modes/tag/`, agent mode calls `prepareAgentMode()` from `src/modes/agent/`.
 
@@ -35,9 +35,8 @@ Single entrypoint: `src/entrypoints/run.ts` orchestrates everything — prepare 
 
 - **Strict TypeScript**: `noUnusedLocals` and `noUnusedParameters` are enabled. Typecheck will fail on unused variables.
 - **Discriminated unions for GitHub context**: `GitHubContext` is a union type — call `isEntityContext(context)` before accessing entity-specific fields like `context.issue` or `context.pullRequest`.
-- **Token lifecycle matters**: The GitHub App token is obtained early and revoked in a separate `always()` step in `action.yml`. If you move token revocation into `run.ts`, it won't run if the process crashes. Same for SSH signing cleanup.
 - **Error phase attribution**: The catch block in `run.ts` uses `prepareCompleted` to distinguish prepare failures from execution failures. The tracking comment shows different messages for each.
-- **`action.yml` outputs reference step IDs**: Outputs like `execution_file`, `branch_name`, `github_token` reference `steps.run.outputs.*`. If you rename the step ID, update the outputs section too.
+- **`action.yml` outputs reference step IDs**: Outputs like `execution_file` and `branch_name` reference `steps.run.outputs.*`. If you rename the step ID, update the outputs section too.
 - **Integration testing** happens in a separate repo (`install-test`), not here. The tests in this repo are unit tests.
 
 ## Code Conventions
@@ -55,7 +54,7 @@ Workflow jobs in this repository that call Codex run with three protections. Kee
 2. **Network allow list.** `.github/egress-firewall.yaml` lists the hosts those jobs may reach, besides any that GitHub's firewall allows by default. Keep `mode: enforce`, which is what makes the firewall block the rest. Follow that file's header when you add a host.
 3. **Auto permission mode.** Every step that runs the Codex action (`uses: anthropics/Codex-action`, the fork's `cityofstars-UniApp/Codex-action`, this repository's own `./` and `./base-action`, or a called reusable workflow that runs one) passes `--permission-mode auto` in `claude_args`. A tool call that needs permission and that the allowed tools do not cover then runs only if Codex's safety review passes it. Allow only the tools the job needs, and keep any `--disallowedTools` list a step has. Use `Codex-opus-4-6` or a newer model: on an older one Codex falls back to its default permission mode. The reusable workflow's inline selector enforces the same limit for the dynamic `claude_model` input: it refuses an older version, the bare `haiku` alias or a non-Codex ID, rejects a non-empty `CLAUDE_CLI_VERSION`, and rejects a CLI path containing NUL, CR or LF.
 
-The action starts sessions in auto mode by default (`src/modes/permission-mode.ts`), except with `allowed_non_write_users`, `allowed_bots`, a custom `ANTHROPIC_BASE_URL`, `path_to_claude_code_executable`, or a `settings` input that sets a base URL or another mode or is a file path. Workflows here still pass the flag, so that the check below can see it and a change to the default can't weaken them.
+The action starts sessions in auto mode by default (`src/modes/permission-mode.ts`), except with `allowed_bots`, a custom `ANTHROPIC_BASE_URL`, `path_to_claude_code_executable`, or a `settings` input that sets a base URL or another mode or is a file path. Workflows here still pass the flag, so that the check below can see it and a change to the default can't weaken them.
 
 `.github/workflows/workflow-hardening.yml` fails when a job that runs the Codex action, the fork's action, or a local action it follows — or that mentions `ANTHROPIC_FEDERATION_RULE_ID` — breaks protection 1 or 3, or when the allow list is missing, empty, not `mode: enforce`, or names a host with `*`. The script recognizes the upstream actions (`anthropics/Codex-action`, its `/base-action`, `anthropics/Codex-base-action`), the fork's action (`cityofstars-UniApp/Codex-action` and `/base-action`) and local actions whose metadata declares `claude_args`. A local composite action is followed into its `runs.steps`, so a Codex action hidden behind a wrapper is checked where it really runs; a local action cycle, a path leaving the repository or a missing action file fails closed.
 

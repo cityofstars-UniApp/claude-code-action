@@ -11,7 +11,7 @@ The workflow runs through `workflow_call`. The caller owns its events, for examp
 1. Check any associated PR for a same-repository head and require the actor to have write, maintain, or admin access. An unresolved check stops the run before checkout.
 2. Require a nonempty `prompt`. Choose the explicit `agent_backend` unless it is empty or `repository-default`. Then use the caller's `vars.AGENT_BACKEND`, followed by the `repository_default_backend` input and finally `codex`. A selected backend must be `claude`, `codex`, or `codebuddy`.
 3. Check out the calling repository at depth 1 with credential persistence disabled.
-4. Run the selected literal backend step. All three steps pin the root Action at `b6a18e31e51226308052224161a4fe25dca4e21a`. Codex and CodeBuddy set `managed_cli: "true"` and run against a read-only snapshot. Claude uses its compatibility path with `--permission-mode auto`.
+4. Run the selected literal backend step. All three steps pin the root Action at `e80b2cc66def614edaab004711619b1e226ac856`. Codex and CodeBuddy set `managed_cli: "true"` and run against a read-only snapshot. Claude uses its compatibility path with `--permission-mode auto`.
 
 ## Inputs
 
@@ -30,16 +30,17 @@ See the [root Action reference](../actions/root-action.md#inputs-and-runtime-map
 
 ## Secrets
 
-| Caller secret                                    | Recipient                                           |
-| ------------------------------------------------ | --------------------------------------------------- |
-| `anthropic_api_key` or `claude_code_oauth_token` | Claude step                                         |
-| `codex_api_key`                                  | Standard Codex authentication                       |
-| `codex_main_api_key`, `codex_subagent_api_key`   | Gateway-enabled Codex step                          |
-| `codebuddy_api_key`                              | CodeBuddy step                                      |
-| `github_token`                                   | Selected Action step. The job token is the default. |
+The current workflow only accepts model credentials. The root Action uses the built-in token from the calling job, with no GitHub token mapping.
+
+| Caller secret                                    | Recipient                     |
+| ------------------------------------------------ | ----------------------------- |
+| `anthropic_api_key` or `claude_code_oauth_token` | Claude step                   |
+| `codex_api_key`                                  | Standard Codex authentication |
+| `codex_main_api_key`, `codex_subagent_api_key`   | Gateway-enabled Codex step    |
+| `codebuddy_api_key`                              | CodeBuddy step                |
 
 ## Results and caller pin
 
 The workflow exposes scalar outputs `backend`, `conclusion`, `run_status`, `session_id`, and `branch_name`. The selected backend supplies the applicable values. Managed tasks publish a step summary and leave the caller repository and Issue comments untouched.
 
-The template pins reusable workflow commit `964f0a1715d914a0b2c7b1ac9af9eb560e52f05b`. That version accepts the template's single-platform mappings. Gateway inputs and secrets apply to a gateway-capable workflow revision. [Verification status](../README.md#verification-status)
+The template pins reusable workflow commit `964f0a1715d914a0b2c7b1ac9af9eb560e52f05b`. That version accepts the template's single-platform mappings and still has the old `github_token` interface. Gateway inputs and secrets apply to a gateway-capable workflow revision. [Verification status](../README.md#verification-status)

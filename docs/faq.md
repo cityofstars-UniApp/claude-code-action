@@ -30,62 +30,27 @@ Use a gateway-capable reusable workflow revision. Select Codex, enable the gatew
 
 ## Triggering and Authentication
 
-### Why doesn't tagging @claude from my automated workflow work?
+### Why doesn't an automated `@agent` comment trigger the workflow?
 
-The `github-actions` user cannot trigger subsequent GitHub Actions workflows. This is a GitHub security feature to prevent infinite loops. To make this work, you need to use a Personal Access Token (PAT) instead, which will act as a regular user, or use a separate app token of your own. When posting a comment on an issue or PR from your workflow, use your PAT instead of the `GITHUB_TOKEN` generated in your workflow.
+A comment posted with the built-in job token does not start another `issue_comment` workflow. Comment as a maintainer to start an Issue run, or call the reusable workflow directly for a prompt task.
 
 ### Why does Claude say I don't have permission to trigger it?
 
 Only users with **write permissions** to the repository can trigger Claude. This is a security feature to prevent unauthorized use. Make sure the user commenting has at least write access to the repository.
 
-### Why can't I assign @claude to an issue on my repository?
-
-If you're in a public repository, you should be able to assign to Claude without issue. If it's a private organization repository, you can only assign to users in your own organization, which Claude isn't. In this case, you'll need to make a custom user in that case.
-
 ### Why am I getting OIDC authentication errors?
 
-If you're using the default GitHub App authentication, you must add the `id-token: write` permission to your workflow:
-
-```yaml
-permissions:
-  contents: read
-  id-token: write # Required for OIDC authentication
-```
-
-The OIDC token is required in order for the Claude GitHub app to function. If you wish to not use the GitHub app, you can instead provide a `github_token` input to the action for Claude to operate with. See the [Claude Code permissions documentation][perms] for more.
+For Claude API federation, check the federation rule, organization and service-account settings, and grant the job `id-token: write`. GitHub repository access uses the job token independently. See [federation setup](setup.md#workload-identity-federation).
 
 ### Why am I getting '403 Resource not accessible by integration' errors?
 
-This error occurs when the action tries to fetch the authenticated user information using a GitHub App installation token. GitHub App tokens have limited access and cannot access the `/user` endpoint, which causes this 403 error.
-
-**Solution**: The action now includes `bot_id` and `bot_name` inputs that default to Claude's bot credentials. This avoids the need to fetch user information from the API.
-
-For the default claude[bot]:
-
-```yaml
-- uses: anthropics/claude-code-action@v1
-  with:
-    anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-    # bot_id and bot_name have sensible defaults, no need to specify
-```
-
-For custom bots, specify both:
-
-```yaml
-- uses: anthropics/claude-code-action@v1
-  with:
-    anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-    bot_id: "12345678" # Your bot's GitHub user ID
-    bot_name: "my-bot" # Your bot's username
-```
-
-This issue typically only affects agent/automation mode workflows. Interactive workflows (with @claude mentions) don't encounter this issue as they use the comment author's information.
+Check the failing operation against the job's `permissions:` block. Read-only jobs cannot post comments or push branches. `bot_id` and `bot_name` set Git author metadata, not the GitHub identity or permissions of the job token.
 
 ## Claude's Capabilities and Limitations
 
 ### Why won't Claude update workflow files when I ask it to?
 
-The GitHub App for Claude doesn't have workflow write access for security reasons. This prevents Claude from modifying CI/CD configurations that could potentially create unintended consequences. This is something we may reconsider in the future.
+The job token does not grant workflow-file modification access on this path. Make changes to `.github/workflows/` locally and open a PR.
 
 ### Why won't Claude rebase my branch?
 
@@ -114,14 +79,6 @@ Yes! Claude can access GitHub Actions workflow runs, job logs, and test results 
      pull-requests: write
      issues: write
      actions: read
-   ```
-
-2. Configure the action with additional permissions:
-   ```yaml
-   - uses: anthropics/claude-code-action@v1
-     with:
-       additional_permissions: |
-         actions: read
    ```
 
 Claude will then be able to analyze CI failures and help debug workflow issues. For running tests locally before commits, you can still instruct Claude to do so in your request, except on pull requests whose author does not have write access. For pull requests from forks, which need `allow_fork_prs: "true"`, see [Security](./security.md#running-code-from-pull-requests) for another way to get test results.
@@ -206,15 +163,11 @@ claude_args: |
 
 ### Can Claude work across multiple repositories?
 
-No, Claude's GitHub app token is sandboxed to the current repository only. It cannot push to any other repositories. It can, however, read public repositories, but to get access to this, you must configure it with tools to do so.
+The job token is scoped to the current repository. It cannot authenticate writes to another repository.
 
-### Why aren't comments posted as claude[bot]?
+### Who authored the Issue reply or PR inline comment?
 
-Comments appear as claude[bot] when the action uses its built-in authentication. However, if you provide a `github_token` in your workflow, the action will use that token's authentication instead, causing comments to appear under a different username.
-
-**Solution**: Remove `github_token` from your workflow file unless you're using a custom GitHub App.
-
-**Note**: The `use_sticky_comment` feature only works with claude[bot] authentication. If you're using a custom `github_token`, sticky comments won't update properly since they expect the claude[bot] username.
+New comments posted by the root Action appear as `github-actions[bot]`. Existing comments keep their authors. Sticky PR tracking comments are reused only when the bot author and current workflow marker both match.
 
 ## MCP Servers and Extended Functionality
 
@@ -290,5 +243,3 @@ If you encounter issues not covered here:
 
 1. Check the [GitHub Issues](https://github.com/anthropics/claude-code-action/issues)
 2. Review the [example workflows](https://github.com/anthropics/claude-code-action#examples)
-
-[perms]: https://docs.anthropic.com/en/docs/claude-code/settings#permissions

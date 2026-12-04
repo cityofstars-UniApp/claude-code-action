@@ -21,13 +21,15 @@ The workflow checks for a substring before the Action validates the trigger and 
 
 ## Settings and Action calls
 
+All backend steps use the job's built-in token without an explicit token input. New tracking comments are posted as `github-actions[bot]`.
+
 See the [root Action reference](../actions/root-action.md#inputs-and-runtime-mapping) for input defaults and environment mappings.
 
-| Backend   | GitHub settings                                                                                                                                   | Action call                                                                                                                                   |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude    | `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, and optional `ANTHROPIC_SERVICE_ACCOUNT_ID`                                          | Passes federation inputs and `claude_args` with the model, permission mode, and tool restrictions                                             |
-| Codex     | Optional `CODEX_MODEL`, `CODEX_API_KEY` for standard mode, or `CODEX_GATEWAY_ENABLED=true` with `CODEX_MAIN_API_KEY` and `CODEX_SUBAGENT_API_KEY` | Passes `model`, `managed_cli: "true"`, the job token, and the selected credential inputs. The root Action forwards the key used by that mode. |
-| CodeBuddy | Optional `CODEBUDDY_MODEL` and `CODEBUDDY_API_KEY`                                                                                                | Passes `model`, `managed_cli: "true"`, the job token, and `codebuddy_api_key`                                                                 |
+| Backend   | GitHub settings                                                                                                                                   | Action call                                                                                                                   |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Claude    | `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, and optional `ANTHROPIC_SERVICE_ACCOUNT_ID`                                          | Passes federation inputs and `claude_args` with the model, permission mode, and tool restrictions                             |
+| Codex     | Optional `CODEX_MODEL`, `CODEX_API_KEY` for standard mode, or `CODEX_GATEWAY_ENABLED=true` with `CODEX_MAIN_API_KEY` and `CODEX_SUBAGENT_API_KEY` | Passes `model`, `managed_cli: "true"` and the selected credential inputs. The root Action forwards the key used by that mode. |
+| CodeBuddy | Optional `CODEBUDDY_MODEL` and `CODEBUDDY_API_KEY`                                                                                                | Passes `model`, `managed_cli: "true"` and `codebuddy_api_key`                                                                 |
 
 ## Results
 

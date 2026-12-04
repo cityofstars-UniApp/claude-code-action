@@ -111,80 +111,16 @@ You can add multiple MCP servers by using multiple `--mcp-config` flags:
 
 ## Additional Permissions for CI/CD Integration
 
-The `additional_permissions` input allows Claude to access GitHub Actions workflow information when you grant the necessary permissions. This is particularly useful for analyzing CI/CD failures and debugging workflow issues.
-
-### Enabling GitHub Actions Access
-
-To allow Claude to view workflow run results, job logs, and CI status:
-
-1. **Grant the necessary permission to your GitHub token**:
-
-   - When using the default `GITHUB_TOKEN`, add the `actions: read` permission to your workflow:
-
-   ```yaml
-   permissions:
-     contents: write
-     pull-requests: write
-     issues: write
-     actions: read # Add this line
-   ```
-
-2. **Configure the action with additional permissions**:
-
-   ```yaml
-   - uses: anthropics/claude-code-action@v1
-     with:
-       anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-       additional_permissions: |
-         actions: read
-       # ... other inputs
-   ```
-
-3. **Claude will automatically get access to CI/CD tools**:
-   When you enable `actions: read`, Claude can use the following MCP tools:
-
-   - `mcp__github_ci__get_ci_status` - View workflow run statuses
-   - `mcp__github_ci__get_workflow_run_details` - Get detailed workflow information
-   - `mcp__github_ci__download_job_log` - Download and analyze job logs
-
-   On pull requests from outside contributors, the contributor can control the text of job logs. See [Security](../../security.md#running-code-from-pull-requests) for how to turn off the tools that read them.
-
-### Example: Debugging Failed CI Runs
+Grant `actions: read` in the workflow job's `permissions:` block to let the Claude compatibility path read workflow runs and job logs through its CI tools. The root Action uses the built-in job token and checks whether CI access is available.
 
 ```yaml
-name: Claude CI Helper
-on:
-  issue_comment:
-    types: [created]
-
 permissions:
-  contents: write
-  pull-requests: write
-  issues: write
-  actions: read # Required for CI access
-
-jobs:
-  claude-ci-helper:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: anthropics/claude-code-action@v1
-        with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-          additional_permissions: |
-            actions: read
-          # Now Claude can respond to "@claude why did the CI fail?"
+  contents: read
+  pull-requests: read
+  actions: read
 ```
 
-**Important Notes**:
-
-- The GitHub token must have the corresponding permission in your workflow
-- If the permission is missing, Claude will warn you and suggest adding it
-- The following additional permissions can be requested beyond the defaults:
-  - `actions: read`
-  - `checks: read`
-  - `discussions: read` or `discussions: write`
-  - `workflows: read` or `workflows: write`
-- Standard permissions (`contents: write`, `pull_requests: write`, `issues: write`) are always included and do not need to be specified
+Add only the other permissions the job needs. On outside-contributor PRs, contributors can control text in job logs. See [Security](../../security.md#running-code-from-pull-requests) for how to turn off CI tools.
 
 ## Custom Environment Variables
 

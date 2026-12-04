@@ -6,7 +6,7 @@ This page covers the root Action and the fork's repository workflows. The direct
 
 | Path                                                    | Trust boundary                                                                                                                                                                                     | Credential and publication behavior                                                                                                                                                                                                                                                                         |
 | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Direct Action or PR Claude path                         | Actor permission, trigger, and fork checks run before checkout. Auto mode's safety review is a review, not a sandbox.                                                                              | The Action obtains a GitHub token through a supplied `github_token` or the OIDC app exchange. Claude receives only the model and tool credentials configured for that path. Project configuration is restored from the base branch as described below.                                                      |
+| Direct Action or PR Claude path                         | Actor permission, trigger, and fork checks run before checkout. Auto mode's safety review is a review, not a sandbox.                                                                              | The root Action uses the current job's built-in `GITHUB_TOKEN`. Claude receives only the model and tool credentials configured for that path. Project configuration is restored from the base branch as described below.                                                                                    |
 | Ordinary Issue `@agent` with managed Codex or CodeBuddy | Only a new comment on an ordinary Issue starts this path. The actor must be human and have write, maintain, or admin permission; fork PRs and non-write-user or allowed-bot overrides are refused. | The host creates a separate workspace, installs the pinned CLI, probes the version without credentials, then starts the CLI under Bubblewrap with a private home and temporary directory. Changed files are committed and pushed by the host to the task branch; the CLI does not receive the GitHub token. |
 | Reusable managed task                                   | The reusable workflow checks the actor and fork status before checkout and passes a literal backend to a separate Action step. The selected managed backend runs with a read-only snapshot.        | The caller gets a step summary and scalar workflow outputs. Managed Codex and CodeBuddy do not publish a branch or tracking comment in this path.                                                                                                                                                           |
 | Codex Responses gateway                                 | The host owns both upstream API keys and starts a loopback-only gateway for the isolated Codex process.                                                                                            | Codex receives a per-run `CODEX_GATEWAY_TOKEN`, not the upstream keys. The calling repository's enforced egress allow list must include the configured upstream hosts.                                                                                                                                      |
@@ -30,22 +30,14 @@ This page covers the root Action and the fork's repository workflows. The direct
   - Prefer an explicit list over `'*'`
   - Only list App names you trust
   - If you need `'*'`, scope workflow `permissions:` to the minimum required
-- **⚠️ Non-Write User Access (RISKY)**: The `allowed_non_write_users` parameter allows bypassing the write permission requirement. **This is a significant security risk and should only be used for workflows with extremely limited permissions** (e.g., issue labeling workflows that only have `issues: write` permission). This feature:
-  - Only works when `github_token` is provided as input (not with GitHub App authentication)
-  - Accepts either a comma-separated list of specific usernames or `*` to allow all users
-  - **Should be used with extreme caution** as it bypasses the primary security mechanism of this action
-  - Is designed for automation workflows where user permissions are already restricted by the workflow's permission scope
-  - When set, Claude does a best-effort scrub of Anthropic, cloud, and GitHub Actions secrets from subprocess environments. On Linux runners with bubblewrap available, subprocesses additionally run with PID-namespace isolation. This reduces but does not eliminate prompt injection risk — keep workflow permissions minimal and validate all outputs. Set `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: 0` in your workflow or job `env:` block to opt out.
-  - Optionally set `CLAUDE_CODE_SCRIPT_CAPS` in your workflow `env:` block to limit how many times Claude can call specific scripts per run. The value is a JSON map from script names to limits. For example, `CLAUDE_CODE_SCRIPT_CAPS: '{"my-helper.sh":2}'` allows at most two calls to `my-helper.sh`.
-  - Runs with this input or `allowed_bots` keep the earlier permission defaults instead of auto mode, so the safety review can't pass a call those defaults deny, unless `claude_args` sets another [permission mode](guides/claude/usage.md#permission-mode)
-  - When using `allowed_non_write_users`, always pass `github_token: ${{ secrets.GITHUB_TOKEN }}`. The auto-generated workflow token is scoped to the job's declared permissions and expires when the job completes. **Do not use a personal access token** — a static token does not rotate between runs and could be partially or fully recovered over time via prompt injection. Restricting allowed tools via `claude_args` reduces the rate of recovery but may not eliminate the risk. We recommend restricting allowed tools (e.g. `claude_args: '--allowedTools "Bash(gh issue view:*)"'`) to the minimum required when using `allowed_non_write_users`.
-- **Token Permissions**: The GitHub app receives only a short-lived token scoped specifically to the repository it's operating in
+- **Non-Write User Access**: This fork rejects `allowed_non_write_users`; it does not bypass the actor check.
+- **Token Permissions**: The built-in job token is scoped to the repository and job permissions, and GitHub manages its lifetime.
 - **No Cross-Repository Access**: Each action invocation is limited to the repository where it was triggered
 - **Limited Scope**: The token cannot access other repositories or perform actions beyond the configured permissions
 
 ## Using this action with `pull_request_target` or `workflow_run`
 
-For `workflow_run` events, the action checks the repository access of the actor that started the upstream run (for example, the author of the fork pull request that triggered your CI workflow) in addition to the workflow actor. When the run came from a fork, it also checks the fork's owner, because GitHub credits a run to whoever caused it, such as a maintainer reopening the pull request. If any of these accounts does not have write access, the action stops before running Claude. The action skips a run from a fork unless [`allow_fork_prs`](#pull-requests-from-forks) is `true`. To run on `workflow_run` events downstream of pull requests from contributors without write access, also add those users to `allowed_non_write_users` and pass `github_token: ${{ secrets.GITHUB_TOKEN }}` — see the notes on that input above and keep the workflow's permissions minimal.
+For `workflow_run` events, the action checks the repository access of the actor that started the upstream run (for example, the author of the fork pull request that triggered your CI workflow) in addition to the workflow actor. When the run came from a fork, it also checks the fork's owner, because GitHub credits a run to whoever caused it, such as a maintainer reopening the pull request. If any of these accounts does not have write access, the action stops before running Claude. The action skips a run from a fork unless [`allow_fork_prs`](#pull-requests-from-forks) is `true`.
 
 `pull_request_target` and `workflow_run` execute with the **base repository's secrets**. If your workflow checks out the PR head (`ref: ${{ github.event.pull_request.head.sha }}` for `pull_request_target`, `ref: ${{ github.event.workflow_run.head_sha }}` for `workflow_run`) into `$GITHUB_WORKSPACE` before this action, the action and Claude run with that checkout as the working directory.
 
@@ -164,7 +156,7 @@ Claude's wrapper scripts for `git add`, `git rm`, `git commit` and `git push` al
 This has limits:
 
 - It is not a sandbox. Code running on the runner, for example through an allowed `npm test`, can stop the action before it restores anything, or change the files later steps run, including the code of this and other actions. An allow rule for `Write` can reach those files too, so treat it like allowing code to run.
-- When a run is cancelled or times out during the session, the action stops Claude and what it started, restores these files and has the app token revoked. Later `always()` and post steps still run, the tracking comment isn't updated, and buffered inline comments aren't posted. Processes that run as another user or no longer belong to one that Claude started keep running, and on Windows Claude itself can too. Nothing is restored or revoked when the action doesn't get the runner's signal, as in a job with `container:`, or can't react before the runner kills it, as during a long `git fetch`.
+- When a run is cancelled or times out during the session, the action stops Claude and what it started, and restores these files. Later `always()` and post steps still run, the tracking comment isn't updated, and buffered inline comments aren't posted. Processes that run as another user or no longer belong to one that Claude started keep running, and on Windows Claude itself can too. Nothing is restored when the action doesn't get the runner's signal, as in a job with `container:`, or can't react before the runner kills it, as during a long `git fetch`.
 - Submodule config, a repository checked out to a subdirectory, and an `include.path` target that does not exist yet are not restored.
 - The git settings need git 2.31 or newer, and `safe.bareRepository` needs 2.38. On older versions they have no effect.
 
@@ -194,26 +186,14 @@ On public repos, you can also use `include_comments_by_actor` to allowlist which
 
 By default the action uses [auto mode](guides/claude/usage.md#permission-mode), where a safety review decides tool calls that your allow rules don't cover. It catches many unsafe actions, but a call can still run if the review passes it. For a strict list of what Claude may run, use `--permission-mode acceptEdits` or `default`.
 
-## GitHub App Permissions
+## GitHub job token permissions
 
-This section describes the default GitHub App path used by direct Claude calls without a token and by the repository's Claude Issue and PR workflows. Managed Issue steps use the job token, whose scope is the job's `permissions:` block. Reusable steps use the job token by default and accept an explicit `github_token` secret.
+The root Action uses the current job's `GITHUB_TOKEN` via `${{ github.token }}`. No Claude GitHub App, PAT, or token Secret mapping is needed. Grant only the job permissions required for the selected path:
 
-The [Claude Code GitHub app](https://github.com/apps/claude) requests the following permissions:
-
-### Currently Used Permissions
-
-- **Contents** (Read & Write): For reading repository files and creating branches
-- **Pull Requests** (Read & Write): For reading PR data and creating/updating pull requests
-- **Issues** (Read & Write): For reading issue data and updating issue comments
-
-### Permissions for Future Features
-
-The following permissions are requested but not yet actively used. These will enable planned features in future releases:
-
-- **Discussions** (Read & Write): For interaction with GitHub Discussions
-- **Actions** (Read): For accessing workflow run data and logs
-- **Checks** (Read): For reading check run results
-- **Workflows** (Read & Write): For triggering and managing GitHub Actions workflows
+- `contents: write` for publishing a task branch; otherwise use `contents: read`.
+- `issues: write` for Issue tracking comments, and `pull-requests: write` for publishing PR reviews or inline comments.
+- `actions: read` only when the Claude CI tools need workflow runs or logs.
+- The reusable workflow keeps repository permissions read-only. `id-token: write` is separate and is used only where model federation needs it.
 
 ## Commit Signing
 
@@ -221,7 +201,7 @@ By default, commits made by Claude are unsigned. You can enable commit signing u
 
 ### Option 1: GitHub API Commit Signing (use_commit_signing)
 
-This uses GitHub's API to create commits, which automatically signs them as verified from the GitHub App:
+This uses GitHub's API to create commits with the job token:
 
 ```yaml
 - uses: anthropics/claude-code-action@main

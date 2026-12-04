@@ -116,9 +116,6 @@ on:
       codebuddy_api_key:
         description: "CodeBuddy API key for the codebuddy_api_key Action input."
         required: false
-      github_token:
-        description: "Token for the calling repository. Leave unset to use the workflow's token."
-        required: false
     # Non-sensitive scalars only. Paths inside the job's runner are not outputs:
     # a later job cannot read the files they name.
     outputs:
@@ -440,13 +437,12 @@ jobs:
       - name: Run the Claude backend
         id: claude
         if: steps.select.outputs.backend == 'claude'
-        uses: cityofstars-UniApp/claude-code-action@b6a18e31e51226308052224161a4fe25dca4e21a
+        uses: cityofstars-UniApp/claude-code-action@e80b2cc66def614edaab004711619b1e226ac856
         with:
           agent_backend: claude
           prompt: ${{ inputs.prompt }}
           anthropic_api_key: ${{ secrets.anthropic_api_key }}
           claude_code_oauth_token: ${{ secrets.claude_code_oauth_token }}
-          github_token: ${{ secrets.github_token || github.token }}
           path_to_claude_code_executable: ${{ steps.select.outputs.cli_path }}
           claude_args: |
             --permission-mode auto
@@ -456,7 +452,7 @@ jobs:
       - name: Run the Codex backend
         id: codex
         if: steps.select.outputs.backend == 'codex'
-        uses: cityofstars-UniApp/claude-code-action@b6a18e31e51226308052224161a4fe25dca4e21a
+        uses: cityofstars-UniApp/claude-code-action@e80b2cc66def614edaab004711619b1e226ac856
         with:
           agent_backend: codex
           managed_cli: "true"
@@ -465,7 +461,6 @@ jobs:
           codex_main_api_key: ${{ inputs.codex_gateway_enabled && secrets.codex_main_api_key || '' }}
           codex_subagent_api_key: ${{ inputs.codex_gateway_enabled && secrets.codex_subagent_api_key || '' }}
           prompt: ${{ inputs.prompt }}
-          github_token: ${{ secrets.github_token || github.token }}
           install_policy: ${{ steps.select.outputs.install_policy }}
           timeout_seconds: ${{ inputs.timeout_seconds }}
           model: ${{ steps.select.outputs.model }}
@@ -473,13 +468,12 @@ jobs:
       - name: Run the CodeBuddy backend
         id: codebuddy
         if: steps.select.outputs.backend == 'codebuddy'
-        uses: cityofstars-UniApp/claude-code-action@b6a18e31e51226308052224161a4fe25dca4e21a
+        uses: cityofstars-UniApp/claude-code-action@e80b2cc66def614edaab004711619b1e226ac856
         with:
           agent_backend: codebuddy
           managed_cli: "true"
           codebuddy_api_key: ${{ secrets.codebuddy_api_key }}
           prompt: ${{ inputs.prompt }}
-          github_token: ${{ secrets.github_token || github.token }}
           install_policy: ${{ steps.select.outputs.install_policy }}
           timeout_seconds: ${{ inputs.timeout_seconds }}
           model: ${{ steps.select.outputs.model }}

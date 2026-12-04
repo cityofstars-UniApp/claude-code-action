@@ -131,7 +131,6 @@ jobs:
         with:
           agent_backend: codex
           trigger_phrase: "@agent"
-          github_token: ${{ github.token }}
           model: ${{ vars.CODEX_MODEL }}
           managed_cli: "true"
           codex_api_key: ${{ secrets.CODEX_API_KEY }}
@@ -149,7 +148,6 @@ jobs:
         with:
           agent_backend: codebuddy
           trigger_phrase: "@agent"
-          github_token: ${{ github.token }}
           model: ${{ vars.CODEBUDDY_MODEL }}
           managed_cli: "true"
           codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
