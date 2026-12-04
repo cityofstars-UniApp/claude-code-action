@@ -56,7 +56,7 @@ import {
 import { startResponsesGateway } from "./codex/responses-gateway";
 import { startClaudeMessagesGateway } from "./claude/messages-gateway";
 import {
-  createDiagnosticSession,
+  createBestEffortDiagnosticSession,
   type DiagnosticModels,
   type DiagnosticMode,
   type DiagnosticSession,
@@ -75,6 +75,44 @@ export interface ManagedAgentDiagnostics {
   readonly directory: string;
   readonly summaryFile: string;
   readonly nativeFile?: string;
+}
+
+const MANAGED_AGENT_DIAGNOSTICS = Symbol("managed-agent-diagnostics");
+
+interface DiagnosticCarrier {
+  [MANAGED_AGENT_DIAGNOSTICS]?: ManagedAgentDiagnostics;
+}
+
+/** Attach diagnostics to the original execution error without changing its class. */
+export function attachManagedAgentDiagnostics(
+  error: unknown,
+  diagnostics: ManagedAgentDiagnostics,
+): Error {
+  const carrier =
+    error instanceof Error ? error : new Error(String(error), { cause: error });
+  try {
+    Object.defineProperty(carrier, MANAGED_AGENT_DIAGNOSTICS, {
+      value: diagnostics,
+      configurable: true,
+      enumerable: false,
+    });
+    return carrier;
+  } catch {
+    const wrapped = new Error(carrier.message, { cause: carrier });
+    Object.defineProperty(wrapped, MANAGED_AGENT_DIAGNOSTICS, {
+      value: diagnostics,
+      configurable: true,
+      enumerable: false,
+    });
+    return wrapped;
+  }
+}
+
+export function readManagedAgentDiagnostics(
+  error: unknown,
+): ManagedAgentDiagnostics | undefined {
+  if (typeof error !== "object" || error === null) return undefined;
+  return (error as DiagnosticCarrier)[MANAGED_AGENT_DIAGNOSTICS];
 }
 
 export type ManagedAgentOutcome = AgentRunOutcome & {
@@ -156,6 +194,7 @@ interface ParsedManagedOptions {
 
 interface ManagedDiagnosticContext {
   readonly session: DiagnosticSession;
+  phase?: string;
   route?: string;
   models?: DiagnosticModels;
 }
@@ -983,6 +1022,7 @@ function createManagedBackend(
         );
       }
 
+      diagnosticContext.phase = "preflight";
       diagnosticContext.session.host(
         `prepare backend=${pin.backend} profile=${profile} pinnedVersion=${pin.cliVersion}`,
       );
@@ -993,6 +1033,7 @@ function createManagedBackend(
       }
       assertActive(context.signal);
 
+      diagnosticContext.phase = "install";
       const layout = await createRuntimeLayout(context.runDir, context.signal);
       let activeCli: IsolatedCliProcess | undefined;
       let gateway:
@@ -1102,6 +1143,7 @@ function createManagedBackend(
       return {
         descriptor,
         execute: async (emit) => {
+          diagnosticContext.phase = "execute";
           assertActive(context.signal);
           let promptText: string;
           try {
@@ -1335,7 +1377,7 @@ export async function runManagedAgent(
   }
 
   const runnerTempRoot = process.env.RUNNER_TEMP ?? tempRoot;
-  const diagnostics = createDiagnosticSession({
+  const diagnostics = createBestEffortDiagnosticSession({
     runnerTempRoot: join(runnerTempRoot, "agent-diagnostics"),
     backend: parsed.backend,
     mode: parsed.diagnosticMode,
@@ -1374,6 +1416,9 @@ export async function runManagedAgent(
       backend: parsed.backend,
       status: outcome.status,
       ...(outcome.error?.code ? { errorCode: outcome.error.code } : {}),
+      ...(outcome.error?.message
+        ? { errorMessage: outcome.error.message }
+        : {}),
       phase: outcome.phase,
       ...(diagnosticContext.models ? { models: diagnosticContext.models } : {}),
       ...(diagnosticContext.route ? { route: diagnosticContext.route } : {}),
@@ -1394,22 +1439,38 @@ export async function runManagedAgent(
       },
     };
   } catch (error) {
-    try {
-      diagnostics.finish({
-        backend: parsed.backend,
-        status: options.signal.aborted ? "cancelled" : "failure",
-        errorCode:
-          error instanceof ManagedRunError ? error.code : "BACKEND_ERROR",
-        phase: "prepare",
-        ...(diagnosticContext.models
-          ? { models: diagnosticContext.models }
-          : {}),
-        ...(diagnosticContext.route ? { route: diagnosticContext.route } : {}),
-        cliVersion: MANAGED_AGENT_PINS[parsed.backend].cliVersion,
-      });
-    } catch {
-      // Preserve the original execution failure.
-    }
-    throw error;
+    const phase = diagnosticContext.phase ?? "prepare";
+    const message = errorMessage(error);
+    diagnostics.host(
+      `failure phase=${phase} code=${runErrorCode(error)} message=${message}`,
+    );
+    const finished = diagnostics.finish({
+      backend: parsed.backend,
+      status: options.signal.aborted ? "cancelled" : "failure",
+      errorCode: runErrorCode(error),
+      errorMessage: message,
+      phase,
+      ...(diagnosticContext.models ? { models: diagnosticContext.models } : {}),
+      ...(diagnosticContext.route ? { route: diagnosticContext.route } : {}),
+      cliVersion: MANAGED_AGENT_PINS[parsed.backend].cliVersion,
+    });
+    const attached = finished.diagnosticDir
+      ? attachManagedAgentDiagnostics(error, {
+          directory: finished.diagnosticDir,
+          summaryFile: finished.summaryPath,
+          ...(finished.nativePath ? { nativeFile: finished.nativePath } : {}),
+        })
+      : error;
+    throw attached;
   }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function runErrorCode(error: unknown): RunErrorCode {
+  if (error instanceof ManagedRunError) return error.code;
+  if (error instanceof ContractValidationError) return error.code;
+  return "BACKEND_ERROR";
 }

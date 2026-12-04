@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 
+import { redactSecrets } from "../github/utils/sanitizer";
 import {
   createCommandDiagnostics,
   type CommandDiagnostic,
@@ -44,6 +45,7 @@ export interface DiagnosticFinishInput {
   readonly backend: DiagnosticBackend;
   readonly status: DiagnosticStatus;
   readonly errorCode?: string;
+  readonly errorMessage?: string;
   readonly phase?: string;
   readonly models?: DiagnosticModels;
   readonly route?: string;
@@ -84,6 +86,30 @@ export function createDiagnosticSession(
   return new Session(options);
 }
 
+/**
+ * Diagnostics are observability only. A failed diagnostic write must never
+ * change the backend run, so production callers use this best-effort wrapper.
+ */
+export function createBestEffortDiagnosticSession(
+  options: DiagnosticSessionOptions,
+): DiagnosticSession {
+  return new BestEffortSession(options);
+}
+
+/** Add generic credential redaction on top of exact registered secrets. */
+export function redactDiagnosticText(value: string): string {
+  let redacted = redactSecrets(value);
+  redacted = redacted.replace(
+    /\b(authorization\s*[:=]\s*)(\b(?:bearer|basic|token)\s+)?[^\s,;}\"]+/gi,
+    (_match, prefix: string, scheme: string | undefined) =>
+      prefix + (scheme ?? "") + "[REDACTED]",
+  );
+  return redacted.replace(
+    /\b(bearer|basic)\s+[A-Za-z0-9._~+\/=-]{8,}/gi,
+    "$1 [REDACTED]",
+  );
+}
+
 class Session implements DiagnosticSession {
   readonly #directory: string;
   readonly #mode: DiagnosticMode;
@@ -112,7 +138,7 @@ class Session implements DiagnosticSession {
 
     this.#backend = options.backend;
     this.#mode = mode;
-    this.#redactCallback = options.redact ?? ((value) => value);
+    this.#redactCallback = options.redact ?? redactDiagnosticText;
     const root = resolve(runnerTempRoot);
     mkdirSync(root, { recursive: true });
     this.#directory = mkdtempSync(join(root, "agent-diagnostics-"));
@@ -273,6 +299,68 @@ class Session implements DiagnosticSession {
   }
 }
 
+class BestEffortSession implements DiagnosticSession {
+  readonly #delegate: DiagnosticSession | undefined;
+  #disabled = false;
+
+  constructor(options: DiagnosticSessionOptions) {
+    try {
+      this.#delegate = createDiagnosticSession(options);
+    } catch {
+      this.#delegate = undefined;
+      this.#disabled = true;
+    }
+  }
+
+  get directory(): string {
+    return this.#delegate?.directory ?? "";
+  }
+
+  addSecret(secret: string): void {
+    this.#call((session) => session.addSecret(secret));
+  }
+
+  host(message: string): void {
+    this.#call((session) => session.host(message));
+  }
+
+  observeNativeRecord(record: unknown): void {
+    this.#call((session) => session.observeNativeRecord(record));
+  }
+
+  finish(input: DiagnosticFinishInput): DiagnosticFinishResult {
+    const delegate = this.#delegate;
+    if (delegate === undefined) {
+      return { diagnosticDir: "", summaryPath: "", artifacts: [] };
+    }
+    if (this.#disabled) return diagnosticFallback(delegate.directory);
+    try {
+      return delegate.finish(input);
+    } catch {
+      this.#disabled = true;
+      return diagnosticFallback(delegate.directory);
+    }
+  }
+
+  #call(action: (session: DiagnosticSession) => void): void {
+    const delegate = this.#delegate;
+    if (this.#disabled || delegate === undefined) return;
+    try {
+      action(delegate);
+    } catch {
+      this.#disabled = true;
+    }
+  }
+}
+
+function diagnosticFallback(directory: string): DiagnosticFinishResult {
+  return {
+    diagnosticDir: directory,
+    summaryPath: join(directory, "summary.md"),
+    artifacts: [],
+  };
+}
+
 function renderSummary(
   input: DiagnosticFinishInput,
   commands: readonly CommandDiagnostic[],
@@ -287,6 +375,9 @@ function renderSummary(
     "- Backend: " + input.backend,
     ...(input.phase ? ["- Phase: " + input.phase] : []),
     ...(input.errorCode ? ["- Error code: " + input.errorCode] : []),
+    ...(input.errorMessage
+      ? ["- Error: " + markdownCode(input.errorMessage)]
+      : []),
     ...(input.route ? ["- Route: " + input.route] : []),
     ...(input.cliVersion ? ["- CLI version: " + input.cliVersion] : []),
     ...modelLines(input.models),

@@ -44,7 +44,7 @@ import {
   createAgentTaskWorkspace,
   publishAgentTaskChanges,
 } from "../github/operations/agent-task-changes";
-import { runManagedAgent } from "../managed-agent";
+import { readManagedAgentDiagnostics, runManagedAgent } from "../managed-agent";
 import { prepareAgentMode } from "../modes/agent";
 import {
   checkContainsTrigger,
@@ -105,6 +105,7 @@ import {
   agentContractErrorText,
   DISTRIBUTION_PACKAGE_ROOT,
   executeAgentContract,
+  publishAgentDiagnostics,
   publishAgentOutcome,
 } from "../agent-execution";
 import type { AgentContractSeams } from "../agent-execution";
@@ -1082,6 +1083,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     }
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
+    publishAgentDiagnostics(readManagedAgentDiagnostics(error));
     // The agent contract never reads the legacy fixed execution file: it has its
     // own run-owned artifacts, and nothing is exposed when no outcome exists.
     if (!agentContractRequested) {

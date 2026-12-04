@@ -11,7 +11,9 @@ import { join } from "node:path";
 
 import {
   HOST_LOG_LIMIT_BYTES,
+  createBestEffortDiagnosticSession,
   createDiagnosticSession,
+  redactDiagnosticText,
 } from "../src/diagnostics/session";
 
 const roots: string[] = [];
@@ -228,4 +230,63 @@ test("bounds host.log to one MiB", () => {
 
   const hostLog = readFileSync(join(result.diagnosticDir, "host.log"));
   expect(hostLog.byteLength).toBeLessThanOrEqual(HOST_LOG_LIMIT_BYTES);
+});
+
+test("falls back without failing when diagnostic storage cannot be created", () => {
+  const root = tempRoot();
+  const notDirectory = join(root, "diagnostic-root-file");
+  writeFileSync(notDirectory, "not a directory");
+
+  const session = createBestEffortDiagnosticSession({
+    runnerTempRoot: notDirectory,
+    backend: "codex",
+  });
+  expect(session.directory).toBe("");
+  expect(() => session.addSecret("secret")).not.toThrow();
+  expect(() =>
+    session.host("diagnostic failure must be best effort"),
+  ).not.toThrow();
+  expect(() =>
+    session.observeNativeRecord(codexCommand("bun test")),
+  ).not.toThrow();
+
+  const result = session.finish({ backend: "codex", status: "failure" });
+  expect(result).toEqual({
+    diagnosticDir: "",
+    summaryPath: "",
+    artifacts: [],
+  });
+});
+
+test("contains a post-creation write failure inside the diagnostic session", () => {
+  const root = tempRoot();
+  const session = createBestEffortDiagnosticSession({
+    runnerTempRoot: root,
+    backend: "codex",
+  });
+  const directory = session.directory;
+  rmSync(directory, { recursive: true, force: true });
+
+  expect(() => session.host("write after deletion")).not.toThrow();
+  expect(() =>
+    session.observeNativeRecord(codexCommand("bun test")),
+  ).not.toThrow();
+  const result = session.finish({ backend: "codex", status: "failure" });
+  expect(result.diagnosticDir).toBe(directory);
+  expect(result.artifacts).toEqual([]);
+});
+
+test("redacts generic authorization values and known credential formats", () => {
+  const token = "ghp_" + "a".repeat(36);
+  const redacted = redactDiagnosticText(
+    "Authorization: Bearer opaque-runtime-token\nAuthorization=Basic abcdefghijk\n" +
+      token,
+  );
+
+  expect(redacted).not.toContain("opaque-runtime-token");
+  expect(redacted).not.toContain("abcdefghijk");
+  expect(redacted).not.toContain(token);
+  expect(redacted).toContain("Authorization: Bearer [REDACTED]");
+  expect(redacted).toContain("Authorization=Basic [REDACTED]");
+  expect(redacted).toContain("[REDACTED_GITHUB_TOKEN]");
 });

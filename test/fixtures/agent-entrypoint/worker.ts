@@ -20,6 +20,7 @@ import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, relative } from "node:path";
 
 import { createArtifactWriter } from "../../../base-action/src/artifacts/writer";
+import { attachManagedAgentDiagnostics } from "../../../src/managed-agent";
 import {
   createTrustedHostContext,
   parseTrustedHostPolicy,
@@ -60,6 +61,7 @@ interface Scenario {
     readonly finalText?: string;
     readonly edits?: readonly { path: string; contents: string }[];
     readonly check?: { path: string; expected: string };
+    readonly throwManagedError?: boolean;
   };
   /** The one origin this process may contact: the loopback GitHub stand-in. */
   readonly loopbackOrigin: string;
@@ -238,6 +240,23 @@ async function runInjectedManagedAgent(request: {
   signal: AbortSignal;
   profile: "read-only" | "workspace-write";
 }): Promise<AgentRunOutcome> {
+  if (scenario.managed?.throwManagedError) {
+    const directory = join(
+      request.tempRoot,
+      "agent-diagnostics",
+      "agent-diagnostics-failure",
+    );
+    mkdirSync(directory, { recursive: true });
+    const summaryFile = join(directory, "summary.md");
+    writeFileSync(
+      summaryFile,
+      "# Agent diagnostics\n\n- Status: failure\n- Phase: install\n",
+    );
+    throw attachManagedAgentDiagnostics(
+      new Error("managed install failed before an outcome"),
+      { directory, summaryFile },
+    );
+  }
   const wrote: string[] = [];
   const initialFiles = readdirSync(request.cwd);
   let checked: string | undefined;

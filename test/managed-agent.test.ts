@@ -9,7 +9,12 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { MANAGED_AGENT_PINS, runManagedAgent } from "../src/managed-agent";
+import {
+  MANAGED_AGENT_PINS,
+  attachManagedAgentDiagnostics,
+  readManagedAgentDiagnostics,
+  runManagedAgent,
+} from "../src/managed-agent";
 
 const PROJECT_ROOT = resolve(import.meta.dir, "..");
 const MANAGED_MODULE = resolve(PROJECT_ROOT, "src/managed-agent.ts");
@@ -318,6 +323,18 @@ test("managed worker fixture", async () => {
 });
 `;
 }
+
+test("attaches diagnostics to failures without changing error identity", () => {
+  const error = new Error("managed failure");
+  const diagnostics = {
+    directory: "/tmp/agent-diagnostics",
+    summaryFile: "/tmp/agent-diagnostics/summary.md",
+  };
+
+  expect(attachManagedAgentDiagnostics(error, diagnostics)).toBe(error);
+  expect(readManagedAgentDiagnostics(error)).toEqual(diagnostics);
+  expect(readManagedAgentDiagnostics(new Error("plain"))).toBeUndefined();
+});
 
 describe("managed agent", () => {
   const roots: string[] = [];

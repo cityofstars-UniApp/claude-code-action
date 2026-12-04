@@ -264,6 +264,36 @@ export async function executeAgentContract(
   return outcome;
 }
 
+/** Paths produced by managed runner diagnostics. */
+export interface AgentDiagnostics {
+  readonly directory: string;
+  readonly summaryFile: string;
+  readonly nativeFile?: string;
+}
+
+/** Publish diagnostics without requiring a complete AgentRunOutcome. */
+export function publishAgentDiagnostics(
+  diagnostics: AgentDiagnostics | undefined,
+): void {
+  if (diagnostics === undefined || diagnostics.directory.trim() === "") return;
+  core.setOutput("diagnostic_dir", diagnostics.directory);
+  if (diagnostics.nativeFile !== undefined) {
+    core.setOutput("native_execution_file", diagnostics.nativeFile);
+  }
+  const summaryFile = process.env.GITHUB_STEP_SUMMARY;
+  if (summaryFile === undefined || diagnostics.summaryFile.trim() === "")
+    return;
+  try {
+    const summary = readFileSync(diagnostics.summaryFile, "utf8");
+    appendFileSync(
+      summaryFile,
+      summary.startsWith("\n") ? summary : `\n${summary}`,
+    );
+  } catch {
+    console.error("Failed to append agent diagnostics summary");
+  }
+}
+
 /**
  * Publishes outputs from the finalized outcome. `structuredOutput` is read by
  * presence, so `false`, `0` and `null` survive. A non-success run fails the
@@ -271,11 +301,7 @@ export async function executeAgentContract(
  */
 export function publishAgentOutcome(
   outcome: AgentRunOutcome & {
-    readonly diagnostics?: {
-      directory: string;
-      summaryFile: string;
-      nativeFile?: string;
-    };
+    readonly diagnostics?: AgentDiagnostics;
   },
 ): void {
   core.setOutput("conclusion", outcome.conclusion);
@@ -294,24 +320,7 @@ export function publishAgentOutcome(
   if (nativeFile !== undefined) {
     core.setOutput("native_execution_file", nativeFile);
   }
-  if (outcome.diagnostics !== undefined) {
-    core.setOutput("diagnostic_dir", outcome.diagnostics.directory);
-    if (outcome.diagnostics.nativeFile !== undefined) {
-      core.setOutput("native_execution_file", outcome.diagnostics.nativeFile);
-    }
-    const summaryFile = process.env.GITHUB_STEP_SUMMARY;
-    if (summaryFile !== undefined) {
-      try {
-        const summary = readFileSync(outcome.diagnostics.summaryFile, "utf8");
-        appendFileSync(
-          summaryFile,
-          summary.startsWith("\n") ? summary : `\n${summary}`,
-        );
-      } catch {
-        console.error("Failed to append agent diagnostics summary");
-      }
-    }
-  }
+  publishAgentDiagnostics(outcome.diagnostics);
   if (outcome.session !== undefined) {
     core.setOutput("session_id", outcome.session.id);
   }
@@ -333,10 +342,6 @@ export function publishAgentOutcome(
   }
 }
 
-/**
- * Bounded error text. A contract error carries only its own code and message;
- * anything else keeps the caller's already-redacted message.
- */
 export function agentContractErrorText(
   error: unknown,
   fallback: string,

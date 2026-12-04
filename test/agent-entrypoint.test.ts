@@ -338,6 +338,7 @@ interface ManagedScenario {
   readonly finalText?: string;
   readonly edits?: readonly { path: string; contents: string }[];
   readonly check?: { path: string; expected: string };
+  readonly throwManagedError?: boolean;
 }
 
 interface HarnessOptions {
@@ -1506,6 +1507,27 @@ describe("managed Issue task delivery", () => {
     expect(trackingComment?.body).toContain(branch);
     expect(unexpectedResponses).toBe(0);
     expect(Object.values(result.guardProbes).every(Boolean)).toBe(true);
+  });
+
+  test("publishes attached diagnostics when managed execution throws", async () => {
+    const result = await runHarness({
+      inputs: managedInputs(),
+      eventName: "issue_comment",
+      promptText: "",
+      gitCheckout: true,
+      withHost: false,
+      managed: { throwManagedError: true },
+    });
+
+    expect(result.completed).toBe(true);
+    expect(result.exitCode).toBe(1);
+    expect(result.outputs.diagnostic_dir).toContain(
+      "agent-diagnostics-failure",
+    );
+    expect(result.summary).toContain("Phase: install");
+    expect(result.summary).toContain(
+      "managed install failed before an outcome",
+    );
   });
 
   test("reports a successful no-change task without creating or pushing a branch", async () => {

@@ -1,8 +1,8 @@
 # Runner diagnostics
 
-Managed Issue, PR, review, and reusable runs create a bounded diagnostic directory under the runner temp path. The root Action exposes its location through the `diagnostic_dir` output; a workflow must upload or otherwise preserve that directory before the job ends.
+Managed Issue, PR, review, and reusable runs create a diagnostic directory under the runner temp path. Command output and the host log are bounded, while `full` mode can additionally retain a larger native stream. The root Action exposes the directory through the `diagnostic_dir` output; a workflow must upload or otherwise preserve that directory before the job ends.
 
-Diagnostics are written by the host, not by the model process. Secret values registered with the diagnostic session and caller-provided redaction are applied to every persisted artifact. Diagnostics never include the GitHub token in the diagnostic contract.
+Diagnostics are best-effort: a diagnostic storage or write failure never changes the Agent outcome. Diagnostics are written by the host, not by the model process. Exact role credentials, known credential formats, and Authorization values are redacted from every persisted artifact. Diagnostics never make the GitHub token part of the model environment.
 
 ## Modes
 
@@ -65,13 +65,13 @@ The limits below bound artifact growth. They do not replace workflow artifact re
 
 <!-- BEGIN GENERATED: diagnostic-limits -->
 
-| Limit                     | Value                          | Behavior                                                                                                                       |
-| ------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
-| Per-stream tail           | `16 KiB (16,384 bytes)`        | Each command retains at most this many stdout bytes and this many stderr bytes; truncation keeps the tail on a UTF-8 boundary. |
-| Serialized command budget | `5 MiB (5,242,880 bytes)`      | Older command records are dropped when retained JSON would exceed the budget.                                                  |
-| Command records           | `1,000`                        | At most this many command records are retained per run.                                                                        |
-| Host log                  | `1 MiB (1,048,576 bytes)`      | Older `host.log` content is removed when the log exceeds the cap.                                                              |
-| Redaction                 | Exact registered secret values | Every persisted artifact receives secret and caller-provided redaction before write.                                           |
+| Limit                     | Value                                 | Behavior                                                                                                                       |
+| ------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Per-stream tail           | `16 KiB (16,384 bytes)`               | Each command retains at most this many stdout bytes and this many stderr bytes; truncation keeps the tail on a UTF-8 boundary. |
+| Serialized command budget | `5 MiB (5,242,880 bytes)`             | Older command records are dropped when retained JSON would exceed the budget.                                                  |
+| Command records           | `1,000`                               | At most this many command records are retained per run.                                                                        |
+| Host log                  | `1 MiB (1,048,576 bytes)`             | Older `host.log` content is removed when the log exceeds the cap.                                                              |
+| Redaction                 | Exact secrets plus credential formats | Every persisted artifact receives exact-secret, Authorization, and known credential-format redaction before write.             |
 
 <!-- END GENERATED: diagnostic-limits -->
 

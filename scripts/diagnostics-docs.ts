@@ -220,7 +220,7 @@ export function renderDiagnosticLimits(): string {
     "| Host log | " +
       inlineCode(formatBytes(HOST_LOG_LIMIT_BYTES)) +
       " | Older `host.log` content is removed when the log exceeds the cap. |",
-    "| Redaction | Exact registered secret values | Every persisted artifact receives secret and caller-provided redaction before write. |",
+    "| Redaction | Exact secrets plus credential formats | Every persisted artifact receives exact-secret, Authorization, and known credential-format redaction before write. |",
   ].join("\n");
 }
 
