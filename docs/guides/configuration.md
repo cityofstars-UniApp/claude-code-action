@@ -93,4 +93,4 @@ All root Action entry points use the built-in job `GITHUB_TOKEN`; there is no Gi
 
 ## Claude compatibility
 
-See [Advanced Claude configuration](claude/advanced-configuration.md) for Claude-specific settings, permissions, and MCP configuration.
+See the [Claude compatibility reference](README.md#claude-compatibility-reference) for direct Action settings, permissions, and links to examples on `main`.

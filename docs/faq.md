@@ -1,6 +1,6 @@
 # Frequently Asked Questions (FAQ)
 
-This FAQ covers the fork's repository workflows and its Claude compatibility path. Start with the [documentation index](./README.md), and map repository values in [Configuration](guides/configuration.md#repository-variables). Managed Codex and CodeBuddy hosted acceptance is still pending.
+This FAQ covers the fork's repository workflows and its Claude compatibility path. Start with the [documentation index](./README.md), map repository values in [Configuration](guides/configuration.md#what-to-configure), and see [Verification status](./README.md#verification-status) for pending hosted acceptance.
 
 ## Fork Routing
 
@@ -8,13 +8,13 @@ This FAQ covers the fork's repository workflows and its Claude compatibility pat
 
 The checked-in [Issue and PR workflow](../.github/workflows/claude.yml) passes `trigger_phrase: "@agent"`. Use `@agent` in a new ordinary Issue comment to start the backend selected by `AGENT_BACKEND` (default `codex`). A direct Action call without that override still defaults to `@claude`.
 
-### Why did my PR comment stay on Claude?
+### Which backend handles PR comments and automatic reviews?
 
-The repository workflow deliberately routes only an ordinary Issue comment through `AGENT_BACKEND`. PR conversation comments, review comments, and submitted reviews use the Claude compatibility path. This keeps PR review behavior separate from the managed Issue task path.
+Both use `AGENT_BACKEND` and default to Codex when it is unset. Selecting Claude requires its Messages gateway. The bundled PR paths are read-only and do not push commits. See [Repository workflows](guides/usage.md#repository-workflows).
 
 ### Where do managed Issue changes go?
 
-For Codex and CodeBuddy, the Action creates an isolated workspace, runs the pinned CLI, and lets the host commit and push changed files to the task branch shown in the tracking comment. The CLI does not receive the GitHub token and does not create or merge a pull request. If the task makes no changes, no branch is published.
+For managed Codex, CodeBuddy, and gateway-enabled Claude, the Action creates an isolated workspace, runs the pinned CLI, and lets the host commit and push changed files to the task branch shown in the tracking comment. The CLI does not receive the GitHub token and does not create or merge a pull request. If the task makes no changes, no branch is published.
 
 ### Why does a reusable prompt task have no tracking comment or branch?
 
@@ -47,6 +47,8 @@ For Claude API federation, check the federation rule, organization and service-a
 Check the failing operation against the job's `permissions:` block. Read-only jobs cannot post comments or push branches. `bot_id` and `bot_name` set Git author metadata, not the GitHub identity or permissions of the job token.
 
 ## Claude's Capabilities and Limitations
+
+This section describes [direct Claude compatibility calls](guides/README.md#claude-compatibility-reference), not the bundled managed PR workflows.
 
 ### Why won't Claude update workflow files when I ask it to?
 
@@ -88,6 +90,8 @@ Claude will then be able to analyze CI failures and help debug workflow issues. 
 Claude is configured to update a single comment to avoid cluttering PR/issue discussions. All of Claude's responses, including progress updates and final results, will appear in the same comment with checkboxes showing task progress.
 
 ## Branch and Commit Behavior
+
+The closed-PR and shallow-history examples below describe the direct Claude compatibility path.
 
 ### Why did Claude create a new branch when commenting on a closed PR?
 
@@ -154,7 +158,7 @@ claude_args: |
 
 ### Why doesn't Claude execute my bash commands?
 
-In [auto mode](guides/claude/usage.md#permission-mode), the default, a safety review decides any Bash command that no allow rule covers, and it can block yours. With `--permission-mode acceptEdits` or `default`, most Bash commands are denied unless allowed. To allow individual bash commands using `claude_args`:
+On the compatibility path, [auto mode](guides/README.md#permission-mode) reviews Bash commands not covered by an allow rule and can block them. With `--permission-mode acceptEdits` or `default`, most Bash commands are denied unless allowed. To allow individual Bash commands using `claude_args`:
 
 ```yaml
 claude_args: |

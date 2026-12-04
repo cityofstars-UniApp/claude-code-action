@@ -1,15 +1,16 @@
 # Security
 
-This page covers the root Action and the fork's repository workflows. The direct Action and Claude compatibility path retain the detailed controls below. Managed Codex and CodeBuddy runs use a separate host-managed workspace and are still pending GitHub-hosted acceptance; see [Verification status](./README.md#verification-status). Start with [Usage](guides/usage.md#repository-workflows), map values in [Configuration](guides/configuration.md), and read [Multi-backend architecture](architecture.md) for the implementation boundary.
+This page covers the root Action and the fork's repository workflows. Start with [Usage](guides/usage.md#repository-workflows), map values in [Configuration](guides/configuration.md), and read [Multi-backend architecture](architecture.md) for the implementation boundary. See [Verification status](./README.md#verification-status) for pending hosted acceptance.
 
 ## Backend paths and trust boundaries
 
-| Path                                                    | Trust boundary                                                                                                                                                                                     | Credential and publication behavior                                                                                                                                                                                                                                                                         |
-| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Direct Action or PR Claude path                         | Actor permission, trigger, and fork checks run before checkout. Auto mode's safety review is a review, not a sandbox.                                                                              | The root Action uses the current job's built-in `GITHUB_TOKEN`. Claude receives only the model and tool credentials configured for that path. Project configuration is restored from the base branch as described below.                                                                                    |
-| Ordinary Issue `@agent` with managed Codex or CodeBuddy | Only a new comment on an ordinary Issue starts this path. The actor must be human and have write, maintain, or admin permission; fork PRs and non-write-user or allowed-bot overrides are refused. | The host creates a separate workspace, installs the pinned CLI, probes the version without credentials, then starts the CLI under Bubblewrap with a private home and temporary directory. Changed files are committed and pushed by the host to the task branch; the CLI does not receive the GitHub token. |
-| Reusable managed task                                   | The reusable workflow checks the actor and fork status before checkout and passes a literal backend to a separate Action step. The selected managed backend runs with a read-only snapshot.        | The caller gets a step summary and scalar workflow outputs. Managed Codex and CodeBuddy do not publish a branch or tracking comment in this path.                                                                                                                                                           |
-| Codex Responses gateway                                 | The host owns both upstream API keys and starts a loopback-only gateway for the isolated Codex process.                                                                                            | Codex receives a per-run `CODEX_GATEWAY_TOKEN`, not the upstream keys. The calling repository's enforced egress allow list must include the configured upstream hosts.                                                                                                                                      |
+| Path                         | Trust boundary                                                                                                                                  | Credential and publication behavior                                                                                                                          |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Direct Claude compatibility  | Actor permission, trigger, and fork checks run before checkout where applicable. Auto mode is not a sandbox.                                    | The root Action uses the built-in job token. Project configuration is restored from the base branch on applicable compatibility PR runs, as described below. |
+| Managed Issue `@agent`       | A new ordinary Issue comment from a human with repository write access starts this path. The CLI runs in a separate workspace under Bubblewrap. | Only the host holds the GitHub token and publishes changes to a task branch.                                                                                 |
+| Managed PR mention or review | The host verifies the actor and same-repository status. The CLI gets bounded PR context in its prompt and an empty, read-only workspace.        | Only the host holds the GitHub token. It checks the report and PR head before publishing a reply or `COMMENT` review.                                        |
+| Reusable managed task        | The workflow checks the actor and fork status before checkout. The CLI runs against a read-only snapshot.                                       | The caller receives a step summary and scalar outputs. No branch or tracking comment is published.                                                           |
+| Codex or Claude gateway      | The host holds both upstream API keys and starts a loopback-only gateway.                                                                       | The CLI receives a per-run gateway credential instead of upstream keys. Egress rules must allow the configured upstream hosts.                               |
 
 ## Workflow and runner protections
 
@@ -17,7 +18,7 @@ This page covers the root Action and the fork's repository workflows. The direct
 - Keep `.github/egress-firewall.yaml` at `mode: enforce`. Add only exact hosts required by the selected model provider, setup tools, and gateway routes; never use a wildcard.
 - Claude steps keep `--permission-mode auto`. Managed Codex and CodeBuddy steps use their own sandbox profiles and must not receive Claude-only inputs or `ANTHROPIC_*`/`CLAUDE_*` variables. The workflow hardening check audits both conditions.
 - Pin cross-repository workflows and Action references to reviewed full commits. A reusable workflow cannot safely claim to test an arbitrary remote branch.
-- Hosted acceptance is pending for managed Codex and CodeBuddy. Offline fixtures, local gateway tests, and workflow selector checks are not a real model, credential, cancellation, or runner test.
+- See [Verification status](./README.md#verification-status) for checks still pending on the hosted runner. Local fixtures do not verify real model authentication or hosted isolation.
 
 ## Access Control
 
@@ -67,6 +68,8 @@ For `workflow_run` events, the action checks the repository access of the actor 
 This is general guidance for these event types — see [GitHub's documentation](https://securitylab.github.com/research/github-actions-preventing-pwn-requests/).
 
 ### Which files come from the base branch on pull requests
+
+This checkout behavior applies to direct Claude compatibility runs. The bundled managed PR workflows do not check out PR code.
 
 When the action runs against a pull request, it restores a fixed list of Claude configuration paths from the PR base branch before starting Claude: `.claude/`, `.mcp.json`, `.claude.json`, `.gitmodules`, `.ripgreprc`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, and `.husky/`. Paths in that list that do not exist on the base branch are removed, and the PR-authored versions are kept under `.claude-pr/` for reference only.
 
@@ -184,7 +187,7 @@ On public repos, you can also use `include_comments_by_actor` to allowlist which
 
 ### Auto mode is a review, not a boundary
 
-By default the action uses [auto mode](guides/claude/usage.md#permission-mode), where a safety review decides tool calls that your allow rules don't cover. It catches many unsafe actions, but a call can still run if the review passes it. For a strict list of what Claude may run, use `--permission-mode acceptEdits` or `default`.
+Where it applies, [Claude auto mode](guides/README.md#permission-mode) reviews tool calls that your allow rules do not cover. A call can still run if the review passes it. Direct compatibility callers can choose `--permission-mode acceptEdits` or `default`; managed Claude requires `auto` in addition to its workspace isolation.
 
 ## GitHub job token permissions
 

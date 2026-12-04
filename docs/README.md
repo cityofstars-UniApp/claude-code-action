@@ -19,7 +19,7 @@
 - Check trust boundaries, credential handling, and publication rules in [Security](security.md).
 - Check the standalone SDK contract in the [base-action README](../base-action/README.md).
 
-See the [guide index](guides/README.md) for operator tasks and the [Claude compatibility guides](guides/claude/README.md) for direct Claude examples and advanced configuration.
+See the [guide index](guides/README.md) for operator tasks and the [Claude compatibility reference](guides/README.md#claude-compatibility-reference) for direct Action calls and links to the examples on `main`.
 
 ## Verification status
 
