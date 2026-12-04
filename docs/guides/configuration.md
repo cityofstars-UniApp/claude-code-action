@@ -15,6 +15,17 @@ For regular Issue `@agent` comments, PR `@agent` mentions, and automatic PR revi
 
 Set these in **Settings → Secrets and variables → Actions**. The built-in GitHub job token requires no repository secret. Claude always needs its gateway on the managed PR paths. Anthropic federation is separate: configure it only for the legacy `issues.opened` / `issues.assigned` paths or gateway-off Claude Issue comments. For a reusable task, use the [caller inputs and secret mappings](../workflows/agent-run.md#results-and-caller-pin).
 
+### Set variables with the helper
+
+Run `bun run vars:configure` from the repository root after authenticating GitHub CLI with `gh auth login`. The helper discovers the repository variables referenced by `.github/workflows`, shows their purpose and current values, and writes the values you confirm with `gh variable set`.
+
+- Press Enter to keep an existing value, accept a displayed suggestion, or skip a variable without a suggestion.
+- Enter `:skip` to leave a variable unchanged or `:empty` to set an empty value.
+- Use `--only AGENT_BACKEND,CODEX_GATEWAY_ENABLED` to configure a subset.
+- Use `--dry-run` to inspect the prompts and selected values without changing GitHub.
+- Use `--org <organization> --repos repo-a,repo-b` for organization variables limited to selected repositories, or use `--visibility all|private` explicitly. Organization variables are inherited unless a repository or environment variable of the same name overrides them.
+- This helper handles non-secret variables only. Add API keys under repository Actions secrets.
+
 ## Repository variables
 
 The bundled workflows read repository variables directly. The checked-in reusable caller maps its variables into `workflow_call` inputs. Regenerate the reference below with `bun run docs:generate` and check its freshness with `bun run docs:check`. The table shows where variables are read, not whether they are required.

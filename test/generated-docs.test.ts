@@ -3,12 +3,12 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  collectWorkflowVariables,
   regenerationCommand,
   repositoryRoot,
   syncGeneratedDocs,
   type GeneratedPage,
 } from "../scripts/generate-docs";
+import { collectWorkflowVariables } from "../scripts/workflow-variables";
 
 test("checked-in generated documentation is current", async () => {
   const stale = await syncGeneratedDocs(repositoryRoot, "check");

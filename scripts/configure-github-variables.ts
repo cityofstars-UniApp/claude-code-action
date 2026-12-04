@@ -1,0 +1,453 @@
+import { readdir, readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { stdin as input, stdout as output } from "node:process";
+import { createInterface } from "node:readline/promises";
+import { parseArgs } from "node:util";
+import { collectWorkflowVariables } from "./workflow-variables";
+
+export interface VariableDefinition {
+  name: string;
+  description: string;
+  suggestedValue?: string;
+}
+
+export type VariableDecision =
+  | { action: "skip"; reason: "explicit" | "keep" | "unset" }
+  | { action: "set"; value: string };
+
+export type OrganizationVisibility = "all" | "private" | "selected";
+
+export type VariableTarget =
+  | { kind: "repository"; repo: string }
+  | {
+      kind: "organization";
+      org: string;
+      visibility: OrganizationVisibility;
+      repos?: string;
+    };
+
+export interface VariableTargetOptions {
+  repo?: string;
+  org?: string;
+  visibility?: string;
+  repos?: string;
+}
+
+const variableHelp: Record<string, Omit<VariableDefinition, "name">> = {
+  AGENT_BACKEND: {
+    description:
+      "Default backend: claude, codex, or codebuddy. Empty also selects codex.",
+    suggestedValue: "codex",
+  },
+  ANTHROPIC_FEDERATION_RULE_ID: {
+    description:
+      "Legacy Claude federation rule ID. Only needed by gateway-off Claude and the Action integration tests.",
+  },
+  ANTHROPIC_ORGANIZATION_ID: {
+    description:
+      "Legacy Claude federation organization ID. Only needed by gateway-off Claude and the Action integration tests.",
+  },
+  ANTHROPIC_SERVICE_ACCOUNT_ID: {
+    description:
+      "Optional legacy Claude federation service-account ID. Leave unset unless that Claude path uses one.",
+  },
+  CLAUDE_GATEWAY_ENABLED: {
+    description:
+      "true enables the managed two-provider Claude gateway. Managed PR review requires it.",
+    suggestedValue: "false",
+  },
+  CLAUDE_GATEWAY_MAIN_MODEL: {
+    description:
+      "Exact Allin AI model ID for the Claude gateway main agent. Required when CLAUDE_GATEWAY_ENABLED=true.",
+  },
+  CODEBUDDY_MODEL: {
+    description:
+      "Optional CodeBuddy model ID. Empty uses the selected CLI default.",
+  },
+  CODEX_GATEWAY_ENABLED: {
+    description:
+      "true uses the versioned two-provider Codex gateway; false uses standard Codex authentication.",
+    suggestedValue: "false",
+  },
+  CODEX_MODEL: {
+    description:
+      "Optional Codex model ID. Empty uses the selected CLI default.",
+  },
+};
+
+export async function discoverWorkflowVariables(
+  root = resolve(import.meta.dir, ".."),
+): Promise<string[]> {
+  const directory = resolve(root, ".github/workflows");
+  const files = (await readdir(directory, { withFileTypes: true }))
+    .filter((entry) => entry.isFile() && /\.ya?ml$/i.test(entry.name))
+    .map((entry) => entry.name)
+    .sort();
+  const variables = new Set<string>();
+  for (const file of files) {
+    const yaml = await readFile(resolve(directory, file), "utf8");
+    for (const reference of collectWorkflowVariables(yaml)) {
+      variables.add(reference.variable);
+    }
+  }
+  return [...variables].sort();
+}
+
+export function buildVariableDefinitions(
+  names: readonly string[],
+): VariableDefinition[] {
+  return names.map((name) => ({
+    name,
+    description:
+      variableHelp[name]?.description ??
+      "Variable discovered in .github/workflows. Set it only if the referenced workflow needs it.",
+    ...(variableHelp[name]?.suggestedValue === undefined
+      ? {}
+      : { suggestedValue: variableHelp[name]!.suggestedValue }),
+  }));
+}
+
+export function resolveVariableAnswer(
+  answer: string,
+  currentValue: string | undefined,
+  suggestedValue: string | undefined,
+): VariableDecision {
+  const value = answer.trim();
+  if (value === ":skip") return { action: "skip", reason: "explicit" };
+  if (value === ":empty") return { action: "set", value: "" };
+  if (value !== "") return { action: "set", value };
+  if (currentValue !== undefined) return { action: "skip", reason: "keep" };
+  if (suggestedValue !== undefined) {
+    return { action: "set", value: suggestedValue };
+  }
+  return { action: "skip", reason: "unset" };
+}
+
+function parseVisibility(value: string | undefined): OrganizationVisibility {
+  if (value === "all" || value === "private" || value === "selected") {
+    return value;
+  }
+  throw new Error(
+    "--visibility must be all, private, or selected when --org is used",
+  );
+}
+
+export function buildVariableTarget(
+  options: VariableTargetOptions,
+  defaultRepo?: string,
+): VariableTarget {
+  if (options.repo && options.org) {
+    throw new Error("--repo and --org are mutually exclusive");
+  }
+  if (options.org) {
+    const repos = options.repos?.trim();
+    const visibility = options.visibility
+      ? parseVisibility(options.visibility)
+      : repos
+        ? "selected"
+        : undefined;
+    if (!visibility) {
+      throw new Error(
+        "--org requires --visibility <all|private|selected> or --repos <repositories>",
+      );
+    }
+    if (visibility === "selected" && !repos) {
+      throw new Error("--visibility selected requires --repos");
+    }
+    if (visibility !== "selected" && repos) {
+      throw new Error("--repos can only be used with org visibility selected");
+    }
+    return {
+      kind: "organization",
+      org: options.org,
+      visibility,
+      ...(repos ? { repos } : {}),
+    };
+  }
+  if (options.visibility || options.repos) {
+    throw new Error("--visibility and --repos require --org");
+  }
+  const repo = options.repo ?? defaultRepo;
+  if (!repo) throw new Error("Unable to determine the target repository");
+  return { kind: "repository", repo };
+}
+
+export function variableListArguments(target: VariableTarget): string[] {
+  return target.kind === "repository"
+    ? ["variable", "list", "--repo", target.repo, "--json", "name,value"]
+    : ["variable", "list", "--org", target.org, "--json", "name,value"];
+}
+
+export function variableSetArguments(
+  target: VariableTarget,
+  name: string,
+  value: string,
+): string[] {
+  const args = ["variable", "set", name, "--body", value];
+  if (target.kind === "repository") {
+    return [...args, "--repo", target.repo];
+  }
+  args.push("--org", target.org, "--visibility", target.visibility);
+  if (target.visibility === "selected") {
+    args.push("--repos", target.repos!);
+  }
+  return args;
+}
+
+interface GhResult {
+  status: number;
+  stdout: string;
+  stderr: string;
+}
+
+function runGh(args: string[]): GhResult {
+  let child: ReturnType<typeof Bun.spawnSync>;
+  try {
+    child = Bun.spawnSync(["gh", ...args], {
+      stdout: "pipe",
+      stderr: "pipe",
+      stdin: "ignore",
+    });
+  } catch (error) {
+    throw new Error(
+      `Unable to start GitHub CLI (gh): ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  return {
+    status: child.exitCode,
+    stdout: child.stdout?.toString() ?? "",
+    stderr: child.stderr?.toString() ?? "",
+  };
+}
+
+function runGhChecked(args: string[]): string {
+  const result = runGh(args);
+  if (result.status !== 0) {
+    throw new Error(
+      `gh ${args.join(" ")} failed:\n${result.stderr.trim() || "unknown error"}`,
+    );
+  }
+  return result.stdout.trim();
+}
+
+function resolveRepository(repoOption: string | undefined): string {
+  if (repoOption) return repoOption;
+  return runGhChecked([
+    "repo",
+    "view",
+    "--json",
+    "nameWithOwner",
+    "--jq",
+    ".nameWithOwner",
+  ]);
+}
+
+function existingVariables(target: VariableTarget): Map<string, string> {
+  const result = runGh(variableListArguments(target));
+  if (result.status !== 0) {
+    throw new Error(
+      `Unable to list ${target.kind} variables:\n${result.stderr.trim() || "unknown error"}`,
+    );
+  }
+  const parsed: unknown = JSON.parse(result.stdout);
+  if (!Array.isArray(parsed)) {
+    throw new Error("gh variable list returned an unexpected response");
+  }
+  const variables = new Map<string, string>();
+  for (const entry of parsed) {
+    if (!entry || typeof entry !== "object") continue;
+    const record = entry as Record<string, unknown>;
+    const name = record.name;
+    const value = record.value;
+    if (typeof name === "string" && typeof value === "string") {
+      variables.set(name, value);
+    }
+  }
+  return variables;
+}
+
+function selectDefinitions(
+  definitions: readonly VariableDefinition[],
+  only: string | undefined,
+): VariableDefinition[] {
+  if (!only) return [...definitions];
+  const requested = new Set(
+    only
+      .split(",")
+      .map((name) => name.trim().toUpperCase())
+      .filter(Boolean),
+  );
+  const known = new Set(definitions.map(({ name }) => name));
+  const unknown = [...requested].filter((name) => !known.has(name));
+  if (unknown.length > 0) {
+    throw new Error(
+      `--only names unknown workflow variables: ${unknown.join(", ")}`,
+    );
+  }
+  return definitions.filter(({ name }) => requested.has(name));
+}
+
+function printHelp(): void {
+  console.log(`Usage: bun run vars:configure [options]
+
+Interactively set GitHub Actions variables discovered in .github/workflows.
+API keys are secrets, not variables, and are not handled here.
+
+Target options:
+  -R, --repo <owner/name>  Repository target. Defaults to the current gh repository.
+      --org <organization> Organization target.
+      --visibility <scope> Organization visibility: all, private, or selected.
+      --repos <names>      Comma-separated repositories for visibility selected.
+
+Other options:
+      --only <names>       Comma-separated subset to configure.
+      --dry-run            Ask for values and print the plan without changing GitHub.
+  -h, --help               Show this help.
+
+Prompt behavior:
+  Enter                 Keep an existing value, apply a suggestion, or skip.
+  :skip                 Leave the variable unchanged.
+  :empty                Set the variable to an empty string.
+
+Organization variables are inherited by repositories unless an environment or
+repository variable with the same name overrides them.
+`);
+}
+
+async function main(): Promise<void> {
+  const { values } = parseArgs({
+    args: Bun.argv.slice(2),
+    options: {
+      repo: { type: "string", short: "R" },
+      org: { type: "string" },
+      visibility: { type: "string" },
+      repos: { type: "string" },
+      only: { type: "string" },
+      "dry-run": { type: "boolean", default: false },
+      help: { type: "boolean", short: "h", default: false },
+    },
+    allowPositionals: false,
+  });
+  if (values.help) {
+    printHelp();
+    return;
+  }
+
+  const allNames = await discoverWorkflowVariables();
+  const definitions = selectDefinitions(
+    buildVariableDefinitions(allNames),
+    values.only,
+  );
+  if (definitions.length === 0) {
+    throw new Error("No workflow variables were discovered.");
+  }
+
+  let defaultRepo: string | undefined;
+  if (!values.org && !values.repo) {
+    defaultRepo = values["dry-run"]
+      ? "<current gh repository>"
+      : resolveRepository(undefined);
+  }
+  const target = buildVariableTarget(
+    {
+      repo: values.repo,
+      org: values.org,
+      visibility: values.visibility,
+      repos: values.repos,
+    },
+    defaultRepo,
+  );
+
+  console.log(
+    "GitHub Actions variables are non-secret. Keep API keys in repository secrets.",
+  );
+  if (target.kind === "organization") {
+    console.log(
+      `Organization: ${target.org} (visibility: ${target.visibility}${
+        target.repos ? `; repositories: ${target.repos}` : ""
+      })`,
+    );
+    console.log(
+      "Repository or environment variables with the same name override organization variables.",
+    );
+  } else {
+    console.log(`Repository: ${target.repo}`);
+  }
+
+  const existing = values["dry-run"]
+    ? new Map<string, string>()
+    : existingVariables(target);
+  const readline = createInterface({ input, output });
+  const updates: { definition: VariableDefinition; value: string }[] = [];
+  try {
+    for (const definition of definitions) {
+      const current = existing.get(definition.name);
+      console.log(`\n${definition.name}`);
+      console.log(`  ${definition.description}`);
+      console.log(
+        `  Current: ${
+          current === undefined
+            ? "not set"
+            : current === ""
+              ? "<empty>"
+              : current
+        }`,
+      );
+      if (definition.suggestedValue !== undefined) {
+        console.log(`  Suggested when unset: ${definition.suggestedValue}`);
+      }
+      const answer = await readline.question(
+        "  Value (Enter keeps/defaults/skips, :skip, :empty): ",
+      );
+      const decision = resolveVariableAnswer(
+        answer,
+        current,
+        definition.suggestedValue,
+      );
+      if (decision.action === "set") {
+        updates.push({ definition, value: decision.value });
+        console.log(
+          `  Planned: ${decision.value === "" ? "<empty>" : decision.value}`,
+        );
+      } else {
+        console.log(`  Skipped (${decision.reason}).`);
+      }
+    }
+
+    if (updates.length === 0) {
+      console.log("\nNo variable changes selected.");
+      return;
+    }
+
+    console.log("\nChanges:");
+    for (const { definition, value } of updates) {
+      console.log(`  ${definition.name}=${value === "" ? "<empty>" : value}`);
+    }
+    if (values["dry-run"]) {
+      console.log("\nDry run complete. No GitHub changes were made.");
+      return;
+    }
+
+    const confirmation = await readline.question("Apply these changes? [y/N] ");
+    if (!/^y(?:es)?$/i.test(confirmation.trim())) {
+      console.log("Cancelled. No GitHub changes were made.");
+      return;
+    }
+    for (const { definition, value } of updates) {
+      runGhChecked(variableSetArguments(target, definition.name, value));
+      console.log(`Set ${definition.name}.`);
+    }
+    console.log(`\nUpdated ${updates.length} ${target.kind} variable(s).`);
+  } finally {
+    readline.close();
+  }
+}
+
+if (import.meta.main) {
+  try {
+    await main();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  }
+}
