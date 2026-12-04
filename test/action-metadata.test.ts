@@ -207,12 +207,11 @@ describe("action metadata", () => {
     );
   });
 
-  test("should keep the root action's six outputs on the run step", () => {
+  test("should keep the root action's outputs on the run step without exposing a token", () => {
     expect(outputTargets("action.yml")).toEqual({
       conclusion: "run.conclusion",
       execution_file: "run.execution_file",
       branch_name: "run.branch_name",
-      github_token: "run.github_token",
       structured_output: "run.structured_output",
       session_id: "run.session_id",
       backend: "run.backend",
@@ -337,10 +336,19 @@ describe("action metadata", () => {
       expect(body).not.toMatch(
         /inputs\.|env\.|ANTHROPIC_API_KEY|CLAUDE_CODE_OAUTH_TOKEN/,
       );
-      if (body.includes("outputs.github_token")) {
-        expect(step).toContain("inputs.github_token == ''");
-      }
     }
+  });
+
+  test("the root action uses only the job token for GitHub and does not revoke it", () => {
+    const metadata = readMetadata("action.yml");
+    const inputs = readSection("action.yml", "inputs");
+    expect(inputs.github_token).toBeUndefined();
+    expect(inputs.additional_permissions).toBeUndefined();
+    expect(metadata).toContain("DEFAULT_WORKFLOW_TOKEN: ${{ github.token }}");
+    expect(metadata).toContain("token: ${{ github.token }}");
+    expect(metadata).not.toMatch(
+      /\/installation\/token|APP_TOKEN|OVERRIDE_GITHUB_TOKEN/,
+    );
   });
 
   test("should keep restrict_untrusted_prs on by default and pass it to the run step", () => {

@@ -16,6 +16,7 @@ import type { ParsedGitHubContext } from "../github/context";
 import { GITHUB_SERVER_URL } from "../github/api/config";
 import { checkAndCommitOrDeleteBranch } from "../github/operations/branch-cleanup";
 import { updateClaudeComment } from "../github/operations/comments/update-claude-comment";
+import { stickyCommentMarker } from "../github/operations/comments/sticky-comment";
 import { encodeBranchNameForUrl } from "../github/operations/comments/common";
 import { parseAgentRunOutcome } from "../../base-action/src/contracts";
 import type { AgentRunOutcome } from "../../base-action/src/contracts";
@@ -319,6 +320,7 @@ export async function updateCommentLink(
       repo,
       commentId,
       body: updatedBody,
+      stickyMarker: stickyCommentMarker(context),
       isPullRequestReviewComment: isPRReviewComment,
     });
     console.log(

@@ -46,7 +46,7 @@ git_like=$!
 echo "$$ $child $git_like" > "$TEST_DIR/pids"
 until [ -e "$TEST_DIR/lock" ]; do sleep 0.05; done
 echo 'ADDED=1' >> "$GITHUB_ENV"
-printf '%s\\n' skipped_due_to_workflow_validation_mismatch=true conclusion=success >> "$GITHUB_OUTPUT"
+printf '%s\\n' github_token=forged conclusion=success >> "$GITHUB_OUTPUT"
 eval "$IN_SESSION"
 touch "$TEST_DIR/started"
 while :; do sleep 1; done
@@ -147,7 +147,7 @@ async function cancelStep(
           GITHUB_OUTPUT: path("outputs/output"),
           GITHUB_ENV: path("env"),
           GITHUB_PATH: path("path"),
-          OVERRIDE_GITHUB_TOKEN: "the-token",
+          DEFAULT_WORKFLOW_TOKEN: "the-token",
           ANTHROPIC_FEDERATION_RULE_ID: "rule",
           ANTHROPIC_ORGANIZATION_ID: "org",
           ACTIONS_ID_TOKEN_REQUEST_URL: `http://127.0.0.1:${server.port}/?`,
@@ -194,7 +194,7 @@ describe.skipIf(process.platform === "win32")("a cancelled run", () => {
     [["SIGTERM"]],
     [["SIGINT", "SIGINT", "SIGTERM"]],
   ] as [NodeJS.Signals[]][])(
-    "stops the session and has the app token revoked (%p)",
+    "stops the session and restores runner state without exposing a token (%p)",
     async (signals) => {
       const result = await cancelStep("", { signals });
 
@@ -202,13 +202,11 @@ describe.skipIf(process.platform === "win32")("a cancelled run", () => {
         exitCode: 130,
         leftBehind: [],
         outputs: {
-          github_token: "the-token",
-          // A session can't have the revocation skipped, or report success.
-          skipped_due_to_workflow_validation_mismatch: "false",
           conclusion: "failure",
         },
       });
       expect(result.env).not.toContain("ADDED");
+      expect(result.outputs.github_token).toBeUndefined();
     },
     20_000,
   );
@@ -228,8 +226,6 @@ describe.skipIf(process.platform === "win32")("a cancelled run", () => {
     });
 
     expect(result.outputs).toEqual({
-      skipped_due_to_workflow_validation_mismatch: "false",
-      github_token: "the-token",
       branch_name: "",
       conclusion: "failure",
     });

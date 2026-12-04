@@ -3,6 +3,7 @@ import { actionTempRoot } from "../../base-action/src/temp-paths";
 import { GITHUB_API_URL, GITHUB_SERVER_URL } from "../github/api/config";
 import type { GitHubContext } from "../github/context";
 import { isEntityContext } from "../github/context";
+import { stickyCommentMarker } from "../github/operations/comments/sticky-comment";
 import { Octokit } from "@octokit/rest";
 import type { AutoDetectedMode } from "../modes/detector";
 import {
@@ -129,6 +130,7 @@ export async function prepareMcpConfig(
     const shouldIncludeCommentServer = !isAgentMode || hasGitHubCommentTools;
 
     if (shouldIncludeCommentServer) {
+      const stickyMarker = stickyCommentMarker(context);
       baseMcpConfig.mcpServers.github_comment = {
         command: "bun",
         args: bunServerArgs("src/mcp/github-comment-server.ts"),
@@ -139,6 +141,7 @@ export async function prepareMcpConfig(
           REPO_NAME: repo,
           ...(claudeCommentId && { CLAUDE_COMMENT_ID: claudeCommentId }),
           GITHUB_EVENT_NAME: process.env.GITHUB_EVENT_NAME || "",
+          ...(stickyMarker && { STICKY_COMMENT_MARKER: stickyMarker }),
           GITHUB_API_URL: GITHUB_API_URL,
         },
       };
@@ -229,7 +232,6 @@ export async function prepareMcpConfig(
           args: bunServerArgs("src/mcp/github-actions-server.ts"),
           env: {
             ...bunServerEnv,
-            // Use workflow github token, not app token
             GITHUB_TOKEN: process.env.DEFAULT_WORKFLOW_TOKEN,
             REPO_OWNER: owner,
             REPO_NAME: repo,

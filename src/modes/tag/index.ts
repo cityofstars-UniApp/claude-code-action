@@ -27,6 +27,7 @@ import {
   isPullRequestReviewCommentEvent,
 } from "../../github/context";
 import { updateClaudeComment } from "../../github/operations/comments/update-claude-comment";
+import { stickyCommentMarker } from "../../github/operations/comments/sticky-comment";
 import type { GitHubContext } from "../../github/context";
 import type { Octokits } from "../../github/api/client";
 import {
@@ -478,6 +479,7 @@ async function prepareTrackedTask(
       repo: context.repository.repo,
       commentId,
       body: message,
+      stickyMarker: stickyCommentMarker(context),
       isPullRequestReviewComment: isPullRequestReviewCommentEvent(context),
     }).catch((e) => console.error(`Failed to update tracking comment: ${e}`));
     throw error;

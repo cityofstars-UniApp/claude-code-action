@@ -242,7 +242,7 @@ describe("run.ts with allow_fork_prs off, the default", () => {
             GITHUB_API_URL: `http://127.0.0.1:${server.port}`,
             TRIGGER_PHRASE: "@claude",
             // With no token, a run that asks for one fails.
-            ...(pull && { OVERRIDE_GITHUB_TOKEN: "t" }),
+            ...(pull && { DEFAULT_WORKFLOW_TOKEN: "t" }),
             ...env,
           },
         },
@@ -370,7 +370,7 @@ describe("run.ts with allow_fork_prs off, the default", () => {
         {
           GITHUB_ACTOR: login,
           PROMPT: "Review",
-          OVERRIDE_GITHUB_TOKEN: token,
+          DEFAULT_WORKFLOW_TOKEN: token,
           ANTHROPIC_API_KEY: key,
         },
       );

@@ -1,10 +1,12 @@
 import { Octokit } from "@octokit/rest";
+import { markStickyComment } from "./sticky-comment";
 
 export type UpdateClaudeCommentParams = {
   owner: string;
   repo: string;
   commentId: number;
   body: string;
+  stickyMarker?: string;
   isPullRequestReviewComment: boolean;
 };
 
@@ -26,7 +28,8 @@ export async function updateClaudeComment(
   octokit: Octokit,
   params: UpdateClaudeCommentParams,
 ): Promise<UpdateClaudeCommentResult> {
-  const { owner, repo, commentId, body, isPullRequestReviewComment } = params;
+  const { owner, repo, commentId, isPullRequestReviewComment } = params;
+  const body = markStickyComment(params.body, params.stickyMarker);
 
   let response;
 

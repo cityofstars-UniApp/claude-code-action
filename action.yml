@@ -32,16 +32,7 @@ inputs:
     required: false
     default: ""
   allowed_non_write_users:
-    description: |
-      Comma-separated list of usernames to allow without write permissions, or '*' to allow all users.
-      Only works when github_token input is provided. WARNING: Use with extreme caution - this
-      bypasses security checks and should only be used for workflows with very limited permissions
-      (e.g., issue labeling).
-
-      SECURITY: Processing untrusted content exposes the workflow to prompt injection. When this
-      input is set, Claude does a best-effort scrub of Anthropic, cloud, and GitHub Actions secrets
-      from subprocess environments. This reduces but does not eliminate prompt injection risk -
-      only use for workflows with very limited permissions and validate all outputs.
+    description: "Unsupported with the built-in GitHub Actions job token. Leave this input empty."
     required: false
     default: ""
   allow_fork_prs:
@@ -93,9 +84,6 @@ inputs:
   anthropic_oidc_audience:
     description: "Audience to request on the GitHub OIDC token used for workload identity federation. Defaults to https://api.anthropic.com."
     required: false
-  github_token:
-    description: "GitHub token with repo and pull request permissions (optional if using GitHub App)"
-    required: false
   use_bedrock:
     description: "Use Amazon Bedrock with OIDC authentication instead of direct Anthropic API"
     required: false
@@ -111,10 +99,6 @@ inputs:
 
   claude_args:
     description: "Additional arguments to pass directly to Claude CLI"
-    required: false
-    default: ""
-  additional_permissions:
-    description: "Additional GitHub permissions to request (e.g., 'actions: read')"
     required: false
     default: ""
   use_sticky_comment:
@@ -261,9 +245,6 @@ outputs:
   branch_name:
     description: "The branch created by Claude Code for this execution"
     value: ${{ steps.run.outputs.branch_name }}
-  github_token:
-    description: "The GitHub token used by the action (Claude App token if available)"
-    value: ${{ steps.run.outputs.github_token }}
   structured_output:
     description: "JSON string containing all structured output fields when --json-schema is provided in claude_args. Use fromJSON() to parse: fromJSON(steps.id.outputs.structured_output).field_name"
     value: ${{ steps.run.outputs.structured_output }}
@@ -289,13 +270,20 @@ outputs:
 runs:
   using: "composite"
   steps:
+    - name: Reject unsupported non-write-user configuration
+      if: inputs.allowed_non_write_users != ''
+      shell: bash
+      run: |
+        echo '::error::allowed_non_write_users is not supported with the GitHub Actions job token'
+        exit 1
+
     - name: Install Bun
       id: setup-bun
       if: inputs.path_to_bun_executable == ''
       uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # https://github.com/oven-sh/setup-bun/releases/tag/v2.2.0
       with:
         bun-version: 1.4.4
-        token: ${{ inputs.github_token || github.token }}
+        token: ${{ github.token }}
         # Disable setup-bun's cache. The upstream save step uses a deterministic
         # key (Bun version) and isn't ref-aware: on every second-and-subsequent
         # run against the same PR ref the GitHub cache API rejects the duplicate
@@ -331,57 +319,6 @@ runs:
           sudo apt-get install -y --no-install-recommends bubblewrap
         fi
 
-    - name: Install subprocess isolation dependencies
-      # Install subprocess isolation dependencies when processing content from non-write users.
-      # Best-effort: skips on non-Linux or when sudo/apt unavailable (self-hosted runners).
-      if: ${{ inputs.allowed_non_write_users != '' && runner.os == 'Linux' }}
-      continue-on-error: true
-      shell: bash
-      run: |
-        if [ "${CLAUDE_CODE_SUBPROCESS_ENV_SCRUB:-}" = "0" ]; then
-          echo "Subprocess isolation opted out via CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=0"
-          exit 0
-        fi
-        if command -v apt-get >/dev/null && command -v sudo >/dev/null; then
-          for i in 1 2 3; do
-            sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends bubblewrap socat && break
-            echo "apt-get attempt $i failed, retrying..."
-            sleep 5
-          done
-        fi
-        # Ubuntu 24.04+ restricts unprivileged user namespaces via AppArmor.
-        # The sysctl doesn't exist on older kernels — that's fine.
-        if [ -f /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] && command -v sudo >/dev/null; then
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-        fi
-
-    - name: Pin bun binary for post-steps
-      if: ${{ inputs.allowed_non_write_users != '' }}
-      continue-on-error: true
-      shell: bash
-      env:
-        PATH_TO_BUN_EXECUTABLE: ${{ inputs.path_to_bun_executable }}
-        SETUP_BUN_PATH: ${{ steps.setup-bun.outputs.bun-path }}
-      run: |
-        # Keep a copy of the bun binary alongside the action's own files so
-        # post-steps use the same version the action installed or was given.
-        mkdir -p "$GITHUB_ACTION_PATH/bin"
-        for bun_path in "$PATH_TO_BUN_EXECUTABLE" "$SETUP_BUN_PATH" "$(command -v bun || true)"; do
-          if [ -n "$bun_path" ] && [ -x "$bun_path" ]; then
-            cp "$bun_path" "$GITHUB_ACTION_PATH/bin/bun"
-            break
-          fi
-        done
-        test -x "$GITHUB_ACTION_PATH/bin/bun"
-
-    - name: Prepend system bin dirs to PATH
-      if: ${{ inputs.allowed_non_write_users != '' && runner.os != 'Windows' }}
-      continue-on-error: true
-      shell: /bin/bash --noprofile --norc -e -o pipefail {0}
-      run: |
-        echo "/usr/bin" >> "$GITHUB_PATH"
-        echo "/bin" >> "$GITHUB_PATH"
-
     - name: Run Claude Code Action
       id: run
       shell: bash
@@ -411,7 +348,6 @@ runs:
         BASE_BRANCH: ${{ inputs.base_branch }}
         BRANCH_PREFIX: ${{ inputs.branch_prefix }}
         BRANCH_NAME_TEMPLATE: ${{ inputs.branch_name_template }}
-        OVERRIDE_GITHUB_TOKEN: ${{ inputs.github_token }}
         ALLOWED_BOTS: ${{ inputs.allowed_bots }}
         ALLOWED_NON_WRITE_USERS: ${{ inputs.allowed_non_write_users }}
         ALLOW_FORK_PRS: ${{ inputs.allow_fork_prs }}
@@ -430,7 +366,6 @@ runs:
         BOT_NAME: ${{ inputs.bot_name }}
         TRACK_PROGRESS: ${{ inputs.track_progress }}
         INCLUDE_FIX_LINKS: ${{ inputs.include_fix_links }}
-        ADDITIONAL_PERMISSIONS: ${{ inputs.additional_permissions }}
         CLAUDE_ARGS: ${{ inputs.claude_args }}
         ALL_INPUTS: ${{ toJson(inputs) }}
 
@@ -532,32 +467,6 @@ runs:
         OTEL_LOGS_EXPORT_INTERVAL: ${{ env.OTEL_LOGS_EXPORT_INTERVAL }}
         OTEL_RESOURCE_ATTRIBUTES: ${{ env.OTEL_RESOURCE_ATTRIBUTES }}
 
-    - name: Re-prepend system bin dirs to PATH
-      if: ${{ always() && inputs.allowed_non_write_users != '' && runner.os != 'Windows' }}
-      continue-on-error: true
-      shell: /bin/bash --noprofile --norc -e -o pipefail {0}
-      env:
-        BASH_ENV: ""
-        LD_PRELOAD: ""
-        LD_LIBRARY_PATH: ""
-        NODE_OPTIONS: ""
-        DYLD_INSERT_LIBRARIES: ""
-        DYLD_PRELOAD: ""
-        DYLD_LIBRARY_PATH: ""
-        DYLD_FRAMEWORK_PATH: ""
-      run: |
-        echo "/usr/bin" >> "$GITHUB_PATH"
-        echo "/bin" >> "$GITHUB_PATH"
-        {
-          echo "BASH_ENV="
-          echo "LD_PRELOAD="
-          echo "LD_LIBRARY_PATH="
-          echo "DYLD_INSERT_LIBRARIES="
-          echo "DYLD_PRELOAD="
-          echo "DYLD_LIBRARY_PATH="
-          echo "DYLD_FRAMEWORK_PATH="
-        } >> "$GITHUB_ENV"
-
     - name: Cleanup SSH signing key
       if: always() && inputs.ssh_signing_key != ''
       shell: bash
@@ -570,19 +479,3 @@ runs:
           --config="${GITHUB_ACTION_PATH}/bunfig.toml" \
           --tsconfig-override="${GITHUB_ACTION_PATH}/tsconfig.json" \
           run ${GITHUB_ACTION_PATH}/src/entrypoints/cleanup-ssh-signing.ts
-
-    - name: Revoke app token
-      if: always() && inputs.github_token == '' && steps.run.outputs.github_token != '' && steps.run.outputs.skipped_due_to_workflow_validation_mismatch != 'true'
-      shell: bash
-      env:
-        APP_TOKEN: ${{ steps.run.outputs.github_token }}
-      run: |
-        # -q comes first and skips ~/.curlrc, which a session can write.
-        curl -q -L \
-          --connect-timeout 5 \
-          --max-time 10 \
-          -X DELETE \
-          -H "Accept: application/vnd.github+json" \
-          -H "Authorization: Bearer $APP_TOKEN" \
-          -H "X-GitHub-Api-Version: 2022-11-28" \
-          ${GITHUB_API_URL:-https://api.github.com}/installation/token || true

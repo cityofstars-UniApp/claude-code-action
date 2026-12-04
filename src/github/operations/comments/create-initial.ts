@@ -9,12 +9,11 @@ import { appendFileSync } from "fs";
 import { createJobRunLink, createCommentBody } from "./common";
 import {
   isPullRequestReviewCommentEvent,
-  isPullRequestEvent,
   type ParsedGitHubContext,
 } from "../../context";
 import type { Octokit } from "@octokit/rest";
 
-const CLAUDE_APP_BOT_ID = 209825114;
+import { markStickyComment, stickyCommentMarker } from "./sticky-comment";
 
 export async function createInitialComment(
   octokit: Octokit,
@@ -23,30 +22,27 @@ export async function createInitialComment(
   const { owner, repo } = context.repository;
 
   const jobRunLink = createJobRunLink(owner, repo, context.runId);
-  const initialBody = createCommentBody(jobRunLink);
+  const marker = stickyCommentMarker(context);
+  const initialBody = markStickyComment(createCommentBody(jobRunLink), marker);
 
   try {
     let response;
 
-    if (
-      context.inputs.useStickyComment &&
-      context.isPR &&
-      isPullRequestEvent(context)
-    ) {
-      const comments = await octokit.rest.issues.listComments({
-        owner,
-        repo,
-        issue_number: context.entityNumber,
-      });
-      const existingComment = comments.data.find((comment) => {
-        const idMatch = comment.user?.id === CLAUDE_APP_BOT_ID;
-        const botNameMatch =
+    if (marker) {
+      const comments = await octokit.paginate(
+        octokit.rest.issues.listComments,
+        {
+          owner,
+          repo,
+          issue_number: context.entityNumber,
+        },
+      );
+      const existingComment = comments.find(
+        (comment) =>
           comment.user?.type === "Bot" &&
-          comment.user?.login.toLowerCase().includes("claude");
-        const bodyMatch = comment.body === initialBody;
-
-        return idMatch || botNameMatch || bodyMatch;
-      });
+          comment.user.login === "github-actions[bot]" &&
+          comment.body?.split("\n", 1)[0] === marker,
+      );
       if (existingComment) {
         response = await octokit.rest.issues.updateComment({
           owner,

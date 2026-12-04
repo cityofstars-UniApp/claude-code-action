@@ -62,6 +62,7 @@ server.tool(
         repo,
         commentId,
         body: sanitizedBody,
+        stickyMarker: process.env.STICKY_COMMENT_MARKER,
         isPullRequestReviewComment,
       });
 

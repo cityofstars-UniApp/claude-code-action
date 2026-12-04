@@ -16,6 +16,7 @@ import {
   type ParsedGitHubContext,
 } from "../../context";
 import { updateClaudeComment } from "./update-claude-comment";
+import { stickyCommentMarker } from "./sticky-comment";
 
 export async function updateTrackingComment(
   octokit: Octokits,
@@ -44,6 +45,7 @@ export async function updateTrackingComment(
       repo,
       commentId,
       body: updatedBody,
+      stickyMarker: stickyCommentMarker(context),
       isPullRequestReviewComment: isPRReviewComment,
     });
 

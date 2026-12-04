@@ -44,7 +44,7 @@ async function runWithPrompt(eventName: string, event: object) {
           GITHUB_OUTPUT: join(dir, "output"),
           GITHUB_ENV: join(dir, "env"),
           GITHUB_API_URL: `http://127.0.0.1:${server.port}`,
-          OVERRIDE_GITHUB_TOKEN: "t",
+          DEFAULT_WORKFLOW_TOKEN: "t",
           ALLOW_FORK_PRS: "true",
           PROMPT: "Respond to this",
         },

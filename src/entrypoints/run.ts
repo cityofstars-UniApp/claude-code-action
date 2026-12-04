@@ -11,7 +11,7 @@ import { dirname, isAbsolute, join } from "path";
 import { execFileSync, spawn } from "child_process";
 import { appendFile, mkdtemp, rm } from "fs/promises";
 import { existsSync, readFileSync } from "fs";
-import { setupGitHubToken, WorkflowValidationSkipError } from "../github/token";
+import { setupGitHubToken } from "../github/token";
 import {
   checkBotActorPullRequestAuthor,
   checkWritePermissions,
@@ -384,7 +384,7 @@ export function hasRepositoryCredentials(
     env.GITHUB_EVENT_NAME === "pull_request_target" ||
     ((context.payload.repository as { private?: boolean } | undefined)
       ?.private === true &&
-      (Boolean(env.OVERRIDE_GITHUB_TOKEN) ||
+      (Boolean(env.DEFAULT_WORKFLOW_TOKEN) ||
         Boolean(env.ACTIONS_ID_TOKEN_REQUEST_URL) ||
         CREDENTIAL_ENV_NAMES.some((name) => Boolean(env[name]))))
   );
@@ -434,11 +434,6 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
   let taskPublished = false;
   let taskDirectory: string | undefined;
 
-  // Revoking the app token depends on this output. A session can write it, and what it
-  // wrote is still there if the file could not be restored.
-  const keepRevocationOn = () =>
-    core.setOutput("skipped_due_to_workflow_validation_mismatch", "false");
-
   // The agent contract's lifecycle signal covers the whole run: identity,
   // prepare, config restore and execution. The bridge is registrable and never
   // exits; the runner and the entry point's finally do the bounded cleanup.
@@ -474,11 +469,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     onCancel(
       [
         () => restoreSessionFiles?.(),
-        () => restoreSessionFiles && keepRevocationOn(),
-        // The step that revokes the app token reads it from here.
-        () => githubToken && core.setOutput("github_token", githubToken),
         () => core.setOutput("branch_name", claudeBranch),
-        // The same goes for this one.
         () =>
           core.setOutput("conclusion", claudeSuccess ? "success" : "failure"),
         clearSessionState,
@@ -515,8 +506,11 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       throw new Error("managed_cli requires the Codex or CodeBuddy backend");
     }
     context = parseGitHubContext(dependencies.context);
-    // Checked before any credential is minted or any REST call is made: a run
-    // the host cancelled while it was registering must not acquire a token.
+    if (context.inputs.allowedNonWriteUsers) {
+      throw new Error(
+        "allowed_non_write_users is not supported with the GitHub Actions job token",
+      );
+    }
     assertAgentNotCancelled();
 
     // A fork's event with no credentials is skipped before a token is needed. One that
@@ -535,19 +529,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       `Auto-detected mode: ${modeName} for event: ${context.eventName}`,
     );
 
-    try {
-      githubToken = await setupGitHubToken();
-    } catch (error) {
-      if (error instanceof WorkflowValidationSkipError) {
-        core.setOutput("skipped_due_to_workflow_validation_mismatch", "true");
-        console.log("Exiting due to workflow validation skip");
-        return;
-      }
-      throw error;
-    }
-    // A token created before the cancellation is published in the finally, so
-    // the revoke step can still use it.
-    assertAgentNotCancelled();
+    githubToken = setupGitHubToken();
 
     octokit = createOctokit(githubToken);
 
@@ -562,8 +544,6 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       const hasWritePermissions = await checkWritePermissions(
         octokit.rest,
         context,
-        managedBackend ? undefined : context.inputs.allowedNonWriteUsers,
-        !!process.env.OVERRIDE_GITHUB_TOKEN,
       );
       if (!hasWritePermissions) {
         throw new Error(
@@ -584,15 +564,12 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
 
     if (!containsTrigger) {
       console.log("No trigger found, skipping remaining steps");
-      core.setOutput("github_token", githubToken);
       return;
     }
 
     const botActorAllowed = await checkBotActorPullRequestAuthor(
       octokit.rest,
       context,
-      context.inputs.allowedNonWriteUsers,
-      !!process.env.OVERRIDE_GITHUB_TOKEN,
     );
     if (!botActorAllowed) {
       throw new Error(
@@ -633,7 +610,6 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
         );
       }
       if (
-        context.inputs.allowedNonWriteUsers ||
         context.inputs.allowedBots ||
         context.inputs.useCommitSigning ||
         context.inputs.sshSigningKey
@@ -867,7 +843,6 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       // The action's own git commands from here on hold the job's credentials,
       // and the session could have edited a tracked hook.
       disableGitPrograms({ hooks: true });
-      keepRevocationOn();
       restoreSessionFiles = undefined;
     };
 
@@ -1161,10 +1136,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       "branch_name",
       managedIssue && !taskPublished ? undefined : claudeBranch,
     );
-    core.setOutput("github_token", githubToken);
-
-    // Last, because the step that revokes the app token needs the outputs. This isn't a
-    // step of its own, so that only the run step is given the API key.
+    // Keep buffered posting in the run step, which holds the model credential.
     // The buffered inline-comment policy is still the legacy Claude one; the
     // agent contract has no verified buffering path yet.
     if (

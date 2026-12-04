@@ -317,7 +317,7 @@ interface HarnessOptions {
   /** Extra child environment, for inputs read outside the collected snapshot. */
   readonly extraEnv?: Readonly<Record<string, string>>;
   /** Leave the job token unset, so the run has no repository credentials. */
-  readonly omitOverrideToken?: boolean;
+  readonly omitJobToken?: boolean;
   /** Inject a managed model result that edits the isolated task workspace. */
   readonly managed?: ManagedScenario;
 }
@@ -667,9 +667,9 @@ async function runHarness(
     GITHUB_REPOSITORY: "o/r",
     GITHUB_ACTOR: actor,
     GITHUB_RUN_ID: "1",
-    ...(options.omitOverrideToken === true
+    ...(options.omitJobToken === true
       ? {}
-      : { OVERRIDE_GITHUB_TOKEN: "harness-token" }),
+      : { DEFAULT_WORKFLOW_TOKEN: "harness-token" }),
     DISPLAY_REPORT: "true",
     CLASSIFY_INLINE_COMMENTS: "false",
     PROMPT: promptText,
@@ -1052,10 +1052,7 @@ describe("agent contract execution", () => {
     expect(result.backendCalls).toEqual([]);
     expect(result.outputs.run_status).toBe("cancelled");
     expect(result.outputs.conclusion).toBe("failure");
-    // Nothing was minted and nothing was revoked: the host cancelled before the
-    // first credential or REST call. `@actions/core` writes `""` for an
-    // `undefined` output value, so the revoke step reads an empty token.
-    expect(result.outputs.github_token).toBe("");
+    expect(result.outputs.github_token).toBeUndefined();
     expect(requests).toEqual([]);
     expect(result.errors).toHaveLength(1);
     expect(result.errors[0]).toContain("cancelled");
@@ -1075,7 +1072,7 @@ describe("agent contract execution", () => {
     expect(result.backendCalls).toEqual([]);
     expect(result.outputs.run_status).toBe("cancelled");
     expect(result.outputs.conclusion).toBe("failure");
-    expect(result.outputs.github_token).toBe("harness-token");
+    expect(result.outputs.github_token).toBeUndefined();
     expect(existsSync(result.runDir)).toBe(false);
   });
 
@@ -1096,7 +1093,7 @@ describe("agent contract execution", () => {
     expect(result.backendCalls).toEqual([]);
     expect(result.outputs.run_status).toBe("cancelled");
     expect(result.outputs.conclusion).toBe("failure");
-    expect(result.outputs.github_token).toBe("harness-token");
+    expect(result.outputs.github_token).toBeUndefined();
     expect(result.errors).toHaveLength(1);
     expect(result.errors[0]).toContain("cancelled");
     expect(existsSync(result.runDir)).toBe(false);
@@ -1210,6 +1207,37 @@ describe("agent contract execution", () => {
     expect(result.outputs.backend).toBeUndefined();
   });
 
+  test.each([
+    [
+      "missing job token",
+      true,
+      { OVERRIDE_GITHUB_TOKEN: "old-token" },
+      "Missing GitHub Actions job token",
+    ],
+    [
+      "non-write-user bypass",
+      false,
+      { ALLOWED_NON_WRITE_USERS: "*" },
+      "allowed_non_write_users is not supported",
+    ],
+  ] as const)(
+    "rejects %s before REST or backend work",
+    async (_, omitJobToken, extraEnv, message) => {
+      const result = await runHarness({
+        inputs: contractInputs(),
+        agentConfig,
+        omitJobToken,
+        extraEnv,
+      });
+
+      expect(result.exitCode).toBe(1);
+      expect(result.errors.join("\n")).toContain(message);
+      expect(result.outputs.github_token).toBeUndefined();
+      expect(requests).toEqual([]);
+      expect(result.backendCalls).toEqual([]);
+    },
+  );
+
   test("skips a credential-free private fork before any token or request", async () => {
     const result = await runHarness({
       inputs: contractInputs(),
@@ -1217,7 +1245,7 @@ describe("agent contract execution", () => {
       eventName: "pull_request",
       actor: "outsider",
       payload: forkPullRequestPayload(true),
-      omitOverrideToken: true,
+      omitJobToken: true,
     });
 
     expect(result.completed).toBe(true);
@@ -1456,7 +1484,7 @@ describe("fork credential classification", () => {
       "a Microsoft Foundry resource",
       { ANTHROPIC_FOUNDRY_RESOURCE: "placeholder" },
     ],
-    ["a job token", { OVERRIDE_GITHUB_TOKEN: "placeholder" }],
+    ["a job token", { DEFAULT_WORKFLOW_TOKEN: "placeholder" }],
     ["an OIDC request URL", { ACTIONS_ID_TOKEN_REQUEST_URL: "placeholder" }],
   ];
 
