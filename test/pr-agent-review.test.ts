@@ -282,6 +282,41 @@ describe("preparePrAgentReview", () => {
     expect(fake.listFileCalls).toHaveLength(0);
     expect(fake.writes).toHaveLength(0);
   });
+
+  test("refuses an event whose head repository does not match REST", async () => {
+    const fake = fakeOctokit();
+    const otherHead = {
+      id: 202,
+      full_name: "other-owner/test-repo",
+      name: REPO,
+      owner: { login: "other-owner" },
+    };
+    const queued = context({
+      eventName: "pull_request",
+      eventAction: "opened",
+      payload: {
+        action: "opened",
+        number: 7,
+        pull_request: embeddedPullRequest("head-sha", "base-sha", otherHead),
+        repository: {
+          full_name: `${OWNER}/${REPO}`,
+          name: REPO,
+          owner: { login: OWNER },
+        },
+      } as any,
+    });
+
+    await expect(
+      preparePrAgentReview(
+        fake.octokit,
+        queued,
+        "review",
+        "Review this change.",
+      ),
+    ).rejects.toThrow("head repository does not match");
+    expect(fake.listFileCalls).toHaveLength(0);
+    expect(fake.writes).toHaveLength(0);
+  });
 });
 
 describe("publishPrAgentReview", () => {
@@ -501,6 +536,23 @@ describe("publishPrAgentReview", () => {
         body: "The change looks correct.",
       }),
     });
+  });
+
+  test("does not expose raw GitHub errors in publication status", async () => {
+    const { snapshot, fake } = await prepared();
+    (fake.octokit.pulls.get as any) = async () => {
+      throw new Error("raw upstream response ghp_secretvalue");
+    };
+
+    const result = await publishPrAgentReview(
+      fake.octokit,
+      snapshot,
+      JSON.stringify({ summary: "No findings.", findings: [] }),
+    );
+
+    expect(result.status).toBe("error");
+    expect(result.message).not.toContain("raw upstream");
+    expect(fake.writes).toHaveLength(0);
   });
 
   test("an already-aborted signal performs no host calls", async () => {

@@ -25,6 +25,8 @@ type Step = {
 };
 
 type Job = {
+  readonly if?: string;
+  readonly needs?: string;
   readonly "runs-on"?: string;
   readonly permissions?: Record<string, unknown>;
   readonly outputs?: Record<string, string>;
@@ -55,6 +57,7 @@ type Workflow = {
 
 const ENGINE_PATH = ".github/workflows/agent-run.yml";
 const COMMENT_WORKFLOW_PATH = ".github/workflows/claude.yml";
+const REVIEW_WORKFLOW_PATH = ".github/workflows/claude-review.yml";
 const EXAMPLE_PATH = "examples/agent-run.yml";
 const EGRESS_POLICY_PATH = ".github/egress-firewall.yaml";
 const CONTINUATION = /^cityofstars-UniApp\/claude-code-action@[0-9a-f]{40}$/;
@@ -67,6 +70,8 @@ const SOURCE_INPUTS = [
   "agent_config",
   "claude_cli_path",
   "claude_cli_version",
+  "claude_gateway_enabled",
+  "claude_gateway_main_model",
   "claude_model",
   "codebuddy_cli_path",
   "codebuddy_cli_version",
@@ -84,6 +89,8 @@ const SOURCE_INPUTS = [
 const SOURCE_SECRETS = [
   "anthropic_api_key",
   "claude_code_oauth_token",
+  "claude_main_api_key",
+  "claude_subagent_api_key",
   "codebuddy_api_key",
   "codex_api_key",
   "codex_main_api_key",
@@ -842,7 +849,7 @@ describe("comment workflow backend routing", () => {
     );
   });
 
-  test("keeps every other trigger on Claude", () => {
+  test("keeps issue events and gateway-off Claude issue comments on OIDC", () => {
     const claude = commentStep("claude");
     const job = defined(
       defined(commentWorkflow.jobs, "comment workflow jobs")["claude"],
@@ -850,14 +857,127 @@ describe("comment workflow backend routing", () => {
     );
 
     expect(job["runs-on"]).toBe("ubuntu-24.04-firewall");
-    expect(claude.if).toContain("github.event_name != 'issue_comment'");
-    expect(claude.if).toContain("github.event.issue.pull_request != null");
-    expect(claude.if).toContain("steps.select.outputs.backend == 'claude'");
+    expect(job.if).toContain("github.event.pull_request == null");
+    expect(job.if).toContain("github.event.issue.pull_request == null");
+    expect(claude.if).toContain("github.event_name == 'issues' ||");
+    expect(claude.if).toContain(
+      "steps.select.outputs.backend == 'claude' && vars.CLAUDE_GATEWAY_ENABLED != 'true'",
+    );
+    expect(stringWith(claude, "anthropic_federation_rule_id")).toBe(
+      "${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}",
+    );
+    expect(stringWith(claude, "claude_gateway_enabled")).toBeUndefined();
     expect(stringWith(claude, "agent_backend")).toBe("claude");
     expect(stringWith(claude, "claude_args")).toContain(
       "--permission-mode auto",
     );
   });
+
+  test("routes gateway-enabled Claude issue comments to the managed branch path", () => {
+    const managed = commentStep("claude-managed");
+    expect(managed.if).toBe(
+      "steps.select.outputs.backend == 'claude' && vars.CLAUDE_GATEWAY_ENABLED == 'true'",
+    );
+    expect(stringWith(managed, "agent_backend")).toBe("claude");
+    expect(stringWith(managed, "managed_cli")).toBe("true");
+    expect(stringWith(managed, "managed_pr")).toBeUndefined();
+    expect(stringWith(managed, "trigger_phrase")).toBe("@agent");
+    expect(managed.with).toMatchObject({
+      claude_args: "--permission-mode auto",
+      claude_gateway_enabled: "${{ vars.CLAUDE_GATEWAY_ENABLED || 'false' }}",
+      claude_gateway_main_model: "${{ vars.CLAUDE_GATEWAY_MAIN_MODEL }}",
+      claude_main_api_key:
+        "${{ vars.CLAUDE_GATEWAY_ENABLED == 'true' && secrets.CLAUDE_MAIN_API_KEY || '' }}",
+      claude_subagent_api_key:
+        "${{ vars.CLAUDE_GATEWAY_ENABLED == 'true' && secrets.CLAUDE_SUBAGENT_API_KEY || '' }}",
+    });
+    expect(JSON.stringify(managed)).not.toContain("ANTHROPIC_");
+  });
+
+  for (const [mode, workflow, jobName] of [
+    ["mention", commentWorkflow, "pr-mention"],
+    ["review", readWorkflow(REVIEW_WORKFLOW_PATH), "review"],
+  ] as const) {
+    test(`routes PR ${mode} through the same-repository managed job`, () => {
+      const job = defined(workflow.jobs?.[jobName], jobName);
+      expect(job["runs-on"]).toBe("ubuntu-24.04-firewall");
+      expect(job.permissions).toEqual({
+        contents: "read",
+        "pull-requests": "write",
+      });
+      if (mode === "mention") {
+        expect(job.needs).toBe("fork-check");
+        expect(job.if).toContain(
+          "needs.fork-check.outputs.run-claude == 'true'",
+        );
+        expect(workflow.jobs?.["fork-check"]?.steps?.[0]?.run).toContain(
+          ".head.repo.id == .base.repo.id",
+        );
+      } else {
+        expect(workflow.on?.["pull_request"]).toEqual({ types: ["opened"] });
+        expect(job.if).toBe(
+          "github.event.pull_request.head.repo.full_name == github.repository",
+        );
+      }
+
+      const steps = defined(job.steps, `${jobName} steps`);
+      expect(steps.find((step) => step.id === "select")?.run).toContain(
+        'backend="${AGENT_BACKEND:-codex}"',
+      );
+      const checkout = steps.find((step) =>
+        step.uses?.startsWith("actions/checkout@"),
+      );
+      expect(checkout?.with).toEqual({
+        ref: "${{ github.event.repository.default_branch }}",
+        "fetch-depth": 1,
+        "persist-credentials": false,
+      });
+      for (const id of ["claude", "codex", "codebuddy"] as const) {
+        const backend = defined(
+          steps.find((step) => step.id === id),
+          id,
+        );
+        expect(backend.if).toBe(`steps.select.outputs.backend == '${id}'`);
+        expect(backend.with).toMatchObject({
+          agent_backend: id,
+          managed_cli: "true",
+          managed_pr: mode,
+        });
+        expect(stringWith(backend, "prompt")).toBeUndefined();
+        expect(stringWith(backend, "trigger_phrase")).toBe(
+          mode === "mention" ? "@agent" : undefined,
+        );
+        if (id === "claude") {
+          expect(backend.with).toMatchObject({
+            claude_args: "--permission-mode auto",
+            claude_gateway_enabled:
+              "${{ vars.CLAUDE_GATEWAY_ENABLED || 'false' }}",
+            claude_gateway_main_model: "${{ vars.CLAUDE_GATEWAY_MAIN_MODEL }}",
+            claude_main_api_key:
+              "${{ vars.CLAUDE_GATEWAY_ENABLED == 'true' && secrets.CLAUDE_MAIN_API_KEY || '' }}",
+            claude_subagent_api_key:
+              "${{ vars.CLAUDE_GATEWAY_ENABLED == 'true' && secrets.CLAUDE_SUBAGENT_API_KEY || '' }}",
+          });
+          expect(JSON.stringify(backend)).not.toMatch(
+            /anthropic_|ANTHROPIC_|oauth_token/,
+          );
+        } else {
+          for (const key of [
+            "model",
+            `${id}_api_key`,
+            "codex_gateway_enabled",
+            "codex_main_api_key",
+            "codex_subagent_api_key",
+          ]) {
+            expect(stringWith(backend, key)).toBe(
+              stringWith(commentStep(id), key),
+            );
+          }
+          expect(JSON.stringify(backend)).not.toMatch(/claude_|CLAUDE_/);
+        }
+      }
+    });
+  }
 
   test("uses separate literal managed steps with only supported inputs", () => {
     for (const id of ["codex", "codebuddy"] as const) {
@@ -948,7 +1068,7 @@ describe("reusable agent workflow", () => {
     expect(Object.keys(inputs).sort()).toEqual([...SOURCE_INPUTS]);
     for (const name of SOURCE_INPUTS) {
       expect(inputs[name]?.type).toBe(
-        name === "codex_gateway_enabled" ? "boolean" : "string",
+        name.endsWith("_gateway_enabled") ? "boolean" : "string",
       );
     }
     // Every new input carries a description, so a caller can read the safety
@@ -963,6 +1083,8 @@ describe("reusable agent workflow", () => {
     }
     expect(inputs["agent_backend"]?.default).toBe("repository-default");
     expect(inputs["codex_gateway_enabled"]?.default).toBe(false);
+    expect(inputs["claude_gateway_enabled"]?.default).toBe(false);
+    expect(inputs["claude_gateway_main_model"]?.default).toBe("");
     expect(inputs["prompt"]?.required).toBe(true);
     expect(stringEnv(step("select"), "REPOSITORY_DEFAULT_BACKEND")).toBe(
       "${{ vars.AGENT_BACKEND || inputs.repository_default_backend }}",
@@ -1173,7 +1295,7 @@ describe("reusable agent workflow", () => {
     },
   );
 
-  test("keeps Claude on its legacy contract with auto permission mode", () => {
+  test("gates the reusable Claude credentials and keeps auto permission mode", () => {
     const claude = step("claude");
     const args = defined(stringWith(claude, "claude_args"), "claude_args");
     const lines = args
@@ -1184,19 +1306,26 @@ describe("reusable agent workflow", () => {
     expect(lines).toEqual(["--permission-mode auto"]);
     expect(args).not.toContain("--dangerously-skip-permissions");
     expect(stringWith(claude, "path_to_claude_code_executable")).toBe(
-      "${{ steps.select.outputs.cli_path }}",
+      "${{ !inputs.claude_gateway_enabled && steps.select.outputs.cli_path || '' }}",
     );
     expect(stringEnv(claude, "ANTHROPIC_MODEL")).toBe(
-      "${{ steps.select.outputs.model }}",
+      "${{ !inputs.claude_gateway_enabled && steps.select.outputs.model || '' }}",
     );
     expect(stringWith(claude, "anthropic_api_key")).toBe(
-      "${{ secrets.anthropic_api_key }}",
+      "${{ !inputs.claude_gateway_enabled && secrets.anthropic_api_key || '' }}",
     );
     expect(stringWith(claude, "claude_code_oauth_token")).toBe(
-      "${{ secrets.claude_code_oauth_token }}",
+      "${{ !inputs.claude_gateway_enabled && secrets.claude_code_oauth_token || '' }}",
     );
-    // Each of these would switch the Claude step to the backend-neutral
-    // contract, which requires a policy profile the example does not provide.
+    expect(claude.with).toMatchObject({
+      claude_gateway_enabled:
+        "${{ inputs.claude_gateway_enabled && 'true' || 'false' }}",
+      claude_gateway_main_model: "${{ inputs.claude_gateway_main_model }}",
+      claude_main_api_key:
+        "${{ inputs.claude_gateway_enabled && secrets.claude_main_api_key || '' }}",
+      claude_subagent_api_key:
+        "${{ inputs.claude_gateway_enabled && secrets.claude_subagent_api_key || '' }}",
+    });
     for (const name of [
       "model",
       "agent_version",
@@ -1219,7 +1348,7 @@ describe("reusable agent workflow", () => {
       expect(JSON.stringify(backendStep)).not.toContain(
         "claude_code_oauth_token",
       );
-      expect(JSON.stringify(backendStep)).not.toMatch(/claude_args|ANTHROPIC_/);
+      expect(JSON.stringify(backendStep)).not.toMatch(/claude_|ANTHROPIC_/);
       expect(stringWith(backendStep, "model")).toBe(
         "${{ steps.select.outputs.model }}",
       );

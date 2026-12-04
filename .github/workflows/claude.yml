@@ -50,7 +50,10 @@ jobs:
 
   claude:
     needs: fork-check
-    if: needs.fork-check.outputs.run-claude == 'true'
+    if: |
+      needs.fork-check.outputs.run-claude == 'true' &&
+      github.event.pull_request == null &&
+      github.event.issue.pull_request == null
     # This job calls Claude, so it runs on GitHub's egress-firewall runner, which
     # filters the job's outbound network traffic (allow list: .github/egress-firewall.yaml).
     runs-on: ubuntu-24.04-firewall
@@ -66,8 +69,7 @@ jobs:
         with:
           fetch-depth: 1
 
-      # Only an ordinary issue comment uses AGENT_BACKEND. A comment on a pull
-      # request is not an ordinary issue comment and keeps the Claude path.
+      # Issue opened and assigned events keep the legacy Claude path.
       - name: Select the issue-comment backend
         id: select
         if: github.event_name == 'issue_comment' && github.event.issue.pull_request == null
@@ -87,15 +89,11 @@ jobs:
           echo "backend=${backend}" >> "$GITHUB_OUTPUT"
           echo "Selected backend: ${backend}"
 
-      # Every other trigger keeps the legacy Claude path and its explicit auto
-      # permission mode. The conditional expression is literal so the workflow
-      # hardening check can audit this step.
       - name: Run Claude Code
         id: claude
         if: |
-          github.event_name != 'issue_comment' ||
-          github.event.issue.pull_request != null ||
-          steps.select.outputs.backend == 'claude'
+          github.event_name == 'issues' ||
+          (steps.select.outputs.backend == 'claude' && vars.CLAUDE_GATEWAY_ENABLED != 'true')
         uses: cityofstars-UniApp/claude-code-action@codex
         with:
           agent_backend: claude
@@ -118,6 +116,20 @@ jobs:
             --append-system-prompt "A safety review decides whether a command such as bun test may run, and the action denies such commands on pull requests whose author is not confirmed to have write access. If one is denied, do not try the others or ask for changes to allowedTools. On an issue, say what you could not run. On a pull request, call mcp__github_ci__get_ci_status and report the newest run named CI, which is ci.yml. Only a success conclusion means it passed. action_required means a maintainer has not approved it yet, and a run without a conclusion has not finished. Say that the result is for the latest commit of the pull request and not for edits you made, and that the pull request can change its own workflows, so a maintainer should check the run."
             --model "claude-opus-4-7"
             --permission-mode auto
+
+      - name: Run managed Claude Code
+        id: claude-managed
+        if: steps.select.outputs.backend == 'claude' && vars.CLAUDE_GATEWAY_ENABLED == 'true'
+        uses: cityofstars-UniApp/claude-code-action@codex
+        with:
+          agent_backend: claude
+          trigger_phrase: "@agent"
+          managed_cli: "true"
+          claude_args: --permission-mode auto
+          claude_gateway_enabled: ${{ vars.CLAUDE_GATEWAY_ENABLED || 'false' }}
+          claude_gateway_main_model: ${{ vars.CLAUDE_GATEWAY_MAIN_MODEL }}
+          claude_main_api_key: ${{ vars.CLAUDE_GATEWAY_ENABLED == 'true' && secrets.CLAUDE_MAIN_API_KEY || '' }}
+          claude_subagent_api_key: ${{ vars.CLAUDE_GATEWAY_ENABLED == 'true' && secrets.CLAUDE_SUBAGENT_API_KEY || '' }}
 
       # The action steps below use literal backend IDs, not a forwarded input,
       # so hardening can audit each backend's inputs and environment separately.
@@ -150,4 +162,80 @@ jobs:
           trigger_phrase: "@agent"
           model: ${{ vars.CODEBUDDY_MODEL }}
           managed_cli: "true"
+          codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
+
+  pr-mention:
+    needs: fork-check
+    if: |
+      needs.fork-check.outputs.run-claude == 'true' &&
+      (github.event.pull_request != null || github.event.issue.pull_request != null)
+    runs-on: ubuntu-24.04-firewall
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Select the pull request backend
+        id: select
+        shell: bash
+        env:
+          AGENT_BACKEND: ${{ vars.AGENT_BACKEND }}
+        run: |
+          set -euo pipefail
+          backend="${AGENT_BACKEND:-codex}"
+          case "${backend}" in
+            claude|codex|codebuddy) ;;
+            *)
+              echo "::error::AGENT_BACKEND must be empty or one of claude, codex, codebuddy." >&2
+              exit 1
+              ;;
+          esac
+          echo "backend=${backend}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout the default branch
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Run Claude Code
+        id: claude
+        if: steps.select.outputs.backend == 'claude'
+        uses: cityofstars-UniApp/claude-code-action@codex
+        with:
+          agent_backend: claude
+          managed_pr: mention
+          managed_cli: "true"
+          trigger_phrase: "@agent"
+          claude_args: --permission-mode auto
+          claude_gateway_enabled: ${{ vars.CLAUDE_GATEWAY_ENABLED || 'false' }}
+          claude_gateway_main_model: ${{ vars.CLAUDE_GATEWAY_MAIN_MODEL }}
+          claude_main_api_key: ${{ vars.CLAUDE_GATEWAY_ENABLED == 'true' && secrets.CLAUDE_MAIN_API_KEY || '' }}
+          claude_subagent_api_key: ${{ vars.CLAUDE_GATEWAY_ENABLED == 'true' && secrets.CLAUDE_SUBAGENT_API_KEY || '' }}
+
+      - name: Run Codex
+        id: codex
+        if: steps.select.outputs.backend == 'codex'
+        uses: cityofstars-UniApp/claude-code-action@codex
+        with:
+          agent_backend: codex
+          managed_pr: mention
+          managed_cli: "true"
+          trigger_phrase: "@agent"
+          model: ${{ vars.CODEX_MODEL }}
+          codex_api_key: ${{ secrets.CODEX_API_KEY }}
+          codex_gateway_enabled: ${{ vars.CODEX_GATEWAY_ENABLED || 'false' }}
+          codex_main_api_key: ${{ vars.CODEX_GATEWAY_ENABLED == 'true' && secrets.CODEX_MAIN_API_KEY || '' }}
+          codex_subagent_api_key: ${{ vars.CODEX_GATEWAY_ENABLED == 'true' && secrets.CODEX_SUBAGENT_API_KEY || '' }}
+
+      - name: Run CodeBuddy
+        id: codebuddy
+        if: steps.select.outputs.backend == 'codebuddy'
+        uses: cityofstars-UniApp/claude-code-action@codex
+        with:
+          agent_backend: codebuddy
+          managed_pr: mention
+          managed_cli: "true"
+          trigger_phrase: "@agent"
+          model: ${{ vars.CODEBUDDY_MODEL }}
           codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}

@@ -6,36 +6,71 @@ on:
 
 jobs:
   review:
-    # Skip on fork PRs since they can't mint the OIDC token used for Claude API auth
     if: github.event.pull_request.head.repo.full_name == github.repository
-    # This job calls Claude, so it runs on GitHub's egress-firewall runner, which
-    # filters the job's outbound network traffic (allow list: .github/egress-firewall.yaml).
     runs-on: ubuntu-24.04-firewall
     permissions:
       contents: read
       pull-requests: write
-      id-token: write
     steps:
-      - name: Checkout repository
+      - name: Select the pull request backend
+        id: select
+        shell: bash
+        env:
+          AGENT_BACKEND: ${{ vars.AGENT_BACKEND }}
+        run: |
+          set -euo pipefail
+          backend="${AGENT_BACKEND:-codex}"
+          case "${backend}" in
+            claude|codex|codebuddy) ;;
+            *)
+              echo "::error::AGENT_BACKEND must be empty or one of claude, codex, codebuddy." >&2
+              exit 1
+              ;;
+          esac
+          echo "backend=${backend}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout the default branch
         uses: actions/checkout@v6
         with:
+          ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 1
+          persist-credentials: false
 
-      - name: PR Review with Progress Tracking
+      - name: Run Claude Code
+        id: claude
+        if: steps.select.outputs.backend == 'claude'
         uses: cityofstars-UniApp/claude-code-action@codex
         with:
-          # Authenticate to the Claude API via Workload Identity Federation
-          # (the workflow's OIDC token is exchanged for a short-lived access
-          # token) instead of a static API key. See docs/setup.md.
-          anthropic_federation_rule_id: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
-          anthropic_organization_id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
-          anthropic_service_account_id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          agent_backend: claude
+          managed_pr: review
+          managed_cli: "true"
+          claude_args: --permission-mode auto
+          claude_gateway_enabled: ${{ vars.CLAUDE_GATEWAY_ENABLED || 'false' }}
+          claude_gateway_main_model: ${{ vars.CLAUDE_GATEWAY_MAIN_MODEL }}
+          claude_main_api_key: ${{ vars.CLAUDE_GATEWAY_ENABLED == 'true' && secrets.CLAUDE_MAIN_API_KEY || '' }}
+          claude_subagent_api_key: ${{ vars.CLAUDE_GATEWAY_ENABLED == 'true' && secrets.CLAUDE_SUBAGENT_API_KEY || '' }}
 
-          prompt: "/review-pr REPO: ${{ github.repository }} PR_NUMBER: ${{ github.event.pull_request.number }}"
-          # --permission-mode auto: a tool call that needs permission and is outside --allowedTools
-          # below and the allowed-tools list in .claude/commands/review-pr.md runs only if Claude
-          # Code's safety review passes it.
-          claude_args: |
-            --permission-mode auto
-            --allowedTools "mcp__github_inline_comment__create_inline_comment"
-            --model "claude-opus-4-7"
+      - name: Run Codex
+        id: codex
+        if: steps.select.outputs.backend == 'codex'
+        uses: cityofstars-UniApp/claude-code-action@codex
+        with:
+          agent_backend: codex
+          managed_pr: review
+          managed_cli: "true"
+          model: ${{ vars.CODEX_MODEL }}
+          codex_api_key: ${{ secrets.CODEX_API_KEY }}
+          codex_gateway_enabled: ${{ vars.CODEX_GATEWAY_ENABLED || 'false' }}
+          codex_main_api_key: ${{ vars.CODEX_GATEWAY_ENABLED == 'true' && secrets.CODEX_MAIN_API_KEY || '' }}
+          codex_subagent_api_key: ${{ vars.CODEX_GATEWAY_ENABLED == 'true' && secrets.CODEX_SUBAGENT_API_KEY || '' }}
+
+      - name: Run CodeBuddy
+        id: codebuddy
+        if: steps.select.outputs.backend == 'codebuddy'
+        uses: cityofstars-UniApp/claude-code-action@codex
+        with:
+          agent_backend: codebuddy
+          managed_pr: review
+          managed_cli: "true"
+          model: ${{ vars.CODEBUDDY_MODEL }}
+          codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}

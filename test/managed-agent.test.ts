@@ -328,7 +328,7 @@ describe("managed agent", () => {
       packageVersion: "0.173.0-linux-x64",
       cliVersion: "0.173.0",
       credentialNames: ["CODEX_API_KEY"],
-      codexFallbackEntry: "vendor/x86_64-unknown-linux-musl/bin/codex",
+      fallbackEntry: "vendor/x86_64-unknown-linux-musl/bin/codex",
     });
     expect(MANAGED_AGENT_PINS.codebuddy).toMatchObject({
       packageName: "@tencent-ai/codebuddy-code",

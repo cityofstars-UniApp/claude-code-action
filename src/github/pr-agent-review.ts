@@ -18,6 +18,7 @@ const MAX_DIFF_FILES = 300;
 const MAX_REPORT_CHARS = 100_000;
 const MAX_SUMMARY_CHARS = 16_000;
 const MAX_FINDING_CHARS = 8_000;
+const MAX_PUBLICATION_BODY_CHARS = 60_000;
 
 export type PrAgentReviewKind = "mention" | "review";
 
@@ -660,6 +661,12 @@ function parseReport(
     findings.push({ path, line, body });
   }
 
+  const bodyLength =
+    summary.length +
+    findings.reduce((total, finding) => total + finding.body.length, 0);
+  if (bodyLength > MAX_PUBLICATION_BODY_CHARS) {
+    return invalid("The report exceeds the publication body limit.");
+  }
   return { summary, findings };
 }
 

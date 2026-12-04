@@ -7,9 +7,9 @@
 | GitHub event                                 | Workflow filter                       | Backend                          |
 | -------------------------------------------- | ------------------------------------- | -------------------------------- |
 | `issue_comment.created` on an ordinary Issue | Comment body contains `@agent`        | `AGENT_BACKEND`, default `codex` |
-| `issue_comment.created` on a PR              | Comment body contains `@agent`        | Claude                           |
-| `pull_request_review_comment.created`        | Comment body contains `@agent`        | Claude                           |
-| `pull_request_review.submitted`              | Review body contains `@agent`         | Claude                           |
+| `issue_comment.created` on a PR              | Comment body contains `@agent`        | `AGENT_BACKEND`, default `codex` |
+| `pull_request_review_comment.created`        | Comment body contains `@agent`        | `AGENT_BACKEND`, default `codex` |
+| `pull_request_review.submitted`              | Review body contains `@agent`         | `AGENT_BACKEND`, default `codex` |
 | `issues.opened` or `issues.assigned`         | Issue title or body contains `@agent` | Claude                           |
 
 The workflow checks for a substring before the Action validates the trigger and actor. The Action checks the title and body on Issue creation. Assignment requires an `assignee_trigger`, which this workflow leaves unset.
@@ -20,6 +20,8 @@ The workflow checks for a substring before the Action validates the trigger and 
 2. The `claude` job runs on `ubuntu-24.04-firewall` after that gate. It has `contents`, `pull-requests`, `issues`, and `id-token` write access and `actions: read`. It checks out the repository and runs the selector for ordinary Issue comments. An invalid `AGENT_BACKEND` fails the job. Each step calls the fork's root Action at `@codex` with a literal backend and `trigger_phrase: "@agent"`. [Egress policy](../../.github/egress-firewall.yaml)
 
 ## Settings and Action calls
+
+The `pr-mention` job uses the same fork gate and firewall runner with `contents: read` and `pull-requests: write`. It checks out the default branch at depth 1 with credential persistence disabled and passes `managed_pr: mention`, `managed_cli: "true"`, and `trigger_phrase: "@agent"` to the selected backend. Both selectors accept `claude`, `codex`, and `codebuddy`.
 
 All backend steps use the job's built-in token without an explicit token input. New tracking comments are posted as `github-actions[bot]`.
 
@@ -33,4 +35,6 @@ See the [root Action reference](../actions/root-action.md#inputs-and-runtime-map
 
 ## Results
 
-The Action reports progress in a tracking comment. On managed success with changes, the Action commits and pushes a task branch and reports it in the comment and run summary. The maintainer opens the PR from that branch. No-change and unsuccessful runs report their outcome. [Setup](../setup.md) · [Verification status](../README.md#verification-status)
+Managed PR mentions use the backend settings above for Codex and CodeBuddy. For Claude, they require `CLAUDE_GATEWAY_ENABLED=true`, `CLAUDE_GATEWAY_MAIN_MODEL`, and both gateway secrets, `CLAUDE_MAIN_API_KEY` and `CLAUDE_SUBAGENT_API_KEY`. The Claude PR step passes `--permission-mode auto` and authenticates through the gateway. Ordinary Issue comments that select Claude can enable the same settings to use the managed task branch path. Gateway-off Claude Issue comments and Issue opened or assigned events use the federation settings above.
+
+For Issues, the Action reports progress in a tracking comment. On managed success with changes, the Action commits and pushes a task branch and reports it in the comment and run summary. The maintainer opens the PR from that branch. For PR mentions, the host publishes the response from the isolated review run. Hosted acceptance is pending. [Managed PR modes](../actions/root-action.md#managed-pr-modes)

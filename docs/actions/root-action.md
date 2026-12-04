@@ -20,6 +20,14 @@ GitHub operations use the current job's `${{ github.token }}`. The Action passes
 
 Managed runs derive the workspace and profile from the task. Leave `agent_config`, `agent_version`, `path_to_agent_executable`, `working_directory`, `resume_session`, and `output_schema_file` empty. Use `agent_args: "[]"`, `execution_format: auto`, and `capture_native_output: "false"`. See the [backend references](../base-action/backend/README.md) for CLI invocation and credential boundaries.
 
+### Managed PR modes
+
+Set `managed_pr: mention` for PR conversation comments, inline review comments, and submitted reviews that include the configured `trigger_phrase`. Set `managed_pr: review` for automatic review on `pull_request.opened` and leave `prompt` empty. Both modes select managed execution for a same-repository PR. The repository workflows also pass `managed_cli: "true"`.
+
+The Action host fetches bounded PR context and the diff through GitHub and gives the CLI a review prompt in an isolated empty workspace. The host keeps the GitHub job token and validates the report against the captured diff and current PR state before publishing the response. Publication can include right-side inline findings on changed lines. Managed PR jobs need `contents: read` and `pull-requests: write`. [PR mention workflow](../workflows/claude.md) · [Automatic review workflow](../workflows/claude-review.md)
+
+Managed Claude requires `claude_gateway_enabled: "true"`, an explicit `claude_gateway_main_model`, and the pair `claude_main_api_key` and `claude_subagent_api_key`. The loopback Messages gateway routes the configured main model to Allin AI and `deepseek-v4.1-flash` to OpenCode Go. The host keeps both upstream keys and supplies a per-run loopback token to the CLI. Keep `--permission-mode auto` in the workflow. [Verification status](../README.md#verification-status)
+
 ### GitHub and Claude compatibility inputs
 
 | Input group                                                                                                                                                                                      | Defaults and use                                                                                                                                                                       |

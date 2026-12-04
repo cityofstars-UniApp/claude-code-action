@@ -8,42 +8,63 @@ Set variables under **Settings → Secrets and variables → Actions → Variabl
 
 <!-- BEGIN GENERATED: github-variables -->
 
-| GitHub variable                | Workflow file                                                                      | Job / step · field                                                              | Use             |
-| ------------------------------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | --------------- |
-| `AGENT_ARGS`                   | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.agent_args`                                                       | Value           |
-| `AGENT_BACKEND`                | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / select · env.AGENT_BACKEND`                                           | Value           |
-| `AGENT_BACKEND`                | [`.github/workflows/agent-run.yml`](../../.github/workflows/agent-run.yml)         | `agent-run / select · env.REPOSITORY_DEFAULT_BACKEND`                           | Value           |
-| `AGENT_BACKEND`                | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.repository_default_backend`                                       | Value           |
-| `AGENT_CONFIG`                 | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.agent_config`                                                     | Value           |
-| `AGENT_INSTALL_POLICY`         | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.install_policy`                                                   | Value           |
-| `AGENT_TIMEOUT_SECONDS`        | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.timeout_seconds`                                                  | Value           |
-| `ANTHROPIC_FEDERATION_RULE_ID` | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / claude · with.anthropic_federation_rule_id`                           | Value           |
-| `ANTHROPIC_FEDERATION_RULE_ID` | [`.github/workflows/claude-review.yml`](../../.github/workflows/claude-review.yml) | `review / PR Review with Progress Tracking · with.anthropic_federation_rule_id` | Value           |
-| `ANTHROPIC_ORGANIZATION_ID`    | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / claude · with.anthropic_organization_id`                              | Value           |
-| `ANTHROPIC_ORGANIZATION_ID`    | [`.github/workflows/claude-review.yml`](../../.github/workflows/claude-review.yml) | `review / PR Review with Progress Tracking · with.anthropic_organization_id`    | Value           |
-| `ANTHROPIC_SERVICE_ACCOUNT_ID` | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / claude · with.anthropic_service_account_id`                           | Value           |
-| `ANTHROPIC_SERVICE_ACCOUNT_ID` | [`.github/workflows/claude-review.yml`](../../.github/workflows/claude-review.yml) | `review / PR Review with Progress Tracking · with.anthropic_service_account_id` | Value           |
-| `CLAUDE_CLI_PATH`              | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.claude_cli_path`                                                  | Value           |
-| `CLAUDE_CLI_VERSION`           | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.claude_cli_version`                                               | Value           |
-| `CLAUDE_MODEL`                 | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.claude_model`                                                     | Value           |
-| `CODEBUDDY_CLI_PATH`           | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.codebuddy_cli_path`                                               | Value           |
-| `CODEBUDDY_CLI_VERSION`        | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.codebuddy_cli_version`                                            | Value           |
-| `CODEBUDDY_MODEL`              | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / codebuddy · with.model`                                               | Value           |
-| `CODEBUDDY_MODEL`              | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.codebuddy_model`                                                  | Value           |
-| `CODEX_CLI_PATH`               | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.codex_cli_path`                                                   | Value           |
-| `CODEX_CLI_VERSION`            | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.codex_cli_version`                                                | Value           |
-| `CODEX_GATEWAY_ENABLED`        | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / codex · with.codex_gateway_enabled`                                   | Value           |
-| `CODEX_GATEWAY_ENABLED`        | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / codex · with.codex_main_api_key`                                      | Credential gate |
-| `CODEX_GATEWAY_ENABLED`        | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / codex · with.codex_subagent_api_key`                                  | Credential gate |
-| `CODEX_MODEL`                  | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / codex · with.model`                                                   | Value           |
-| `CODEX_MODEL`                  | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.codex_model`                                                      | Value           |
+| GitHub variable                | Workflow file                                                                      | Job / step · field                                         | Use             |
+| ------------------------------ | ---------------------------------------------------------------------------------- | ---------------------------------------------------------- | --------------- |
+| `AGENT_ARGS`                   | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.agent_args`                                  | Value           |
+| `AGENT_BACKEND`                | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / select · env.AGENT_BACKEND`                      | Value           |
+| `AGENT_BACKEND`                | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `pr-mention / select · env.AGENT_BACKEND`                  | Value           |
+| `AGENT_BACKEND`                | [`.github/workflows/claude-review.yml`](../../.github/workflows/claude-review.yml) | `review / select · env.AGENT_BACKEND`                      | Value           |
+| `AGENT_BACKEND`                | [`.github/workflows/agent-run.yml`](../../.github/workflows/agent-run.yml)         | `agent-run / select · env.REPOSITORY_DEFAULT_BACKEND`      | Value           |
+| `AGENT_BACKEND`                | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.repository_default_backend`                  | Value           |
+| `AGENT_CONFIG`                 | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.agent_config`                                | Value           |
+| `AGENT_INSTALL_POLICY`         | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.install_policy`                              | Value           |
+| `AGENT_TIMEOUT_SECONDS`        | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.timeout_seconds`                             | Value           |
+| `ANTHROPIC_FEDERATION_RULE_ID` | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / claude · with.anthropic_federation_rule_id`      | Value           |
+| `ANTHROPIC_ORGANIZATION_ID`    | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / claude · with.anthropic_organization_id`         | Value           |
+| `ANTHROPIC_SERVICE_ACCOUNT_ID` | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / claude · with.anthropic_service_account_id`      | Value           |
+| `CLAUDE_CLI_PATH`              | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.claude_cli_path`                             | Value           |
+| `CLAUDE_CLI_VERSION`           | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.claude_cli_version`                          | Value           |
+| `CLAUDE_GATEWAY_ENABLED`       | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / claude-managed · with.claude_gateway_enabled`    | Value           |
+| `CLAUDE_GATEWAY_ENABLED`       | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / claude-managed · with.claude_main_api_key`       | Credential gate |
+| `CLAUDE_GATEWAY_ENABLED`       | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / claude-managed · with.claude_subagent_api_key`   | Credential gate |
+| `CLAUDE_GATEWAY_ENABLED`       | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `pr-mention / claude · with.claude_gateway_enabled`        | Value           |
+| `CLAUDE_GATEWAY_ENABLED`       | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `pr-mention / claude · with.claude_main_api_key`           | Credential gate |
+| `CLAUDE_GATEWAY_ENABLED`       | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `pr-mention / claude · with.claude_subagent_api_key`       | Credential gate |
+| `CLAUDE_GATEWAY_ENABLED`       | [`.github/workflows/claude-review.yml`](../../.github/workflows/claude-review.yml) | `review / claude · with.claude_gateway_enabled`            | Value           |
+| `CLAUDE_GATEWAY_ENABLED`       | [`.github/workflows/claude-review.yml`](../../.github/workflows/claude-review.yml) | `review / claude · with.claude_main_api_key`               | Credential gate |
+| `CLAUDE_GATEWAY_ENABLED`       | [`.github/workflows/claude-review.yml`](../../.github/workflows/claude-review.yml) | `review / claude · with.claude_subagent_api_key`           | Credential gate |
+| `CLAUDE_GATEWAY_MAIN_MODEL`    | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / claude-managed · with.claude_gateway_main_model` | Value           |
+| `CLAUDE_GATEWAY_MAIN_MODEL`    | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `pr-mention / claude · with.claude_gateway_main_model`     | Value           |
+| `CLAUDE_GATEWAY_MAIN_MODEL`    | [`.github/workflows/claude-review.yml`](../../.github/workflows/claude-review.yml) | `review / claude · with.claude_gateway_main_model`         | Value           |
+| `CLAUDE_MODEL`                 | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.claude_model`                                | Value           |
+| `CODEBUDDY_CLI_PATH`           | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.codebuddy_cli_path`                          | Value           |
+| `CODEBUDDY_CLI_VERSION`        | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.codebuddy_cli_version`                       | Value           |
+| `CODEBUDDY_MODEL`              | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / codebuddy · with.model`                          | Value           |
+| `CODEBUDDY_MODEL`              | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `pr-mention / codebuddy · with.model`                      | Value           |
+| `CODEBUDDY_MODEL`              | [`.github/workflows/claude-review.yml`](../../.github/workflows/claude-review.yml) | `review / codebuddy · with.model`                          | Value           |
+| `CODEBUDDY_MODEL`              | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.codebuddy_model`                             | Value           |
+| `CODEX_CLI_PATH`               | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.codex_cli_path`                              | Value           |
+| `CODEX_CLI_VERSION`            | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.codex_cli_version`                           | Value           |
+| `CODEX_GATEWAY_ENABLED`        | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / codex · with.codex_gateway_enabled`              | Value           |
+| `CODEX_GATEWAY_ENABLED`        | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / codex · with.codex_main_api_key`                 | Credential gate |
+| `CODEX_GATEWAY_ENABLED`        | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / codex · with.codex_subagent_api_key`             | Credential gate |
+| `CODEX_GATEWAY_ENABLED`        | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `pr-mention / codex · with.codex_gateway_enabled`          | Value           |
+| `CODEX_GATEWAY_ENABLED`        | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `pr-mention / codex · with.codex_main_api_key`             | Credential gate |
+| `CODEX_GATEWAY_ENABLED`        | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `pr-mention / codex · with.codex_subagent_api_key`         | Credential gate |
+| `CODEX_GATEWAY_ENABLED`        | [`.github/workflows/claude-review.yml`](../../.github/workflows/claude-review.yml) | `review / codex · with.codex_gateway_enabled`              | Value           |
+| `CODEX_GATEWAY_ENABLED`        | [`.github/workflows/claude-review.yml`](../../.github/workflows/claude-review.yml) | `review / codex · with.codex_main_api_key`                 | Credential gate |
+| `CODEX_GATEWAY_ENABLED`        | [`.github/workflows/claude-review.yml`](../../.github/workflows/claude-review.yml) | `review / codex · with.codex_subagent_api_key`             | Credential gate |
+| `CODEX_MODEL`                  | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / codex · with.model`                              | Value           |
+| `CODEX_MODEL`                  | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `pr-mention / codex · with.model`                          | Value           |
+| `CODEX_MODEL`                  | [`.github/workflows/claude-review.yml`](../../.github/workflows/claude-review.yml) | `review / codex · with.model`                              | Value           |
+| `CODEX_MODEL`                  | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.codex_model`                                 | Value           |
 
 <!-- END GENERATED: github-variables -->
 
 The table shows where a value is read. A **Credential gate** decides whether the named Action field receives its secret. The current reusable workflow and the pinned caller template are listed separately. The template uses the single-platform interface. [Caller pin](../workflows/agent-run.md#results-and-caller-pin)
 
 - For ordinary Issue comments, an empty `AGENT_BACKEND` selects `codex`. PR comments and automatic PR reviews use Claude. For reusable tasks, an explicit backend takes precedence over the repository default. The selector reads `vars.AGENT_BACKEND` first, then the forwarded `repository_default_backend`, then defaults to `codex`. [Reusable selector](../workflows/agent-run.md#execution-flow)
-- When the model is unset, managed Codex and CodeBuddy use their CLI defaults. Gateway mode defaults to off. With the gateway enabled, Codex uses the main model from the versioned profile. The Issue and PR Claude steps set their models in `claude_args`. For a reusable Claude task, an empty `CLAUDE_MODEL` uses the Claude default.
+- When the model is unset, managed Codex and CodeBuddy use their CLI defaults. Gateway mode defaults to off. With the gateway enabled, Codex uses the main model from the versioned profile. Managed Claude requires an explicit Allin AI main model and both upstream keys. A gateway-off reusable Claude task with an empty `CLAUDE_MODEL` uses the Claude default. [Managed Claude inputs](../actions/root-action.md#managed-pr-modes)
 - The managed deadline defaults to 1,800 seconds and the install policy defaults to `auto`. The Claude installer runs unless the reusable caller supplies a supported `CLAUDE_CLI_PATH`. The Claude federation fields are covered in [setup](../setup.md#workload-identity-federation).
 
 The example also maps `AGENT_CONFIG`, `AGENT_ARGS`, `CODEX_CLI_PATH`, `CODEBUDDY_CLI_PATH`, and the three `*_CLI_VERSION` variables to compatibility inputs. Leave them unset for ordinary use. Managed runs accept `[]` for the argument list and use fixed config, executables, and versions. The reusable Claude selector accepts `CLAUDE_CLI_PATH` as an absolute path on the runner and requires `CLAUDE_CLI_VERSION` to be empty.

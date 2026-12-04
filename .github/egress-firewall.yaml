@@ -4,13 +4,12 @@
 mode: enforce
 allow:
   # Claude API: model requests, trading the workflow's GitHub identity token for a
-  # short-lived API token, and fetching the Claude GitHub App's token in claude.yml and
-  # claude-review.yml
+  # short-lived API token for the legacy Issue path in claude.yml.
   - api.anthropic.com
-  # GitHub API: calls made by the Action and the /review-pr command
+  # GitHub API: Action and workflow calls, including PR context and comments.
   - api.github.com
-  # Codex API: model requests from the managed Codex backend in claude.yml and
-  # the reusable agent workflow
+  # Codex API: model requests from the managed Codex backend in the Issue, PR
+  # and reusable workflows.
   - api.openai.com
   # Opt-in Codex Responses gateway: Allin AI main model and OpenCode Go subagent.
   - allincode.top

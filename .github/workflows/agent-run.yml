@@ -52,6 +52,16 @@ on:
         required: false
         type: string
         default: ""
+      claude_gateway_enabled:
+        description: "Use the managed Claude gateway profile."
+        required: false
+        type: boolean
+        default: false
+      claude_gateway_main_model:
+        description: "Exact Allin model ID. Required when the managed Claude gateway is enabled."
+        required: false
+        type: string
+        default: ""
       codex_model:
         description: "Codex model ID. Empty keeps the action's default."
         required: false
@@ -103,6 +113,12 @@ on:
         required: false
       claude_code_oauth_token:
         description: "Claude Code OAuth token for the Claude backend, as an alternative to anthropic_api_key."
+        required: false
+      claude_main_api_key:
+        description: "Upstream API key for the managed Claude gateway's main model."
+        required: false
+      claude_subagent_api_key:
+        description: "Upstream API key for the managed Claude gateway's subagent model."
         required: false
       codex_api_key:
         description: "Codex API key for the codex_api_key Action input."
@@ -431,28 +447,30 @@ jobs:
           persist-credentials: false
 
       # Separate conditional steps, one per backend, so hardening review can see
-      # which arguments each backend receives. Claude keeps the legacy contract
-      # and its explicit auto permission mode; the other backends never receive
-      # Claude-only arguments or credentials.
+      # which arguments and credentials each backend receives.
       - name: Run the Claude backend
         id: claude
         if: steps.select.outputs.backend == 'claude'
-        uses: cityofstars-UniApp/claude-code-action@e80b2cc66def614edaab004711619b1e226ac856
+        uses: cityofstars-UniApp/claude-code-action@5903615d1eb8d66a1cd87c323fc8909baf42f9df
         with:
           agent_backend: claude
           prompt: ${{ inputs.prompt }}
-          anthropic_api_key: ${{ secrets.anthropic_api_key }}
-          claude_code_oauth_token: ${{ secrets.claude_code_oauth_token }}
-          path_to_claude_code_executable: ${{ steps.select.outputs.cli_path }}
+          anthropic_api_key: ${{ !inputs.claude_gateway_enabled && secrets.anthropic_api_key || '' }}
+          claude_code_oauth_token: ${{ !inputs.claude_gateway_enabled && secrets.claude_code_oauth_token || '' }}
+          path_to_claude_code_executable: ${{ !inputs.claude_gateway_enabled && steps.select.outputs.cli_path || '' }}
+          claude_gateway_enabled: ${{ inputs.claude_gateway_enabled && 'true' || 'false' }}
+          claude_gateway_main_model: ${{ inputs.claude_gateway_main_model }}
+          claude_main_api_key: ${{ inputs.claude_gateway_enabled && secrets.claude_main_api_key || '' }}
+          claude_subagent_api_key: ${{ inputs.claude_gateway_enabled && secrets.claude_subagent_api_key || '' }}
           claude_args: |
             --permission-mode auto
         env:
-          ANTHROPIC_MODEL: ${{ steps.select.outputs.model }}
+          ANTHROPIC_MODEL: ${{ !inputs.claude_gateway_enabled && steps.select.outputs.model || '' }}
 
       - name: Run the Codex backend
         id: codex
         if: steps.select.outputs.backend == 'codex'
-        uses: cityofstars-UniApp/claude-code-action@e80b2cc66def614edaab004711619b1e226ac856
+        uses: cityofstars-UniApp/claude-code-action@5903615d1eb8d66a1cd87c323fc8909baf42f9df
         with:
           agent_backend: codex
           managed_cli: "true"
@@ -468,7 +486,7 @@ jobs:
       - name: Run the CodeBuddy backend
         id: codebuddy
         if: steps.select.outputs.backend == 'codebuddy'
-        uses: cityofstars-UniApp/claude-code-action@e80b2cc66def614edaab004711619b1e226ac856
+        uses: cityofstars-UniApp/claude-code-action@5903615d1eb8d66a1cd87c323fc8909baf42f9df
         with:
           agent_backend: codebuddy
           managed_cli: "true"

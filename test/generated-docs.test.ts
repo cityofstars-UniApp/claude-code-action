@@ -32,7 +32,11 @@ test("workflow variable references identify Action values and credential gates",
     use: "Value",
   });
   expect(
-    issue.filter(({ variable }) => variable === "CODEX_GATEWAY_ENABLED"),
+    issue.filter(
+      ({ variable, destination }) =>
+        variable === "CODEX_GATEWAY_ENABLED" &&
+        destination.startsWith("claude / "),
+    ),
   ).toEqual([
     {
       variable: "CODEX_GATEWAY_ENABLED",
@@ -52,11 +56,32 @@ test("workflow variable references identify Action values and credential gates",
   ]);
 
   const review = await variablesIn(".github/workflows/claude-review.yml");
-  expect(review.map(({ variable }) => variable)).toEqual([
-    "ANTHROPIC_FEDERATION_RULE_ID",
-    "ANTHROPIC_ORGANIZATION_ID",
-    "ANTHROPIC_SERVICE_ACCOUNT_ID",
-  ]);
+  expect(review.some(({ variable }) => variable.startsWith("ANTHROPIC_"))).toBe(
+    false,
+  );
+  for (const [references, job, claude] of [
+    [issue, "claude", "claude-managed"],
+    [issue, "pr-mention", "claude"],
+    [review, "review", "claude"],
+  ] as const) {
+    expect(references).toContainEqual({
+      variable: "AGENT_BACKEND",
+      destination: `${job} / select · env.AGENT_BACKEND`,
+      use: "Value",
+    });
+    expect(references).toContainEqual({
+      variable: "CLAUDE_GATEWAY_MAIN_MODEL",
+      destination: `${job} / ${claude} · with.claude_gateway_main_model`,
+      use: "Value",
+    });
+    for (const role of ["main", "subagent"]) {
+      expect(references).toContainEqual({
+        variable: "CLAUDE_GATEWAY_ENABLED",
+        destination: `${job} / ${claude} · with.claude_${role}_api_key`,
+        use: "Credential gate",
+      });
+    }
+  }
 
   expect(await variablesIn(".github/workflows/agent-run.yml")).toContainEqual({
     variable: "AGENT_BACKEND",
