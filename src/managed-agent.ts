@@ -1217,6 +1217,7 @@ function createManagedBackend(
                 "Managed model routing credentials are missing or incompatible",
               );
             }
+            diagnosticContext.route = decision.gateway ? "gateway" : "direct";
 
             if (pin.backend === "claude") {
               if (decision.gateway) {
