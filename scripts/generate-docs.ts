@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { format, resolveConfig } from "prettier";
+import { codexDocsBlocks } from "./codex-docs";
 
 export const repositoryRoot = resolve(import.meta.dir, "..");
 export const regenerationCommand = "bun run docs:generate";
@@ -118,6 +119,10 @@ const generatedPages: readonly GeneratedPage[] = [
   {
     path: "docs/guides/configuration.md",
     blocks: { "github-variables": renderWorkflowVariables },
+  },
+  {
+    path: "docs/base-action/backend/codex.md",
+    blocks: codexDocsBlocks,
   },
 ];
 
