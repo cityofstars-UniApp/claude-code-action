@@ -1157,6 +1157,26 @@ describe("reusable agent workflow", () => {
     }
   });
 
+  test.skipIf(SHALLOW_CHECKOUT)(
+    "allows both gateway upstreams from the pinned Action under the repository firewall",
+    () => {
+      const profilePath = "src/codex/gateway-profile.json";
+      const profile = JSON.parse(
+        defined(commitFile(pinnedRevision(), profilePath), profilePath),
+      ) as { main: { baseUrl: string }; subagent: { baseUrl: string } };
+      const policy = Bun.YAML.parse(egressPolicyText) as {
+        mode: string;
+        allow: string[];
+      };
+
+      expect(policy.mode).toBe("enforce");
+      expect(policy.allow).toContain(new URL(profile.main.baseUrl).hostname);
+      expect(policy.allow).toContain(
+        new URL(profile.subagent.baseUrl).hostname,
+      );
+    },
+  );
+
   test("keeps Claude on its legacy contract with auto permission mode", () => {
     const claude = step("claude");
     const args = defined(stringWith(claude, "claude_args"), "claude_args");

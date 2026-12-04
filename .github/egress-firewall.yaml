@@ -13,6 +13,9 @@ allow:
   # Codex API: model requests from the managed Codex backend in claude.yml and
   # the reusable agent workflow
   - api.openai.com
+  # Opt-in Codex Responses gateway: Allin AI main model and OpenCode Go subagent.
+  - allincode.top
+  - opencode.ai
   # CodeBuddy international model requests. The fixed CLI 2.188.1 declares
   # https://www.codebuddy.ai as its default endpoint in product.json.
   - www.codebuddy.ai
