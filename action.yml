@@ -303,6 +303,15 @@ runs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends bubblewrap
         fi
+        current_userns="$(sysctl -n kernel.unprivileged_userns_clone 2>/dev/null || true)"
+        if [[ -n "$current_userns" && "$current_userns" != "1" ]]; then
+          sudo sysctl -w kernel.unprivileged_userns_clone=1
+        fi
+        # Ubuntu 24.04 AppArmor blocks the user/network namespaces bwrap needs.
+        current_apparmor="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || true)"
+        if [[ -n "$current_apparmor" && "$current_apparmor" != "0" ]]; then
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        fi
 
     - name: Run Claude Code Action
       id: run

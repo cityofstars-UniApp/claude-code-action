@@ -300,9 +300,8 @@ export function publishAgentDiagnostics(
  * step: writing `conclusion: failure` alone does not.
  */
 export function publishAgentOutcome(
-  outcome: AgentRunOutcome & {
-    readonly diagnostics?: AgentDiagnostics;
-  },
+  outcome: AgentRunOutcome,
+  diagnostics?: AgentDiagnostics,
 ): void {
   core.setOutput("conclusion", outcome.conclusion);
   core.setOutput("backend", outcome.backend);
@@ -320,7 +319,7 @@ export function publishAgentOutcome(
   if (nativeFile !== undefined) {
     core.setOutput("native_execution_file", nativeFile);
   }
-  publishAgentDiagnostics(outcome.diagnostics);
+  publishAgentDiagnostics(diagnostics);
   if (outcome.session !== undefined) {
     core.setOutput("session_id", outcome.session.id);
   }

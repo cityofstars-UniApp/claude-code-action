@@ -44,7 +44,12 @@ import {
   createAgentTaskWorkspace,
   publishAgentTaskChanges,
 } from "../github/operations/agent-task-changes";
-import { readManagedAgentDiagnostics, runManagedAgent } from "../managed-agent";
+import {
+  readManagedAgentDiagnostics,
+  runManagedAgent,
+  type ManagedAgentDiagnostics,
+  type ManagedAgentOutcome,
+} from "../managed-agent";
 import { prepareAgentMode } from "../modes/agent";
 import {
   checkContainsTrigger,
@@ -232,6 +237,14 @@ function deferred<T>(): Deferred<T> {
  * manifest is not readable. A missing report must never fail the step: it is a
  * reporting concern, and the outcome itself is already published.
  */
+function withoutManagedDiagnostics(
+  outcome: ManagedAgentOutcome,
+): AgentRunOutcome {
+  const { diagnostics, ...plain } = outcome;
+  void diagnostics;
+  return plain;
+}
+
 function tryReadAgentReport(
   outcome: AgentRunOutcome,
 ): ReturnType<typeof readNormalizedRunReport> | undefined {
@@ -424,6 +437,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
   let isFinishing = false;
   // The finalized outcome of an agent-contract run, when one exists.
   let agentOutcome: AgentRunOutcome | undefined;
+  let agentDiagnostics: ManagedAgentDiagnostics | undefined;
   let managedIssue = false;
   let taskPublished = false;
   let taskDirectory: string | undefined;
@@ -679,7 +693,9 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
         );
         prepareCompleted = true;
         assertAgentNotCancelled();
-        agentOutcome = await (dependencies.runManagedAgent ?? runManagedAgent)({
+        const managedOutcome = await (
+          dependencies.runManagedAgent ?? runManagedAgent
+        )({
           backend: managedBackend,
           inputs: actionInputs,
           cwd: workspace,
@@ -688,6 +704,8 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
           prompt: snapshot.prompt,
           signal: agentController.signal,
         });
+        agentDiagnostics = managedOutcome.diagnostics;
+        agentOutcome = withoutManagedDiagnostics(managedOutcome);
         assertAgentNotCancelled();
         if (agentOutcome.status === "success") {
           const publication = await publishPrAgentReview(
@@ -701,7 +719,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
             throw new Error(publication.message);
           }
         }
-        publishAgentOutcome(agentOutcome);
+        publishAgentOutcome(agentOutcome, agentDiagnostics);
         return;
       }
       const task = managedIssue
@@ -741,7 +759,9 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       );
       prepareCompleted = true;
       assertAgentNotCancelled();
-      agentOutcome = await (dependencies.runManagedAgent ?? runManagedAgent)({
+      const managedOutcome = await (
+        dependencies.runManagedAgent ?? runManagedAgent
+      )({
         backend: managedBackend,
         inputs: actionInputs,
         cwd: workspace,
@@ -750,6 +770,8 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
         prompt,
         signal: agentController.signal,
       });
+      agentDiagnostics = managedOutcome.diagnostics;
+      agentOutcome = withoutManagedDiagnostics(managedOutcome);
       if (agentOutcome.status === "success" && task && claudeBranch) {
         assertAgentNotCancelled();
         await task.setUpPublication();
@@ -764,7 +786,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       }
       claudeSuccess = agentOutcome.status === "success";
       executionFile = agentOutcome.artifacts.resultFile;
-      publishAgentOutcome(agentOutcome);
+      publishAgentOutcome(agentOutcome, agentDiagnostics);
       return;
     }
 
@@ -987,7 +1009,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       }
       // After the session guard restored `GITHUB_OUTPUT`: a session can write
       // step outputs, so the action's own outputs are published afterwards.
-      publishAgentOutcome(agentOutcome);
+      publishAgentOutcome(agentOutcome, agentDiagnostics);
       claudeSuccess = agentOutcome.conclusion === "success";
       executionFile = agentOutcome.artifacts.resultFile;
     } else {
