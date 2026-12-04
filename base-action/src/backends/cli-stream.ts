@@ -91,6 +91,8 @@ export function agentCliArguments(
     "--strict-mcp-config",
     "--setting-sources",
     "user",
+    "--settings",
+    '{"sandbox":{"enabled":false}}',
     "--permission-mode",
     readOnly ? "default" : "acceptEdits",
     "--tools",

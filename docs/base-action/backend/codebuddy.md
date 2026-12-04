@@ -23,6 +23,7 @@ The generated table is the documentation source for the managed CodeBuddy proces
 ```text
 codebuddy --print --verbose --output-format stream-json --input-format stream-json
   --no-session-persistence --strict-mcp-config --setting-sources user
+  --settings '{"sandbox":{"enabled":false}}'
   --permission-mode MODE --tools TOOLS --allowedTools TOOLS [--model MODEL]
 ```
 

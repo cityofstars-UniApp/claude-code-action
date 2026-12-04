@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import {
+  agentCliArguments,
   codeBuddyControlResponse,
   executeAgentCli,
   type CliBackendId,
@@ -133,4 +134,14 @@ test("allows only host-approved CodeBuddy tool requests", () => {
       },
     },
   });
+});
+
+test("CodeBuddy uses the host isolation instead of a nested sandbox", () => {
+  const args = agentCliArguments("codebuddy", {
+    model: "deepseek-v4.1-flash",
+    readOnly: false,
+  });
+  expect(args[args.indexOf("--settings") + 1]).toBe(
+    '{"sandbox":{"enabled":false}}',
+  );
 });
