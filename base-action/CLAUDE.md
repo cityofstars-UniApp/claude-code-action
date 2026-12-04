@@ -1,8 +1,14 @@
 # CLAUDE.md
 
-This file describes the standalone `base-action` package. The repository root
-also has its own `CLAUDE.md`; commands below are run from `base-action/` unless
-a command says "from the repository root".
+These notes cover the standalone `base-action` package and its shared library.
+Read the [repository instructions](../AGENTS.md) and [package contribution guide](CONTRIBUTING.md).
+Commands below run from `base-action/` unless marked otherwise.
+
+The [root Action](../docs/actions/root-action.md) imports this package's TypeScript directly.
+Its managed CLI host owns installation, isolation, credentials, and publication.
+That path is separate from the standalone composite's legacy Claude contract
+and closed backend-neutral SDK candidate. Do not use the managed host to infer
+standalone SDK capabilities.
 
 ## Common Commands
 
@@ -25,10 +31,10 @@ bun test test/action-metadata.test.ts base-action/test/readme.test.ts \
   --test-name-pattern '^(?!.*should let Bun clean up when the step is interrupted).*$'
 ```
 
-Those two groups are the offline harness: the first runs this package's tests,
-the second runs the outer action's metadata/README checks. Two Windows SIGINT
-cases are filtered because they depend on the runner's interrupt timing; do not
-delete their real assertions.
+These are focused offline checks: the first runs standalone contract and runtime
+tests, and the second checks root Action metadata and the standalone README.
+The second command filters the Windows timing-sensitive SIGINT cases; it does
+not replace their assertions or qualify process-tree control.
 
 The SDK transmission harness is explicit-only and is not named `*.test.ts`
 because it must not share a process with tests that call `mock.module()`:
@@ -148,7 +154,8 @@ stays execute-only. Do not add a public `skipSetup` switch or a resolvable
 - Metadata tests parse `action.yml` and assert step IDs, ordering, output
   targets and that the Claude installer runs only for `legacy-claude`.
 - The README test requires every declared input to appear in the Inputs table
-  in the same order and marks all thirteen backend-neutral inputs `candidate`.
+  in the same order and checks that all thirteen backend-neutral inputs are
+  marked `candidate`.
 - `test/sdk-qualification.ts` is explicit-only, as described above. It requires
   the three pinned SDKs in this package's unified `node_modules` and must not
   be part of a default run that mocks an SDK. A default `bun test` must stay

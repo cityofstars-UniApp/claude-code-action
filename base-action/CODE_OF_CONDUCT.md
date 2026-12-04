@@ -58,9 +58,11 @@ representative at an online or offline event.
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the community leaders responsible for enforcement at
-claude-code-action-coc@anthropic.com.
+Report abusive, harassing, or otherwise unacceptable behavior in this fork
+privately to its maintainers. If you do not have a private contact channel,
+ask a maintainer how to reach them without describing the incident in public.
+For behavior in the upstream project, see the [upstream-aligned Code of Conduct
+on `main`](https://github.com/cityofstars-UniApp/claude-code-action/blob/main/CODE_OF_CONDUCT.md).
 All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the

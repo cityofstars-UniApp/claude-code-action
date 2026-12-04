@@ -1,15 +1,9 @@
-# Security Policy
+# Security policy
 
-Thank you for helping us keep this action and the systems they interact with secure.
+## Reporting issues in this fork
 
-## Reporting Security Issues
+Report security issues introduced by the `codex` branch to the fork maintainer in private. Use GitHub's private vulnerability reporting option in this repository's Security tab if it is available. If it is not, ask the maintainer for a private channel without disclosing vulnerability details. Do not post a public reproduction, secrets, or logs containing credentials.
 
-This repository is maintained by [Anthropic](https://www.anthropic.com/).
+For an issue in the upstream project, follow the [upstream-aligned security policy on `main`](https://github.com/cityofstars-UniApp/claude-code-action/blob/main/SECURITY.md). That reporting program is not the reporting channel for fork-specific changes.
 
-The security of our systems and user data is Anthropic’s top priority. We appreciate the work of security researchers acting in good faith in identifying and reporting potential vulnerabilities.
-
-Our security program is managed on HackerOne and we ask that any validated vulnerability in this functionality be reported through their [submission form](https://hackerone.com/4f1f16ba-10d3-4d09-9ecc-c721aad90f24/embedded_submissions/new).
-
-## Anthropic Bug Bounty
-
-Our Bug Bounty Program Guidelines are defined on our [HackerOne program page](https://hackerone.com/anthropic).
+For workflow permissions, isolation, credentials, and publication rules, see the [security guide](docs/security.md).
