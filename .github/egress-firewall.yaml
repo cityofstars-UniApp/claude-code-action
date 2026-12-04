@@ -7,8 +7,7 @@ allow:
   # short-lived API token, and fetching the Claude GitHub App's token in claude.yml and
   # claude-review.yml
   - api.anthropic.com
-  # GitHub API: calls made by the Claude Code action, by gh in scripts/gh.sh and
-  # scripts/edit-issue-labels.sh, and by the /review-pr command
+  # GitHub API: calls made by the Action and the /review-pr command
   - api.github.com
   # Codex API: model requests from the managed Codex backend in claude.yml and
   # the reusable agent workflow

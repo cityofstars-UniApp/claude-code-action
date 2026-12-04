@@ -72,7 +72,7 @@ See the [current architecture](../architecture.md) for the implementation on thi
 | 外层策略         | `src/modes/tag/index.ts`、`src/modes/agent/parse-tools.ts`、`src/github/operations/config-paths.ts` 生成或解析 Claude 权限/MCP 参数   | 外层应生成中立意图或调用 backend 专用策略构建器                          |
 | 外层消费者       | `src/entrypoints/format-turns.ts`、`src/entrypoints/update-comment-link.ts` 读取 Claude 事件字段                                      | 启用新 backend 前迁移相关消费者                                          |
 | 额外模型调用     | `src/entrypoints/post-buffered-inline-comments.ts:48` 可直接调用 Anthropic 分类评论                                                   | 执行器切换不会移除这项依赖，需单独确定分类策略                           |
-| 分发发布         | `.github/workflows/sync-base-action.yml` 只复制 `base-action` 到独立镜像仓库                                                          | 公共契约、适配器、发布所需 fixture 和运行依赖都必须位于 `base-action` 内 |
+| 分发发布         | 当时的同步 workflow 只复制 `base-action` 到独立镜像仓库                                                                               | 公共契约、适配器、发布所需 fixture 和运行依赖都必须位于 `base-action` 内 |
 
 需要保留或有意修正的现有细节：
 

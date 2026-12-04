@@ -21,4 +21,4 @@ The workflow grants `contents: read` and `id-token: write`. The OIDC permission 
 
 ## Process and result
 
-The six called workflows run as parallel jobs. CI All succeeds only when all called workflows succeed. It publishes no artifacts or outputs, but its success or failure is the result consumed by the release workflow.
+The six called workflows run as parallel jobs. CI All succeeds only when all called workflows succeed. It publishes no artifacts or outputs.

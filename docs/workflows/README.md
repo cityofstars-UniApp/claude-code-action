@@ -24,11 +24,4 @@ Each page links to the checked-in YAML and describes when it runs, what it calls
 | [test-structured-output](test-structured-output.md)   | Structured outputs and execution files             |
 | [workflow-hardening](workflow-hardening.md)           | Runner, egress, and Action input checks            |
 
-## Release and sync
-
-| Workflow                                | Purpose                                     |
-| --------------------------------------- | ------------------------------------------- |
-| [release](release.md)                   | Creates a release and updates the major tag |
-| [sync-base-action](sync-base-action.md) | Syncs the standalone Action to its mirror   |
-
 [Documentation index](../README.md)
