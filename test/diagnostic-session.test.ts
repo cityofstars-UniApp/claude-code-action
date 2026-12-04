@@ -1,0 +1,231 @@
+import { afterEach, expect, test } from "bun:test";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import {
+  HOST_LOG_LIMIT_BYTES,
+  createDiagnosticSession,
+} from "../src/diagnostics/session";
+
+const roots: string[] = [];
+const identity = (value: string) => value;
+
+afterEach(() => {
+  for (const root of roots.splice(0)) {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+function tempRoot(): string {
+  const root = mkdtempSync(join(tmpdir(), "diagnostic-session-test-"));
+  roots.push(root);
+  return root;
+}
+
+function codexCommand(command: string, exitCode = 0): unknown {
+  return {
+    type: "item.completed",
+    item: {
+      type: "command_execution",
+      command,
+      aggregated_output: exitCode === 0 ? "ok\n" : "failed\n",
+      exit_code: exitCode,
+      status: "completed",
+    },
+  };
+}
+
+test("writes summary artifacts without native.jsonl in summary mode", () => {
+  const root = tempRoot();
+  const session = createDiagnosticSession({
+    runnerTempRoot: root,
+    backend: "codex",
+    redact: identity,
+  });
+
+  session.host("starting managed Codex");
+  session.observeNativeRecord(codexCommand("bun test"));
+  const result = session.finish({
+    backend: "codex",
+    status: "success",
+    phase: "execute",
+    route: "direct-dual",
+    models: {
+      main: "allin-ai/gpt-6.2-sol",
+      subagent: "opencode/deepseek-v4.1-flash",
+    },
+    cliVersion: "0.173.0",
+  });
+
+  expect(result.diagnosticDir.startsWith(root)).toBe(true);
+  expect(result.nativePath).toBeUndefined();
+  expect(result.artifacts).toEqual([
+    "host.log",
+    "commands.jsonl",
+    "summary.md",
+  ]);
+  expect(existsSync(join(result.diagnosticDir, "host.log"))).toBe(true);
+  expect(existsSync(join(result.diagnosticDir, "commands.jsonl"))).toBe(true);
+  expect(existsSync(join(result.diagnosticDir, "summary.md"))).toBe(true);
+  expect(existsSync(join(result.diagnosticDir, "native.jsonl"))).toBe(false);
+
+  const summary = readFileSync(
+    join(result.diagnosticDir, "summary.md"),
+    "utf8",
+  );
+  expect(summary).toContain("- Status: success");
+  expect(summary).toContain("- Backend: codex");
+  expect(summary).toContain("- Route: direct-dual");
+  expect(summary).toContain("- CLI version: 0.173.0");
+  expect(summary).toContain("- Model (main): allin-ai/gpt-6.2-sol");
+  expect(summary).toContain("\x60bun test\x60");
+  expect(session.finish({ backend: "codex", status: "failure" })).toBe(result);
+});
+
+test("writes redacted native records in full mode", () => {
+  const root = tempRoot();
+  const session = createDiagnosticSession({
+    runnerTempRoot: root,
+    backend: "claude",
+    mode: "full",
+    redact: (value) => value.replaceAll("CALLBACK_SECRET", "[REDACTED]"),
+  });
+  session.addSecret("added-secret");
+  session.observeNativeRecord({
+    type: "assistant",
+    message: {
+      content: [
+        {
+          type: "tool_use",
+          id: "tool-1",
+          name: "Bash",
+          input: {
+            command:
+              "echo added-secret CALLBACK_SECRET && bun test test/session.test.ts",
+          },
+        },
+      ],
+    },
+  });
+
+  const result = session.finish({
+    backend: "claude",
+    status: "success",
+    models: {
+      main: "opencode/deepseek-v4.1-flash",
+      subagent: "opencode/deepseek-v4.1-flash",
+    },
+  });
+
+  expect(result.nativePath).toBe(join(result.diagnosticDir, "native.jsonl"));
+  expect(result.artifacts).toContain("native.jsonl");
+  const native = readFileSync(result.nativePath!, "utf8");
+  expect(native).toContain("[REDACTED]");
+  expect(native).not.toContain("added-secret");
+  expect(native).not.toContain("CALLBACK_SECRET");
+});
+
+test("redacts persisted files and copies safe absolute events/result files", () => {
+  const root = tempRoot();
+  const eventsSource = join(root, "events-source.jsonl");
+  const resultSource = join(root, "result-source.json");
+  writeFileSync(
+    eventsSource,
+    '{"token":"added-secret","text":"CALLBACK_SECRET"}\n',
+  );
+  writeFileSync(resultSource, '{"status":"success","token":"added-secret"}');
+
+  const session = createDiagnosticSession({
+    runnerTempRoot: root,
+    backend: "codebuddy",
+    mode: "full",
+    redact: (value) => value.replaceAll("CALLBACK_SECRET", "[REDACTED]"),
+  });
+  session.addSecret("added-secret");
+  session.host("using added-secret and CALLBACK_SECRET");
+  session.observeNativeRecord(codexCommand("echo added-secret && bun test"));
+
+  const result = session.finish({
+    backend: "codebuddy",
+    status: "failure",
+    errorCode: "agent_failed",
+    eventsFile: eventsSource,
+    resultFile: resultSource,
+  });
+
+  expect(result.artifacts).toEqual([
+    "host.log",
+    "commands.jsonl",
+    "native.jsonl",
+    "events.jsonl",
+    "result.json",
+    "summary.md",
+  ]);
+  for (const name of [
+    "host.log",
+    "commands.jsonl",
+    "native.jsonl",
+    "events.jsonl",
+    "result.json",
+    "summary.md",
+  ]) {
+    const contents = readFileSync(join(result.diagnosticDir, name), "utf8");
+    expect(contents).not.toContain("added-secret");
+    expect(contents).not.toContain("CALLBACK_SECRET");
+  }
+  expect(
+    readFileSync(join(result.diagnosticDir, "events.jsonl"), "utf8"),
+  ).toContain("[REDACTED]");
+  expect(
+    readFileSync(join(result.diagnosticDir, "result.json"), "utf8"),
+  ).toContain("[REDACTED]");
+});
+
+test("summary includes only the last five test-like commands", () => {
+  const root = tempRoot();
+  const session = createDiagnosticSession({
+    runnerTempRoot: root,
+    backend: "codex",
+    redact: identity,
+  });
+  for (let index = 1; index <= 7; index += 1) {
+    session.observeNativeRecord(
+      codexCommand("bun test test/" + index + ".test.ts"),
+    );
+  }
+  session.observeNativeRecord(codexCommand("bun run typecheck"));
+
+  const result = session.finish({ backend: "codex", status: "success" });
+  const summary = readFileSync(
+    join(result.diagnosticDir, "summary.md"),
+    "utf8",
+  );
+
+  expect(summary).not.toContain("bun test test/1.test.ts");
+  expect(summary).not.toContain("bun test test/2.test.ts");
+  for (let index = 3; index <= 7; index += 1) {
+    expect(summary).toContain("bun test test/" + index + ".test.ts");
+  }
+  expect(summary).not.toContain("bun run typecheck");
+});
+
+test("bounds host.log to one MiB", () => {
+  const root = tempRoot();
+  const session = createDiagnosticSession({
+    runnerTempRoot: root,
+    backend: "codex",
+    redact: identity,
+  });
+  session.host("x".repeat(HOST_LOG_LIMIT_BYTES + 4096));
+  const result = session.finish({ backend: "codex", status: "success" });
+
+  const hostLog = readFileSync(join(result.diagnosticDir, "host.log"));
+  expect(hostLog.byteLength).toBeLessThanOrEqual(HOST_LOG_LIMIT_BYTES);
+});

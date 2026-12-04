@@ -1,0 +1,365 @@
+import {
+  appendFileSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
+
+import {
+  createCommandDiagnostics,
+  type CommandDiagnostic,
+  type CommandDiagnosticBackend,
+  type CommandDiagnosticsCollector,
+} from "./command-diagnostics";
+
+export type DiagnosticMode = "summary" | "full";
+export type DiagnosticBackend = CommandDiagnosticBackend;
+export type DiagnosticStatus =
+  | "success"
+  | "failure"
+  | "cancelled"
+  | "timed_out"
+  | "unknown";
+
+export interface DiagnosticModels {
+  readonly main?: string;
+  readonly subagent?: string;
+  readonly [role: string]: string | undefined;
+}
+
+export interface DiagnosticSessionOptions {
+  /** Absolute or relative root under which a unique per-run directory is made. */
+  readonly runnerTempRoot: string;
+  readonly backend: DiagnosticBackend;
+  /** Defaults to summary; full additionally writes native JSONL records. */
+  readonly mode?: DiagnosticMode;
+  /** Optional host-owned redaction applied after secrets added with addSecret. */
+  readonly redact?: (value: string) => string;
+}
+
+export interface DiagnosticFinishInput {
+  readonly backend: DiagnosticBackend;
+  readonly status: DiagnosticStatus;
+  readonly errorCode?: string;
+  readonly phase?: string;
+  readonly models?: DiagnosticModels;
+  readonly route?: string;
+  readonly cliVersion?: string;
+  readonly eventsFile?: string;
+  readonly resultFile?: string;
+}
+
+export interface DiagnosticFinishResult {
+  readonly diagnosticDir: string;
+  /** Present only in full mode, where native.jsonl is always created. */
+  readonly nativePath?: string;
+  readonly summaryPath: string;
+  readonly artifacts: readonly string[];
+}
+
+export interface DiagnosticSession {
+  readonly directory: string;
+  /** Redact this exact value from every persisted diagnostic artifact. */
+  addSecret(secret: string): void;
+  /** Append a host-owned message to the bounded host.log. */
+  host(message: string): void;
+  /** Feed one already-parsed backend-native event into the command collector. */
+  observeNativeRecord(record: unknown): void;
+  /** Finalize the session and write summary, commands, and copied artifacts. */
+  finish(input: DiagnosticFinishInput): DiagnosticFinishResult;
+}
+
+export const HOST_LOG_LIMIT_BYTES = 1024 * 1024;
+const MAX_SUMMARY_TEST_COMMANDS = 5;
+const REDACTED = "[REDACTED]";
+const TICK = String.fromCharCode(96);
+const BACKENDS = new Set<DiagnosticBackend>(["codex", "claude", "codebuddy"]);
+
+export function createDiagnosticSession(
+  options: DiagnosticSessionOptions,
+): DiagnosticSession {
+  return new Session(options);
+}
+
+class Session implements DiagnosticSession {
+  readonly #directory: string;
+  readonly #mode: DiagnosticMode;
+  readonly #backend: DiagnosticBackend;
+  readonly #redactCallback: (value: string) => string;
+  readonly #collector: CommandDiagnosticsCollector;
+  readonly #secrets = new Set<string>();
+  readonly #hostPath: string;
+  readonly #commandsPath: string;
+  readonly #summaryPath: string;
+  readonly #nativePath: string;
+  #finished?: DiagnosticFinishResult;
+
+  constructor(options: DiagnosticSessionOptions) {
+    const runnerTempRoot = options.runnerTempRoot.trim();
+    if (!runnerTempRoot) {
+      throw new Error("Diagnostic runner temp root must not be empty");
+    }
+    if (!BACKENDS.has(options.backend)) {
+      throw new Error("Unsupported diagnostic backend: " + options.backend);
+    }
+    const mode = options.mode ?? "summary";
+    if (mode !== "summary" && mode !== "full") {
+      throw new Error("Unsupported diagnostic mode: " + mode);
+    }
+
+    this.#backend = options.backend;
+    this.#mode = mode;
+    this.#redactCallback = options.redact ?? ((value) => value);
+    const root = resolve(runnerTempRoot);
+    mkdirSync(root, { recursive: true });
+    this.#directory = mkdtempSync(join(root, "agent-diagnostics-"));
+    this.#hostPath = join(this.#directory, "host.log");
+    this.#commandsPath = join(this.#directory, "commands.jsonl");
+    this.#summaryPath = join(this.#directory, "summary.md");
+    this.#nativePath = join(this.#directory, "native.jsonl");
+
+    writeFileSync(this.#hostPath, "");
+    writeFileSync(this.#commandsPath, "");
+    if (mode === "full") writeFileSync(this.#nativePath, "");
+
+    this.#collector = createCommandDiagnostics({
+      backend: options.backend,
+      redact: (value) => this.#redact(value),
+    });
+  }
+
+  get directory(): string {
+    return this.#directory;
+  }
+
+  addSecret(secret: string): void {
+    if (secret.length === 0) return;
+    this.#secrets.add(secret);
+    const trimmed = secret.trim();
+    if (trimmed.length > 0) this.#secrets.add(trimmed);
+  }
+
+  host(message: string): void {
+    this.#assertOpen();
+    appendFileSync(this.#hostPath, this.#redact(message) + "\n", "utf8");
+    this.#trimHostLog();
+  }
+
+  observeNativeRecord(record: unknown): void {
+    this.#assertOpen();
+    this.#collector.observeRecord(record);
+    if (this.#mode !== "full") return;
+
+    const serialized = serializeNativeRecord(record);
+    appendFileSync(this.#nativePath, this.#redact(serialized) + "\n", "utf8");
+  }
+
+  finish(input: DiagnosticFinishInput): DiagnosticFinishResult {
+    if (this.#finished !== undefined) return this.#finished;
+    if (input.backend !== this.#backend) {
+      throw new Error(
+        "Diagnostic backend mismatch: session is " +
+          this.#backend +
+          ", finish is " +
+          input.backend,
+      );
+    }
+
+    const snapshot = this.#collector.finish();
+    const eventsCopied = this.#copyReferenceFile(
+      input.eventsFile,
+      "events.jsonl",
+      "events",
+    );
+    const resultCopied = this.#copyReferenceFile(
+      input.resultFile,
+      "result.json",
+      "result",
+    );
+
+    const commandLines = snapshot.records.map((record) =>
+      this.#redact(JSON.stringify(record)),
+    );
+    writeFileSync(
+      this.#commandsPath,
+      commandLines.length === 0 ? "" : commandLines.join("\n") + "\n",
+      "utf8",
+    );
+
+    const artifacts = [
+      "host.log",
+      "commands.jsonl",
+      ...(this.#mode === "full" ? ["native.jsonl"] : []),
+      ...(eventsCopied ? ["events.jsonl"] : []),
+      ...(resultCopied ? ["result.json"] : []),
+      "summary.md",
+    ];
+    const summary = renderSummary(
+      input,
+      snapshot.records,
+      artifacts,
+      snapshot.droppedRecords,
+      snapshot.malformedLines,
+    );
+    writeFileSync(this.#summaryPath, this.#redact(summary), "utf8");
+
+    this.#finished = {
+      diagnosticDir: this.#directory,
+      ...(this.#mode === "full" ? { nativePath: this.#nativePath } : {}),
+      summaryPath: this.#summaryPath,
+      artifacts: Object.freeze(artifacts),
+    };
+    return this.#finished;
+  }
+
+  #assertOpen(): void {
+    if (this.#finished !== undefined) {
+      throw new Error("Diagnostic session is already finished");
+    }
+  }
+
+  #redact(value: string): string {
+    let redacted = value;
+    const secrets = [...this.#secrets].sort(
+      (left, right) => right.length - left.length,
+    );
+    for (const secret of secrets) {
+      redacted = redacted.split(secret).join(REDACTED);
+    }
+    return this.#redactCallback(redacted);
+  }
+
+  #trimHostLog(): void {
+    const contents = readFileSync(this.#hostPath);
+    if (contents.byteLength <= HOST_LOG_LIMIT_BYTES) return;
+
+    let start = contents.byteLength - HOST_LOG_LIMIT_BYTES;
+    while (start < contents.byteLength) {
+      const byte = contents[start];
+      if (byte === undefined || (byte & 0xc0) !== 0x80) break;
+      start += 1;
+    }
+    writeFileSync(this.#hostPath, contents.subarray(start));
+  }
+
+  #copyReferenceFile(
+    sourcePath: string | undefined,
+    destinationName: string,
+    label: string,
+  ): boolean {
+    if (sourcePath === undefined || sourcePath.length === 0) return false;
+    if (!isAbsolute(sourcePath)) {
+      this.host("Skipped " + label + " copy: source path is not absolute");
+      return false;
+    }
+
+    try {
+      const source = resolve(sourcePath);
+      if (!lstatSync(source).isFile()) {
+        this.host("Skipped " + label + " copy: source is not a regular file");
+        return false;
+      }
+      const destination = join(this.#directory, destinationName);
+      const content = readFileSync(source, "utf8");
+      writeFileSync(destination, this.#redact(content), "utf8");
+      return true;
+    } catch (error) {
+      this.host("Skipped " + label + " copy: " + errorMessage(error));
+      return false;
+    }
+  }
+}
+
+function renderSummary(
+  input: DiagnosticFinishInput,
+  commands: readonly CommandDiagnostic[],
+  artifacts: readonly string[],
+  droppedRecords: number,
+  malformedLines: number,
+): string {
+  const lines = [
+    "# Agent diagnostics",
+    "",
+    "- Status: " + input.status,
+    "- Backend: " + input.backend,
+    ...(input.phase ? ["- Phase: " + input.phase] : []),
+    ...(input.errorCode ? ["- Error code: " + input.errorCode] : []),
+    ...(input.route ? ["- Route: " + input.route] : []),
+    ...(input.cliVersion ? ["- CLI version: " + input.cliVersion] : []),
+    ...modelLines(input.models),
+    "- Command records: " + commands.length,
+    "- Dropped command records: " + droppedRecords,
+    "- Malformed native lines: " + malformedLines,
+    "- Artifacts: " + artifacts.map((name) => TICK + name + TICK).join(", "),
+    "",
+    "## Recent test commands",
+    "",
+  ];
+
+  const testCommands = commands
+    .filter((command) => isTestLikeCommand(command.command))
+    .slice(-MAX_SUMMARY_TEST_COMMANDS);
+  if (testCommands.length === 0) {
+    lines.push("No test-like commands were observed.", "");
+    return lines.join("\n");
+  }
+
+  lines.push(
+    "| Command | Status | Exit code |",
+    "| --- | --- | --- |",
+    ...testCommands.map(
+      (command) =>
+        "| " +
+        markdownCode(command.command) +
+        " | " +
+        command.status +
+        " | " +
+        (command.exitCode ?? "unknown") +
+        " |",
+    ),
+    "",
+  );
+  return lines.join("\n");
+}
+
+function modelLines(models: DiagnosticModels | undefined): string[] {
+  if (models === undefined) return [];
+  const lines: string[] = [];
+  for (const [role, model] of Object.entries(models)) {
+    if (typeof model === "string" && model.length > 0) {
+      lines.push("- Model (" + role + "): " + model);
+    }
+  }
+  return lines;
+}
+
+function markdownCode(value: string): string {
+  const normalized = value.replace(/\s+/g, " ").trim().replaceAll(TICK, "'");
+  if (normalized.length === 0) return TICK + "(empty command)" + TICK;
+  const bounded =
+    normalized.length <= 240 ? normalized : normalized.slice(0, 237) + "...";
+  return TICK + bounded + TICK;
+}
+
+function isTestLikeCommand(command: string): boolean {
+  return /(?:^|[\s;&|])(?:test|tests|pytest|vitest|jest|playwright|cypress)(?=$|[\s:;&|])/i.test(
+    command,
+  );
+}
+
+function serializeNativeRecord(record: unknown): string {
+  try {
+    return JSON.stringify(record) ?? "null";
+  } catch (error) {
+    return JSON.stringify({
+      diagnosticSerializationError: errorMessage(error),
+    });
+  }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

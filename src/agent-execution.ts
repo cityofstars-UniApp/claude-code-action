@@ -15,6 +15,7 @@
  */
 import * as core from "@actions/core";
 import { randomUUID } from "crypto";
+import { appendFileSync, readFileSync } from "fs";
 import { dirname, isAbsolute, join, resolve } from "path";
 import { fileURLToPath } from "url";
 
@@ -268,7 +269,15 @@ export async function executeAgentContract(
  * presence, so `false`, `0` and `null` survive. A non-success run fails the
  * step: writing `conclusion: failure` alone does not.
  */
-export function publishAgentOutcome(outcome: AgentRunOutcome): void {
+export function publishAgentOutcome(
+  outcome: AgentRunOutcome & {
+    readonly diagnostics?: {
+      directory: string;
+      summaryFile: string;
+      nativeFile?: string;
+    };
+  },
+): void {
   core.setOutput("conclusion", outcome.conclusion);
   core.setOutput("backend", outcome.backend);
   core.setOutput("run_status", outcome.status);
@@ -284,6 +293,24 @@ export function publishAgentOutcome(outcome: AgentRunOutcome): void {
   }
   if (nativeFile !== undefined) {
     core.setOutput("native_execution_file", nativeFile);
+  }
+  if (outcome.diagnostics !== undefined) {
+    core.setOutput("diagnostic_dir", outcome.diagnostics.directory);
+    if (outcome.diagnostics.nativeFile !== undefined) {
+      core.setOutput("native_execution_file", outcome.diagnostics.nativeFile);
+    }
+    const summaryFile = process.env.GITHUB_STEP_SUMMARY;
+    if (summaryFile !== undefined) {
+      try {
+        const summary = readFileSync(outcome.diagnostics.summaryFile, "utf8");
+        appendFileSync(
+          summaryFile,
+          summary.startsWith("\n") ? summary : `\n${summary}`,
+        );
+      } catch {
+        console.error("Failed to append agent diagnostics summary");
+      }
+    }
   }
   if (outcome.session !== undefined) {
     core.setOutput("session_id", outcome.session.id);

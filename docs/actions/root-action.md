@@ -31,6 +31,19 @@ There is no gateway flag. Missing or incompatible role credentials fail before t
 
 Managed runs derive the workspace and profile from the task. Leave `agent_config`, `working_directory`, `resume_session`, and `output_schema_file` empty. Use `agent_args: "[]"`, `execution_format: auto`, and `capture_native_output: "false"`.
 
+### Managed diagnostics
+
+`diagnostic_mode` selects bounded host-side diagnostics. The table below is generated from this Action contract; the upload owner is the calling workflow.
+
+<!-- BEGIN GENERATED: diagnostic-action-mapping -->
+
+| Direction | Name              | Default   | Runtime metadata                                | Description                                                                                                         |
+| --------- | ----------------- | --------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Input     | `diagnostic_mode` | `summary` | Workflow value mapped to the root Action input. | Managed diagnostic capture: 'summary' for commands and bounded output tails, or 'full' to also retain native JSONL. |
+| Output    | `diagnostic_dir`  | -         | `${{ steps.run.outputs.diagnostic_dir }}`       | Directory containing bounded, redacted runner diagnostics for managed execution                                     |
+
+<!-- END GENERATED: diagnostic-action-mapping -->
+
 ### Managed PR modes
 
 Set `managed_pr: mention` for PR conversation comments, inline review comments, and submitted reviews that contain `@agent`. Set `managed_pr: review` for automatic review on `pull_request.opened`. Both modes use the selected managed backend and a same-repository PR.

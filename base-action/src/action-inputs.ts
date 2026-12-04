@@ -15,6 +15,7 @@ export const AGENT_CONTRACT_INPUT_NAMES: readonly string[] = Object.freeze([
   "agent_backend",
   "managed_cli",
   "managed_pr",
+  "diagnostic_mode",
   "codex_main_model",
   "codex_subagent_model",
   "claude_main_model",

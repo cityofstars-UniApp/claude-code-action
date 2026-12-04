@@ -220,6 +220,7 @@ describe("action metadata", () => {
       result_file: "run.result_file",
       events_file: "run.events_file",
       native_execution_file: "run.native_execution_file",
+      diagnostic_dir: "run.diagnostic_dir",
     });
   });
 
@@ -297,6 +298,11 @@ describe("action metadata", () => {
     const inputs = readSection("action.yml", "inputs");
     const metadata = readMetadata("action.yml");
 
+    expect(inputs["diagnostic_mode"]).toBeDefined();
+    expect(hasDefault(inputs["diagnostic_mode"], "summary")).toBe(true);
+    expect(metadata).toContain(
+      "        INPUT_DIAGNOSTIC_MODE: ${{ inputs.diagnostic_mode }}",
+    );
     for (const name of ROOT_MODEL_INPUTS) {
       expect(inputs[name]).toBeDefined();
       expect(hasDefault(inputs[name], "")).toBe(true);

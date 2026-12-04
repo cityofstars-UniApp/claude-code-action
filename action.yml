@@ -150,6 +150,10 @@ inputs:
   managed_pr:
     description: "Read-only managed PR analysis: 'mention' for PR comments or 'review' for pull_request.opened. Never checks out PR code."
     required: false
+  diagnostic_mode:
+    description: "Managed diagnostic capture: 'summary' for commands and bounded output tails, or 'full' to also retain native JSONL."
+    required: false
+    default: "summary"
   codex_main_model:
     description: "Provider/model reference for the managed Codex main agent, for example allin-ai/gpt-6.2-sol."
     required: false
@@ -257,6 +261,9 @@ outputs:
   native_execution_file:
     description: "Path to the optional, credential-filtered native execution record (candidate)"
     value: ${{ steps.run.outputs.native_execution_file }}
+  diagnostic_dir:
+    description: "Directory containing bounded, redacted runner diagnostics for managed execution"
+    value: ${{ steps.run.outputs.diagnostic_dir }}
 
 runs:
   using: "composite"
@@ -362,6 +369,7 @@ runs:
         INPUT_AGENT_BACKEND: ${{ inputs.agent_backend }}
         INPUT_MANAGED_CLI: ${{ inputs.managed_cli }}
         INPUT_MANAGED_PR: ${{ inputs.managed_pr }}
+        INPUT_DIAGNOSTIC_MODE: ${{ inputs.diagnostic_mode }}
         INPUT_CLAUDE_MAIN_MODEL: ${{ inputs.claude_main_model }}
         INPUT_CLAUDE_SUBAGENT_MODEL: ${{ inputs.claude_subagent_model }}
         CLAUDE_MAIN_API_KEY: ${{ (inputs.agent_backend == 'claude' || inputs.agent_backend == 'cc') && inputs.managed_cli == 'true' && inputs.claude_main_api_key || '' }}

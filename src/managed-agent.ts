@@ -56,6 +56,12 @@ import {
 import { startResponsesGateway } from "./codex/responses-gateway";
 import { startClaudeMessagesGateway } from "./claude/messages-gateway";
 import {
+  createDiagnosticSession,
+  type DiagnosticModels,
+  type DiagnosticMode,
+  type DiagnosticSession,
+} from "./diagnostics/session";
+import {
   buildCodexModelCatalog,
   decideModelRouting,
   resolveModelPair,
@@ -64,6 +70,16 @@ import {
 
 export type ManagedAgentBackend = "claude" | "codex" | "codebuddy";
 export type ManagedAgentProfile = "read-only" | "workspace-write";
+
+export interface ManagedAgentDiagnostics {
+  readonly directory: string;
+  readonly summaryFile: string;
+  readonly nativeFile?: string;
+}
+
+export type ManagedAgentOutcome = AgentRunOutcome & {
+  readonly diagnostics?: ManagedAgentDiagnostics;
+};
 
 export interface RunManagedAgentOptions {
   readonly backend: ManagedAgentBackend;
@@ -134,7 +150,14 @@ interface ParsedManagedOptions {
   readonly model?: string;
   readonly modelPair?: ResolvedModelPair;
   readonly codebuddyInternetEnvironment: string;
+  readonly diagnosticMode: DiagnosticMode;
   readonly timeoutSeconds: number;
+}
+
+interface ManagedDiagnosticContext {
+  readonly session: DiagnosticSession;
+  route?: string;
+  models?: DiagnosticModels;
 }
 
 interface ChildResult {
@@ -375,6 +398,12 @@ function parseManagedOptions(
     );
   }
 
+  const diagnosticMode =
+    readInput(options.inputs, "diagnostic_mode") ?? "summary";
+  if (diagnosticMode !== "summary" && diagnosticMode !== "full") {
+    throw invalid("diagnostic_mode must be summary or full");
+  }
+
   const timeoutRaw = readInput(options.inputs, "timeout_seconds");
   let timeoutSeconds = DEFAULT_TIMEOUT_SECONDS;
   if (timeoutRaw !== undefined) {
@@ -394,6 +423,7 @@ function parseManagedOptions(
     ...(model !== undefined ? { model } : {}),
     ...(modelPair === undefined ? {} : { modelPair }),
     codebuddyInternetEnvironment,
+    diagnosticMode,
     timeoutSeconds,
   };
 }
@@ -939,6 +969,7 @@ function createManagedBackend(
   profile: ManagedAgentProfile,
   modelPair: ResolvedModelPair | undefined,
   codebuddyInternetEnvironment: string,
+  diagnosticContext: ManagedDiagnosticContext,
 ): AgentBackend {
   return {
     id: pin.backend,
@@ -952,6 +983,9 @@ function createManagedBackend(
         );
       }
 
+      diagnosticContext.session.host(
+        `prepare backend=${pin.backend} profile=${profile} pinnedVersion=${pin.cliVersion}`,
+      );
       try {
         await probeIsolatedCli();
       } catch {
@@ -1086,6 +1120,10 @@ function createManagedBackend(
             if (!modelPair) {
               throw invalid("Managed model routing is missing");
             }
+            diagnosticContext.models = {
+              main: modelPair.main.reference,
+              subagent: modelPair.sub.reference,
+            };
             const keyPrefix = pin.backend === "claude" ? "CLAUDE" : "CODEX";
             let decision;
             try {
@@ -1214,6 +1252,9 @@ function createManagedBackend(
           } else {
             const credential = selectCredential(pin.backend, pin);
             credentialValue = credential.value;
+            diagnosticContext.models = { main: request.model ?? "default" };
+            diagnosticContext.route = "native";
+            diagnosticContext.session.addSecret(credentialValue);
             env = {
               [credential.name]: credentialValue,
               ...(pin.backend === "codebuddy"
@@ -1225,21 +1266,28 @@ function createManagedBackend(
             };
           }
           assertActive(context.signal);
+          diagnosticContext.session.addSecret(credentialValue);
+          diagnosticContext.session.host(
+            `diagnostic route=${diagnosticContext.route} ` +
+              `models=${JSON.stringify(diagnosticContext.models ?? {})}`,
+          );
 
           let cli: IsolatedCliProcess;
+          const cliArgs = agentCliArguments(pin.backend, {
+            ...(request.model !== undefined ? { model: request.model } : {}),
+            readOnly: profile === "read-only",
+            codexConfigOverrides,
+          });
+          diagnosticContext.session.host(
+            `launch args=${JSON.stringify(cliArgs)}`,
+          );
           try {
             cli = spawnIsolatedCli({
               workspace: request.cwd,
               home: layout.home,
               runtimeDir: layout.runtimeDir,
               command: entry.executablePath,
-              args: agentCliArguments(pin.backend, {
-                ...(request.model !== undefined
-                  ? { model: request.model }
-                  : {}),
-                readOnly: profile === "read-only",
-                codexConfigOverrides,
-              }),
+              args: cliArgs,
               env,
               readOnly: profile === "read-only",
               ...(entry.nodeEntry ? { node: true as const } : {}),
@@ -1256,6 +1304,7 @@ function createManagedBackend(
             context.signal,
             credentialValue,
             pin.backend === "claude" ? request.model : undefined,
+            (record) => diagnosticContext.session.observeNativeRecord(record),
           );
         },
       };
@@ -1271,7 +1320,7 @@ function createManagedBackend(
  */
 export async function runManagedAgent(
   options: RunManagedAgentOptions,
-): Promise<AgentRunOutcome> {
+): Promise<ManagedAgentOutcome> {
   const parsed = parseManagedOptions(options);
   if (process.platform !== "linux" || process.arch !== "x64") {
     throw unsupportedPolicy("Managed CLI execution requires Linux x64");
@@ -1285,18 +1334,82 @@ export async function runManagedAgent(
     );
   }
 
+  const runnerTempRoot = process.env.RUNNER_TEMP ?? tempRoot;
+  const diagnostics = createDiagnosticSession({
+    runnerTempRoot: join(runnerTempRoot, "agent-diagnostics"),
+    backend: parsed.backend,
+    mode: parsed.diagnosticMode,
+  });
+  for (const name of [
+    "DEFAULT_WORKFLOW_TOKEN",
+    "GITHUB_TOKEN",
+    "CODEX_MAIN_API_KEY",
+    "CODEX_SUBAGENT_API_KEY",
+    "CLAUDE_MAIN_API_KEY",
+    "CLAUDE_SUBAGENT_API_KEY",
+    "CODEBUDDY_API_KEY",
+  ]) {
+    const value = process.env[name];
+    if (value !== undefined) diagnostics.addSecret(value);
+  }
+
   const request = buildRequest(parsed, cwd, tempRoot);
   const host = buildHostContext(parsed, cwd, tempRoot);
+  const diagnosticContext: ManagedDiagnosticContext = { session: diagnostics };
   const backend = createManagedBackend(
     MANAGED_AGENT_PINS[parsed.backend],
     parsed.profile,
     parsed.modelPair,
     parsed.codebuddyInternetEnvironment,
+    diagnosticContext,
   );
   const runner = createAgentRunner({ backend, platform: "linux" });
-  return runner(request, {
-    host,
-    signal: options.signal,
-    inlinePrompt: options.prompt,
-  });
+  try {
+    const outcome = await runner(request, {
+      host,
+      signal: options.signal,
+      inlinePrompt: options.prompt,
+    });
+    const finished = diagnostics.finish({
+      backend: parsed.backend,
+      status: outcome.status,
+      ...(outcome.error?.code ? { errorCode: outcome.error.code } : {}),
+      phase: outcome.phase,
+      ...(diagnosticContext.models ? { models: diagnosticContext.models } : {}),
+      ...(diagnosticContext.route ? { route: diagnosticContext.route } : {}),
+      cliVersion: MANAGED_AGENT_PINS[parsed.backend].cliVersion,
+      ...(outcome.artifacts.eventsFile
+        ? { eventsFile: outcome.artifacts.eventsFile }
+        : {}),
+      ...(outcome.artifacts.resultFile
+        ? { resultFile: outcome.artifacts.resultFile }
+        : {}),
+    });
+    return {
+      ...outcome,
+      diagnostics: {
+        directory: finished.diagnosticDir,
+        summaryFile: finished.summaryPath,
+        ...(finished.nativePath ? { nativeFile: finished.nativePath } : {}),
+      },
+    };
+  } catch (error) {
+    try {
+      diagnostics.finish({
+        backend: parsed.backend,
+        status: options.signal.aborted ? "cancelled" : "failure",
+        errorCode:
+          error instanceof ManagedRunError ? error.code : "BACKEND_ERROR",
+        phase: "prepare",
+        ...(diagnosticContext.models
+          ? { models: diagnosticContext.models }
+          : {}),
+        ...(diagnosticContext.route ? { route: diagnosticContext.route } : {}),
+        cliVersion: MANAGED_AGENT_PINS[parsed.backend].cliVersion,
+      });
+    } catch {
+      // Preserve the original execution failure.
+    }
+    throw error;
+  }
 }

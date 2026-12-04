@@ -124,6 +124,7 @@ export async function executeAgentCli(
   signal: AbortSignal,
   credential?: string,
   expectedClaudeModel?: string,
+  diagnosticRecord?: (record: unknown) => void,
 ): Promise<BackendExecutionResult> {
   let codex = createCodexReduction();
   let codebuddy = createCodeBuddyReduction();
@@ -157,6 +158,7 @@ export async function executeAgentCli(
           ),
         )
       : record;
+    diagnosticRecord?.(scrubbed);
     if (backend === "codex") {
       const next = reduceCodexEvent(codex, scrubbed);
       codex = next.state;

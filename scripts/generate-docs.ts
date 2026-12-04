@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { format, resolveConfig } from "prettier";
 import { codebuddyDocsBlocks } from "./codebuddy-docs";
 import { codexDocsBlocks } from "./codex-docs";
+import { diagnosticsDocsBlocks } from "./diagnostics-docs";
 import { workflowDocsPages } from "./workflow-docs";
 import { workflowVariablesDocsBlocks } from "./workflow-variables";
 
@@ -20,8 +21,19 @@ const generatedPages: readonly GeneratedPage[] = [
     blocks: workflowVariablesDocsBlocks,
   },
   {
+    path: "docs/base-action/diagnostics.md",
+    blocks: diagnosticsDocsBlocks,
+  },
+  {
     path: "docs/base-action/backend/codebuddy.md",
     blocks: codebuddyDocsBlocks,
+  },
+  {
+    path: "docs/actions/root-action.md",
+    blocks: {
+      "diagnostic-action-mapping":
+        diagnosticsDocsBlocks["diagnostic-action-mapping"],
+    },
   },
   {
     path: "docs/base-action/backend/codex.md",

@@ -19,6 +19,7 @@ export function collectActionInputsPresence(): string {
     restrict_untrusted_prs: "true",
     mode: "tag",
     model: "",
+    diagnostic_mode: "summary",
     codex_main_model: "",
     codex_subagent_model: "",
     claude_main_model: "",
