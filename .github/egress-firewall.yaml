@@ -7,10 +7,11 @@ allow:
   - api.anthropic.com
   # GitHub API: Action and workflow calls, including PR context and comments.
   - api.github.com
-  # Codex API: model requests from the managed Codex backend in the Issue, PR
-  # and reusable workflows.
+  # OpenAI API: retained for direct or legacy compatibility paths. The
+  # checked-in managed catalog does not select this provider.
   - api.openai.com
-  # Opt-in Codex Responses gateway: Allin AI main model and OpenCode Go subagent.
+  # Checked-in managed model providers. Allin AI and OpenCode Go can receive
+  # direct requests or requests forwarded by the local Codex/Claude gateways.
   - allincode.top
   - opencode.ai
   # CodeBuddy international model requests. The fixed CLI 2.188.1 declares

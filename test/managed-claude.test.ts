@@ -10,17 +10,20 @@ import {
   runManagedAgent,
 } from "../src/managed-agent";
 
-const model = "claude-opus-4-7";
+const model = "claude-opus-5";
+const subagentModel = "deepseek-v4.1-flash";
 const local = "http://127.0.0.1:12345";
 
 test("Claude gets only the local gateway credential and uses an explicit subagent model", () => {
-  expect(claudeGatewayEnvironment(local, "local-token")).toEqual({
-    ANTHROPIC_BASE_URL: local,
-    ANTHROPIC_AUTH_TOKEN: "local-token",
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    CLAUDE_CODE_SUBAGENT_MODEL: "deepseek-v4.1-flash",
-    CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1",
-  });
+  expect(claudeGatewayEnvironment(local, "local-token", subagentModel)).toEqual(
+    {
+      ANTHROPIC_BASE_URL: local,
+      ANTHROPIC_AUTH_TOKEN: "local-token",
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+      CLAUDE_CODE_SUBAGENT_MODEL: subagentModel,
+      CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1",
+    },
+  );
   const args = agentCliArguments("claude", { model, readOnly: true });
   expect(args.slice(-2)).toEqual(["--model", model]);
   expect(args[args.indexOf("--permission-mode") + 1]).toBe("auto");
@@ -29,11 +32,11 @@ test("Claude gets only the local gateway credential and uses an explicit subagen
   expect(args[args.indexOf("--setting-sources") + 1]).toBe("user");
 });
 
-test("managed Claude rejects empty, overlapping, and conflicting models", async () => {
-  for (const [main, override] of [
-    ["", ""],
-    ["deepseek-v4.1-flash", ""],
-    [model, "other"],
+test("managed Claude rejects missing, malformed, and catalog-unknown models", async () => {
+  for (const inputs of [
+    {},
+    { INPUT_CLAUDE_MAIN_MODEL: "missing-provider/model" },
+    { INPUT_CLAUDE_MAIN_MODEL: "allin-ai/not-in-catalog" },
   ]) {
     await expect(
       runManagedAgent({
@@ -43,16 +46,13 @@ test("managed Claude rejects empty, overlapping, and conflicting models", async 
         cwd: process.cwd(),
         tempRoot: process.cwd(),
         signal: new AbortController().signal,
-        inputs: {
-          claude_gateway_enabled: "true",
-          claude_gateway_main_model: main,
-          model: override,
-        },
+        inputs,
       }),
-    ).rejects.toThrow(/valid main model|must match/);
+    ).rejects.toThrow(
+      /provider\/model|required|Unknown model provider|Unknown model/,
+    );
   }
 });
-
 test.each([
   [model, "auto", "success"],
   [model, "default", "failure"],

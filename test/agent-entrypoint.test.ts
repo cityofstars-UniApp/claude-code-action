@@ -871,7 +871,6 @@ describe("managed pull request delivery", () => {
         inputs: managedInputs({
           agent_backend: backend,
           managed_pr: "review",
-          ...(backend === "claude" ? { claude_gateway_enabled: "true" } : {}),
         }),
       });
       expect(result.errors).toEqual([]);

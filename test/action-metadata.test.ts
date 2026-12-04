@@ -95,6 +95,13 @@ const LEGACY_INPUTS = [
 ];
 
 /** Backend-neutral inputs declared by the base action (candidate contract). */
+const ROOT_MODEL_INPUTS = [
+  "claude_main_model",
+  "claude_subagent_model",
+  "codex_main_model",
+  "codex_subagent_model",
+] as const;
+
 const NEUTRAL_INPUTS = [
   "agent_backend",
   "install_policy",
@@ -284,6 +291,28 @@ describe("action metadata", () => {
     expect(position("Run Claude Code Action")).toBeGreaterThan(
       position("Install Claude Code"),
     );
+  });
+
+  test("should declare the provider/model role inputs and no gateway flags", () => {
+    const inputs = readSection("action.yml", "inputs");
+    const metadata = readMetadata("action.yml");
+
+    for (const name of ROOT_MODEL_INPUTS) {
+      expect(inputs[name]).toBeDefined();
+      expect(hasDefault(inputs[name], "")).toBe(true);
+      expect(metadata).toContain(
+        `        INPUT_${name.toUpperCase()}: \${{ inputs.${name} }}`,
+      );
+    }
+    for (const name of [
+      "codex_api_key",
+      "codex_gateway_enabled",
+      "claude_gateway_enabled",
+      "claude_gateway_main_model",
+    ]) {
+      expect(inputs[name]).toBeUndefined();
+      expect(metadata).not.toContain(`inputs.${name}`);
+    }
   });
 
   test("should keep the root action's legacy inputs and pass them to the run step", () => {

@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import gatewayProfile from "../src/codex/gateway-profile.json";
 import modelCatalog from "../src/providers/model-catalog.json";
 import {
   buildCodexModelCatalog,
@@ -52,15 +51,21 @@ describe("versioned model catalog", () => {
     ]);
     expect(Object.keys(modelCatalog.models).sort()).toEqual([allin, deepseek]);
     expect(modelCatalog.providers.opencode.sessionHeader).toBe("opencode");
+    const nativeModels = Object.values(modelCatalog.models).map(
+      ({ model }) => model,
+    );
+    expect(new Set(nativeModels).size).toBe(nativeModels.length);
   });
 
   test("copies the existing Codex model metadata", () => {
-    expect(modelCatalog.models[allin].responsesModel).toEqual(
-      gatewayProfile.main.model,
-    );
-    expect(modelCatalog.models[deepseek].responsesModel).toEqual(
-      gatewayProfile.subagent.model,
-    );
+    expect(modelCatalog.models[allin].responsesModel).toMatchObject({
+      slug: "gpt-6.2-sol",
+      context_window: 272000,
+    });
+    expect(modelCatalog.models[deepseek].responsesModel).toMatchObject({
+      slug: "deepseek-v4.1-flash",
+      context_window: 1048576,
+    });
     expect(modelCatalog.models[deepseek].protocols).toEqual([
       "responses",
       "messages",
@@ -70,13 +75,13 @@ describe("versioned model catalog", () => {
 
 describe("model reference parsing", () => {
   test("resolves both protocols to their provider endpoints", () => {
-    expect(parseModelReference(allin, "responses")).toEqual({
+    expect(parseModelReference(allin, "responses")).toMatchObject({
       reference: allin,
       provider: "allin-ai",
       model: "gpt-6.2-sol",
       protocol: "responses",
       endpoint: "https://allincode.top/v1",
-      metadata: gatewayProfile.main.model,
+      metadata: modelCatalog.models[allin].responsesModel,
     });
     expect(parseModelReference(deepseek, "messages")).toEqual({
       reference: deepseek,
@@ -155,6 +160,18 @@ describe("model pair resolution", () => {
 });
 
 describe("routing decisions", () => {
+  test("uses the gateway for providers that require a session header", () => {
+    for (const backend of ["codex", "claude"] as const) {
+      const model = resolveModelPair(backend, deepseek, "");
+      expect(decideModelRouting(model, "provider-key", "")).toEqual({
+        mode: "gateway",
+        gateway: true,
+        mainKey: "provider-key",
+        subKey: "provider-key",
+      });
+    }
+  });
+
   test("uses one key for a single-model run", () => {
     const model = resolveModelPair("codex", allin, "");
     expect(decideModelRouting(model, " main-key ", "")).toEqual({
@@ -233,16 +250,18 @@ describe("routing decisions", () => {
 describe("gateway catalog builders", () => {
   test("deduplicates repeated Codex model metadata", () => {
     const single = resolveModelPair("codex", allin, "");
-    expect(buildCodexModelCatalog(single)).toEqual([gatewayProfile.main.model]);
+    expect(buildCodexModelCatalog(single)).toEqual([
+      expect.objectContaining({ slug: "gpt-6.2-sol" }),
+    ]);
 
     const models = pair(
       {
         ...route("allin-ai", "main-model"),
-        metadata: gatewayProfile.main.model,
+        metadata: modelCatalog.models[allin].responsesModel,
       },
       {
         ...route("opencode", "sub-model"),
-        metadata: gatewayProfile.subagent.model,
+        metadata: modelCatalog.models[deepseek].responsesModel,
       },
     );
     expect(buildCodexModelCatalog(models).map(({ slug }) => slug)).toEqual([

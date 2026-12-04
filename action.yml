@@ -144,37 +144,39 @@ inputs:
     required: false
     default: "claude"
   managed_cli:
-    description: "Run a fixed backend CLI in an isolated Linux workspace. Claude requires its gateway."
+    description: "Run a fixed backend CLI in an isolated Linux workspace."
     required: false
     default: "false"
   managed_pr:
     description: "Read-only managed PR analysis: 'mention' for PR comments or 'review' for pull_request.opened. Never checks out PR code."
     required: false
-  codex_api_key:
-    description: "API key scoped to the managed Codex execution step."
+  codex_main_model:
+    description: "Provider/model reference for the managed Codex main agent, for example allin-ai/gpt-6.2-sol."
     required: false
-  claude_gateway_enabled:
-    description: "Run Claude Code with the managed Allin and OpenCode Go Messages gateway."
+    default: ""
+  codex_subagent_model:
+    description: "Optional provider/model reference for managed Codex subagents. Empty uses the main model."
     required: false
-    default: "false"
-  claude_gateway_main_model:
-    description: "Exact Allin model ID for the Claude gateway's main agent."
-    required: false
-  claude_main_api_key:
-    description: "Allin credential for the Claude Messages gateway."
-    required: false
-  claude_subagent_api_key:
-    description: "OpenCode Go credential for the Claude Messages gateway."
-    required: false
-  codex_gateway_enabled:
-    description: "Use the Action's versioned two-model Responses gateway profile for managed Codex."
-    required: false
-    default: "false"
+    default: ""
   codex_main_api_key:
-    description: "Upstream API key for the Codex gateway's main model."
+    description: "API key for the managed Codex main model provider."
     required: false
   codex_subagent_api_key:
-    description: "Upstream API key for the Codex gateway's subagent model."
+    description: "API key for the managed Codex subagent model provider. Empty reuses the main key for the same provider."
+    required: false
+  claude_main_model:
+    description: "Provider/model reference for the managed Claude main agent."
+    required: false
+    default: ""
+  claude_subagent_model:
+    description: "Optional provider/model reference for managed Claude subagents. Empty uses the main model."
+    required: false
+    default: ""
+  claude_main_api_key:
+    description: "API key for the managed Claude main model provider."
+    required: false
+  claude_subagent_api_key:
+    description: "API key for the managed Claude subagent model provider. Empty reuses the main key for the same provider."
     required: false
   codebuddy_api_key:
     description: "API key scoped to the managed CodeBuddy execution step."
@@ -283,7 +285,7 @@ runs:
         bun install --production --frozen-lockfile --ignore-scripts --omit optional
 
     - name: Prepare managed CLI isolation
-      if: ${{ (inputs.managed_cli == 'true' || inputs.claude_gateway_enabled == 'true') && runner.os == 'Linux' }}
+      if: ${{ inputs.managed_cli == 'true' && runner.os == 'Linux' }}
       shell: bash
       run: |
         if [[ ! -x /usr/bin/bwrap ]]; then
@@ -356,14 +358,14 @@ runs:
         INPUT_AGENT_BACKEND: ${{ inputs.agent_backend }}
         INPUT_MANAGED_CLI: ${{ inputs.managed_cli }}
         INPUT_MANAGED_PR: ${{ inputs.managed_pr }}
-        INPUT_CLAUDE_GATEWAY_ENABLED: ${{ inputs.claude_gateway_enabled }}
-        INPUT_CLAUDE_GATEWAY_MAIN_MODEL: ${{ inputs.claude_gateway_main_model }}
-        CLAUDE_MAIN_API_KEY: ${{ (inputs.agent_backend == 'claude' || inputs.agent_backend == 'cc') && inputs.claude_gateway_enabled == 'true' && inputs.claude_main_api_key || '' }}
-        CLAUDE_SUBAGENT_API_KEY: ${{ (inputs.agent_backend == 'claude' || inputs.agent_backend == 'cc') && inputs.claude_gateway_enabled == 'true' && inputs.claude_subagent_api_key || '' }}
-        INPUT_CODEX_GATEWAY_ENABLED: ${{ inputs.codex_gateway_enabled }}
-        CODEX_API_KEY: ${{ inputs.agent_backend == 'codex' && inputs.managed_cli == 'true' && inputs.codex_gateway_enabled != 'true' && inputs.codex_api_key || '' }}
-        CODEX_MAIN_API_KEY: ${{ inputs.agent_backend == 'codex' && inputs.managed_cli == 'true' && inputs.codex_gateway_enabled == 'true' && inputs.codex_main_api_key || '' }}
-        CODEX_SUBAGENT_API_KEY: ${{ inputs.agent_backend == 'codex' && inputs.managed_cli == 'true' && inputs.codex_gateway_enabled == 'true' && inputs.codex_subagent_api_key || '' }}
+        INPUT_CLAUDE_MAIN_MODEL: ${{ inputs.claude_main_model }}
+        INPUT_CLAUDE_SUBAGENT_MODEL: ${{ inputs.claude_subagent_model }}
+        CLAUDE_MAIN_API_KEY: ${{ (inputs.agent_backend == 'claude' || inputs.agent_backend == 'cc') && inputs.managed_cli == 'true' && inputs.claude_main_api_key || '' }}
+        CLAUDE_SUBAGENT_API_KEY: ${{ (inputs.agent_backend == 'claude' || inputs.agent_backend == 'cc') && inputs.managed_cli == 'true' && inputs.claude_subagent_api_key || '' }}
+        INPUT_CODEX_MAIN_MODEL: ${{ inputs.codex_main_model }}
+        INPUT_CODEX_SUBAGENT_MODEL: ${{ inputs.codex_subagent_model }}
+        CODEX_MAIN_API_KEY: ${{ inputs.agent_backend == 'codex' && inputs.managed_cli == 'true' && inputs.codex_main_api_key || '' }}
+        CODEX_SUBAGENT_API_KEY: ${{ inputs.agent_backend == 'codex' && inputs.managed_cli == 'true' && inputs.codex_subagent_api_key || '' }}
         CODEBUDDY_API_KEY: ${{ inputs.agent_backend == 'codebuddy' && inputs.managed_cli == 'true' && inputs.codebuddy_api_key || '' }}
         INPUT_INSTALL_POLICY: ${{ inputs.install_policy }}
         INPUT_AGENT_ARGS: ${{ inputs.agent_args }}
@@ -414,7 +416,7 @@ runs:
         ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ env.ANTHROPIC_DEFAULT_HAIKU_MODEL }}
         ANTHROPIC_DEFAULT_OPUS_MODEL: ${{ env.ANTHROPIC_DEFAULT_OPUS_MODEL }}
 
-        # MCP configuration — these env vars are read directly from process.env by the
+        # MCP configuration - these env vars are read directly from process.env by the
         # Claude CLI subprocess. They must be listed explicitly here because this step's
         # env: block shadows the calling workflow's job-level env vars (GitHub Actions
         # composite action behavior). Set these in your workflow's job-level env: or via

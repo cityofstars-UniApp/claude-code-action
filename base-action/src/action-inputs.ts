@@ -15,9 +15,10 @@ export const AGENT_CONTRACT_INPUT_NAMES: readonly string[] = Object.freeze([
   "agent_backend",
   "managed_cli",
   "managed_pr",
-  "codex_gateway_enabled",
-  "claude_gateway_enabled",
-  "claude_gateway_main_model",
+  "codex_main_model",
+  "codex_subagent_model",
+  "claude_main_model",
+  "claude_subagent_model",
   "install_policy",
   "agent_args",
   "agent_config",
@@ -175,8 +176,11 @@ export function requiresTrustedHostContext(inputs: ActionInputs): boolean {
 
   return [
     "agent_config",
+    "codex_main_model",
+    "codex_subagent_model",
+    "claude_main_model",
+    "claude_subagent_model",
     "working_directory",
-    "model",
     "output_schema_file",
     "resume_session",
   ].some((field) => readActionInput(inputs, field).value !== undefined);

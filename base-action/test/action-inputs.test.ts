@@ -108,7 +108,12 @@ describe("requiresTrustedHostContext", () => {
     [{ INPUT_WORKING_DIRECTORY: "/tmp/workspace" }, true],
     [{ INPUT_OUTPUT_SCHEMA_FILE: "/tmp/schema.json" }, true],
     [{ INPUT_RESUME_SESSION: '{"backend":"claude","id":"s"}' }, true],
-    [{ INPUT_MODEL: "claude-model" }, true],
+    // Legacy Claude tag mode may use a model override without the new contract.
+    [{ INPUT_MODEL: "claude-model" }, false],
+    [{ INPUT_CODEX_MAIN_MODEL: "allin-ai/gpt-6.2-sol" }, true],
+    [{ INPUT_CODEX_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash" }, true],
+    [{ INPUT_CLAUDE_MAIN_MODEL: "opencode/deepseek-v4.1-flash" }, true],
+    [{ INPUT_CLAUDE_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash" }, true],
     // `timeout_seconds` is not part of the generic contract selection.
     [{ INPUT_TIMEOUT_SECONDS: "60" }, false],
   ];

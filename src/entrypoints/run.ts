@@ -386,24 +386,21 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
   const selectedBackend = readActionInput(actionInputs, "agent_backend").value;
   const managedInput = readActionInput(actionInputs, "managed_cli").value;
   const managedPr = readActionInput(actionInputs, "managed_pr").value;
-  const claudeGateway = readActionInput(
-    actionInputs,
-    "claude_gateway_enabled",
-  ).value;
   const agentContractRequested =
     requiresTrustedHostContext(actionInputs) ||
-    claudeGateway === "true" ||
+    managedInput === "true" ||
     managedPr !== undefined;
   const managedBackend =
-    claudeGateway === "true" &&
-    (selectedBackend === "claude" ||
-      selectedBackend === "cc" ||
-      selectedBackend === undefined)
-      ? "claude"
-      : managedInput === "true" &&
-          (selectedBackend === "codex" || selectedBackend === "codebuddy")
-        ? selectedBackend
-        : undefined;
+    managedInput === "true" && selectedBackend === "codex"
+      ? "codex"
+      : managedInput === "true" && selectedBackend === "codebuddy"
+        ? "codebuddy"
+        : managedInput === "true" &&
+            (selectedBackend === "claude" ||
+              selectedBackend === "cc" ||
+              selectedBackend === undefined)
+          ? "claude"
+          : undefined;
 
   let githubToken: string | undefined;
   let commentId: number | undefined;
@@ -486,31 +483,9 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       }
       if (managedInput !== "true" || !managedBackend) {
         throw new Error(
-          "managed_pr requires managed_cli and a configured backend (Claude requires its gateway)",
+          "managed_pr requires managed_cli and a configured backend",
         );
       }
-    }
-    if (
-      claudeGateway !== undefined &&
-      claudeGateway !== "false" &&
-      (claudeGateway !== "true" || managedBackend !== "claude")
-    ) {
-      throw new Error(
-        "claude_gateway_enabled must be true or false and can only enable the Claude backend",
-      );
-    }
-    const codexGateway = readActionInput(
-      actionInputs,
-      "codex_gateway_enabled",
-    ).value;
-    if (
-      codexGateway !== undefined &&
-      codexGateway !== "false" &&
-      (codexGateway !== "true" || managedBackend !== "codex")
-    ) {
-      throw new Error(
-        "codex_gateway_enabled requires true or false and can only enable the gateway for managed Codex",
-      );
     }
     if (
       managedInput !== undefined &&
@@ -518,7 +493,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       !managedBackend
     ) {
       throw new Error(
-        "managed_cli requires Codex, CodeBuddy, or Claude with its gateway enabled",
+        "managed_cli requires a configured claude, codex, or codebuddy backend",
       );
     }
     context = parseGitHubContext(dependencies.context);

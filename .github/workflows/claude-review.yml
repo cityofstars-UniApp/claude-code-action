@@ -43,12 +43,12 @@ jobs:
         with:
           agent_backend: claude
           managed_pr: review
+          claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
+          claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
           managed_cli: "true"
           claude_args: --permission-mode auto
-          claude_gateway_enabled: ${{ vars.CLAUDE_GATEWAY_ENABLED || 'false' }}
-          claude_gateway_main_model: ${{ vars.CLAUDE_GATEWAY_MAIN_MODEL }}
-          claude_main_api_key: ${{ vars.CLAUDE_GATEWAY_ENABLED == 'true' && secrets.CLAUDE_MAIN_API_KEY || '' }}
-          claude_subagent_api_key: ${{ vars.CLAUDE_GATEWAY_ENABLED == 'true' && secrets.CLAUDE_SUBAGENT_API_KEY || '' }}
+          claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
+          claude_subagent_api_key: ${{ secrets.CLAUDE_SUBAGENT_API_KEY }}
 
       - name: Run Codex
         id: codex
@@ -57,12 +57,11 @@ jobs:
         with:
           agent_backend: codex
           managed_pr: review
+          codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
+          codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
           managed_cli: "true"
-          model: ${{ vars.CODEX_MODEL }}
-          codex_api_key: ${{ secrets.CODEX_API_KEY }}
-          codex_gateway_enabled: ${{ vars.CODEX_GATEWAY_ENABLED || 'false' }}
-          codex_main_api_key: ${{ vars.CODEX_GATEWAY_ENABLED == 'true' && secrets.CODEX_MAIN_API_KEY || '' }}
-          codex_subagent_api_key: ${{ vars.CODEX_GATEWAY_ENABLED == 'true' && secrets.CODEX_SUBAGENT_API_KEY || '' }}
+          codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
+          codex_subagent_api_key: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
 
       - name: Run CodeBuddy
         id: codebuddy

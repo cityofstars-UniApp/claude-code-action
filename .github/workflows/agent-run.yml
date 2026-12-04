@@ -28,7 +28,7 @@ on:
         type: string
         default: ""
       agent_config:
-        description: "Legacy compatibility input. Managed codex and codebuddy use the engine-pinned fixed config, so any non-empty value is rejected."
+        description: "Legacy compatibility input. Managed runs use the engine-pinned fixed config, so any non-empty value is rejected."
         required: false
         type: string
         default: ""
@@ -38,7 +38,7 @@ on:
         type: string
         default: "auto"
       agent_args:
-        description: "Legacy compatibility input. Managed codex and codebuddy accept only an empty array; arbitrary arguments are rejected."
+        description: "Legacy compatibility input. Managed runs accept only an empty array; arbitrary arguments are rejected."
         required: false
         type: string
         default: "[]"
@@ -47,57 +47,43 @@ on:
         required: false
         type: string
         default: ""
-      claude_model:
-        description: "Claude model ID. Empty keeps the action's default. A model older than 4.6 fails the run, because Claude Code would leave auto permission mode."
+      claude_main_model:
+        description: "Provider/model reference for the Claude main agent, for example allin-ai/model-id."
         required: false
         type: string
         default: ""
-      claude_gateway_enabled:
-        description: "Use the managed Claude gateway profile."
-        required: false
-        type: boolean
-        default: false
-      claude_gateway_main_model:
-        description: "Exact Allin model ID. Required when the managed Claude gateway is enabled."
+      claude_subagent_model:
+        description: "Provider/model reference for Claude subagents. Empty uses the main model."
         required: false
         type: string
         default: ""
-      codex_model:
-        description: "Codex model ID. Empty keeps the action's default."
+      codex_main_model:
+        description: "Provider/model reference for the Codex main agent, for example allin-ai/gpt-6.2-sol."
         required: false
         type: string
         default: ""
-      codex_gateway_enabled:
-        description: "Use the Action version's managed Codex Responses gateway profile."
+      codex_subagent_model:
+        description: "Provider/model reference for Codex subagents. Empty uses the main model."
         required: false
-        type: boolean
-        default: false
+        type: string
+        default: ""
       codebuddy_model:
-        description: "CodeBuddy model ID. Empty keeps the action's default."
+        description: "Native CodeBuddy model ID. Empty keeps the action's default."
         required: false
         type: string
         default: ""
     secrets:
-      anthropic_api_key:
-        description: "Anthropic API key for the Claude backend, the same interface as the action's anthropic_api_key input."
-        required: false
-      claude_code_oauth_token:
-        description: "Claude Code OAuth token for the Claude backend, as an alternative to anthropic_api_key."
-        required: false
       claude_main_api_key:
-        description: "Upstream API key for the managed Claude gateway's main model."
+        description: "API key for the selected Claude main model provider."
         required: false
       claude_subagent_api_key:
-        description: "Upstream API key for the managed Claude gateway's subagent model."
-        required: false
-      codex_api_key:
-        description: "Codex API key for the codex_api_key Action input."
+        description: "API key for the selected Claude subagent model provider."
         required: false
       codex_main_api_key:
-        description: "Upstream API key for the managed Codex gateway's main model."
+        description: "API key for the selected Codex main model provider."
         required: false
       codex_subagent_api_key:
-        description: "Upstream API key for the managed Codex gateway's subagent model."
+        description: "API key for the selected Codex subagent model provider."
         required: false
       codebuddy_api_key:
         description: "CodeBuddy API key for the codebuddy_api_key Action input."
@@ -194,8 +180,10 @@ jobs:
           AGENT_BACKEND_CHOICE: ${{ inputs.agent_backend }}
           REPOSITORY_DEFAULT_BACKEND: ${{ vars.AGENT_BACKEND || inputs.repository_default_backend }}
           PROMPT: ${{ inputs.prompt }}
-          CLAUDE_MODEL: ${{ inputs.claude_model }}
-          CODEX_MODEL: ${{ inputs.codex_model }}
+          CLAUDE_MAIN_MODEL: ${{ inputs.claude_main_model }}
+          CLAUDE_SUBAGENT_MODEL: ${{ inputs.claude_subagent_model }}
+          CODEX_MAIN_MODEL: ${{ inputs.codex_main_model }}
+          CODEX_SUBAGENT_MODEL: ${{ inputs.codex_subagent_model }}
           CODEBUDDY_MODEL: ${{ inputs.codebuddy_model }}
           INSTALL_POLICY: ${{ inputs.install_policy }}
           AGENT_CONFIG: ${{ inputs.agent_config }}
@@ -204,27 +192,10 @@ jobs:
           python3 - <<'PY'
           import json
           import os
-          import re
           import sys
 
           BACKENDS = ("claude", "codex", "codebuddy")
           REPOSITORY_DEFAULT = "repository-default"
-          # Claude Code runs auto mode only on claude-opus-4-6 and newer models;
-          # on an older one it falls back to its default permission mode. These
-          # rules and the version pattern mirror predates_auto_mode() in
-          # .github/scripts/check_workflow_hardening.py, so the dynamic
-          # claude_model value this workflow forwards obeys the same limit the
-          # static check applies to a literal one.
-          AUTO_MODE_MIN_VERSION = (4, 6)
-          MODEL_VERSION = re.compile(
-              r"claude-(?:(?:opus|sonnet|haiku)-(\d+)(?:-(\d{1,2}))?"
-              r"|(\d+)(?:-(\d{1,2}))?-(?:opus|sonnet|haiku))(?![\d.])"
-          )
-          # A name with no version, like 'opus' or 'default', stands for a
-          # current model. 'haiku' is the exception: it means claude-haiku-4-5.
-          MODEL_ALIASES = ("opus", "sonnet", "default")
-
-
           def fail(message):
               print(f"::error::{message}", file=sys.stderr)
               raise SystemExit(1)
@@ -241,44 +212,6 @@ jobs:
               if any(character in text for character in ("\0", "\r", "\n")):
                   fail(f"{name} must not contain NUL, CR or LF")
               return text.strip()
-
-
-          def predates_auto_mode(model):
-              # Same rule as .github/scripts/check_workflow_hardening.py: a
-              # version older than 4.6, or the bare 'haiku' alias, would leave
-              # auto permission mode.
-              if model.strip().lower() == "haiku":
-                  return True
-              match = MODEL_VERSION.search(model.lower())
-              if not match:
-                  return False
-              major, minor = match.group(1, 2) if match.group(1) else match.group(3, 4)
-              return (int(major), int(minor or 0)) < AUTO_MODE_MIN_VERSION
-
-
-          def claude_model_problem(model):
-              # The static hardening check cannot see this dynamic value, so the
-              # selector has to enforce the same limit itself instead of letting
-              # a model that predates auto mode reach the action.
-              if not model:
-                  return None
-              if predates_auto_mode(model):
-                  return (
-                      "claude_model is a model Claude Code does not run in auto mode: it "
-                      "falls back to the default permission mode. Use claude-opus-4-6 or a "
-                      "newer model"
-                  )
-              lowered = model.lower()
-              if MODEL_VERSION.search(lowered) or "claude" in lowered:
-                  return None
-              if lowered in MODEL_ALIASES:
-                  return None
-              return (
-                  "claude_model is not a Claude model this workflow can verify. Use an empty "
-                  "value, a Claude alias ('opus', 'sonnet' or 'default'), or a claude-* model "
-                  "at 4.6 or newer"
-              )
-
 
 
           # The prompt is only checked for presence: it is never echoed, split or
@@ -319,39 +252,54 @@ jobs:
           if install_policy not in ("auto", "managed"):
               fail("install_policy must be 'auto' or 'managed'")
 
-          # Only the selected backend's model is read, so a value configured for
-          # another backend never reaches this run.
-          prefix = backend.upper()
-          model = single_line(f"{backend}_model", raw(f"{prefix}_MODEL"))
-          if backend == "claude":
-              model_problem = claude_model_problem(model)
-              if model_problem:
-                  fail(model_problem)
-          if backend != "claude":
-              agent_config = single_line("agent_config", raw("AGENT_CONFIG"))
-              if agent_config:
+          # Only the selected backend's model roles are read, so values for
+          # another backend never reach this run. Strict provider/model catalog
+          # validation is performed by the Action after the CLI is installed.
+          main_model = ""
+          subagent_model = ""
+          model = ""
+          if backend in ("claude", "codex"):
+              prefix = backend.upper()
+              main_model = single_line(
+                  f"{backend}_main_model", raw(f"{prefix}_MAIN_MODEL")
+              )
+              subagent_model = single_line(
+                  f"{backend}_subagent_model", raw(f"{prefix}_SUBAGENT_MODEL")
+              )
+              if not main_model and not subagent_model:
                   fail(
-                      "agent_config is not supported for managed codex or codebuddy: "
-                      "the engine supplies a fixed config. Leave it empty"
+                      f"{backend} requires at least one provider/model value in "
+                      f"{backend}_main_model or {backend}_subagent_model"
                   )
-              agent_args = single_line("agent_args", raw("AGENT_ARGS"))
-              if agent_args:
-                  try:
-                      parsed_args = json.loads(agent_args)
-                  except ValueError:
-                      fail(
-                          "agent_args is not supported for managed codex or codebuddy: "
-                          "leave it empty or set it to []"
-                      )
-                  if parsed_args != []:
-                      fail(
-                          "agent_args is not supported for managed codex or codebuddy: "
-                          "leave it empty or set it to []"
-                      )
+          else:
+              model = single_line("codebuddy_model", raw("CODEBUDDY_MODEL"))
+
+          agent_config = single_line("agent_config", raw("AGENT_CONFIG"))
+          if agent_config:
+              fail(
+                  "agent_config is not supported for managed runs: "
+                  "the engine supplies a fixed config. Leave it empty"
+              )
+          agent_args = single_line("agent_args", raw("AGENT_ARGS"))
+          if agent_args:
+              try:
+                  parsed_args = json.loads(agent_args)
+              except ValueError:
+                  fail(
+                      "agent_args is not supported for managed runs: "
+                      "leave it empty or set it to []"
+                  )
+              if parsed_args != []:
+                  fail(
+                      "agent_args is not supported for managed runs: "
+                      "leave it empty or set it to []"
+                  )
 
           outputs = {
               "backend": backend,
               "model": model,
+              "main_model": main_model,
+              "subagent_model": subagent_model,
               "install_policy": install_policy,
           }
 
@@ -360,7 +308,7 @@ jobs:
               fail("GITHUB_OUTPUT is not set; this step runs only inside a GitHub Actions job")
 
           with open(destination, "a", encoding="utf-8", newline="\n") as handle:
-              for key in ("backend", "model", "install_policy"):
+              for key in ("backend", "model", "main_model", "subagent_model", "install_policy"):
                   handle.write(f"{key}={outputs[key]}\n")
 
           print(f"Selected backend: {backend}")
@@ -382,17 +330,15 @@ jobs:
         uses: cityofstars-UniApp/claude-code-action@5903615d1eb8d66a1cd87c323fc8909baf42f9df
         with:
           agent_backend: claude
+          managed_cli: "true"
           prompt: ${{ inputs.prompt }}
-          anthropic_api_key: ${{ !inputs.claude_gateway_enabled && secrets.anthropic_api_key || '' }}
-          claude_code_oauth_token: ${{ !inputs.claude_gateway_enabled && secrets.claude_code_oauth_token || '' }}
-          claude_gateway_enabled: ${{ inputs.claude_gateway_enabled && 'true' || 'false' }}
-          claude_gateway_main_model: ${{ inputs.claude_gateway_main_model }}
-          claude_main_api_key: ${{ inputs.claude_gateway_enabled && secrets.claude_main_api_key || '' }}
-          claude_subagent_api_key: ${{ inputs.claude_gateway_enabled && secrets.claude_subagent_api_key || '' }}
-          claude_args: |
-            --permission-mode auto
-        env:
-          ANTHROPIC_MODEL: ${{ !inputs.claude_gateway_enabled && steps.select.outputs.model || '' }}
+          claude_main_model: ${{ steps.select.outputs.main_model }}
+          claude_subagent_model: ${{ steps.select.outputs.subagent_model }}
+          claude_main_api_key: ${{ secrets.claude_main_api_key }}
+          claude_subagent_api_key: ${{ secrets.claude_subagent_api_key }}
+          install_policy: ${{ steps.select.outputs.install_policy }}
+          timeout_seconds: ${{ inputs.timeout_seconds }}
+          claude_args: --permission-mode auto
 
       - name: Run the Codex backend
         id: codex
@@ -401,14 +347,13 @@ jobs:
         with:
           agent_backend: codex
           managed_cli: "true"
-          codex_api_key: ${{ secrets.codex_api_key }}
-          codex_gateway_enabled: ${{ inputs.codex_gateway_enabled && 'true' || 'false' }}
-          codex_main_api_key: ${{ inputs.codex_gateway_enabled && secrets.codex_main_api_key || '' }}
-          codex_subagent_api_key: ${{ inputs.codex_gateway_enabled && secrets.codex_subagent_api_key || '' }}
           prompt: ${{ inputs.prompt }}
+          codex_main_model: ${{ steps.select.outputs.main_model }}
+          codex_subagent_model: ${{ steps.select.outputs.subagent_model }}
+          codex_main_api_key: ${{ secrets.codex_main_api_key }}
+          codex_subagent_api_key: ${{ secrets.codex_subagent_api_key }}
           install_policy: ${{ steps.select.outputs.install_policy }}
           timeout_seconds: ${{ inputs.timeout_seconds }}
-          model: ${{ steps.select.outputs.model }}
 
       - name: Run the CodeBuddy backend
         id: codebuddy

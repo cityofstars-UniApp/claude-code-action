@@ -26,16 +26,13 @@ function workerSource(fixture: {
   readonly resultFile: string;
   readonly managedModule: string;
   readonly isolatedCliModule: string;
-  readonly gatewayProfileModule: string;
   readonly scenario:
     | "codex"
     | "codebuddy"
     | "missing key"
     | "timeout"
     | "gateway"
-    | "gateway missing key"
-    | "gateway missing profile"
-    | "gateway conflict";
+    | "gateway missing key";
 }): string {
   return `
 import { expect, mock, spyOn, test } from "bun:test";
@@ -49,17 +46,11 @@ const isolatedCalls = [];
 const useGateway = fixture.scenario.startsWith("gateway");
 const backend = fixture.scenario === "codebuddy" ? "codebuddy" : "codex";
 const version = backend === "codebuddy" ? "2.188.1" : "0.173.0";
-const credential = backend === "codebuddy" ? "CODEBUDDY_API_KEY" : "CODEX_API_KEY";
+const credential = backend === "codebuddy" ? "CODEBUDDY_API_KEY" : undefined;
 const profile = backend === "codebuddy" ? "read-only" : "workspace-write";
 let terminated = false;
 let gatewayBaseUrl;
 
-if (useGateway) {
-  mock.module(fixture.gatewayProfileModule, () => ({ default: fixture.scenario === "gateway missing profile" ? null : {
-    main: { baseUrl: "https://main.example/v1", model: { slug: "gpt-test", display_name: "Main", context_window: 32000, multi_agent_version: "v2" } },
-    subagent: { baseUrl: "https://sub.example/v1", sessionHeader: "opencode", model: { slug: "subagent-test", display_name: "Subagent", context_window: 16000, default_reasoning_level: "high" } },
-  } }));
-}
 
 function executable(path, contents) {
   writeFileSync(path, contents, { mode: 0o755 });
@@ -101,19 +92,22 @@ mock.module(fixture.isolatedCliModule, () => ({
       expect(gatewayUrl.port).not.toBe("");
       expect(gatewayUrl.pathname).toBe("/v1");
       expect(option("model_providers.ci_gateway.env_key")).toBe("CODEX_GATEWAY_TOKEN");
-      expect(option("agents.default_subagent_model")).toBe("subagent-test");
+      expect(option("agents.default_subagent_model")).toBe("deepseek-v4.1-flash");
       expect(option("agents.default_subagent_reasoning_effort")).toBe("high");
       expect(option("features.multi_agent_v2")).toBe(false);
       expect(options.args).toContain("--ignore-user-config");
       const catalog = option("model_catalog_json");
       expect(catalog).toBe(join(options.runtimeDir, "codex-model-catalog.json"));
       const { models } = JSON.parse(readFileSync(catalog, "utf8"));
-      expect(models.map(({ slug }) => slug)).toEqual(["gpt-test", "subagent-test"]);
+      expect(models.map(({ slug }) => slug)).toEqual([
+        "gpt-6.2-sol",
+        "deepseek-v4.1-flash",
+      ]);
       for (const model of models) {
         expect(model).toMatchObject({
           tool_mode: "direct",
           multi_agent_version: "v1",
-          supported_reasoning_levels: [],
+          supported_reasoning_levels: expect.any(Array),
           shell_type: "unified_exec",
           visibility: "list",
           supported_in_api: true,
@@ -223,12 +217,15 @@ delete process.env.CODEX_API_KEY;
 delete process.env.CODEBUDDY_API_KEY;
 delete process.env.CODEX_MAIN_API_KEY;
 delete process.env.CODEX_SUBAGENT_API_KEY;
-if (fixture.scenario !== "missing key") process.env[credential] = "fixture-api-key";
-if (useGateway) {
+if (backend === "codebuddy" && fixture.scenario !== "missing key") {
+  process.env[credential] = "fixture-api-key";
+}
+if (backend === "codex" && fixture.scenario !== "missing key" && fixture.scenario !== "gateway missing key") {
   process.env.CODEX_MAIN_API_KEY = "fixture-main-upstream-key";
-  if (fixture.scenario !== "gateway missing key") {
-    process.env.CODEX_SUBAGENT_API_KEY = "fixture-subagent-upstream-key";
-  }
+}
+if (useGateway && fixture.scenario !== "gateway missing key") {
+  process.env.CODEX_MAIN_API_KEY = "fixture-main-upstream-key";
+  process.env.CODEX_SUBAGENT_API_KEY = "fixture-subagent-upstream-key";
 }
 
 spyOn(Bun, "which").mockImplementation((name) => {
@@ -252,8 +249,16 @@ test("managed worker fixture", async () => {
       INPUT_AGENT_CONFIG: "",
       INPUT_AGENT_ARGS: "[]",
       INPUT_INSTALL_POLICY: "managed",
-      INPUT_MODEL: fixture.scenario === "gateway conflict" ? "other-model" : useGateway ? "" : "gpt-test",
-      INPUT_CODEX_GATEWAY_ENABLED: useGateway ? "true" : "false",
+      ...(backend === "codex"
+        ? {
+            INPUT_CODEX_MAIN_MODEL: "allin-ai/gpt-6.2-sol",
+            INPUT_CODEX_SUBAGENT_MODEL: useGateway
+              ? "opencode/deepseek-v4.1-flash"
+              : "",
+          }
+        : backend === "codebuddy"
+          ? { INPUT_MODEL: "codebuddy-model" }
+          : {}),
       INPUT_TIMEOUT_SECONDS: fixture.scenario === "timeout" ? "1" : "30",
     },
     cwd: fixture.workspace,
@@ -262,16 +267,6 @@ test("managed worker fixture", async () => {
     signal: new AbortController().signal,
     profile,
   });
-  if (fixture.scenario === "gateway conflict") {
-    await expect(run).rejects.toMatchObject({ code: "INVALID_INPUT", message: expect.stringContaining("main model") });
-    expect(isolatedCalls).toEqual([]);
-    return;
-  }
-  if (fixture.scenario === "gateway missing profile") {
-    await expect(run).rejects.toMatchObject({ code: "INVALID_INPUT", message: expect.stringContaining("gateway profile") });
-    expect(isolatedCalls).toEqual([]);
-    return;
-  }
   const outcome = await run;
 
   if (fixture.scenario === "missing key" || fixture.scenario === "gateway missing key") {
@@ -284,7 +279,7 @@ test("managed worker fixture", async () => {
     expect(terminated).toBe(true);
     return;
   }
-  expect(outcome.status).toBe("success");
+  expect(outcome.status, outcome.error?.message).toBe("success");
   expect(outcome.backend).toBe(backend);
   expect(outcome.backendVersion).toBe(version);
   expect(outcome.finalText).toBe("managed answer");
@@ -295,12 +290,19 @@ test("managed worker fixture", async () => {
   if (useGateway) {
     expect(executionCall.env).toEqual({ CODEX_GATEWAY_TOKEN: expect.stringMatching(/^[a-f0-9]{64}$/) });
     await expect(fetch(gatewayBaseUrl + "/responses")).rejects.toThrow();
-  } else {
-    expect(executionCall.env).toEqual({ [credential]: "fixture-api-key" });
+  } else if (backend === "codebuddy") {
+    expect(executionCall.env).toEqual({ CODEBUDDY_API_KEY: "fixture-api-key" });
     expect(executionCall.args).not.toContain("-c");
+  } else {
+    expect(executionCall.env).toEqual({
+      CODEX_GATEWAY_TOKEN: "fixture-main-upstream-key",
+    });
+    expect(executionCall.args).toContain("-c");
   }
   expect(executionCall.readOnly).toBe(profile === "read-only");
-  expect(executionCall.args).toContain("gpt-test");
+  expect(executionCall.args).toContain(
+    backend === "codebuddy" ? "codebuddy-model" : "gpt-6.2-sol",
+  );
 
   writeFileSync(
     fixture.resultFile,
@@ -327,7 +329,7 @@ describe("managed agent", () => {
       packageName: "@openai/codex",
       packageVersion: "0.173.0-linux-x64",
       cliVersion: "0.173.0",
-      credentialNames: ["CODEX_API_KEY"],
+      credentialNames: ["CODEX_MAIN_API_KEY", "CODEX_SUBAGENT_API_KEY"],
       fallbackEntry: "vendor/x86_64-unknown-linux-musl/bin/codex",
     });
     expect(MANAGED_AGENT_PINS.codebuddy).toMatchObject({
@@ -363,8 +365,6 @@ describe("managed agent", () => {
     "timeout",
     "gateway",
     "gateway missing key",
-    "gateway missing profile",
-    "gateway conflict",
   ] as const)(
     "runs the managed %s case through the real runner in an isolated worker",
     async (scenario) => {
@@ -387,10 +387,6 @@ describe("managed agent", () => {
           resultFile,
           managedModule: MANAGED_MODULE,
           isolatedCliModule: ISOLATED_CLI_MODULE,
-          gatewayProfileModule: resolve(
-            PROJECT_ROOT,
-            "src/codex/gateway-profile.json",
-          ),
           scenario,
         }),
       );
@@ -431,7 +427,9 @@ describe("managed agent", () => {
         (call) => !call.args.includes("--version"),
       );
       expect(versionCall?.env).toEqual({});
-      expect(executionCall?.env).toEqual({ CODEX_API_KEY: "fixture-api-key" });
+      expect(executionCall?.env).toEqual({
+        CODEX_GATEWAY_TOKEN: "fixture-main-upstream-key",
+      });
       expect(executionCall?.args).toContain("workspace-write");
       expect(executionCall?.readOnly).toBe(false);
     },

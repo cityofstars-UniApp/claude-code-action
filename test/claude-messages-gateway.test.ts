@@ -1,10 +1,8 @@
 import { expect, test } from "bun:test";
-import {
-  CLAUDE_SUBAGENT_MODEL,
-  startClaudeMessagesGateway,
-} from "../src/claude/messages-gateway";
+import { startClaudeMessagesGateway } from "../src/claude/messages-gateway";
 
-const mainModel = "claude-opus-4-7";
+const mainModel = "claude-opus-5";
+const subagentModel = "deepseek-v4.1-flash";
 const mainKey = "test-allin";
 const subagentKey = "test-opencode";
 
@@ -12,9 +10,19 @@ test("forwards Messages streams to two distinct routes without forwarding caller
   const calls: { url: string; init: RequestInit }[] = [];
   const observation: unknown[] = [];
   const gateway = startClaudeMessagesGateway({
-    mainModel,
-    mainKey,
-    subagentKey,
+    routes: [
+      {
+        model: mainModel,
+        baseUrl: "https://allincode.top",
+        apiKey: mainKey,
+      },
+      {
+        model: subagentModel,
+        baseUrl: "https://opencode.ai/inference/go/anthropic",
+        apiKey: subagentKey,
+        sessionHeader: "opencode",
+      },
+    ],
     signal: new AbortController().signal,
     onRequest: (info) => observation.push(info),
     fetchUpstream: async (url, init) => {
@@ -25,7 +33,7 @@ test("forwards Messages streams to two distinct routes without forwarding caller
     },
   });
   try {
-    for (const model of [mainModel, CLAUDE_SUBAGENT_MODEL]) {
+    for (const model of [mainModel, subagentModel]) {
       const request = (
         path: string,
         method = "POST",
@@ -68,7 +76,7 @@ test("forwards Messages streams to two distinct routes without forwarding caller
     ]);
     expect(observation).toEqual([
       { model: mainModel, host: "allincode.top", status: 200 },
-      { model: CLAUDE_SUBAGENT_MODEL, host: "opencode.ai", status: 200 },
+      { model: subagentModel, host: "opencode.ai", status: 200 },
     ]);
     for (const [index, call] of calls.entries()) {
       const headers = new Headers(call.init.headers);
@@ -90,12 +98,28 @@ test("forwards Messages streams to two distinct routes without forwarding caller
 test("fails on missing keys and refuses redirects without leaking upstream data", async () => {
   const signal = new AbortController().signal;
   expect(() =>
-    startClaudeMessagesGateway({ mainModel, mainKey, subagentKey: "", signal }),
-  ).toThrow("both upstream");
+    startClaudeMessagesGateway({
+      routes: [
+        { model: mainModel, baseUrl: "https://allincode.top", apiKey: mainKey },
+        {
+          model: subagentModel,
+          baseUrl: "https://opencode.ai/inference/go/anthropic",
+          apiKey: "",
+        },
+      ],
+      signal,
+    }),
+  ).toThrow("valid API key");
   const gateway = startClaudeMessagesGateway({
-    mainModel,
-    mainKey,
-    subagentKey,
+    routes: [
+      { model: mainModel, baseUrl: "https://allincode.top", apiKey: mainKey },
+      {
+        model: subagentModel,
+        baseUrl: "https://opencode.ai/inference/go/anthropic",
+        apiKey: subagentKey,
+        sessionHeader: "opencode",
+      },
+    ],
     signal,
     fetchUpstream: async () =>
       new Response("sensitive content", {
@@ -121,9 +145,15 @@ test("cancellation aborts forwarding and closes the local listener", async () =>
   const controller = new AbortController();
   const started = Promise.withResolvers<AbortSignal>();
   const gateway = startClaudeMessagesGateway({
-    mainModel,
-    mainKey,
-    subagentKey,
+    routes: [
+      { model: mainModel, baseUrl: "https://allincode.top", apiKey: mainKey },
+      {
+        model: subagentModel,
+        baseUrl: "https://opencode.ai/inference/go/anthropic",
+        apiKey: subagentKey,
+        sessionHeader: "opencode",
+      },
+    ],
     signal: controller.signal,
     fetchUpstream: async (_url, init) => {
       const signal = init.signal!;

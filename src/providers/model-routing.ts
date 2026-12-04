@@ -156,7 +156,24 @@ function validateResponsesMetadata(
   ) {
     throw new Error(`Model ${reference} has invalid Responses metadata`);
   }
-  return metadata as CodexModelMetadata;
+  return {
+    supported_reasoning_levels: [],
+    shell_type: "unified_exec",
+    visibility: "list",
+    supported_in_api: true,
+    priority: 0,
+    support_verbosity: false,
+    truncation_policy: { mode: "tokens", limit: 10_000 },
+    experimental_supported_tools: [],
+    base_instructions:
+      "You are a coding assistant. Follow the task instructions and use the available tools to complete the task.",
+    ...metadata,
+    slug: model,
+    tool_mode: "direct",
+    multi_agent_version: "v1",
+    prefer_websockets: false,
+    use_responses_lite: false,
+  } as unknown as CodexModelMetadata;
 }
 
 function validateModel(
@@ -214,8 +231,17 @@ function validateCatalog(value: unknown): ModelCatalog {
     providers[providerId] = validateProvider(providerId, provider);
   }
   const models: Record<string, ModelConfig> = {};
+  const nativeModels = new Map<string, string>();
   for (const [reference, model] of Object.entries(rawModels)) {
-    models[reference] = validateModel(reference, model, providers);
+    const validated = validateModel(reference, model, providers);
+    const previous = nativeModels.get(validated.model);
+    if (previous !== undefined && previous !== reference) {
+      throw new Error(
+        `Models ${previous} and ${reference} repeat the native model ID`,
+      );
+    }
+    nativeModels.set(validated.model, reference);
+    models[reference] = validated;
   }
   return { providers, models };
 }
@@ -303,6 +329,9 @@ export function decideModelRouting(
   if (pair.single) {
     const key = mainInput || subInput;
     if (!key) throw new Error("At least one API key is required");
+    if (pair.main.sessionHeader !== undefined) {
+      return { mode: "gateway", gateway: true, mainKey: key, subKey: key };
+    }
     return { mode: "single", gateway: false, mainKey: key, subKey: key };
   }
 
@@ -330,6 +359,9 @@ export function decideModelRouting(
       mainKey,
       subKey,
     };
+  }
+  if (pair.main.sessionHeader !== undefined) {
+    return { mode: "gateway", gateway: true, mainKey, subKey };
   }
   return { mode: "direct-dual", gateway: false, mainKey, subKey };
 }

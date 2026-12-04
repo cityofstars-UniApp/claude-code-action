@@ -1,40 +1,71 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
-export const CLAUDE_SUBAGENT_MODEL = "deepseek-v4.1-flash";
-const ALLIN = "https://allincode.top";
-const OPENCODE = "https://opencode.ai/inference/go/anthropic";
 const MESSAGES = "/v1/messages";
-
-const modelPattern = /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}$/;
+const modelPattern = /^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,191}$/;
 const keyPattern = /^[!-~]{1,2048}$/;
 const auth = (key: string) => `Bearer ${key}`;
 
+export interface ClaudeGatewayRoute {
+  model: string;
+  baseUrl: string;
+  apiKey: string;
+  sessionHeader?: "opencode";
+}
+
 export interface ClaudeGatewayOptions {
-  mainModel: string;
-  mainKey: string;
-  subagentKey: string;
+  routes: readonly ClaudeGatewayRoute[];
   signal: AbortSignal;
   fetchUpstream?: (url: URL, init: RequestInit) => Promise<Response>;
   onRequest?: (info: { model: string; host: string; status: number }) => void;
 }
 
-export function isClaudeGatewayMainModel(value: string): boolean {
-  return modelPattern.test(value) && value !== CLAUDE_SUBAGENT_MODEL;
+function validateRoute(route: ClaudeGatewayRoute): URL {
+  if (!modelPattern.test(route.model)) {
+    throw new Error("Claude gateway route has an invalid model ID");
+  }
+  if (!keyPattern.test(route.apiKey)) {
+    throw new Error("Claude gateway route needs a valid API key");
+  }
+  if (route.sessionHeader !== undefined && route.sessionHeader !== "opencode") {
+    throw new Error("Claude gateway route has an unsupported session header");
+  }
+  let baseUrl: URL;
+  try {
+    baseUrl = new URL(route.baseUrl);
+  } catch {
+    throw new Error("Claude gateway route needs a valid HTTPS base URL");
+  }
+  if (
+    baseUrl.protocol !== "https:" ||
+    baseUrl.username ||
+    baseUrl.password ||
+    baseUrl.search ||
+    baseUrl.hash
+  ) {
+    throw new Error("Claude gateway route needs a clean HTTPS base URL");
+  }
+  return baseUrl;
 }
 
 export function startClaudeMessagesGateway({
-  mainModel,
-  mainKey,
-  subagentKey,
+  routes,
   signal,
   fetchUpstream = fetch,
   onRequest,
 }: ClaudeGatewayOptions) {
-  if (!isClaudeGatewayMainModel(mainModel)) {
-    throw new Error("Claude gateway needs a valid and distinct main model ID");
+  if (routes.length === 0 || routes.length > 2) {
+    throw new Error("Claude gateway needs one or two model routes");
   }
-  if (!keyPattern.test(mainKey) || !keyPattern.test(subagentKey)) {
-    throw new Error("Claude gateway needs both upstream API keys");
+  const routeMap = new Map<
+    string,
+    { route: ClaudeGatewayRoute; baseUrl: URL }
+  >();
+  for (const route of routes) {
+    const baseUrl = validateRoute(route);
+    if (routeMap.has(route.model)) {
+      throw new Error("Claude gateway routes repeat a model ID");
+    }
+    routeMap.set(route.model, { route, baseUrl });
   }
   signal.throwIfAborted();
   const shutdown = new AbortController();
@@ -76,15 +107,15 @@ export function startClaudeMessagesGateway({
       } catch {
         return error(400, "Invalid Messages request JSON");
       }
-      if (model !== mainModel && model !== CLAUDE_SUBAGENT_MODEL) {
+      if (typeof model !== "string" || !routeMap.has(model)) {
         return error(400, "Unknown gateway model");
       }
-      const subagent = model === CLAUDE_SUBAGENT_MODEL;
+      const selected = routeMap.get(model)!;
       const target = new URL(
-        `${subagent ? OPENCODE : ALLIN}${pathname}${search}`,
+        `${selected.baseUrl.origin}${selected.baseUrl.pathname.replace(/\/$/, "")}${pathname}${search}`,
       );
       const headers = new Headers({
-        authorization: auth(subagent ? subagentKey : mainKey),
+        authorization: auth(selected.route.apiKey),
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
       });
@@ -92,7 +123,7 @@ export function startClaudeMessagesGateway({
         const value = request.headers.get(name);
         if (value) headers.set(name, value);
       }
-      if (subagent) {
+      if (selected.route.sessionHeader === "opencode") {
         headers.set("x-opencode-session", sessionId);
         headers.set("user-agent", "claude-code-action-messages-gateway/1.0");
       }

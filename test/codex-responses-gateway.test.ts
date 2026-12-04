@@ -350,6 +350,49 @@ describe("startResponsesGateway", () => {
     ]);
   });
 
+  test("routes one model while injecting the required provider session header", async () => {
+    const calls: Array<{ session: string | null; userAgent: string | null }> =
+      [];
+    const gateway = startGateway({
+      routes: [
+        {
+          model: "single-opencode",
+          baseUrl: "https://opencode.example.test/v1",
+          apiKey: "upstream-key",
+          sessionHeader: "opencode",
+        },
+      ],
+      signal: new AbortController().signal,
+      fetchUpstream: async (_url, init) => {
+        const headers = headersFor(init);
+        calls.push({
+          session: headers.get("x-opencode-session"),
+          userAgent: headers.get("user-agent"),
+        });
+        return Response.json({ ok: true });
+      },
+    });
+
+    const response = await fetch(gateway.baseUrl + "/responses", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${gateway.token}`,
+        "content-type": "application/json",
+        "session-id": "session-1",
+      },
+      body: JSON.stringify({ model: "single-opencode", input: "test" }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(calls).toEqual([
+      {
+        session: "session-1",
+        userAgent: "claude-code-action-codex-gateway/1.0",
+      },
+    ]);
+    await stopGateway(gateway);
+  });
+
   test("rejects invalid route configurations without contacting upstream", () => {
     let upstreamCalls = 0;
     const fetchUpstream = async () => {
@@ -369,15 +412,15 @@ describe("startResponsesGateway", () => {
     };
 
     expect(() =>
-      startResponsesGateway({ routes: [alpha], signal, fetchUpstream }),
-    ).toThrow("two distinct models");
+      startResponsesGateway({ routes: [], signal, fetchUpstream }),
+    ).toThrow("one or two distinct models");
     expect(() =>
       startResponsesGateway({
         routes: [alpha, { ...beta, model: alpha.model }],
         signal,
         fetchUpstream,
       }),
-    ).toThrow("two distinct models");
+    ).toThrow("one or two distinct models");
     expect(() =>
       startResponsesGateway({
         routes: [{ ...alpha, baseUrl: "http://alpha.example.test/v1" }, beta],

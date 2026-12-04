@@ -7,29 +7,30 @@
 # adds it. Before the first run:
 #
 #   Repository variables (Settings > Secrets and variables > Actions > Variables)
-#     AGENT_BACKEND        default backend: claude, codex or codebuddy (empty means codex)
-#     CLAUDE_MODEL         optional, backend-native model ID
-#     CLAUDE_GATEWAY_ENABLED true to use the managed Claude Messages gateway
-#     CLAUDE_GATEWAY_MAIN_MODEL exact Allin model ID, required for that gateway
-#     CODEX_MODEL          optional, backend-native model ID
-#     CODEBUDDY_MODEL      optional, backend-native model ID
-#     AGENT_INSTALL_POLICY optional managed install policy: auto or managed
+#     AGENT_BACKEND              default backend: claude, codex or codebuddy (empty means codex)
+#     CLAUDE_MAIN_MODEL          provider/model reference for the Claude main agent
+#     CLAUDE_SUBAGENT_MODEL      optional provider/model reference for Claude subagents
+#     CODEX_MAIN_MODEL           provider/model reference for the Codex main agent
+#     CODEX_SUBAGENT_MODEL       optional provider/model reference for Codex subagents
+#     CODEBUDDY_MODEL            native CodeBuddy model ID
+#     AGENT_INSTALL_POLICY       optional managed install policy: auto or managed
+#     AGENT_TIMEOUT_SECONDS      optional managed task timeout
 #
 #   Repository secrets
-#     ANTHROPIC_API_KEY         or CLAUDE_CODE_OAUTH_TOKEN, for the Claude backend
-#     CLAUDE_MAIN_API_KEY       Allin credential for the Claude Messages gateway
-#     CLAUDE_SUBAGENT_API_KEY   OpenCode Go credential for the Claude Messages gateway
-#     CODEX_API_KEY             for the Codex backend
-#     CODEBUDDY_API_KEY         for the international CodeBuddy backend
+#     CLAUDE_MAIN_API_KEY        API key for the selected Claude main provider
+#     CLAUDE_SUBAGENT_API_KEY    API key for the selected Claude subagent provider
+#     CODEX_MAIN_API_KEY         API key for the selected Codex main provider
+#     CODEX_SUBAGENT_API_KEY     API key for the selected Codex subagent provider
+#     CODEBUDDY_API_KEY          native CodeBuddy API key
 #
 # The run needs a runner that provides ubuntu-24.04-firewall, and this fork's
 # workflows and action must be reachable from this repository (public, or Actions
 # access granted when it is private). The host allow list that applies is this
 # repository's .github/egress-firewall.yaml, not the engine's: it must cover what
-# the action needs, including package hosts and the chosen provider API
-# (allincode.top and opencode.ai for the Claude gateway, api.openai.com for
-# standard Codex, www.codebuddy.ai for CodeBuddy). This example uses
-# read-only permissions and the engine stages its own fixed CLI versions.
+# the action needs, including package hosts and the hosts in the selected
+# catalog entries. The current providers are allincode.top, opencode.ai, and
+# www.codebuddy.ai. This example uses read-only permissions and the engine
+# stages its own fixed CLI versions.
 name: Agent run
 
 on:
@@ -69,10 +70,10 @@ jobs:
       agent_backend: ${{ inputs.agent_backend }}
       prompt: ${{ inputs.prompt }}
       repository_default_backend: ${{ vars.AGENT_BACKEND }}
-      claude_model: ${{ vars.CLAUDE_MODEL }}
-      claude_gateway_enabled: ${{ vars.CLAUDE_GATEWAY_ENABLED == 'true' }}
-      claude_gateway_main_model: ${{ vars.CLAUDE_GATEWAY_MAIN_MODEL }}
-      codex_model: ${{ vars.CODEX_MODEL }}
+      claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
+      claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
+      codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
+      codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
       codebuddy_model: ${{ vars.CODEBUDDY_MODEL }}
       agent_config: ${{ vars.AGENT_CONFIG }}
       install_policy: ${{ vars.AGENT_INSTALL_POLICY || 'auto' }}
@@ -80,9 +81,8 @@ jobs:
       timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
     # Map each provider secret explicitly.
     secrets:
-      anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-      claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
       claude_subagent_api_key: ${{ secrets.CLAUDE_SUBAGENT_API_KEY }}
-      codex_api_key: ${{ secrets.CODEX_API_KEY }}
+      codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
+      codex_subagent_api_key: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
       codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}

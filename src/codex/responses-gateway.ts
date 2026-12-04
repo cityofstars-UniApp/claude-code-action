@@ -56,8 +56,12 @@ export function startResponsesGateway({
   fetchUpstream = fetch,
   onRequest,
 }: GatewayOptions): ResponsesGateway {
-  if (routes.length !== 2 || routes[0]!.model === routes[1]!.model) {
-    throw new Error("Responses gateway needs two distinct models");
+  if (
+    routes.length === 0 ||
+    routes.length > 2 ||
+    new Set(routes.map(({ model }) => model)).size !== routes.length
+  ) {
+    throw new Error("Responses gateway needs one or two distinct models");
   }
   const upstreams = new Map(
     routes.map(({ model, baseUrl, apiKey, sessionHeader }) => {
