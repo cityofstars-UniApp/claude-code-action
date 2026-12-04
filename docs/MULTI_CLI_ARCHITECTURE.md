@@ -1,6 +1,27 @@
-# base-action 多 CLI 分发架构
+# 多后端 Action 架构
 
-第 18 节记录 SDK 架构及其离线验收证据。第 19 节记录当前 GitHub workflow 使用的受管 CLI 路径及其验收状态。
+## 当前实现
+
+仓库 workflow 和根 Action 各有自己的默认值。普通 Issue 的 `@agent` 评论和可复用 prompt 任务默认选 Codex。PR 评论和自动 PR review 走 Claude。直接调用根 Action 仍默认走 Claude 兼容路径。触发条件和配置入口见 [用法](usage.md) 与 [配置](configuration.md)。
+
+| 层               | 职责                                                                                                                                      |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| GitHub workflow  | 根据事件和调用参数选择后端，检查调用者或 fork，向对应的 Action 步骤传入配置。执行 agent 的 job 使用 `ubuntu-24.04-firewall`。             |
+| 根 Action        | 处理 GitHub 鉴权、事件权限、工作区、运行报告和分支交付。入口 `src/entrypoints/run.ts` 直接导入 `base-action/` 中的 TypeScript。           |
+| 受管 CLI         | Linux x64 上准备 Codex `0.173.0` 或 CodeBuddy `2.188.1`，检查版本与 Bubblewrap 后启动 CLI。共享 runner 负责超时、取消、清理及规范化输出。 |
+| 独立 base-action | 保留 Claude 兼容路径。SDK 适配器按 backend、平台和策略检查资格，生产入口缺少可信宿主时拒绝候选契约。                                      |
+
+受管 Issue 任务从 Git 提交导出可写工作区。宿主在成功且有改动时提交并推送任务分支，跟踪评论和摘要报告交付状态。可复用的受管 prompt 任务使用只读快照，向调用方返回运行状态等标量。PR 创建和合并由维护者处理。
+
+根 Action 和独立 base-action 各自通过分发根的 `node_modules` 解析固定 SDK。原来的 `base-action/runtime-sdks/<backend>` 清单和锁文件已在统一依赖布局时移除。
+
+Codex 双平台网关由根 Action 按需启动。隔离区内的 Codex 通过临时环回地址发出 Responses 请求，只取得本次运行的网关 token。宿主按模型路由并使用各自的上游凭据。版本化清单配置 Allin AI 主模型与 OpenCode Go 子模型，使用 V1 委派。详情见 [网关配置](configuration.md#managed-codex-responses-gateway)。
+
+Windows 本地验证覆盖替身网关、受管 CLI 和 workflow 检查。本机 Codex CLI `0.173.0` 已加载版本化模型清单。真实上游鉴权与 GitHub 托管 runner 上的安装、隔离、取消和委派待验收。相关入口见 [验证状态](README.md#verification-status)。
+
+## 历史附录
+
+以下保留原始设计和实施记录。第 18 节记录 SDK 架构的验收证据，第 19 节记录受管 CLI 接入时的实现与状态。
 
 日期：2026-12-01。
 
@@ -10,7 +31,7 @@
 
 术语：本文将 **cc** 解释为通过 `claude` 启动的 **Claude Code**。规范 backend ID 为 `claude`、`codex`、`codebuddy`，`cc` 仅作为 `claude` 的输入别名。“分发”表示一次运行选择一个 backend，不表示并发调用多个 agent，也不表示跨 backend 转移会话。本文将共享执行协调器称为“共享 runner”，将承载 GitHub job 的机器/应用称为“GitHub runner”。
 
-## 1. 建议方案与边界
+### 1. 建议方案与边界
 
 保持 `base-action` 自包含，引入 **共享 runner + backend 适配器 + 各自官方 Agent SDK + 版本化执行契约**。Claude 继续使用 `@anthropic-ai/claude-agent-sdk`，Codex 使用 `@openai/codex-sdk`，CodeBuddy 使用 `@tencent-ai/agent-sdk`。这些是控制编码 agent 的 SDK，不是通用模型 API SDK；Codex 和 CodeBuddy 的 SDK 仍依赖本地 CLI 运行时。
 
@@ -31,7 +52,7 @@
 
 分别记录两个里程碑的支持状态，并按 OS、backend 和 profile 单独验证。
 
-### 1.1 保留外层逻辑的具体含义
+#### 1.1 保留外层逻辑的具体含义
 
 保留外层 `src` 的业务编排：事件触发、身份授权、权限检查、GitHub 数据获取、分支管理、初始跟踪评论、Git/session 文件恢复，以及独立的 token 撤销和 SSH 签名清理。
 
@@ -43,15 +64,15 @@
 - 外层要支持多 backend，至少需要第 12 节所列的集成修改，不要求重写 GitHub 编排流程。
 - 不在旧 `runClaude()` 中隐藏多 backend 分发。它保持 Claude 专用、仅负责执行的兼容接口；新的公共入口是 `runAgent()`。
 
-### 1.2 GitHub Actions 执行位置
+#### 1.2 GitHub Actions 执行位置
 
 `claude.yml`、`claude-review.yml` 和 `agent-run.yml` 的 Agent job 均指定 `runs-on: ubuntu-24.04-firewall`。checkout、环境准备、CLI 执行和清理都在该托管 runner 上完成，继续使用强制出网白名单和现有权限控制。`agent_backend` 选择在该环境中执行的 backend，每次调用选用一个。
 
-### 1.3 本地开发
+#### 1.3 本地开发
 
 需要交互开发的改动在各自的 Git worktree 和分支内完成。开发者在本机迭代和测试，手动推送分支并开 PR。异地开发时可连接开发机继续使用该 worktree。
 
-## 2. 当前实现与约束
+### 2. 当前实现与约束
 
 下表是源码观察，不是拟议 API。
 
@@ -84,7 +105,7 @@
 - `base-action/CLAUDE.md` 中的产物位置/超时描述已经落后于实现，实施时应以代码和测试为准更新。
 - 运行时仍是 Bun，本设计不要求迁移到 Node 或新增已发布 npm 包。
 
-## 3. 分层职责
+### 3. 分层职责
 
 ```mermaid
 flowchart TD
@@ -116,7 +137,7 @@ flowchart TD
 
 区分 backend 和模型/API 路由。Claude 的 Bedrock、Vertex、Foundry 属于 Claude 适配器内部路由；模型名或 OpenAI 兼容 endpoint 不决定 CLI backend。
 
-## 4. 拟议内部契约
+### 4. 拟议内部契约
 
 以下为设计接口，不是已存在导出。实现时可按职责拆文件。新增字段明确安装、系统提示、MCP、取消与宿主证据的传递方式；具体 backend 选项仍需运行时校验。
 
@@ -319,7 +340,7 @@ export declare function runAgent(
 ): Promise<AgentRunOutcome>;
 ```
 
-### 4.1 校验与可信边界
+#### 4.1 校验与可信边界
 
 `Record<string, unknown>` 只是尚待细化的扩展位置。实施时按 backend 校验 `backendOptions`，将工具、文件、usage、diagnostic 事件细化为有运行时 schema 的判别联合。适配器不能发出 `run.started` 或 `run.finished`；共享 runner 负责补充版本、run ID、序号、时间戳和 backend。
 
@@ -331,7 +352,7 @@ export declare function runAgent(
 
 `appendSystemPromptFile` 承载外层现有的附加系统指令，不能混入用户请求后假定语义等价。适配器应使用经验证的原生系统提示能力；无法保持宿主要求的语义时，执行前拒绝。不承诺所有 CLI 提供相同指令优先级，也不把系统提示当作安全隔离。
 
-### 4.2 生命周期与结果所有权
+#### 4.2 生命周期与结果所有权
 
 `prepare()` 包括可执行文件解析、版本检查、鉴权、策略校验和作用域配置。每获取一项资源立即注册清理，后续准备失败也能释放已获取资源。外层必须先完成可信配置恢复，再进入任何可能运行扩展的适配器准备步骤。
 
@@ -341,9 +362,9 @@ export declare function runAgent(
 
 **`runAgent()` 拥有 backend 初始化和最终化；旧 `runClaude()` 保持仅执行。** 抽取阶段，旧 Claude 路径继续自行 setup，再调用兼容接口；该接口可共享事件归约和产物代码，但不得重复获取联合身份、安装或运行插件。每个入口切换到 `runAgent()` 时，同一次迁移删除旧 setup。外层继续保留自己的 Git/session 保护和 GitHub token 生命周期。不提供公共 `skipSetup` 开关或可序列化的已准备运行时来绕过预检。
 
-## 5. Action 公共配置
+### 5. Action 公共配置
 
-### 5.1 新输入
+#### 5.1 新输入
 
 | 拟议输入                   | 默认值     | 契约                                                                                                                                                                |
 | -------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -384,7 +405,7 @@ export declare function runAgent(
 
 **新契约必须有明确的 policy profile。** 独立入口从 `agent_config.policy.profile` 读取；未提供时返回 `INVALID_INPUT`，不猜测默认可写权限。外层入口可从经过授权的模式策略显式构建 profile；该来源必须记录在有效执行计划中。旧 Claude 兼容模式继续沿用现有权限语义，不强行映射到新 profile。
 
-### 5.2 兼容与冲突规则
+#### 5.2 兼容与冲突规则
 
 - 未提供新执行配置时保持旧 Claude 行为；仅增加 `agent_backend: claude` 或 `cc` 也保持旧模式。选择 Codex/CodeBuddy 始终进入新契约。显式 `execution_format: normalized-v1`，或有效的通用 argv/config/version/path/model/schema/resume/工作目录/安装策略配置，选择新请求契约。默认的 `agent_args: []`、`install_policy: auto` 等不视为启用新契约。显式超时可用于两种模式，不改变其余语义。
 - 配置来源和是否显式提供应由输入规范化器记录；不能只检查字符串非空来判断模式或冲突。
@@ -399,7 +420,7 @@ export declare function runAgent(
 - `capture_native_output` 控制产物捕获，不改变 backend 权限。新日志路径仍须凭据过滤，不能用 `show_full_output` 绕过强制脱敏。
 - 宿主强制策略独立输入；用户参数与配置只能增加限制，不能减弱要求。
 
-### 5.3 输出与产物兼容
+#### 5.3 输出与产物兼容
 
 保留四个现有输出，增加明确的规范化输出：
 
@@ -421,7 +442,7 @@ export declare function runAgent(
 
 两个入口都必须在 `outcome.status !== "success"` 时调用 `core.setFailed()` 或设置非零退出状态；仅写 `conclusion: failure` 不会使 GitHub step 失败。已知失败、取消、超时以新 outcome 返回，不能继续依赖旧异常路径触发失败。错误发生在产物初始化前时，不承诺文件输出，但仍须设置失败状态和有界脱敏日志。
 
-## 6. 适配器职责与能力差异
+### 6. 适配器职责与能力差异
 
 能力取决于具体版本和执行模式。help 中存在某个参数只能证明语法，不能证明行为。适配器描述符和注册表应记录支持版本范围及验证证据。未知/自定义版本只有在所需协议和策略能力得到确认后才能运行，不能默认兼容。
 
@@ -441,7 +462,7 @@ export declare function runAgent(
 | 运行时要求       | 当前仓库 Bun 基线                           | 官方 README 要求 Node.js 18+，Bun 需项目验证   | TypeScript 文档列出 Node/Bun/Deno；最低 Node 版本的页面差异以锁定包为准 |
 | 轮次/预算、插件  | 保留现有原生控制与安装路径                  | 不承诺 Claude 等价限制或插件能力               | 仅声明固定 SDK/CLI 组合验证通过的子集                                   |
 
-### 6.1 Claude
+#### 6.1 Claude
 
 先将当前 SDK 选项构建和消息归约封装到适配器，首次抽取不改变行为。保留多块请求顺序、最大轮次检查、`is_error` 处理、部分执行记录，以及 tag mode 的实时 fallback permission mode 切换。
 
@@ -449,7 +470,7 @@ export declare function runAgent(
 
 不在同一次迁移中将 SDK 替换成子进程。以后可在控制通道等价测试通过后新增 `claude-cli` 传输。
 
-### 6.2 Codex
+#### 6.2 Codex
 
 通过 `@openai/codex-sdk` 创建 `Codex`，将经过解析和验证的 CLI 路径传给 `codexPathOverride`，将完整过滤后的环境传给 `env`。显式 `env` 不继承 `process.env`，SDK 仍会补充自身所需变量；须验证最终环境和所选凭据注入。使用 `startThread()`/`resumeThread()`，通过 thread 选项设置工作目录、模型、沙箱与审批策略，使用 `runStreamed()` 增量消费事件，并传入内部 `AbortSignal`。
 
@@ -463,7 +484,7 @@ SDK 拥有 CLI 参数、stdin 和 JSONL 基础解码，不再自行维护 `codex
 
 本次查看的上游 `exec.ts` 将 signal 传给 spawn，finally 调用 `child.kill()`，并以数组收集 stderr；这不等于有界 stderr 或完整后代清理保证。逐锁定版本验证，必要控制无法通过 SDK 公共接口或外部监管实现时，将组合标为未支持，不依赖私有 API 猜测。官方 README 的运行时要求是 Node.js 18+；继续使用 Bun 前须通过项目验证，不预先迁移整个仓库运行时。
 
-### 6.3 CodeBuddy
+#### 6.3 CodeBuddy
 
 使用独立 `@tencent-ai/agent-sdk` 适配器，首版采用 `query()` 异步消息流。SDK 处于 Preview，固定 SDK/CLI 组合后验证，不依赖实验性 `unstable_v2_*` 长期会话 API。`query()` 已有 `resume` 选项；一次性会话恢复不必先引入 V2。
 
@@ -479,7 +500,7 @@ SDK 默认不加载文件系统 settings、`CODEBUDDY.md`、MCP、agents、comma
 
 Claude 与 CodeBuddy 可共享经过双边 fixture 验证的纯文本块处理和规范化辅助逻辑，不共享厂商 SDK 类型、权限编译或终态判定。文档表面相似不能证明 fallback permission mode、auto mode、费用单位或扩展事件语义一致。不记录未经脱敏的初始化、控制或 accountInfo 响应。
 
-## 7. 生命周期、进程管理与失败语义
+### 7. 生命周期、进程管理与失败语义
 
 建议顺序：
 
@@ -512,7 +533,7 @@ Claude 与 CodeBuddy 可共享经过双边 fixture 验证的纯文本块处理�
 
 仅对安全的安装下载/token 获取按现有策略重试；工具运行后绝不自动重放整个执行。backend 原生请求重试由 backend 拥有，并在诊断中可见。
 
-## 8. 规范化事件与产物
+### 8. 规范化事件与产物
 
 每次运行独立存储：
 
@@ -563,9 +584,9 @@ SDK 流与协议读取规则：
 
 原生约束输出后，用固定版本 JSON Schema 校验器解析并本地验证。执行前验证 backend 支持的 schema 子集；不支持的约束直接拒绝，不静默删除。要求 schema 却缺少或返回无效结果时失败。不从自然语言用正则提取 JSON，也不默认为“尽力成功”。值是否存在采用字段存在性检查，`false`、`0`、`null` 与缺失严格区分。
 
-## 9. 凭据、策略与配置
+### 9. 凭据、策略与配置
 
-### 9.1 凭据与环境
+#### 9.1 凭据与环境
 
 | backend   | 初始拟支持来源                                               | 备注                                                                                    |
 | --------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
@@ -579,7 +600,7 @@ SDK 流与协议读取规则：
 
 GitHub 凭据属于独立授权。仅在 workflow 确实需要 CLI 访问时转发 `GH_TOKEN`/`GITHUB_TOKEN`，或仅向 GitHub MCP server 提供作用域凭据；保留外层撤销生命周期。复核外层私有 fork 等前置检查中的凭据存在性枚举，使新 backend 凭据也处于现有授权边界内。
 
-### 9.2 策略是需要验证的要求
+#### 9.2 策略是需要验证的要求
 
 profile 表达意图，能力报告说明实际执行的控制。有效计划分别记录 backend 控制和外部控制。sandbox flag、工具 allowlist、permission mode 和可信目录是不同能力。
 
@@ -591,7 +612,7 @@ profile 表达意图，能力报告说明实际执行的控制。有效计划分
 
 旧 Claude 保持现有权限语义。新 profile 是单独契约，不能借此弱化现有 auto mode/deny 保护。无人值守下需要确认的操作，必须通过实测确认会拒绝或有界失败，不能无限挂起或偷偷启用绕过。
 
-### 9.3 可信配置与 MCP
+#### 9.3 可信配置与 MCP
 
 适配器声明经验证的配置发现路径和显式配置文件参数。外层扩展对 `.codex`、`.codebuddy`、相关规则、skills/hooks/plugins 和 backend MCP 设置的恢复；保留现有 `AGENTS.md`、`.claude`、`.mcp.json`、Git 和包管理器保护。仅添加两个目录名不代表已覆盖全部自动发现行为。
 
@@ -603,7 +624,7 @@ MCP 使用第 4 节类型化定义，包括 ID、传输、命令/argv 或 URL、
 
 MCP 协议兼容不等于进程隔离；在 agent 沙箱外启动的 server 也需要适当宿主边界。必需 server 启动失败使运行失败；可选 server 失败产生可见警告。按 backend 验证 readiness，不能假定都发出 Claude 初始化字段。
 
-## 10. 安装与分发
+### 10. 安装与分发
 
 在 `base-action` 内实现统一可执行文件解析器，独立入口和外层共用。输入为 backend、已验证版本、可选显式路径、平台、架构和安装策略；请求通过 `installation` 字段承载，平台来自实际运行环境。分别验证每个 `(backend, version, OS, architecture, policy profile)`。
 
@@ -617,13 +638,13 @@ SDK 不意味着没有 CLI 安装。Codex 当前 SDK 从 `@openai/codex` 和平�
 
 当前实现（步骤 8 后迁移）采用统一布局：根 action 与独立 `base-action` 各自在 `dependencies` 固定三个 SDK，并各自持有 `node_modules` 和 lock；不再有 `runtime-sdks/<backend>` 独立 manifest/lock。动态导入只决定执行时加载哪个适配器，不决定安装内容，安装始终包含三个 SDK 库代码。CodeBuddy 包自身带 CLI；Claude 的 optional 平台 CLI 包和 Codex 的 optional 平台二进制未安装。该布局不改变 preinstalled 执行不下载、不升级的约束，也不构成 Codex CLI 已准备的声明。
 
-### 10.1 平台启动与运行时
+#### 10.1 平台启动与运行时
 
 GitHub Actions 在 Linux 下启动 Bun，并沿用现有安装和取消流程。运行环境按实际 OS 和架构验证。每次运行使用独立临时目录，路径拼接、PATH 分隔符及可执行文件解析遵循所在平台规则。
 
 Windows 本地兼容性验证需覆盖盘符、空格、Unicode、环境键大小写和 PATH 分隔符。可信显式路径指向绝对 `.exe`，或指向已验证且显式提供运行时的 JS 入口。npm `.cmd` shim 需使用单独验证的启动方式。私有文件保护须有实际 NTFS ACL 证据，进程树终止须覆盖 CLI 和 SDK 的后代。已有测试和未验证项见第 18 节。
 
-### 10.2 工作区隔离与会话状态
+#### 10.2 工作区隔离与会话状态
 
 GitHub job 使用各自的 checkout 和临时文件。只清理当前运行拥有的路径，显式选择要上传的规范化产物，避免上传 prompt、秘密和原生诊断捕获。
 
@@ -631,7 +652,7 @@ resume 不仅需要 backend ID/session ID，还要求兼容本地状态、配置
 
 对于进程崩溃后的清理，测试应覆盖受限权限下的所有权记录、路径边界校验和对本次运行秘密材料的精确清理。关键清理失败时先隔离状态。
 
-### 10.3 可信宿主策略交付
+#### 10.3 可信宿主策略交付
 
 独立入口新增操作者管理的 `AGENT_HOST_POLICY_FILE` 环境设置。绝对路径与版本化 JSON 文件由管理员在 checkout/temp 根外配置，runner 可读、agent 子进程不可写。受保护仓库变量可选择已部署文件，但 workflow 提供一个路径不证明可信。加载前验证所有者/ACL、批准策略根和宿主身份。若 agent 身份可以修改策略，必要控制必须由独立监管器或执行身份落实；不能信任同账户可写文件。
 
@@ -652,7 +673,7 @@ resume 不仅需要 backend ID/session ID，还要求兼容本地状态、配置
 
 中立名称的新 action 属于可选后续品牌工作；技术实现可继续在既有 `base-action` 路径发布，不重命名仓库或破坏 `uses:` 引用。
 
-## 11. 建议文件布局
+### 11. 建议文件布局
 
 新增公共实现全部位于 `base-action`：
 
@@ -715,9 +736,9 @@ base-action/
 
 现有导出保留原路径，可内部委托。仅在兼容收益明确时移动文件；初期保留 `run-claude-sdk.ts`，不为匹配目录树重写执行器。布局是职责建议，不要求每个条目立即创建空文件。厂商 SDK 类型仅在各 backend 目录内使用；若确有双边验证通过的 Claude/CodeBuddy 纯函数，再提取小型共享模块。`runtime/process.ts` 负责宿主监管，不重复实现 SDK 通信；`ndjson.ts` 仅在后续确认需要原始传输时新增。
 
-## 12. 外层 action 的最小迁移
+### 12. 外层 action 的最小迁移
 
-### 12.1 集成修改清单
+#### 12.1 集成修改清单
 
 | 外层区域                                                         | 启用新 backend 前的必要修改                                                                                       |
 | ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
@@ -735,7 +756,7 @@ base-action/
 
 外层继续包裹每个 backend 的 session 文件快照/恢复；agent 成功不绕过 Git 恢复、token 撤销或最终报告。输出 `branch_name`、撤销需要的 GitHub token 等，仍须在可选后处理之前发布，保留独立 `always()` 清理条件。
 
-### 12.2 Prompt、评论与后处理决定
+#### 12.2 Prompt、评论与后处理决定
 
 Prompt 采用显式文件：有独立可信触发请求时，context 与 request 分开；没有独立请求时，prompt 构建器显式生成主 request 文件并省略可选 context，不让适配器猜相邻文件。保留现有请求来源权限检查。新 backend 默认将请求作为文本；只有明确验证并启用原生命令能力时才执行 slash command，不假定 Claude 命令跨 backend 可用。
 
@@ -753,7 +774,7 @@ Prompt 采用显式文件：有独立可信触发请求时，context 与 request
 
 缓冲路径由本次调用的宿主创建并同时传给 MCP 与读取端，不使用全局 `/tmp` 文件。成功、失败、取消都按明确规则处理和清理；初始化失败但没有会话时，不读取先前缓冲。禁止把模型密钥扩散到后续清理 step。
 
-### 12.3 模式与信任场景支持矩阵
+#### 12.3 模式与信任场景支持矩阵
 
 模式 `agent`/`tag` 与 backend、OS 是独立维度。以下是启用门槛，不是已完成验证报告：
 
@@ -768,9 +789,9 @@ agent mode 也可在 PR 上使用，必须按 checkout 的可信程度应用对�
 
 GitHub Agent job 使用防火墙 runner、强制出网白名单和最小权限。Claude 继续使用 auto 模式，其他 backend 使用各自的验证规则。
 
-## 13. 分阶段交付与验收
+### 13. 分阶段交付与验收
 
-### 阶段 0：冻结兼容行为，完成资格验证原型
+#### 阶段 0：冻结兼容行为，完成资格验证原型
 
 保存脱敏 Claude fixture：文本成功、结构化成功、工具调用、错误、最大轮次、取消、session 初始化、context/request 顺序、fallback permission mode。枚举外层导入和产物消费者。
 
@@ -778,29 +799,29 @@ GitHub Agent job 使用防火墙 runner、强制出网白名单和最小权限�
 
 验收：兼容期望成为测试；版本矩阵有证据或明确的未验证/不支持状态；不为原型失败的能力承诺支持。
 
-### 阶段 1：Linux 共享 runner 与 Claude 等价迁移
+#### 阶段 1：Linux 共享 runner 与 Claude 等价迁移
 
 新增公共契约、runner、产物，将现有 Claude 生命周期封装为适配器，保留旧 `runClaude()` 和 action 输出；集中解析可执行文件，替换提前退出。先验证 Linux，允许其独立交付。
 
 验收：现有测试与 metadata 检查通过；旧记录数组、session ID、结构化输出、permission fallback、联合身份清理有覆盖；规范化产物支持成功与部分失败；新返回失败会使 step 失败，旧接口仍抛异常。
 
-### 阶段 2：Linux 独立 Codex/CodeBuddy 适配器
+#### 阶段 2：Linux 独立 Codex/CodeBuddy 适配器
 
 一次接入一个官方 SDK 适配器，共用契约测试，使用隔离测试 home/run 目录。先用 fake SDK 验证映射，再用真实 SDK 配合假 CLI 验证传输/取消/环境，最后运行最小真实 agent smoke test；仅公布通过验证的能力和 profile，不同时维护直接 CLI 备选传输。
 
 验收：只安装/调用所选 CLI；相同简单任务、schema、失败、超时、取消产生有效结果；所需策略不支持时在模型请求前拒绝；不暗中启用权限绕过；真实 CLI 最小 smoke test 与 fixture 测试分开记录。
 
-### 阶段 3：Linux 外层集成
+#### 阶段 3：Linux 外层集成
 
 先迁移执行接入、配置恢复、规范化报告和后处理，再启用新 backend 的 agent mode。tag mode 和不可信 PR 分别验收后开放。
 
 验收：每个启用模式/backend 的端到端 workflow 保留身份授权、分支处理、作用域 GitHub 权限、评论、报告、Git/session 恢复和独立撤销；未知费用正确展示，失败结果不能产生绿色 step。
 
-### 稳定与文档阶段
+#### 稳定与文档阶段
 
 发布版本/能力/模式矩阵和 workflow 示例，验证仅使用 `base-action` 目录的独立镜像安装与运行，更新过时文档，并说明旧产物迁移。废弃 `claude_args` 或改变旧 `execution_file` 默认值属于后续独立重大兼容决策。
 
-## 14. 验证计划
+### 14. 验证计划
 
 | 层次        | 必须覆盖的场景                                                                                                                                         |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -824,15 +845,15 @@ GitHub Agent job 使用防火墙 runner、强制出网白名单和最小权限�
 
 实施检查使用仓库 Bun 命令：`bun test`、`bun run typecheck`、`bun run format:check`，以及既有 metadata/hardening 检查；适用时运行 base-action 自身检查。文档单独修改只需相关文档格式和一致性检查，不以此声称运行时能力通过。
 
-## 15. 拟议用法
+### 15. 拟议用法
 
-### 15.1 使用固定托管 runner 的 Workflow
+#### 15.1 使用固定托管 runner 的 Workflow
 
-[调用方示例](examples/agent-run.yml) 引用 [可复用 Agent workflow](.github/workflows/agent-run.yml) 的固定提交。可复用 workflow 在 job 中指定 `runs-on: ubuntu-24.04-firewall`。调用方负责提供任务输入和所需凭据。
+[调用方示例](../examples/agent-run.yml) 引用 [可复用 Agent workflow](../.github/workflows/agent-run.yml) 的固定提交。可复用 workflow 在 job 中指定 `runs-on: ubuntu-24.04-firewall`。调用方负责提供任务输入和所需凭据。
 
 这组固定引用仍处于候选阶段，详见第 18 节。`codex` 和 `codebuddy` 路径在模型请求前拒绝。
 
-### 15.2 Backend 配置示意
+#### 15.2 Backend 配置示意
 
 以下都是拟议 step 片段，实现和验证完成前不可直接使用。通过可信配置文件显式选择 policy；省略 `agent_version` 表示使用提交的已验证 pin。
 
@@ -879,7 +900,7 @@ CodeBuddy 配置必须选择已验证的 profile；不支持时有意失败，�
 
 当前 `claude.yml` 和 `claude-review.yml` 直接调用 `cityofstars-UniApp/claude-code-action@codex`。可复用 workflow 的两个独立 pin 见第 18 节。
 
-## 16. 设计决定与剩余验证
+### 16. 设计决定与剩余验证
 
 实施决定：
 
@@ -903,7 +924,7 @@ CodeBuddy 配置必须选择已验证的 profile；不支持时有意失败，�
 
 这些是实现验收门槛，不需要现在猜测 CLI 命令。后处理策略正式输入命名、事件 payload 细化和具体支持版本在对应实施阶段落定，不影响本文已明确的职责与可信边界。
 
-## 17. 参考资料与证据限制
+### 17. 参考资料与证据限制
 
 仓库证据见第 2、12 节。本次 SDK 修订依据 2026-12-01 会话中已查阅的官方 CodeBuddy SDK 文档和 OpenAI Codex TypeScript SDK README/源码。上游 main 及网页会变化，不等于已发布且已锁定版本的兼容承诺；实施时保存配套版本与验证证据。本轮只修订文档，不重复声称已完成运行验证。
 
@@ -922,13 +943,13 @@ CodeBuddy 配置必须选择已验证的 profile；不支持时有意失败，�
 
 设计编写阶段未安装或调用 CLI、未使用凭据、未验证真实 backend 兼容性；实施阶段的实际证据以下述记录为准。本文的接口、模板和验收要求均不代表运行时功能已经实现。
 
-## 18. 已审阅计划实施记录
+### 18. 已审阅计划实施记录
 
 原 Windows 自托管 runner 交付阶段已取消。以下保留当时的 Windows 本地离线测试、兼容性限制和候选资格结论。
 
 本节按 `toasty-vortex-turing-1JMkaJZK.md` 的步骤 0 → 1 → 2 → 3 → 4 → 5a → 5b → 6 → 7 → 8 更新。每步验收、记录后创建一次本地提交；不推送、不发布、不触发远程 runner。GitHub context/API/OIDC/MCP 运行时全部使用本地替身；真实模型请求单独显式验证，不计入默认离线测试。Windows 本地开发验证不证明 Linux 或持久 GitHub runner 的进程树、ACL、崩溃恢复及 `always()` 运行保证。
 
-### 步骤 0：兼容基线与本地验证环境（2026-12-01）
+#### 步骤 0：兼容基线与本地验证环境（2026-12-01）
 
 初始 HEAD 为 `4411a9e`，唯一未跟踪文件是本文，没有已有多 backend 实现需要重复。已读取根及 `base-action/CLAUDE.md`、`.claude/settings.json` 和整份计划/架构；保留 hooks、签名配置、个人 CLI 配置及项目 `.codebuddy`。
 
@@ -964,7 +985,7 @@ Windows 既有平台限制单列：metadata 的两个 SIGINT 清理测试超时�
 
 已知待迁移问题：独立 `src/index.ts` 的 catch 调用 `process.exit(1)`，不能依赖其 finally 清理联合身份；在步骤 3/4 改为等待清理并设置退出码。旧结构化顶层 falsy 行为保持兼容，新契约另行支持 false/0/null。步骤 1 的 SDK/CLI 执行资格、模型凭据和本地 MCP 尚未验收；本步证据不开放任何新 backend/profile。
 
-### 步骤 1：SDK/CLI 配套与依赖资格（2026-12-01）
+#### 步骤 1：SDK/CLI 配套与依赖资格（2026-12-01）
 
 步骤 0 提交为 `a8b3a73`。本步固定候选版本、实现预置 SDK 解析/显式准备工具，并新增真实 SDK + 假 CLI 的可重复协议资格测试。用户已另行安装 Bun，确认 `C:/Users/Admin/.bun/bin/bun.exe` 为 `1.4.5`；后续命令使用此版本，Node 为 `26.13.0`。尚未在 workflow 所固定的 Bun `1.4.4` 或 Linux 上运行，本步不更改 workflow 或既有 CLI 安装版本。
 
@@ -1030,7 +1051,7 @@ bun run base-action/scripts/qualify-local.ts --backend claude --timeout-ms 90000
 
 步骤 1 以固定版本和正/负证据收口：缺少 Claude 登录、CodeBuddy 沙箱授权及 Linux 环境不阻塞独立离线实现；未验证的策略/schema/MCP/resume 能力不开放，后续步骤按该边界实施。真实 CodeBuddy 重试须由操作者解决沙箱限制后明确要求，本步不提供绕过方案。
 
-### 步骤 2：公共契约、输入和规范化产物（2026-12-01）
+#### 步骤 2：公共契约、输入和规范化产物（2026-12-01）
 
 步骤 1 提交为 `5b6c0ed`。本步新增 `src/contracts/`、`src/compat/legacy-inputs.ts`、`src/artifacts/writer.ts` 和 `schema-validation.ts` 及四个测试文件；路径相对于 `base-action/`。独立包固定 `zod@3.25.76` 和 `ajv@8.17.1`，同步其 lock；根包暂不新增依赖，独立复制安装边界在步骤 8 验收。未接入生产入口、未更改旧 `runClaude()` API、固定 legacy 文件名及 JSON 数组结构，也未开放新 backend/profile。
 
@@ -1067,7 +1088,7 @@ git diff --check
 
 本步不重复真实模型或 CodeBuddy 调用，不连接真实 GitHub，不修改个人 CLI/全局 Git 配置。步骤 3 将实现 lifecycle/cleanup/取消及 Claude adapter；未验证的策略组合继续拒绝。
 
-### 步骤 3：生命周期、取消与 Claude runner（2026-12-02）
+#### 步骤 3：生命周期、取消与 Claude runner（2026-12-02）
 
 步骤 2 提交为 `c089d36`。本步以已实现生命周期与离线组合验收收口；真实策略、完整进程树及模型资格仍未开放，不作为已通过能力。以下证据区分离线实现、真实 SDK 协议与尚未开放的生产能力，不将 fake transport 计作模型或宿主策略验证。历史中间结果保留供追溯，最终证据见本节末尾。
 
@@ -1140,7 +1161,7 @@ bun test ./test/cancel.test.ts
 - 最终九文件运行：**276 pass / 2 skip / 2 fail**（1314 断言、exit 1），失败仅为既有 WIF POSIX mode 两项。最终独立包完整回归：**677 pass / 2 skip / 3 fail**（3663 断言、682 tests / 26 files、exit 1），仍为相同三个基线失败。根/独立包 typecheck、独立包 format:check 及 `git diff --check` 通过。未修改失败断言，不宣称全绿。
 - 步骤 3 的生命周期实现与离线验收已完成，可进入步骤 4；生产资格门禁、Linux/完整进程树、真实模型/MCP/schema/resume 仍明确未验证或不支持。按用户最新要求，全部实现完成前不再进行实战模型调用。
 
-### 步骤 4：独立 base-action 接入（2026-12-02）
+#### 步骤 4：独立 base-action 接入（2026-12-02）
 
 步骤 3 提交为 `0518d32`。新增中立 inputs/outputs、共享环境输入采集及离线 preflight；依赖安装后先规范化输入，仅 legacy 模式执行原 Claude 安装脚本（旧 pin 不变）。保留 `run_claude`、旧四输出映射与 `exec bun` 信号路径。preflight 与实际入口均保留原始凭据/cloud inputs 供冲突检查，不打印或持久化凭据。README 同步输入顺序与 candidate 状态。
 
@@ -1160,7 +1181,7 @@ bun test ./test/cancel.test.ts
 
 metadata 验证进程需要 `C:/Program Files/Git/bin` 与 Bun bin 在当前进程 PATH；第一次未设置 Git Bash PATH 出现四个 `Executable not found: bash`，补齐进程 PATH 后相同测试通过，不修改个人配置。实际验证命令：`bun test --cwd base-action test/index.test.ts test/action-inputs.test.ts test/run-agent.test.ts test/prepare-prompt.test.ts test/legacy-inputs.test.ts test/contracts.test.ts test/artifact-writer.test.ts --only-failures`；`bun test test/action-metadata.test.ts base-action/test/readme.test.ts --test-name-pattern '^(?!.*should let Bun clean up when the step is interrupted).*$'`；`bun test test/cancel.test.ts`。未调用真实模型/GitHub/OIDC/MCP、未触发远程 runner；新路径可执行的生产组合仍为空，离线接线完成不等于资格开放。
 
-### 步骤 5a：Codex 适配器（2026-12-02）
+#### 步骤 5a：Codex 适配器（2026-12-02）
 
 步骤 4 提交为 `03d2d9e`。新增独立 Codex prepare/execution、事件归约及真实固定 SDK + 假 CLI 离线组合，并接入共享 runner 的 backend 选择；不更改旧 `runClaude()` API。
 
@@ -1179,7 +1200,7 @@ metadata 验证进程需要 `C:/Program Files/Git/bin` 与 Bun bin 在当前进�
 
 未调用真实模型、GitHub/OIDC 或远程 runner。CodeBuddy、外层入口、报告和最终分发文档改动不纳入本步提交。
 
-### 步骤 5b：CodeBuddy 适配器（2026-12-02）
+#### 步骤 5b：CodeBuddy 适配器（2026-12-02）
 
 步骤 5a 提交为 `0906600`。新增独立 CodeBuddy prepare/execution、归约器、fake query fixture，并在共享 runner 中注册明确的 CodeBuddy 选择；不复用 Claude parser，不改旧 API、legacy 文件或安装器。
 
@@ -1197,7 +1218,7 @@ metadata 验证进程需要 `C:/Program Files/Git/bin` 与 Bun bin 在当前进�
 
 未运行真实模型、GitHub/OIDC 或远程 runner。外层入口、报告及 README 改动留待各自步骤独立验收提交。
 
-### 步骤 6：实际外层 agent mode 本地集成（2026-12-02）
+#### 步骤 6：实际外层 agent mode 本地集成（2026-12-02）
 
 步骤 5b 提交为 `5ea0e83`。根 metadata 对齐中立 inputs/outputs；外层保留 GitHub 身份、actor/bot/write 授权、fork 判断、可信配置恢复和 Git/session 保护，显式 agent 分支调用 `executeAgentContract()` → 真实共享 runner，不重复执行旧 Claude 安装、WIF/settings/plugins。默认输入仍走 legacy Claude，保留旧输出、异常和固定 execution 数组；未知 backend 在任何 token/API/prepare/install 之前明确 `INVALID_INPUT`，不静默回退。
 
@@ -1217,7 +1238,7 @@ harness 隔离与事故记录：早期进程内入口 harness 曾错误使用主
 
 本阶段真实模型、本地已登录 CLI 实战、真实 GitHub/OIDC、远程 runner 均按用户最新约束暂缓；本地 MCP 协议和评论替身组件验证在步骤 7 另记，不冒充外层生产能力。
 
-### 步骤 7：报告、评论后处理与 tag 策略（2026-12-02）
+#### 步骤 7：报告、评论后处理与 tag 策略（2026-12-02）
 
 步骤 6 提交为 `32b2039`。本步扩展 `format-turns` 的规范化 manifest 分流、inline buffer/MCP 写入/消费端、显式分类策略和 tag policy intent；步骤 6 已包含严格 normalized reader 与 comment outcome 依赖，不重复改变旧 Claude reader。
 
@@ -1234,7 +1255,7 @@ harness 隔离与事故记录：早期进程内入口 harness 曾错误使用主
 
 未连接真实 GitHub、模型或 OIDC，未触发远程 runner；全套适用测试/独立分发镜像/README 和剩余平台限制在步骤 8 收口。
 
-### 步骤 8：独立分发、门禁与文档收口（2026-12-02）
+#### 步骤 8：独立分发、门禁与文档收口（2026-12-02）
 
 步骤 7 提交为 `1d2f123`。更新根 README、独立 README 与独立 `CLAUDE.md`：candidate 输入、固定 SDK/CLI/preinstalled 入口、安装布局、凭据/策略边界、schema/resume/MCP/取消限制、实际可复制离线 harness 命令、分发检查方法。workflow 示例只是配置说明，不是 GitHub runner 运行证据；原 `claude_args`、固定旧 execution 文件和独立发布职责保留。
 
@@ -1315,7 +1336,7 @@ harness 隔离与事故记录：早期进程内入口 harness 曾错误使用主
 | 8      | `e3bf159`    | 独立分发复核、README、证据矩阵及平台限制       |
 | 8 补证 | 本节所在提交 | exec-git 原生 PID 夹具、原始基线及完整适用门禁 |
 
-### 步骤 8 后迁移：统一 SDK 依赖与固定 reusable workflow（2026-12-02）
+#### 步骤 8 后迁移：统一 SDK 依赖与固定 reusable workflow（2026-12-02）
 
 以下只记录步骤 8 之后的实现迁移，不重写上面的历史证据，也不把任何 candidate 提升为 verified。上面步骤 1 的 `runtime-sdks/<backend>` 描述是当时实录，已被本节取代；其余历史日志、失败记录和平台限制保持不变。
 
@@ -1340,7 +1361,7 @@ harness 隔离与事故记录：早期进程内入口 harness 曾错误使用主
 - 首轮综合验收失败暴露了入口夹具的 Git discovery 隔离缺口：当 TEMP 位于本工作树内，无 checkout 的 scenario 会向上发现父仓库并修改其 `.git/config`。已精准恢复原配置；`3e45850` 给 worker/helper 设置 scenario 根的 `GIT_CEILING_DIRECTORIES`，并增加工作区内临时目录与临时父仓库两个回归。修复后入口测试 **43 pass**，最终综合验收前后仓库配置与个人配置 hash 均未变化。失败首轮不作为通过证据。
 - 本次没有修改生产 `configureGitAuth` 的非仓库容错行为；真实宿主仍必须提供有效 checkout，不能据测试隔离修复宣称生产端新增了 Git discovery 约束。18 个支持矩阵条目继续全为 candidate / verified:false / realControlVerified:false；未做生产资格或跨仓库远程验收。
 
-## 19. GitHub workflow 的受管 CLI
+### 19. GitHub workflow 的受管 CLI
 
 普通 Issue 的 `@agent` 评论按 `AGENT_BACKEND` 选后端。`agent-run.yml` 优先使用显式选择。仓库变量为空时默认 Codex。直接调用 Action 的默认路径以及 PR 评论和自动 Review 继续使用 Claude。workflow 使用字面量后端和 `ubuntu-24.04-firewall`，每个执行步骤只收到自己的模型凭据。
 

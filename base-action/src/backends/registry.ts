@@ -5,7 +5,7 @@
  * checkout is pointed at, not a verified support claim. Every
  * OS/backend/profile combination stays `candidate` (and Windows persistence
  * and process-tree control stay `unsupported`) until the qualification
- * evidence required by MULTI_CLI_ARCHITECTURE.md exists.
+ * evidence required by docs/MULTI_CLI_ARCHITECTURE.md exists.
  *
  * `resolveSdkModule()` only inspects packages that are already installed. It
  * never downloads, installs, spawns a CLI, switches backends or falls back to
