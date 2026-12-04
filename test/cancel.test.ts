@@ -148,10 +148,7 @@ async function cancelStep(
           GITHUB_ENV: path("env"),
           GITHUB_PATH: path("path"),
           DEFAULT_WORKFLOW_TOKEN: "the-token",
-          ANTHROPIC_FEDERATION_RULE_ID: "rule",
-          ANTHROPIC_ORGANIZATION_ID: "org",
-          ACTIONS_ID_TOKEN_REQUEST_URL: `http://127.0.0.1:${server.port}/?`,
-          ACTIONS_ID_TOKEN_REQUEST_TOKEN: "unused",
+          ANTHROPIC_API_KEY: "test-api-key",
           PROMPT: "x",
           INPUT_PROMPT_FILE: path("prompt.txt"),
           PATH_TO_CLAUDE_CODE_EXECUTABLE: path("claude"),
@@ -162,8 +159,6 @@ async function cancelStep(
     step = running;
     await until(() => existsSync(path("started")), "the session");
     expect(pids().slice(0, 3).map(isRunning)).toEqual([true, true, true]);
-    const identity = path("claude-workload-identity");
-    expect(existsSync(identity)).toBe(true);
 
     // The runner signals the step's own process and nothing else.
     for (const name of signals) running.kill(name);
@@ -175,7 +170,7 @@ async function cancelStep(
       exitCode,
       outputs: parseOutputs(path("outputs/output")),
       env: readFileSync(path("env"), "utf8"),
-      leftBehind: [path("lock"), identity]
+      leftBehind: [path("lock")]
         .filter(existsSync)
         .concat(readdirSync(path("action/scripts"))),
     };

@@ -80,8 +80,6 @@ import { formatTurnsFromData } from "./format-turns";
 import type { Turn } from "./format-turns";
 import { redactSecrets } from "../github/utils/sanitizer";
 // Base-action imports (used directly instead of subprocess)
-import { setupWorkloadIdentity } from "../../base-action/src/workload-identity";
-import type { WorkloadIdentityHandle } from "../../base-action/src/workload-identity";
 import { validateEnvironmentVariables } from "../../base-action/src/validate-env";
 import { setupClaudeCodeSettings } from "../../base-action/src/setup-claude-code-settings";
 import { installPlugins } from "../../base-action/src/install-plugins";
@@ -436,7 +434,6 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
   let prepareError: string | undefined;
   let context: GitHubContext | undefined;
   let octokit: Octokits | undefined;
-  let workloadIdentity: WorkloadIdentityHandle | undefined;
   // Paths reverted to the PR base branch, which cleanup must not commit back
   // onto the PR author's branch. Empty unless restoreConfigFromBase ran.
   let restoredConfigPaths: string[] = [];
@@ -491,7 +488,6 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
         () =>
           core.setOutput("conclusion", claudeSuccess ? "success" : "failure"),
         clearSessionState,
-        () => workloadIdentity?.stop(),
       ],
       () => isFinishing,
     );
@@ -996,7 +992,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       }
 
       // The same config restore and Git/session protection as the legacy path.
-      // The Claude-only installation, workload identity, settings, plugins and
+      // The Claude-only installation, settings, plugins and
       // prompt file are not repeated: the shared runner owns backend
       // initialization and the run-owned request file.
       //
@@ -1046,10 +1042,6 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       process.env.INPUT_ACTION_INPUTS_PRESENT = actionInputsPresent;
       process.env.CLAUDE_CODE_ACTION = "1";
       process.env.DETAILED_PERMISSION_MESSAGES = "1";
-
-      // When workload identity federation is configured, fetch the GitHub OIDC
-      // identity token and expose it to the CLI before validating auth env vars.
-      workloadIdentity = await setupWorkloadIdentity();
 
       validateEnvironmentVariables();
 
@@ -1166,10 +1158,6 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     agentLifecycle.resolve();
     disposeAgentBridge?.();
     clearSessionState();
-
-    // Stop refreshing the workload identity token file and delete the token
-    // material so it doesn't outlive this step
-    workloadIdentity?.stop();
 
     if (taskDirectory) {
       try {

@@ -8,16 +8,16 @@ The fork's workflows run on `ubuntu-24.04-firewall`, a GitHub-hosted runner that
 
 Choose the workflow and credentials together:
 
-| Workflow path                                         | Repository variables                                                                                                                                                                 | Secrets                                                                                                                                |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Ordinary Issue comment with Codex or CodeBuddy        | `AGENT_BACKEND` (empty means codex) and optional `CODEX_MODEL` or `CODEBUDDY_MODEL`                                                                                                  | `CODEX_API_KEY` for standard Codex or `CODEBUDDY_API_KEY` for CodeBuddy                                                                |
-| Claude Issue and PR paths, including automatic review | `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, and optionally `ANTHROPIC_SERVICE_ACCOUNT_ID`. Set `AGENT_BACKEND=claude` to select Claude for ordinary Issue comments. | None for model authentication with workload identity federation                                                                        |
-| Reusable prompt task                                  | The variables mapped by [examples/agent-run.yml](../examples/agent-run.yml), including `AGENT_INSTALL_POLICY` and `AGENT_TIMEOUT_SECONDS` for managed runs                           | `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` for Claude, `CODEX_API_KEY` for standard Codex, or `CODEBUDDY_API_KEY` for CodeBuddy. |
-| Codex gateway                                         | `CODEX_GATEWAY_ENABLED=true` for Issue comments or `codex_gateway_enabled: true` as a boolean input to a gateway-capable reusable revision                                           | `CODEX_MAIN_API_KEY` and `CODEX_SUBAGENT_API_KEY`                                                                                      |
+| Workflow path                                         | Repository variables                                                                                                                                       | Secrets                                                                                                                                |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Ordinary Issue comment with Codex or CodeBuddy        | `AGENT_BACKEND` (empty means codex) and optional `CODEX_MODEL` or `CODEBUDDY_MODEL`                                                                        | `CODEX_API_KEY` for standard Codex or `CODEBUDDY_API_KEY` for CodeBuddy                                                                |
+| Claude Issue and PR paths, including automatic review | `AGENT_BACKEND=claude`, `CLAUDE_GATEWAY_ENABLED=true`, and `CLAUDE_GATEWAY_MAIN_MODEL`                                                                     | `CLAUDE_MAIN_API_KEY` and `CLAUDE_SUBAGENT_API_KEY`                                                                                    |
+| Reusable prompt task                                  | The variables mapped by [examples/agent-run.yml](../examples/agent-run.yml), including `AGENT_INSTALL_POLICY` and `AGENT_TIMEOUT_SECONDS` for managed runs | `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` for Claude, `CODEX_API_KEY` for standard Codex, or `CODEBUDDY_API_KEY` for CodeBuddy. |
+| Codex gateway                                         | `CODEX_GATEWAY_ENABLED=true` for Issue comments or `codex_gateway_enabled: true` as a boolean input to a gateway-capable reusable revision                 | `CODEX_MAIN_API_KEY` and `CODEX_SUBAGENT_API_KEY`                                                                                      |
 
 Set variables under **Settings → Secrets and variables → Actions → Variables** and secrets under the corresponding **Secrets** tab. The reusable caller maps values explicitly; see [Reusable workflow inputs](workflows/agent-run.md#inputs). Keep provider keys out of repository variables and workflow logs.
 
-The root Action uses the job's built-in `GITHUB_TOKEN` automatically. Set access in the job's `permissions:` block; do not pass a GitHub credential. A separate `id-token: write` grant is needed for Claude API federation, not for GitHub operations. See [Security](./security.md#backend-paths-and-trust-boundaries).
+The root Action uses the job's built-in `GITHUB_TOKEN` automatically. Set access in the job's `permissions:` block; do not pass a GitHub credential. Model credentials are separate from GitHub permissions. See [Security](./security.md#backend-paths-and-trust-boundaries).
 
 ## Manual Setup (Direct Claude API)
 
@@ -27,52 +27,6 @@ The root Action uses the job's built-in `GITHUB_TOKEN` automatically. Set access
    - Either `ANTHROPIC_API_KEY` for API key authentication
    - Or `CLAUDE_CODE_OAUTH_TOKEN` for OAuth token authentication (Pro and Max users can generate this by running `claude setup-token` locally)
 2. Copy the workflow file from [`examples/claude.yml`](../examples/claude.yml) into your repository's `.github/workflows/`
-
-> Don't want to store a static API key at all? See [Workload Identity Federation](#workload-identity-federation) below.
-
-## Workload Identity Federation
-
-Workload Identity Federation (WIF) lets the action authenticate to the Claude API by exchanging the workflow's GitHub Actions OIDC token for a short-lived Anthropic access token — no `ANTHROPIC_API_KEY` secret to create, store, or rotate.
-
-### One-time setup in the Claude Console
-
-You need admin access to your Anthropic organization (Console → **Settings → Workload identity**):
-
-1. **Register an issuer** for GitHub Actions with issuer URL `https://token.actions.githubusercontent.com` (JWKS source: `discovery`).
-2. **Create a service account** (Settings → Service accounts) and add it to the workspace it should act in. Note the `svac_...` ID.
-3. **Create a federation rule** targeting that service account, matched to your repository's OIDC claims (for example a subject prefix of `repo:your-org/your-repo:`). Note the `fdrl_...` rule ID.
-
-See the [Workload Identity Federation documentation](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation) for full details.
-
-### Workflow configuration
-
-```yaml
-jobs:
-  claude-response:
-    runs-on: ubuntu-24.04-firewall
-    permissions:
-      contents: write
-      pull-requests: write
-      issues: write
-      id-token: write # required: used to fetch the GitHub OIDC token
-    steps:
-      - uses: cityofstars-UniApp/claude-code-action@codex
-        with:
-          anthropic_federation_rule_id: fdrl_xxxxxxxxxxxx
-          anthropic_organization_id: 00000000-0000-0000-0000-000000000000
-          anthropic_service_account_id: svac_xxxxxxxxxxxx
-          # Optional when the federation rule targets a single workspace:
-          anthropic_workspace_id: wrkspc_xxxxxxxxxxxx
-```
-
-These values are identifiers, not credentials, so they can live directly in the workflow file (or in repository variables).
-
-Notes:
-
-- The workflow must grant `id-token: write` permission so the action can fetch a GitHub OIDC token. This OIDC token authenticates to Claude, not GitHub.
-- Do not set `anthropic_api_key` or `claude_code_oauth_token` alongside the federation inputs — a static credential takes precedence and federation will not be used.
-- The GitHub OIDC token is requested with audience `https://api.anthropic.com` by default, so set the federation rule's expected audience to that value (or leave the rule's audience unmatched). Use `anthropic_oidc_audience` only if your rule expects a different audience.
-- Inline comment classification (`classify_inline_comments`) currently requires `anthropic_api_key`; with federation it is skipped and unconfirmed inline comments are posted directly.
 
 ## Security Best Practices
 

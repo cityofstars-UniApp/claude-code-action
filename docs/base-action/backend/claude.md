@@ -4,9 +4,9 @@ Claude is the direct root and standalone Action default. The compatibility insta
 
 ## Configuration and execution
 
-The compatibility path invokes the SDK with the selected CLI, prompt, settings, environment, and parsed `claude_args`. It can authenticate with an API key, OAuth token, workload identity federation, or a supported cloud provider route. Legacy Issue steps use federation. When the gateway is off, the reusable Claude step takes an API key or OAuth token.
+The compatibility path invokes the SDK with the selected CLI, prompt, settings, environment, and parsed `claude_args`. It can authenticate with an API key, OAuth token, or a supported cloud provider route. When the gateway is off, the reusable Claude step takes an API key or OAuth token.
 
-The bundled workflows supply `--permission-mode auto` and workflow-specific tool rules. Root Action protections include actor checks and restored trusted project configuration where applicable. Standalone callers supply a trusted working directory and prompt. Read the [root Action input reference](../../actions/root-action.md#inputs-and-runtime-mapping), [setup guide](../../setup.md#workload-identity-federation), and [security guide](../../security.md).
+The bundled workflows supply `--permission-mode auto` and workflow-specific tool rules. Root Action protections include actor checks and restored trusted project configuration where applicable. Standalone callers supply a trusted working directory and prompt. Read the [root Action input reference](../../actions/root-action.md#inputs-and-runtime-mapping), [setup guide](../../setup.md), and [security guide](../../security.md).
 
 ## Managed Claude Messages gateway
 

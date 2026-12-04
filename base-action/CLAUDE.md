@@ -83,10 +83,10 @@ distribution check.
   (`agent_backend: claude`, `install_policy: auto`, `agent_args: []`,
   `capture_native_output: false`, empty `agent_config`) stay on the legacy
   Claude path.
-- Legacy path: `setupWorkloadIdentity()` -> `validateEnvironmentVariables()`
-  -> `setupClaudeCodeSettings()` -> `installPlugins()` -> `preparePrompt()` ->
-  `runClaude()`; finally it stops workload identity refresh. It publishes the
-  four historical outputs and keeps the fixed JSON-array execution file.
+- Legacy path: `validateEnvironmentVariables()` ->
+  `setupClaudeCodeSettings()` -> `installPlugins()` -> `preparePrompt()` ->
+  `runClaude()`. It publishes the four historical outputs and keeps the fixed
+  JSON-array execution file.
 - Agent path: requires a `TrustedHostContext`, checks the candidate registry,
   then calls `runAgent()`. The registry keeps every backend/platform/profile
   combination `candidate` with `realControlVerified: false`, so production
@@ -134,9 +134,8 @@ stays execute-only. Do not add a public `skipSetup` switch or a resolvable
 
 ## Provider Authentication
 
-- Legacy Claude: Anthropic API key, Claude OAuth token, workload identity
-  federation, or Bedrock/Vertex/Foundry routing, in the existing priority
-  order.
+- Legacy Claude: Anthropic API key, Claude OAuth token, or
+  Bedrock/Vertex/Foundry routing, in the existing priority order.
 - Agent contract: credentials must be explicitly authorized by the host and
   filtered for the selected backend; there is no generic `api_key` input.
   Production remains closed, and CodeBuddy credential reading is not qualified.

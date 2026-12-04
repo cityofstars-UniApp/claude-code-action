@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -84,17 +84,6 @@ function auth(
   };
 }
 
-function federation(
-  overrides: Partial<ClaudeInitializationOptions> = {},
-): ClaudeInitializationOptions {
-  return auth({
-    credentialRefs: {},
-    federation: { ruleId: "rule", organizationId: "org" },
-    oidc: { url: "https://oidc.invalid/token", token: "issuer-private-token" },
-    ...overrides,
-  });
-}
-
 function terminal(): SDKResultMessage {
   return {
     type: "result",
@@ -167,111 +156,80 @@ describe("Claude host-internal initialization", () => {
     const childEnvs: Readonly<Record<string, string | undefined>>[] = [];
     let active = 0;
     let peak = 0;
-    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (
-      _url,
-      init,
-    ) => {
-      calls.push("oidc");
-      expect(init?.headers).toEqual({
-        Authorization: "Bearer issuer-private-token",
-      });
-      return Response.json({ value: "offline-identity" });
-    }) as typeof fetch);
-    try {
-      const prepare = createClaudeInitializer(
-        federation({
-          system: {
-            PATH: "explicit-system-path",
-            TEMP: "must-not-escape-run",
-            TMP: "must-not-escape-run",
-            TMPDIR: "must-not-escape-run",
-            ANTHROPIC_API_KEY: "must-not-inherit",
-            ACTIONS_ID_TOKEN_REQUEST_TOKEN: "must-not-inherit",
-            NODE_OPTIONS: "must-not-inherit",
-          },
-          marketplaces:
-            "https://example.invalid/one.git\nhttps://example.invalid/two.git",
-          plugins: "plugin-one\nplugin-two",
-          execute: async ({ args, env, cwd, signal }) => {
-            signal.throwIfAborted();
-            peak = Math.max(peak, ++active);
-            calls.push(args.join(" "));
-            childEnvs.push(env);
-            expect(Object.isFrozen(env)).toBe(true);
-            expect(cwd).toBe(env.CLAUDE_CONFIG_DIR!);
-            expect(env.TEMP).toBe(cwd);
-            expect(env.TMP).toBe(cwd);
-            expect(env.TMPDIR).toBe(cwd);
-            await access(env.ANTHROPIC_IDENTITY_TOKEN_FILE!);
-            const profile = JSON.parse(
-              await readFile(
-                join(env.ANTHROPIC_CONFIG_DIR!, "configs", "default.json"),
-                "utf8",
-              ),
-            );
-            expect(profile.authentication.type).toBe("oidc_federation");
-            await Promise.resolve();
-            active--;
-          },
-        }),
-      );
-      const run = runner(
-        async (input) => {
-          initialized.push(input);
-          await access(input.configDir);
-          return await prepare(input);
+    const prepare = createClaudeInitializer(
+      auth({
+        system: {
+          PATH: "explicit-system-path",
+          TEMP: "must-not-escape-run",
+          TMP: "must-not-escape-run",
+          TMPDIR: "must-not-escape-run",
+          ANTHROPIC_API_KEY: "must-not-inherit",
+          ACTIONS_ID_TOKEN_REQUEST_TOKEN: "must-not-inherit",
+          NODE_OPTIONS: "must-not-inherit",
         },
-        transport(
-          ({ options }) => {
-            calls.push("query");
-            expect(options!.env).toBe(childEnvs.at(-1));
-            expect(options!.settingSources).toEqual([]);
-            expect(options!.strictMcpConfig).toBe(true);
-            expect(options!.env!.ANTHROPIC_PROFILE).toBe("default");
-            expect(options!.env!.PATH).toBe("explicit-system-path");
-            for (const name of [
-              "ACTIONS_ID_TOKEN_REQUEST_URL",
-              "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
-              "NODE_OPTIONS",
-              "ANTHROPIC_API_KEY",
-            ])
-              expect(options!.env![name]).toBeUndefined();
-          },
-          async () => {
-            calls.push("close");
-            // WIF cleanup must not invalidate credentials before stream shutdown.
-            await access(childEnvs.at(-1)!.ANTHROPIC_IDENTITY_TOKEN_FILE!);
-          },
-        ),
-      );
-      for (let index = 0; index < 2; index++) {
-        const outcome = await run(f.request, { host: f.host });
-        expect(outcome.status).toBe("success");
-        expect(
-          JSON.parse(await readFile(outcome.artifacts.resultFile!, "utf8"))
-            .status,
-        ).toBe("success");
-        const input = initialized[index]!;
-        await absent(input.configDir);
-        await absent(join(input.runDir, "claude-workload-identity"));
-      }
-      expect(initialized).toHaveLength(2);
-      expect(initialized[0]!.configDir).not.toBe(initialized[1]!.configDir);
-      expect(peak).toBe(1);
-      const sequence = [
-        "oidc",
-        "plugin marketplace add https://example.invalid/one.git",
-        "plugin marketplace add https://example.invalid/two.git",
-        "plugin install plugin-one",
-        "plugin install plugin-two",
-        "query",
-        "close",
-      ];
-      expect(calls).toEqual([...sequence, ...sequence]);
-      expect(process.env).toEqual(originalEnv);
-    } finally {
-      fetchSpy.mockRestore();
+        marketplaces:
+          "https://example.invalid/one.git\nhttps://example.invalid/two.git",
+        plugins: "plugin-one\nplugin-two",
+        execute: async ({ args, env, cwd, signal }) => {
+          signal.throwIfAborted();
+          peak = Math.max(peak, ++active);
+          calls.push(args.join(" "));
+          childEnvs.push(env);
+          expect(Object.isFrozen(env)).toBe(true);
+          expect(cwd).toBe(env.CLAUDE_CONFIG_DIR!);
+          expect(env.TEMP).toBe(cwd);
+          expect(env.TMP).toBe(cwd);
+          expect(env.TMPDIR).toBe(cwd);
+          expect(env.ANTHROPIC_API_KEY).toBe("explicit-api-key");
+          await Promise.resolve();
+          active--;
+        },
+      }),
+    );
+    const run = runner(
+      async (input) => {
+        initialized.push(input);
+        await access(input.configDir);
+        return await prepare(input);
+      },
+      transport(
+        ({ options }) => {
+          calls.push("query");
+          expect(options!.env).toBe(childEnvs.at(-1));
+          expect(options!.settingSources).toEqual([]);
+          expect(options!.strictMcpConfig).toBe(true);
+          expect(options!.env!.PATH).toBe("explicit-system-path");
+          expect(options!.env!.ANTHROPIC_API_KEY).toBe("explicit-api-key");
+          expect(options!.env!.NODE_OPTIONS).toBeUndefined();
+        },
+        async () => {
+          calls.push("close");
+        },
+      ),
+    );
+    for (let index = 0; index < 2; index++) {
+      const outcome = await run(f.request, { host: f.host });
+      expect(outcome.status).toBe("success");
+      expect(
+        JSON.parse(await readFile(outcome.artifacts.resultFile!, "utf8"))
+          .status,
+      ).toBe("success");
+      const input = initialized[index]!;
+      await absent(input.configDir);
     }
+    expect(initialized).toHaveLength(2);
+    expect(initialized[0]!.configDir).not.toBe(initialized[1]!.configDir);
+    expect(peak).toBe(1);
+    const sequence = [
+      "plugin marketplace add https://example.invalid/one.git",
+      "plugin marketplace add https://example.invalid/two.git",
+      "plugin install plugin-one",
+      "plugin install plugin-two",
+      "query",
+      "close",
+    ];
+    expect(calls).toEqual([...sequence, ...sequence]);
+    expect(process.env).toEqual(originalEnv);
   });
 
   test("uses only exact host-authorized auth refs; explicit validation never inherits ambient auth", async () => {
@@ -327,7 +285,7 @@ describe("Claude host-internal initialization", () => {
     '{"enabledPlugins":{}}',
     "settings.json",
   ])(
-    "rejects all internal settings before auth/OIDC/plugins: %s",
+    "rejects all internal settings before auth/plugins: %s",
     async (settings) => {
       const f = await fixture();
       let sideEffects = 0;
@@ -360,88 +318,37 @@ describe("Claude host-internal initialization", () => {
   );
 
   test.each(["failure", "cancelled"] as const)(
-    "plugin %s cleans config and WIF without starting query",
+    "plugin %s cleans config without starting query",
     async (scenario) => {
       const f = await fixture();
       const controller = new AbortController();
       const calls: string[] = [];
       let captured: ClaudeInitializationContext | undefined;
-      const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
-        Response.json({ value: "identity" }),
+      const prepare = createClaudeInitializer(
+        auth({
+          plugins: "first\nsecond",
+          execute: async () => {
+            calls.push("plugin");
+            if (scenario === "cancelled") controller.abort();
+            else throw new Error("PRIVATE_PLUGIN_FAILURE");
+          },
+        }),
       );
-      try {
-        const prepare = createClaudeInitializer(
-          federation({
-            plugins: "first\nsecond",
-            execute: async () => {
-              calls.push("plugin");
-              if (scenario === "cancelled") controller.abort();
-              else throw new Error("PRIVATE_PLUGIN_FAILURE");
-            },
-          }),
-        );
-        const outcome = await runner(
-          async (input) => {
-            captured = input;
-            return await prepare(input);
-          },
-          transport(() => {
-            calls.push("query");
-          }),
-        )(f.request, { host: f.host, signal: controller.signal });
-        expect(outcome.status).toBe(scenario);
-        expect(calls).toEqual(["plugin"]);
-        await absent(captured!.configDir);
-        await absent(join(captured!.runDir, "claude-workload-identity"));
-        expect(
-          await readFile(outcome.artifacts.resultFile!, "utf8"),
-        ).not.toContain("PRIVATE_PLUGIN_FAILURE");
-      } finally {
-        fetchSpy.mockRestore();
-      }
-    },
-  );
-
-  test.each(["failure", "cancelled"] as const)(
-    "OIDC %s cannot start plugins/query and leaves no owned files",
-    async (scenario) => {
-      const f = await fixture();
-      const controller = new AbortController();
-      let captured: ClaudeInitializationContext | undefined;
-      let sideEffects = 0;
-      const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((() => {
-        controller.abort();
-        return new Promise(() => {});
-      }) as unknown as typeof fetch);
-      try {
-        const prepare = createClaudeInitializer(
-          federation({
-            oidc:
-              scenario === "failure"
-                ? undefined
-                : { url: "https://oidc.invalid/token", token: "private-token" },
-            plugins: "first",
-            execute: async () => {
-              sideEffects++;
-            },
-          }),
-        );
-        const outcome = await runner(
-          async (input) => {
-            captured = input;
-            return await prepare(input);
-          },
-          transport(() => {
-            sideEffects++;
-          }),
-        )(f.request, { host: f.host, signal: controller.signal });
-        expect(outcome.status).toBe(scenario);
-        expect(sideEffects).toBe(0);
-        await absent(captured!.configDir);
-        await absent(join(captured!.runDir, "claude-workload-identity"));
-      } finally {
-        fetchSpy.mockRestore();
-      }
+      const outcome = await runner(
+        async (input) => {
+          captured = input;
+          return await prepare(input);
+        },
+        transport(() => {
+          calls.push("query");
+        }),
+      )(f.request, { host: f.host, signal: controller.signal });
+      expect(outcome.status).toBe(scenario);
+      expect(calls).toEqual(["plugin"]);
+      await absent(captured!.configDir);
+      expect(
+        await readFile(outcome.artifacts.resultFile!, "utf8"),
+      ).not.toContain("PRIVATE_PLUGIN_FAILURE");
     },
   );
 
@@ -579,84 +486,20 @@ describe("Claude host-internal initialization", () => {
     },
   );
 
-  test.each(["query-allocation", "stream-next"] as const)(
-    "WIF cancellation during %s retains token/profile through interrupt and close",
-    async (scenario) => {
-      const f = await fixture();
-      const controller = new AbortController();
-      const calls: string[] = [];
-      let configDir = "";
-      let tokenFile = "";
-      let profileFile = "";
-      const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValue(
-        Response.json({ value: "identity" }),
-      );
-      try {
-        const query: ClaudeQuery = ({ options }) => {
-          tokenFile = options!.env!.ANTHROPIC_IDENTITY_TOKEN_FILE!;
-          profileFile = join(
-            options!.env!.ANTHROPIC_CONFIG_DIR!,
-            "configs",
-            "default.json",
-          );
-          calls.push("query");
-          if (scenario === "query-allocation") controller.abort();
-          return {
-            next: async () => {
-              controller.abort();
-              return await new Promise(() => {});
-            },
-            interrupt: async () => {
-              await access(tokenFile);
-              await access(profileFile);
-              calls.push("interrupt-with-credentials");
-              return undefined;
-            },
-            close: async () => {
-              await access(tokenFile);
-              await access(profileFile);
-              calls.push("close-with-credentials");
-            },
-          } as unknown as Query;
-        };
-        const prepare = createClaudeInitializer(federation());
-        const outcome = await runner(async (input) => {
-          configDir = input.configDir;
-          return prepare(input);
-        }, query)(f.request, { host: f.host, signal: controller.signal });
-        expect(outcome.status).toBe("cancelled");
-        expect(calls).toEqual([
-          "query",
-          "interrupt-with-credentials",
-          "close-with-credentials",
-        ]);
-        await absent(tokenFile);
-        await absent(profileFile);
-        await absent(configDir);
-      } finally {
-        fetchSpy.mockRestore();
-      }
-    },
-  );
-
   test.each([
     "success",
     "cancelled",
     "plugin-failure",
     "plugin-timeout",
     "plugin-cancelled",
-    "success-wif",
-    "cancelled-wif",
   ] as const)(
     "real pinned SDK and supervised fake CLI complete the shared runtime: %s",
     async (scenario) => {
       const f = await fixture();
       const entry = join(f.root, "offline-cli.mjs");
       const capture = join(f.root, "launches.jsonl");
-      const wif = scenario === "success-wif" || scenario === "cancelled-wif";
-      const cancelled =
-        scenario === "cancelled" || scenario === "cancelled-wif";
-      const succeeded = scenario === "success" || scenario === "success-wif";
+      const cancelled = scenario === "cancelled";
+      const succeeded = scenario === "success";
       const pluginFailure = scenario === "plugin-failure";
       const pluginTimedOut = scenario === "plugin-timeout";
       const pluginCancelled = scenario === "plugin-cancelled";
@@ -670,19 +513,13 @@ describe("Claude host-internal initialization", () => {
         import { join } from 'node:path';
         import { createInterface } from 'node:readline';
         const plugin = process.argv[2] === 'plugin';
-        const tokenFile = process.env.ANTHROPIC_IDENTITY_TOKEN_FILE ?? null;
-        const profileDir = process.env.ANTHROPIC_CONFIG_DIR ?? null;
-        const profileFile = profileDir === null ? null : join(profileDir, 'configs', 'default.json');
+
         appendFileSync(${JSON.stringify(capture)}, JSON.stringify({
           plugin, pid:process.pid, execPath:process.execPath, cwd:process.cwd(),
           home:process.env.HOME, temp:process.env.TEMP, appdata:process.env.APPDATA,
           path:process.env.PATH, auth:process.env.ANTHROPIC_API_KEY!==undefined,
-          issuer:process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN!==undefined||process.env.ACTIONS_ID_TOKEN_REQUEST_URL!==undefined,
           injected:process.env.NODE_OPTIONS!==undefined,
           entryCount:process.argv.filter(x=>x===${JSON.stringify(entry)}).length,
-          profile:process.env.ANTHROPIC_PROFILE??null,
-          tokenFile, tokenExists:tokenFile!==null&&existsSync(tokenFile),
-          profileDir, profileFile, profileExists:profileFile!==null&&existsSync(profileFile),
         })+'\\n');
         if (plugin) {
           if (${JSON.stringify(pluginHeld)}) {
@@ -723,9 +560,8 @@ describe("Claude host-internal initialization", () => {
           executablePath: entry,
         },
       };
-      const initialization = wif
-        ? "{credentialRefs:{},federation:{ruleId:'rule',organizationId:'org'},oidc:{url:'https://oidc.invalid/token',token:'issuer-private-token'},plugins:'offline-plugin'}"
-        : "{credentialRefs:{ANTHROPIC_API_KEY:'claude-auth'},resolveCredential:()=>'explicit-api-key',plugins:'offline-plugin'}";
+      const initialization =
+        "{credentialRefs:{ANTHROPIC_API_KEY:'claude-auth'},resolveCredential:()=>'explicit-api-key',plugins:'offline-plugin'}";
       const script = `
         import { prepareClaudeExecution } from ${JSON.stringify(url("../src/backends/claude/adapter.ts"))};
         import { createAgentRunner } from ${JSON.stringify(url("../src/run-agent.ts"))};
@@ -743,21 +579,6 @@ describe("Claude host-internal initialization", () => {
           })};
         }};
         const run=createAgentRunner({backend,abortGraceMs:1000});
-        const wif=${JSON.stringify(wif)};
-        const oidc={requests:0,authorized:true,unexpected:[]};
-        // Offline issuer only: any other URL is refused before it can reach the network.
-        if(wif){
-          globalThis.fetch=async(input,init)=>{
-            const target=new URL(String(input));
-            if(target.origin!=='https://oidc.invalid'||target.pathname!=='/token'){
-              oidc.unexpected.push(target.origin+target.pathname);
-              throw new Error('UNEXPECTED_NETWORK');
-            }
-            oidc.requests++;
-            if(!init||!init.headers||init.headers.Authorization!=='Bearer issuer-private-token')oidc.authorized=false;
-            return Response.json({value:'offline-identity'});
-          };
-        }
         // Local readiness observation only: the fake plugin writes its capture
         // line when it starts, so its first line is proof the child is running.
         const pluginCancelled=${JSON.stringify(pluginCancelled)};
@@ -775,18 +596,14 @@ describe("Claude host-internal initialization", () => {
         const events=readFileSync(result.artifacts.eventsFile,'utf8').trim().split('\\n').map(JSON.parse);
         if(persisted.status!==result.status)throw new Error('RESULT_STATUS_MISMATCH');
         if(events.filter(event=>event.kind==='run.finished').length!==1)throw new Error('MULTIPLE_FINAL_STATES');
-        if(oidc.unexpected.length>0)throw new Error('UNEXPECTED_NETWORK:'+oidc.unexpected.join(','));
-        if(oidc.requests===0)oidc.authorized=false;
+
         const launches=readFileSync(${JSON.stringify(capture)},'utf8').trim().split('\\n').map(JSON.parse);
         for(const launch of launches){
           try { process.kill(launch.pid,0); throw new Error('OWNED_CHILD_STILL_ALIVE'); }
           catch(error){if(error.code!=='ESRCH')throw error;}
           if(existsSync(launch.home))throw new Error('CONFIG_STILL_PRESENT');
-          if(launch.tokenFile!==null&&existsSync(launch.tokenFile))throw new Error('WIF_TOKEN_STILL_PRESENT');
-          if(launch.profileFile!==null&&existsSync(launch.profileFile))throw new Error('WIF_PROFILE_STILL_PRESENT');
-          if(launch.profileDir!==null&&existsSync(launch.profileDir))throw new Error('WIF_CONFIG_STILL_PRESENT');
         }
-        console.log('RUNTIME_RESULT:'+JSON.stringify({result,errors,launches,oidc:{requests:oidc.requests,authorized:oidc.authorized,unexpected:oidc.unexpected.length}}));
+        console.log('RUNTIME_RESULT:'+JSON.stringify({result,errors,launches}));
       `;
       const result = spawnSync(process.execPath, ["--eval", script], {
         cwd: f.root,
@@ -799,7 +616,6 @@ describe("Claude host-internal initialization", () => {
       expect(result.stderr).toBe("");
       expect(result.status).toBe(0);
       // The pinned SDK/core may log masked lines; only parse our fixed marker.
-      expect(result.stdout).not.toContain("issuer-private-token");
       const marker = "RUNTIME_RESULT:";
       const line = result.stdout
         .split(/\r?\n/)
@@ -820,40 +636,17 @@ describe("Claude host-internal initialization", () => {
         expect(output.result.error.code).toBe("ADAPTER_ERROR");
       expect(output.launches).toHaveLength(pluginFailure || pluginHeld ? 1 : 2);
       expect(output.launches[0].plugin).toBe(true);
-      expect(output.oidc.unexpected).toBe(0);
-      expect(output.oidc.requests).toBe(wif ? 1 : 0);
-      if (wif) expect(output.oidc.authorized).toBe(true);
       for (const launch of output.launches) {
         expect(launch.execPath).toBe(realpathSync(nodePath));
         expect(launch.entryCount).toBe(1);
         expect(launch.path).toBe("");
         expect(launch.temp).toBe(launch.home);
         expect(launch.appdata).toBe(launch.home);
-        expect(launch.issuer).toBe(false);
         expect(launch.injected).toBe(false);
         expect(launch.cwd).toBe(
           launch.plugin ? launch.home : realpathSync(f.root),
         );
-        if (wif) {
-          expect(launch.auth).toBe(false);
-          expect(launch.profile).toBe("default");
-          expect(launch.tokenFile).toContain("claude-workload-identity");
-          expect(launch.tokenExists).toBe(true);
-          expect(launch.profileFile).toContain(launch.profileDir);
-          expect(launch.profileExists).toBe(true);
-        } else {
-          expect(launch.auth).toBe(true);
-          expect(launch.profile).toBeNull();
-          expect(launch.tokenFile).toBeNull();
-          expect(launch.profileFile).toBeNull();
-        }
-      }
-      if (wif && output.launches.length === 2) {
-        expect(output.launches[1].plugin).toBe(false);
-        expect(output.launches[1].tokenFile).toBe(output.launches[0].tokenFile);
-        expect(output.launches[1].profileDir).toBe(
-          output.launches[0].profileDir,
-        );
+        expect(launch.auth).toBe(true);
       }
     },
   );

@@ -13,7 +13,7 @@ This fork runs Claude, Codex, and CodeBuddy on GitHub-hosted runners. Develop on
 
 - Repository workflows select Codex by default for ordinary Issue comments, PR mentions, automatic PR reviews, and reusable tasks. Legacy Issue events and default direct Action calls retain Claude compatibility. The direct Action's default trigger is `@claude`, not the repository workflow trigger.
 - `src/entrypoints/run.ts` owns the root Action lifecycle. It imports the shared `base-action/` TypeScript directly. The standalone Base Action has a separate YAML entry point, dependency install, and public input/output contract.
-- Root GitHub access uses the current job's built-in token. Model credentials and Claude API federation are separate. Do not send the GitHub token, other backends' keys, or the gateway upstream keys to a managed CLI.
+- Root GitHub access uses the current job's built-in token. Model credentials are separate. Do not send the GitHub token, other backends' keys, or the gateway upstream keys to a managed CLI.
 - Managed Issue tasks can publish a branch after a successful run with changes. Managed PR mentions and automatic reviews analyze the captured diff in an isolated read-only environment; only the host validates and publishes the response. Reusable managed prompt tasks use a read-only snapshot. The standalone backend-neutral SDK path remains a closed candidate.
 - Use Bun, keep TypeScript strict, narrow GitHub context with `isEntityContext()` before accessing entity-specific fields, and use the repository retry helper where appropriate for GitHub API calls. Keep Action outputs aligned with the composite step IDs that publish them.
 

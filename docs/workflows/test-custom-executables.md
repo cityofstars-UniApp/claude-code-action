@@ -24,7 +24,7 @@ The job condition allows manual and reusable runs and skips pull requests from f
 
 <!-- BEGIN GENERATED: workflow-jobs -->
 
-**Workflow-level permissions:** `contents`: `read`<br>`id-token`: `write`
+**Workflow-level permissions:** `contents`: `read`
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
@@ -45,7 +45,7 @@ The job downloads Bun with the official installer, downloads the latest Claude C
 
 ## Permissions and authentication
 
-The generated declarations are complete. The Action exchanges the GitHub OIDC token using the federation rule, organization, and service-account variables. No API secret is declared, and `ANTHROPIC_MODEL` is pinned to `claude-opus-5`.
+The generated declarations are complete. The Action uses the `ANTHROPIC_API_KEY` repository Secret, and `ANTHROPIC_MODEL` is pinned to `claude-opus-5`.
 
 ## Process and result
 

@@ -24,7 +24,7 @@ Manual dispatch accepts an optional `test_prompt`. The job conditions allow manu
 
 <!-- BEGIN GENERATED: workflow-jobs -->
 
-**Workflow-level permissions:** `contents`: `read`<br>`id-token`: `write`
+**Workflow-level permissions:** `contents`: `read`
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
@@ -44,11 +44,11 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 <!-- END GENERATED: workflow-jobs -->
 
-Each job checks out the SHA-pinned repository and invokes `./base-action` with federation variables and `--permission-mode auto`; tools are limited to `LS` and `Read`.
+Each job checks out the SHA-pinned repository and invokes `./base-action` with the `ANTHROPIC_API_KEY` repository Secret and `--permission-mode auto`; tools are limited to `LS` and `Read`.
 
 ## Permissions and authentication
 
-The generated declarations are complete. Workload identity federation uses the repository's federation rule, organization, and service-account variables. The workflow declares no API secret, and `ANTHROPIC_MODEL` is pinned to `claude-opus-5`.
+The generated declarations are complete. The workflow reads `ANTHROPIC_API_KEY` from repository Secrets, and `ANTHROPIC_MODEL` is pinned to `claude-opus-5`.
 
 ## Process and result
 

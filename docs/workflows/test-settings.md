@@ -24,7 +24,7 @@ The job conditions allow manual and reusable runs and skip pull requests from fo
 
 <!-- BEGIN GENERATED: workflow-jobs -->
 
-**Workflow-level permissions:** `contents`: `read`<br>`id-token`: `write`
+**Workflow-level permissions:** `contents`: `read`
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
@@ -54,7 +54,7 @@ The file cases create `test-settings.json` in the workspace and pass its path th
 
 ## Permissions and authentication
 
-The generated declarations are complete. The model request uses OIDC federation variables, no API secret is declared, and `ANTHROPIC_MODEL` is pinned to `claude-opus-5`.
+The generated declarations are complete. The model request uses the `ANTHROPIC_API_KEY` repository Secret, and `ANTHROPIC_MODEL` is pinned to `claude-opus-5`.
 
 ## Process and result
 

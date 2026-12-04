@@ -263,13 +263,7 @@ describe("legacy Claude default path", () => {
           INPUT_PROMPT: "legacy prompt",
           ANTHROPIC_MODEL: "claude-env-model",
         },
-        setupWorkloadIdentity: async () => {
-          calls.push("workload-identity");
-          return {
-            tokenFile: join(root, "identity-token"),
-            stop: () => calls.push("workload-identity-stop"),
-          };
-        },
+
         legacy: {
           onCancel: () => {
             calls.push("on-cancel");
@@ -306,13 +300,11 @@ describe("legacy Claude default path", () => {
 
     expect(calls).toEqual([
       "on-cancel",
-      "workload-identity",
       "validate",
       "settings",
       "plugins",
       "prepare-prompt",
       "run-claude",
-      "workload-identity-stop",
     ]);
     expect(promptInput).toEqual({
       prompt: "legacy prompt",
@@ -332,18 +324,11 @@ describe("legacy Claude default path", () => {
   test("reports failure without exiting or inventing outputs", async () => {
     const root = makeRoot("index-legacy-failure-");
     const io = captureIo();
-    let stopped = 0;
-
     try {
       await runAction({
         cwd: root,
         inputs: { INPUT_PROMPT: "legacy prompt" },
-        setupWorkloadIdentity: async () => ({
-          tokenFile: join(root, "identity-token"),
-          stop: () => {
-            stopped++;
-          },
-        }),
+
         legacy: {
           onCancel: () => {},
           validateEnvironmentVariables: () => {},
@@ -367,7 +352,6 @@ describe("legacy Claude default path", () => {
     expect(io.failures[0]).toContain("legacy boom");
     expect(io.outputs.conclusion).toBe("failure");
     expect("execution_file" in io.outputs).toBe(false);
-    expect(stopped).toBe(1);
   });
 });
 
@@ -500,10 +484,7 @@ describe("agent contract outcomes", () => {
         host,
         inputs: agentInputs(root, { INPUT_PROMPT: "hello agent" }),
         isBackendQualified: qualified,
-        // The agent contract must not reuse the legacy Claude setup.
-        setupWorkloadIdentity: async () => {
-          throw new Error("legacy setup must not run for the agent contract");
-        },
+
         runAgent: async (request, options) => {
           seen.request = request;
           seen.options = options;

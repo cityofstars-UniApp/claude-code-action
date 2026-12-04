@@ -158,11 +158,8 @@ const CLAUDE_ONLY_INPUTS = (
   "append_system_prompt fallback_model"
 ).split(" ");
 
-const CLAUDE_CREDENTIAL_INPUTS = (
-  "anthropic_api_key claude_code_oauth_token anthropic_federation_rule_id " +
-  "anthropic_organization_id anthropic_service_account_id " +
-  "anthropic_workspace_id anthropic_oidc_audience"
-).split(" ");
+const CLAUDE_CREDENTIAL_INPUTS =
+  "anthropic_api_key claude_code_oauth_token".split(" ");
 
 const CLOUD_ROUTING_INPUTS = ["use_bedrock", "use_vertex", "use_foundry"];
 

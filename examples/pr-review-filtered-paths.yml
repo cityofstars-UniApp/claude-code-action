@@ -16,7 +16,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      id-token: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6

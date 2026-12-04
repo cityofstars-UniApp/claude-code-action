@@ -37,8 +37,6 @@ import { runAgent } from "./run-agent";
 import { runClaude } from "./run-claude";
 import { setupClaudeCodeSettings } from "./setup-claude-code-settings";
 import { validateEnvironmentVariables } from "./validate-env";
-import { setupWorkloadIdentity } from "./workload-identity";
-import type { WorkloadIdentityHandle } from "./workload-identity";
 
 /** The legacy collaborators, injectable so the default path stays testable. */
 export interface LegacyOperations {
@@ -69,7 +67,6 @@ export interface ActionDependencies {
     profile: PolicyProfile,
   ) => boolean;
   readonly registerCancellation?: typeof registerAsyncCancellation;
-  readonly setupWorkloadIdentity?: typeof setupWorkloadIdentity;
   readonly legacy?: Partial<LegacyOperations>;
 }
 
@@ -223,8 +220,8 @@ function legacyPromptInput(
 }
 
 /**
- * Preflight gates for the agent contract. They run before workload identity
- * setup and before the prompt file is written, so an unsupported request is
+ * Preflight gates for the agent contract. They run before the prompt file is
+ * written, so an unsupported request is
  * refused without network access or filesystem side effects.
  */
 function assertAgentContractEligible(
@@ -376,7 +373,6 @@ export async function runAction(
   const inputs = dependencies.inputs ?? collectActionInputs(process.env);
   const cwd = dependencies.cwd ?? process.cwd();
   const operations = legacyOperations(dependencies.legacy);
-  const setupWif = dependencies.setupWorkloadIdentity ?? setupWorkloadIdentity;
   const state: RunState = { finishing: false };
 
   // A preflight refusal must happen before a run-owned directory or prompt file
@@ -384,7 +380,6 @@ export async function runAction(
   let mode: "legacy-claude" | "agent" = requiresTrustedHostContext(inputs)
     ? "agent"
     : "legacy-claude";
-  let workloadIdentity: WorkloadIdentityHandle | undefined;
 
   try {
     if (mode === "agent" && !isTrustedHostContext(dependencies.host)) {
@@ -428,16 +423,9 @@ export async function runAction(
       agentHost = host;
     } else {
       operations.onCancel(
-        [
-          () => workloadIdentity?.stop(),
-          () => state.finishing || core.setOutput("conclusion", "failure"),
-        ],
+        [() => state.finishing || core.setOutput("conclusion", "failure")],
         () => state.finishing,
       );
-      // When workload identity federation is configured, fetch the GitHub OIDC
-      // identity token and expose it before validating auth env vars. The
-      // agent contract does not reuse the legacy Claude setup.
-      workloadIdentity = await setupWif();
     }
 
     if (normalized.mode === "legacy-claude") {
@@ -461,10 +449,6 @@ export async function runAction(
       core.setFailed(`Action failed with error: ${actionErrorText(error)}`);
       core.setOutput("conclusion", "failure");
     }
-  } finally {
-    // Stop refreshing the workload identity token file (so the process can
-    // exit) and delete the token material so it doesn't outlive this step.
-    workloadIdentity?.stop();
   }
 }
 

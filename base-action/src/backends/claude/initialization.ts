@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import { ContractValidationError, type BackendContext } from "../../contracts";
 import {
   buildRuntimeEnvironment,
@@ -6,7 +5,6 @@ import {
 } from "../../runtime/environment";
 import { installPlugins } from "../../install-plugins";
 import { validateEnvironmentVariables } from "../../validate-env";
-import { setupWorkloadIdentity } from "../../workload-identity";
 import { isClaudeInitializationSource } from "./execution";
 
 export interface ClaudeInitializationContext {
@@ -55,17 +53,7 @@ export interface ClaudeInitializationOptions {
   /** Only direct Anthropic API key/OAuth credentials are supported here. */
   readonly credentialRefs?: Readonly<Record<string, string>>;
   readonly resolveCredential?: (ref: string) => string;
-  /** Explicit federation metadata only; no ambient authentication fallback. */
-  readonly federation?: Readonly<{
-    ruleId: string;
-    organizationId: string;
-    serviceAccountId?: string;
-    workspaceId?: string;
-    scope?: string;
-    audience?: string;
-  }>;
-  /** Issuer credentials stay private to WIF, including background refresh. */
-  readonly oidc?: Readonly<{ url: string; token: string }>;
+
   /** Settings are deliberately unsupported until a safe subset is qualified. */
   readonly settings?: string;
   readonly marketplaces?: string;
@@ -92,7 +80,7 @@ export function createClaudeInitializer(
   options: ClaudeInitializationOptions,
 ): ClaudeInitializer {
   return async (input) => {
-    const { signal, context, configDir, runDir } = input;
+    const { signal, context, configDir } = input;
     signal.throwIfAborted();
     if (!isClaudeInitializationSource(input)) reject();
     // Do not read settings files, print settings, or call the legacy home writer
@@ -114,62 +102,9 @@ export function createClaudeInitializer(
       resolveCredential: options.resolveCredential,
     });
     // Rebuild from authorized inputs; never merge callback-supplied auth/config.
-    const childEnv: NodeJS.ProcessEnv = {
-      ...buildClaudeRuntimeEnvironment(runtime),
-    };
-    const federation = options.federation;
-    if (federation !== undefined) {
-      const fields = {
-        ANTHROPIC_FEDERATION_RULE_ID: federation.ruleId,
-        ANTHROPIC_ORGANIZATION_ID: federation.organizationId,
-        ANTHROPIC_SERVICE_ACCOUNT_ID: federation.serviceAccountId,
-        ANTHROPIC_WORKSPACE_ID: federation.workspaceId,
-        ANTHROPIC_SCOPE: federation.scope,
-        ANTHROPIC_OIDC_AUDIENCE: federation.audience,
-      };
-      if (!federation.ruleId?.trim() || !federation.organizationId?.trim())
-        reject();
-      for (const [name, value] of Object.entries(fields)) {
-        if (value === undefined) continue;
-        if (typeof value !== "string" || /[\u0000\r\n]/.test(value)) reject();
-        childEnv[name] = value;
-      }
-    }
-    validateEnvironmentVariables(childEnv);
+    const initializedEnv = buildClaudeRuntimeEnvironment(runtime);
+    validateEnvironmentVariables(initializedEnv);
     signal.throwIfAborted();
-    // Keep issuer URL/token in a private mutable environment: WIF refresh needs
-    // them, but plugin/query processes must never receive either name.
-    const identityEnv: NodeJS.ProcessEnv = { ...childEnv };
-    if (options.oidc !== undefined) {
-      identityEnv.ACTIONS_ID_TOKEN_REQUEST_URL = options.oidc.url;
-      identityEnv.ACTIONS_ID_TOKEN_REQUEST_TOKEN = options.oidc.token;
-    }
-    await setupWorkloadIdentity({
-      env: identityEnv,
-      tokenDir: join(runDir, "claude-workload-identity"),
-      signal,
-      strictCleanup: true,
-      deferFileCleanupOnAbort: true,
-      registerCleanup: (stop) =>
-        context.registerCleanup(stop, { critical: true, timeoutMs: 1000 }),
-    });
-    signal.throwIfAborted();
-    for (const name of [
-      "ANTHROPIC_IDENTITY_TOKEN_FILE",
-      "ANTHROPIC_CONFIG_DIR",
-      "ANTHROPIC_PROFILE",
-    ]) {
-      if (identityEnv[name] !== undefined) childEnv[name] = identityEnv[name];
-    }
-    // One branded immutable snapshot is shared by plugins and query; arbitrary
-    // callbacks cannot use their return value to override isolation or auth.
-    const identity = Object.fromEntries(
-      Object.entries(childEnv).filter(
-        ([name]) =>
-          name.startsWith("ANTHROPIC_") && name !== "ANTHROPIC_API_KEY",
-      ),
-    );
-    const initializedEnv = buildClaudeRuntimeEnvironment(runtime, identity);
     INITIALIZED_ENVIRONMENTS.set(initializedEnv, Object.freeze({ ...input }));
     const hasPlugins = Boolean(
       options.marketplaces?.trim() || options.plugins?.trim(),

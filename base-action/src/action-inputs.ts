@@ -60,11 +60,6 @@ export const LEGACY_INPUT_NAMES: readonly string[] = Object.freeze([
 export const CREDENTIAL_INPUT_NAMES: readonly string[] = Object.freeze([
   "anthropic_api_key",
   "claude_code_oauth_token",
-  "anthropic_federation_rule_id",
-  "anthropic_organization_id",
-  "anthropic_service_account_id",
-  "anthropic_workspace_id",
-  "anthropic_oidc_audience",
 ]);
 
 /** Environment names the normalizer reads by exact name, never as `INPUT_*`. */

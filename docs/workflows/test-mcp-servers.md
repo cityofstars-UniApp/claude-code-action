@@ -24,7 +24,7 @@ The job conditions allow manual and reusable runs and skip pull requests from fo
 
 <!-- BEGIN GENERATED: workflow-jobs -->
 
-**Workflow-level permissions:** `contents`: `read`<br>`id-token`: `write`
+**Workflow-level permissions:** `contents`: `read`
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
@@ -50,7 +50,7 @@ Both jobs install root dependencies and dependencies in `base-action/test/mcp-te
 
 ## Permissions and authentication
 
-The generated declarations are complete. Authentication uses the GitHub OIDC federation variables, and `ANTHROPIC_MODEL` is pinned to `claude-opus-5`.
+The generated declarations are complete. Authentication uses the `ANTHROPIC_API_KEY` repository Secret, and `ANTHROPIC_MODEL` is pinned to `claude-opus-5`.
 
 ## Process and result
 

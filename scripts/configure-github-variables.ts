@@ -39,18 +39,7 @@ const variableHelp: Record<string, Omit<VariableDefinition, "name">> = {
       "Default backend: claude, codex, or codebuddy. Empty also selects codex.",
     suggestedValue: "codex",
   },
-  ANTHROPIC_FEDERATION_RULE_ID: {
-    description:
-      "Legacy Claude federation rule ID. Only needed by gateway-off Claude and the Action integration tests.",
-  },
-  ANTHROPIC_ORGANIZATION_ID: {
-    description:
-      "Legacy Claude federation organization ID. Only needed by gateway-off Claude and the Action integration tests.",
-  },
-  ANTHROPIC_SERVICE_ACCOUNT_ID: {
-    description:
-      "Optional legacy Claude federation service-account ID. Leave unset unless that Claude path uses one.",
-  },
+
   CLAUDE_GATEWAY_ENABLED: {
     description:
       "true enables the managed two-provider Claude gateway. Managed PR review requires it.",

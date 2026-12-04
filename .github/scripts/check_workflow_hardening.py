@@ -26,7 +26,7 @@ from typing import NamedTuple
 FIREWALL_RUNNER = "ubuntu-24.04-firewall"
 WORKFLOW_DIR = pathlib.Path(".github/workflows")
 POLICY_PATH = pathlib.Path(".github/egress-firewall.yaml")
-SIGN_IN_MARKER = "anthropic_federation_rule_id"
+SIGN_IN_MARKER = "anthropic_api_key"
 FORK_REPOSITORY = "cityofstars-uniapp/claude-code-action"
 UPSTREAM_ACTIONS = (
     "anthropics/claude-code-action",
@@ -43,11 +43,6 @@ FORK_ACTIONS = (
 CLAUDE_ONLY_INPUTS = frozenset(
     {
         "anthropic_api_key",
-        "anthropic_federation_rule_id",
-        "anthropic_oidc_audience",
-        "anthropic_organization_id",
-        "anthropic_service_account_id",
-        "anthropic_workspace_id",
         "claude_args",
         "claude_code_oauth_token",
         "path_to_claude_code_executable",

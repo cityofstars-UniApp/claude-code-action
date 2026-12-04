@@ -14,6 +14,7 @@ test("discovers repository workflow variables with operator descriptions", async
   expect(names).toContain("AGENT_BACKEND");
   expect(names).toContain("CODEX_GATEWAY_ENABLED");
   expect(names).toContain("CLAUDE_GATEWAY_MAIN_MODEL");
+
   expect(names).toEqual([...names].sort());
 
   const definitions = buildVariableDefinitions(names);

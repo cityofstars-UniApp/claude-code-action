@@ -38,10 +38,6 @@ A comment posted with the built-in job token does not start another `issue_comme
 
 Only users with **write permissions** to the repository can trigger Claude. This is a security feature to prevent unauthorized use. Make sure the user commenting has at least write access to the repository.
 
-### Why am I getting OIDC authentication errors?
-
-For Claude API federation, check the federation rule, organization and service-account settings, and grant the job `id-token: write`. GitHub repository access uses the job token independently. See [federation setup](setup.md#workload-identity-federation).
-
 ### Why am I getting '403 Resource not accessible by integration' errors?
 
 Check the failing operation against the job's `permissions:` block. Read-only jobs cannot post comments or push branches. `bot_id` and `bot_name` set Git author metadata, not the GitHub identity or permissions of the job token.

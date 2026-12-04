@@ -43,17 +43,7 @@ const SYSTEM_NAMES = new Map(
 );
 const ENVIRONMENTS = new WeakSet<object>();
 
-const CLAUDE_FIELDS = new Set([
-  "ANTHROPIC_FEDERATION_RULE_ID",
-  "ANTHROPIC_ORGANIZATION_ID",
-  "ANTHROPIC_SERVICE_ACCOUNT_ID",
-  "ANTHROPIC_WORKSPACE_ID",
-  "ANTHROPIC_SCOPE",
-  "ANTHROPIC_OIDC_AUDIENCE",
-  "ANTHROPIC_IDENTITY_TOKEN_FILE",
-  "ANTHROPIC_CONFIG_DIR",
-  "ANTHROPIC_PROFILE",
-]);
+const CLAUDE_FIELDS = new Set(["ANTHROPIC_CONFIG_DIR", "ANTHROPIC_PROFILE"]);
 
 /** Host-internal derivation, not an arbitrary environment rebranding channel. */
 export function buildClaudeRuntimeEnvironment(

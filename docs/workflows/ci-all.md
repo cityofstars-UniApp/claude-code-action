@@ -24,7 +24,7 @@ The push filter is branch-only. Pull requests have no path filter, so every revi
 
 <!-- BEGIN GENERATED: workflow-jobs -->
 
-**Workflow-level permissions:** `contents`: `read`<br>`id-token`: `write`
+**Workflow-level permissions:** `contents`: `read`
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
@@ -47,7 +47,7 @@ The caller declares no runner or steps. Each job delegates to a checked-in reusa
 
 ## Permissions and authentication
 
-The generated declarations are the complete workflow permissions. `id-token: write` is forwarded to the integration workflows for workload identity federation. The caller declares no secrets; called workflows own their authentication.
+The generated declarations are the complete workflow permissions. The caller declares no secrets; called workflows own their authentication.
 
 ## Process and result
 

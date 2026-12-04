@@ -851,7 +851,7 @@ describe("comment workflow backend routing", () => {
     );
   });
 
-  test("keeps issue events and gateway-off Claude issue comments on OIDC", () => {
+  test("keeps issue events and gateway-off Claude issue comments on API or OAuth auth", () => {
     const claude = commentStep("claude");
     const job = defined(
       defined(commentWorkflow.jobs, "comment workflow jobs")["claude"],
@@ -865,8 +865,11 @@ describe("comment workflow backend routing", () => {
     expect(claude.if).toContain(
       "steps.select.outputs.backend == 'claude' && vars.CLAUDE_GATEWAY_ENABLED != 'true'",
     );
-    expect(stringWith(claude, "anthropic_federation_rule_id")).toBe(
-      "${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}",
+    expect(stringWith(claude, "anthropic_api_key")).toBe(
+      "${{ secrets.ANTHROPIC_API_KEY }}",
+    );
+    expect(stringWith(claude, "claude_code_oauth_token")).toBe(
+      "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}",
     );
     expect(stringWith(claude, "claude_gateway_enabled")).toBeUndefined();
     expect(stringWith(claude, "agent_backend")).toBe("claude");

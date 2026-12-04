@@ -89,8 +89,6 @@ const LEGACY_INPUTS = [
   "claude_args",
   "anthropic_api_key",
   "claude_code_oauth_token",
-  "anthropic_federation_rule_id",
-  "anthropic_organization_id",
   "show_full_output",
   "path_to_claude_code_executable",
   "path_to_bun_executable",

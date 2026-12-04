@@ -10,7 +10,7 @@
  * never downloads Claude first.
  *
  * It performs no setup: it does not write, export or refresh a credential, does
- * not touch Claude settings, plugins or workload identity, and does not create
+ * not touch Claude settings or plugins, and does not create
  * the prompt file. An inline prompt only contributes a candidate request path;
  * the entry point still owns that file.
  */

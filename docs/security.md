@@ -196,7 +196,7 @@ The root Action uses the current job's `GITHUB_TOKEN` via `${{ github.token }}`.
 - `contents: write` for publishing a task branch; otherwise use `contents: read`.
 - `issues: write` for Issue tracking comments, and `pull-requests: write` for publishing PR reviews or inline comments.
 - `actions: read` only when the Claude CI tools need workflow runs or logs.
-- The reusable workflow keeps repository permissions read-only. `id-token: write` is separate and is used only where model federation needs it.
+- The reusable workflow keeps repository permissions read-only and does not request an OIDC token.
 
 ## Commit Signing
 

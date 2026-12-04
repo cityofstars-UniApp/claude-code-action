@@ -705,7 +705,6 @@ describe("conflicts", () => {
       { plugin_marketplaces: "https://example.com/m.git" },
       { anthropic_api_key: "sk-abcdef" },
       { claude_code_oauth_token: "token" },
-      { anthropic_federation_rule_id: "fdrl_1" },
       { use_bedrock: "true" },
       { use_vertex: "true" },
       { use_foundry: "true" },
