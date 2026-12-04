@@ -1,0 +1,65 @@
+{
+  "providers": {
+    "allin-ai": {
+      "protocols": {
+        "responses": {
+          "baseUrl": "https://allincode.top/v1"
+        },
+        "messages": {
+          "baseUrl": "https://allincode.top"
+        }
+      }
+    },
+    "opencode": {
+      "protocols": {
+        "responses": {
+          "baseUrl": "https://opencode.ai/inference/go/openai/v1"
+        },
+        "messages": {
+          "baseUrl": "https://opencode.ai/inference/go/anthropic"
+        }
+      },
+      "sessionHeader": "opencode"
+    }
+  },
+  "models": {
+    "allin-ai/gpt-6.2-sol": {
+      "provider": "allin-ai",
+      "model": "gpt-6.2-sol",
+      "protocols": ["responses"],
+      "responsesModel": {
+        "slug": "gpt-6.2-sol",
+        "display_name": "GPT-6.2 Sol (Allin AI)",
+        "context_window": 272000,
+        "default_reasoning_level": "low",
+        "supported_reasoning_levels": [
+          { "effort": "low", "description": "Light reasoning" },
+          { "effort": "medium", "description": "Balanced reasoning" },
+          { "effort": "high", "description": "Deeper reasoning" },
+          { "effort": "xhigh", "description": "Extra-high reasoning" },
+          { "effort": "max", "description": "Maximum reasoning" }
+        ],
+        "apply_patch_tool_type": "freeform",
+        "input_modalities": ["text", "image"]
+      }
+    },
+    "opencode/deepseek-v4.1-flash": {
+      "provider": "opencode",
+      "model": "deepseek-v4.1-flash",
+      "protocols": ["responses", "messages"],
+      "responsesModel": {
+        "slug": "deepseek-v4.1-flash",
+        "display_name": "DeepSeek V4.1 Flash (OpenCode Go)",
+        "context_window": 1048576,
+        "default_reasoning_level": "high",
+        "supported_reasoning_levels": [
+          { "effort": "low", "description": "Light reasoning" },
+          { "effort": "high", "description": "Deeper reasoning" },
+          { "effort": "max", "description": "Maximum reasoning" }
+        ],
+        "supports_reasoning_summary_parameter": false,
+        "input_modalities": ["text"]
+      }
+    }
+  }
+}
