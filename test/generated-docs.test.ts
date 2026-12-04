@@ -18,6 +18,31 @@ test("checked-in generated documentation is current", async () => {
   ).toEqual([]);
 });
 
+test("the variable table combines references into one numbered row per variable", async () => {
+  const guide = await readFile(
+    join(repositoryRoot, "docs/guides/configuration.md"),
+    "utf8",
+  );
+  const rows = [...guide.matchAll(/^\| `([A-Z_\d]+)`\s+\|.*$/gm)];
+  const variables = rows.map(([, variable]) => variable);
+  expect(new Set(variables).size).toBe(variables.length);
+
+  const backend = rows.find(
+    ([, variable]) => variable === "AGENT_BACKEND",
+  )?.[0];
+  expect(backend).toContain("1, 2: [`.github/workflows/claude.yml`]");
+  expect(backend).toContain("3: [`.github/workflows/claude-review.yml`]");
+  expect(backend).toContain(
+    "1. `claude / select · env.AGENT_BACKEND`<br>2. `pr-mention / select · env.AGENT_BACKEND`<br>3. `review / select · env.AGENT_BACKEND`",
+  );
+
+  const gateway = rows.find(
+    ([, variable]) => variable === "CODEX_GATEWAY_ENABLED",
+  )?.[0];
+  expect(gateway).toContain("1, 4, 7: Value");
+  expect(gateway).toContain("2, 3, 5, 6, 8, 9: Credential gate");
+});
+
 async function variablesIn(file: string) {
   return collectWorkflowVariables(
     await readFile(join(repositoryRoot, file), "utf8"),

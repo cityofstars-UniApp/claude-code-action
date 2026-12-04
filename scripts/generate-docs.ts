@@ -91,6 +91,19 @@ const workflowPaths = [
   "examples/agent-run.yml",
 ];
 
+function numberedGroups(values: string[]): string {
+  const groups = new Map<string, number[]>();
+  for (const [index, value] of values.entries()) {
+    const numbers = groups.get(value) ?? [];
+    numbers.push(index + 1);
+    groups.set(value, numbers);
+  }
+  if (groups.size === 1) return values[0] ?? "";
+  return [...groups]
+    .map(([value, numbers]) => `${numbers.join(", ")}: ${value}`)
+    .join("<br>");
+}
+
 async function renderWorkflowVariables(root: string): Promise<string> {
   const byWorkflow = await Promise.all(
     workflowPaths.map(async (workflow) => {
@@ -101,17 +114,26 @@ async function renderWorkflowVariables(root: string): Promise<string> {
       }));
     }),
   );
-  const rows = byWorkflow.flat().sort((a, b) => {
-    // Stable sort preserves workflow and declaration order within each variable.
-    return a.variable < b.variable ? -1 : a.variable > b.variable ? 1 : 0;
-  });
+  const byVariable = Map.groupBy(byWorkflow.flat(), ({ variable }) => variable);
   return [
     "| GitHub variable | Workflow file | Job / step · field | Use |",
     "| --- | --- | --- | --- |",
-    ...rows.map(
-      ({ variable, workflow, destination, use }) =>
-        `| \`${variable}\` | [\`${workflow}\`](../../${workflow}) | \`${destination.replaceAll("|", "\\|")}\` | ${use} |`,
-    ),
+    ...[...byVariable.keys()].sort().map((variable) => {
+      const references = byVariable.get(variable)!;
+      const workflows = numberedGroups(
+        references.map(
+          ({ workflow }) => `[\`${workflow}\`](../../${workflow})`,
+        ),
+      );
+      const destinations = references
+        .map(({ destination }, index) => {
+          const label = `\`${destination.replaceAll("|", "\\|")}\``;
+          return references.length === 1 ? label : `${index + 1}. ${label}`;
+        })
+        .join("<br>");
+      const uses = numberedGroups(references.map(({ use }) => use));
+      return `| \`${variable}\` | ${workflows} | ${destinations} | ${uses} |`;
+    }),
   ].join("\n");
 }
 
