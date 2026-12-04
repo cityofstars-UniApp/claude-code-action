@@ -27,9 +27,9 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 | Job / step                                             | Action reference                                                                 | Declared condition                                     |
 | ------------------------------------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | `agent-run` / Checkout the calling repository          | `actions/checkout@v6`                                                            | —                                                      |
-| `agent-run` / `claude`<br>Run the Claude backend       | `cityofstars-UniApp/claude-code-action@0e792d0318078698a38b0b3ae8dcbd9512b995c4` | `steps.select.outputs.backend == 'claude'`             |
-| `agent-run` / `codex`<br>Run the Codex backend         | `cityofstars-UniApp/claude-code-action@0e792d0318078698a38b0b3ae8dcbd9512b995c4` | `steps.select.outputs.backend == 'codex'`              |
-| `agent-run` / `codebuddy`<br>Run the CodeBuddy backend | `cityofstars-UniApp/claude-code-action@0e792d0318078698a38b0b3ae8dcbd9512b995c4` | `steps.select.outputs.backend == 'codebuddy'`          |
+| `agent-run` / `claude`<br>Run the Claude backend       | `cityofstars-UniApp/claude-code-action@3684b3827aef752a8ee4b3b554e5d75e67eaf7e1` | `steps.select.outputs.backend == 'claude'`             |
+| `agent-run` / `codex`<br>Run the Codex backend         | `cityofstars-UniApp/claude-code-action@3684b3827aef752a8ee4b3b554e5d75e67eaf7e1` | `steps.select.outputs.backend == 'codex'`              |
+| `agent-run` / `codebuddy`<br>Run the CodeBuddy backend | `cityofstars-UniApp/claude-code-action@3684b3827aef752a8ee4b3b554e5d75e67eaf7e1` | `steps.select.outputs.backend == 'codebuddy'`          |
 | `agent-run` / Upload agent diagnostics                 | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}` |
 
 <!-- END GENERATED: workflow-jobs -->
