@@ -21,9 +21,3 @@ The workflow grants `contents: read` and `id-token: write`. Authentication uses 
 ## Process and result
 
 Both runs use `--permission-mode auto` and allow only `mcp__test-server__test_tool`. The jobs parse the execution JSON and require the `test-server` registration, a tool-use event, and the expected `Test tool response`. Any missing event or failed tool call fails the job.
-
-## Governance
-
-- **Source of truth:** the linked YAML and [Base Action reference](../actions/base-action.md).
-- **Security boundary:** keep MCP execution on the firewall runner and allow only the specific test tool needed by the test.
-- **Change review:** the test server and dependency installs add network and process execution; keep their hosts in the allow list and avoid importing untrusted MCP configuration.

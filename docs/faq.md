@@ -1,6 +1,6 @@
 # Frequently Asked Questions (FAQ)
 
-This FAQ covers the fork's repository workflows and its Claude compatibility path. Start with the [documentation index](./README.md), and map repository values in [Configuration](./configuration.md#repository-variables). Managed Codex and CodeBuddy hosted acceptance is still pending.
+This FAQ covers the fork's repository workflows and its Claude compatibility path. Start with the [documentation index](./README.md), and map repository values in [Configuration](guides/configuration.md#repository-variables). Managed Codex and CodeBuddy hosted acceptance is still pending.
 
 ## Fork Routing
 
@@ -18,7 +18,7 @@ For Codex and CodeBuddy, the Action creates an isolated workspace, runs the pinn
 
 ### Why does a reusable prompt task have no tracking comment or branch?
 
-The reusable managed path uses a read-only snapshot. Its normalized result is in the step summary and scalar workflow outputs. It does not publish a branch or update an Issue comment. See [Reusable workflow inputs](./configuration.md#reusable-workflow-inputs) and [Usage](./usage.md#repository-workflows).
+The reusable managed path uses a read-only snapshot. Its normalized result is in the step summary and scalar workflow outputs. It does not publish a branch or update an Issue comment. See [Reusable workflow inputs](workflows/agent-run.md#inputs) and [Usage](guides/usage.md#repository-workflows).
 
 ### Why is Workflow acceptance still pending?
 
@@ -26,7 +26,7 @@ Local tests cover the workflow selector, hardening checks, managed CLI fixtures,
 
 ### How do I configure a reusable task with the gateway?
 
-Use a gateway-capable reusable workflow revision. Select Codex, enable the gateway input, and provide both upstream keys through the caller's `secrets:` mapping. Leave the model unset or use the profile's main model. See [Managed Codex Responses gateway](./configuration.md#managed-codex-responses-gateway) for the current upstreams and allow-list hosts.
+Use a gateway-capable reusable workflow revision. Select Codex, enable the gateway input, and provide both upstream keys through the caller's `secrets:` mapping. Leave the model unset or use the profile's main model. See [Managed Codex Responses gateway](base-action/backend/codex.md#managed-codex-responses-gateway) for the current upstreams and allow-list hosts.
 
 ## Triggering and Authentication
 
@@ -197,7 +197,7 @@ claude_args: |
 
 ### Why doesn't Claude execute my bash commands?
 
-In [auto mode](./usage.md#permission-mode), the default, a safety review decides any Bash command that no allow rule covers, and it can block yours. With `--permission-mode acceptEdits` or `default`, most Bash commands are denied unless allowed. To allow individual bash commands using `claude_args`:
+In [auto mode](guides/claude/usage.md#permission-mode), the default, a safety review decides any Bash command that no allow rule covers, and it can block yours. With `--permission-mode acceptEdits` or `default`, most Bash commands are denied unless allowed. To allow individual bash commands using `claude_args`:
 
 ```yaml
 claude_args: |

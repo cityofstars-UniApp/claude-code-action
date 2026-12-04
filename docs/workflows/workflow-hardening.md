@@ -21,9 +21,3 @@ The workflow grants only `contents: read`. It uses the default checkout token an
 ## Process and result
 
 The script follows local actions and reusable workflows, checks agent-calling jobs for the `ubuntu-24.04-firewall` runner and `--permission-mode auto`, and validates that the egress policy is present, non-empty, `mode: enforce`, and free of wildcard hosts. It also checks pinned reusable references, backend-specific inputs, and parser availability. Missing files, unsafe references, or unknown values fail closed. Any reported error makes the job exit nonzero.
-
-## Governance
-
-- **Source of truth:** the linked script and policy; this page is a short reference only.
-- **Security boundary:** do not add an exemption or weaken a rule to make a workflow pass.
-- **Change review:** update the script, policy, and affected workflows together, then verify the hardening job locally where possible.

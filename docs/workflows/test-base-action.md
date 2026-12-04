@@ -21,9 +21,3 @@ The workflow grants `contents: read` and `id-token: write` for workload identity
 ## Process and result
 
 Each job checks the action's `conclusion` and requires a non-empty `execution_file` containing valid JSON. The prompt-file job writes the requested prompt to `test-prompt.txt` first. Any failed conclusion or malformed/missing output fails the job.
-
-## Governance
-
-- **Source of truth:** the linked YAML and [Base Action reference](../actions/base-action.md).
-- **Security boundary:** keep the firewall runner, OIDC permission, minimal tool allow list, and `--permission-mode auto`.
-- **Change review:** this is a live model test, not a deterministic unit test; do not use fork PR input with the federation credential.

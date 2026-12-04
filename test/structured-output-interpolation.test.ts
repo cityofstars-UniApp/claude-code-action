@@ -10,7 +10,7 @@ function scan(pattern: string): string[] {
 }
 
 function yamlFences(markdown: string): string[] {
-  return [...markdown.matchAll(/^```ya?ml\n([\s\S]*?)^```/gm)].map(
+  return [...markdown.matchAll(/^```ya?ml\r?\n([\s\S]*?)^```/gm)].map(
     (match) => match[1]!,
   );
 }
@@ -58,7 +58,7 @@ describe("structured_output in shell scripts", () => {
     expect(unsafeScripts(readFileSync(join(root, file), "utf8"))).toEqual([]);
   });
 
-  test.each(["README.md", "base-action/README.md", ...scan("docs/*.md")])(
+  test.each(["README.md", "base-action/README.md", ...scan("docs/**/*.md")])(
     "%s does not write it into a script",
     (file) => {
       const fences = yamlFences(readFileSync(join(root, file), "utf8"));

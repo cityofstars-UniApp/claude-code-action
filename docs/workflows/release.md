@@ -23,9 +23,3 @@ Each job grants `contents: write`. Checkout is SHA-pinned and receives `RELEASE_
 ## Process and result
 
 A dry run only prints the proposed version and commit. A real run creates an annotated version tag, generates release notes, creates the GitHub release with `--latest=false`, and then moves the major tag. The workflow succeeds only if the required jobs succeed; the inactive `release-base-action` block is not part of the result.
-
-## Governance
-
-- **Source of truth:** the linked YAML; this page is a short reference only.
-- **Security boundary:** keep the deploy key in the restricted `production` environment and keep the checkout SHA-pinned.
-- **Change review:** changes to `release.yml`, protected-tag rules, or the `CI All` name must be reviewed together.

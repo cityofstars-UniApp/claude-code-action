@@ -1,6 +1,6 @@
 # Solutions & Use Cases
 
-> **Scope:** These are Claude compatibility patterns. The fork's repository routing, managed Codex/CodeBuddy delivery, and local worktree flow are documented in [Usage](./usage.md#repository-workflows). Map repository values in [Configuration](./configuration.md#repository-variables), review the backend and runner boundaries in [Multi-backend architecture](architecture.md), and check [Verification status](./README.md#verification-status) before relying on a managed hosted run.
+> **Scope:** These are Claude compatibility patterns. The fork's repository routing, managed Codex/CodeBuddy delivery, and local worktree flow are documented in [Usage](../usage.md#repository-workflows). Map repository values in [Configuration](../configuration.md#repository-variables), review the backend and runner boundaries in [Multi-backend architecture](../../architecture.md), and check [Verification status](../../README.md#verification-status) before relying on a managed hosted run.
 
 This guide provides complete, ready-to-use solutions for common automation scenarios on the Claude compatibility path. Each solution includes working examples, configuration details, and expected outcomes.
 
@@ -19,7 +19,7 @@ This guide provides complete, ready-to-use solutions for common automation scena
 
 ## Automatic PR Code Review
 
-> The action skips pull requests from forks unless [`allow_fork_prs`](./security.md#pull-requests-from-forks) is `true`.
+> The action skips pull requests from forks unless [`allow_fork_prs`](../../security.md#pull-requests-from-forks) is `true`.
 
 **When to use:** Automatically review every PR opened or updated in your repository.
 
@@ -198,7 +198,7 @@ jobs:
 
 **When to use:** Apply stricter review criteria for external or new contributors.
 
-> As written, this doesn't run Claude on pull requests from forks, which is where first-time contributors' pull requests come from. See [Security](./security.md#pull-requests-from-forks) before you allow them.
+> As written, this doesn't run Claude on pull requests from forks, which is where first-time contributors' pull requests come from. See [Security](../../security.md#pull-requests-from-forks) before you allow them.
 
 **Complete Example:**
 

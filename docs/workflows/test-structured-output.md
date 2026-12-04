@@ -21,9 +21,3 @@ The workflow grants `contents: read` and `id-token: write`. It uses the GitHub O
 ## Process and result
 
 The tests cover basic scalar conversion, arrays and objects, numeric and empty-string edge cases, hyphen/underscore field names, and the `structured_output` field in the result event. The summary uses `always()` to report every job, writes a result table, and fails if any test result is not `success`. Missing or invalid structured output fails the corresponding test.
-
-## Governance
-
-- **Source of truth:** the linked YAML and [Base Action reference](../actions/base-action.md).
-- **Security boundary:** retain the firewall runner, OIDC scope, Bash-only tool allow list, and auto permission mode.
-- **Change review:** the schema and assertions are the contract for structured output; summary formatting must not hide a failed test.

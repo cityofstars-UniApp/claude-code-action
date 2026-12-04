@@ -1,6 +1,6 @@
 # Custom Automations
 
-> **Scope:** This is a Claude compatibility guide. Its prompts, `claude_args`, and tool names apply to the Claude path. For the fork's repository routing and managed Codex/CodeBuddy delivery, start with [Usage](./usage.md#repository-workflows). Repository values are mapped in [Configuration](./configuration.md#repository-variables), and the backend boundaries are in [Multi-backend architecture](architecture.md). The examples below use the upstream-compatible Action reference; this fork's checked-in workflows use `cityofstars-UniApp/claude-code-action@codex`.
+> **Scope:** This is a Claude compatibility guide. Its prompts, `claude_args`, and tool names apply to the Claude path. For the fork's repository routing and managed Codex/CodeBuddy delivery, start with [Usage](../usage.md#repository-workflows). Repository values are mapped in [Configuration](../configuration.md#repository-variables), and the backend boundaries are in [Multi-backend architecture](../../architecture.md). The examples below use the upstream-compatible Action reference; this fork's checked-in workflows use `cityofstars-UniApp/claude-code-action@codex`.
 
 These examples show how to configure Claude to act automatically based on GitHub events. When you provide a `prompt` input, the action automatically runs in agent mode without requiring manual @mentions. Without a `prompt`, it runs in interactive mode, responding to @claude mentions.
 
@@ -28,7 +28,7 @@ This action supports the following GitHub events ([learn more GitHub event trigg
 
 ## Automated Documentation Updates
 
-Automatically update documentation when specific files change (see [`examples/pr-review-filtered-paths.yml`](../examples/pr-review-filtered-paths.yml)):
+Automatically update documentation when specific files change (see [`examples/pr-review-filtered-paths.yml`](../../../examples/pr-review-filtered-paths.yml)):
 
 ```yaml
 on:
@@ -49,7 +49,7 @@ When API files are modified, the action automatically detects that a `prompt` is
 
 ## Author-Specific Code Reviews
 
-Automatically review PRs from specific authors or external contributors (see [`examples/pr-review-filtered-authors.yml`](../examples/pr-review-filtered-authors.yml)):
+Automatically review PRs from specific authors or external contributors (see [`examples/pr-review-filtered-authors.yml`](../../../examples/pr-review-filtered-authors.yml)):
 
 ```yaml
 on:
@@ -71,7 +71,7 @@ jobs:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
 
-The action skips pull requests from forks unless [`allow_fork_prs`](./security.md#pull-requests-from-forks) is `true`.
+The action skips pull requests from forks unless [`allow_fork_prs`](../../security.md#pull-requests-from-forks) is `true`.
 
 Perfect for automatically reviewing PRs from new team members, external contributors, or specific developers who need extra guidance. The action automatically runs in agent mode when a `prompt` is provided.
 

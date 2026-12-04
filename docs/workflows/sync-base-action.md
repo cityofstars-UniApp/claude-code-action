@@ -22,9 +22,3 @@ The workflow grants `contents: write`. The source checkout uses the default toke
 ## Process and result
 
 The job clones the target, removes its existing contents except `.git`, copies `base-action/`, and prepends the mirror disclaimer to the target README. With no diff it exits successfully without a push. Otherwise it commits with the source SHA and message, pushes `main`, and writes a sync summary. Clone, copy, or push failures fail the job.
-
-## Governance
-
-- **Source of truth:** the local `base-action/` directory, not this page.
-- **Security boundary:** keep the cross-repository deploy key environment-scoped and the source checkout SHA-pinned.
-- **Change review:** the sync intentionally replaces target contents, so review destructive changes to `base-action/` before merging them to `main`.

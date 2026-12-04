@@ -1,6 +1,6 @@
 # Cloud Providers
 
-> **Scope:** This guide covers provider routing for the Claude compatibility path. Managed Codex and CodeBuddy use their own provider credentials, and the managed Codex gateway is configured separately in [Managed Codex Responses gateway](./configuration.md#managed-codex-responses-gateway). The fork's workflow selection is in [Usage](./usage.md#repository-workflows); architecture is in [Multi-backend architecture](architecture.md). Hosted managed-backend acceptance remains pending.
+> **Scope:** This guide covers provider routing for the Claude compatibility path. Managed Codex and CodeBuddy use their own provider credentials, and the managed Codex gateway is configured separately in [Managed Codex Responses gateway](../../base-action/backend/codex.md#managed-codex-responses-gateway). The fork's workflow selection is in [Usage](../usage.md#repository-workflows); architecture is in [Multi-backend architecture](../../architecture.md). Hosted managed-backend acceptance remains pending.
 
 You can authenticate the Claude compatibility path using any of these four methods:
 

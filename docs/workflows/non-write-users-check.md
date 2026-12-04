@@ -23,9 +23,3 @@ The job can read repository contents and write pull-request comments. It exposes
 The job inspects the PR diff. It exits successfully unless an added `.github` YAML line contains `allowed_non_write_users`. It then posts at most one security-warning comment, identified by a hidden marker. An existing marker suppresses duplicates.
 
 This is advisory: the job does not fail or block the pull request, and it does not assess whether the existing use is safe.
-
-## Governance
-
-- **Source of truth:** the linked YAML.
-- **Boundary:** keep `pull-requests: write` limited to publishing the warning.
-- **Change review:** do not represent this job as a merge gate or as a substitute for reviewing the workflow's tools, permissions, and token boundaries.

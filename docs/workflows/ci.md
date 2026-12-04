@@ -23,9 +23,3 @@ The workflow grants only `contents: read`. It uses the default GitHub token for 
 ## Process and result
 
 Each job installs dependencies independently and runs its check. The workflow succeeds only if all three jobs pass; a failed command fails its job and therefore the workflow. There is no summary or artifact.
-
-## Governance
-
-- **Source of truth:** the linked YAML.
-- **Boundary:** these jobs do not invoke an agent, so they stay on `ubuntu-latest`.
-- **Change review:** a future agent invocation must add the egress-firewall runner, allow list coverage, auto permission mode, and hardening-check coverage rather than reusing this runner unchanged.

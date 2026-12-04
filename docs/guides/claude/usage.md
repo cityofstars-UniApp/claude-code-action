@@ -1,0 +1,299 @@
+# Claude compatibility usage
+
+## Direct Action compatibility example
+
+The following form calls the Action directly. With no `prompt`, it keeps the Claude compatibility path and waits for its trigger phrase. For the fork's repository routing, use the workflows above instead of copying this example unchanged.
+
+Add a workflow file to your repository (e.g., `.github/workflows/claude.yml`):
+
+```yaml
+name: Claude Assistant
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+  issues:
+    types: [opened, assigned, labeled]
+  pull_request_review:
+    types: [submitted]
+
+jobs:
+  claude-response:
+    runs-on: ubuntu-24.04-firewall
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: cityofstars-UniApp/claude-code-action@codex
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Or use OAuth token instead:
+          # claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+          # Optional: provide a prompt for automation workflows
+          # prompt: "Review this PR for security issues"
+
+          claude_args: |
+            --permission-mode auto
+            --model claude-opus-4-7
+
+          # Optional: add custom plugin marketplaces
+          # plugin_marketplaces: "https://github.com/anthropics/claude-plugins-official.git\nhttps://github.com/user/marketplace.git"
+          # Optional: install Claude Code plugins
+          # plugins: "code-review@claude-plugins-official\nfeature-dev@claude-plugins-official"
+
+          # Optional: add custom trigger phrase (default: @claude)
+          # trigger_phrase: "/claude"
+          # Optional: add assignee trigger for issues
+          # assignee_trigger: "claude"
+          # Optional: add label trigger for issues
+          # label_trigger: "claude"
+          # Optional: grant additional permissions (requires corresponding GitHub token permissions)
+          # additional_permissions: |
+          #   actions: read
+          # Optional: allow bot users to trigger the action
+          # allowed_bots: "dependabot[bot],renovate[bot]"
+```
+
+See the [root Action reference](../../actions/root-action.md#inputs-and-runtime-mapping) for input defaults and outputs.
+
+## Permission Mode
+
+The action runs Claude in [auto mode](https://code.claude.com/docs/en/permission-modes) by default. Reads and file edits in the workspace run without asking, and a safety review decides any other tool call that your allow rules don't cover. Narrow allow rules like `Bash(npm test)` skip the review, and broad ones like `Bash(*)` or package-manager run commands are ignored in this mode.
+
+### Opting out
+
+Set another mode in `claude_args`. These are the earlier defaults:
+
+```yaml
+- uses: cityofstars-UniApp/claude-code-action@codex
+  with:
+    # For @claude mentions: allow file edits in the workspace, and deny what no rule covers
+    claude_args: --permission-mode acceptEdits
+
+    # For workflows with a prompt: deny what no rule covers
+    # claude_args: --permission-mode default
+```
+
+Opt out if your workflow relies on `--allowedTools` as a strict list, because auto mode can run other tool calls when the review passes.
+
+### When auto mode doesn't apply
+
+- **Unsupported model or organization setting:** auto mode needs a [supported model](https://code.claude.com/docs/en/permission-modes#eliminate-prompts-with-auto-mode), and an administrator can turn it off. The session then starts in Manual. For `@claude` mentions, the action logs a warning and switches to `acceptEdits`. With a `prompt`, it stays in Manual and denies what no rule covers.
+- **`allowed_non_write_users` or `allowed_bots` is set:** sessions keep the earlier defaults, because other people's text reaches these runs without a write-access check, so the review can't pass a call those defaults deny. Add `--permission-mode auto` to opt in.
+- **`ANTHROPIC_BASE_URL` is set:** sessions keep the earlier defaults, because the safety check depends on what a gateway passes through. Add `--permission-mode auto` once your gateway supports it.
+- **`path_to_claude_code_executable` is set:** sessions keep the earlier defaults, because a Claude Code version that predates auto mode exits on the flag. Add `--permission-mode auto` if your version supports it.
+- **The `settings` input sets `env.ANTHROPIC_BASE_URL`, sets a `permissions.defaultMode` other than `auto`, or is a file path:** sessions keep the earlier defaults, including for a file that sets neither, because a pull request can change the file. Workflows with a prompt then use the mode in your settings. For `@claude` mentions, `acceptEdits` still overrides it, so pass yours in `claude_args`.
+- **`--dangerously-skip-permissions`:** this still takes priority over any mode.
+
+### Provider notes
+
+- Where the server's check doesn't reach a session, Claude Code makes its own [classifier requests, which count toward token usage](https://code.claude.com/docs/en/auto-mode-classifier-billing).
+- On Amazon Bedrock, your account may need access to the classifier's model, or actions that need the review are blocked. See the [error reference](https://code.claude.com/docs/en/errors.md#auto-mode-cannot-determine-the-safety-of-an-action).
+
+### Upgrading
+
+- Tool calls that used to be denied can now run if the review passes.
+- Allow rules that auto mode ignores no longer approve those commands on their own.
+- The action checks only JSON in the `settings` input, not settings files such as `.claude/settings.json` in your repository. If one of those points `ANTHROPIC_BASE_URL` to a gateway or sets `permissions.defaultMode`, auto mode still applies, so set the mode you want in `claude_args`.
+
+## Upgrading from v0.x?
+
+For a comprehensive guide on migrating from v0.x to v1.0, including step-by-step instructions and examples, see our **[Migration Guide](migration-guide.md)**.
+
+### Quick Migration Examples
+
+#### Interactive Workflows (with @claude mentions)
+
+**Before (v0.x):**
+
+```yaml
+- uses: anthropics/claude-code-action@beta
+  with:
+    mode: "tag"
+    anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+    custom_instructions: "Focus on security"
+    max_turns: "10"
+```
+
+**After (v1.0):**
+
+```yaml
+- uses: anthropics/claude-code-action@v1
+  with:
+    anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+    claude_args: |
+      --max-turns 10
+      --append-system-prompt "Focus on security"
+```
+
+#### Automation Workflows
+
+**Before (v0.x):**
+
+```yaml
+- uses: anthropics/claude-code-action@beta
+  with:
+    mode: "agent"
+    direct_prompt: "Update the API documentation"
+    anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+    model: "claude-4-0-sonnet-20250805"
+    allowed_tools: "Edit,Read,Write"
+```
+
+**After (v1.0):**
+
+```yaml
+- uses: anthropics/claude-code-action@v1
+  with:
+    prompt: |
+      REPO: ${{ github.repository }}
+      PR NUMBER: ${{ github.event.pull_request.number }}
+
+      Update the API documentation to reflect changes in this PR
+    anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+    claude_args: |
+      --model claude-4-0-sonnet-20250805
+      --allowedTools Edit,Read,Write
+```
+
+#### Custom Templates
+
+**Before (v0.x):**
+
+```yaml
+- uses: anthropics/claude-code-action@beta
+  with:
+    override_prompt: |
+      Analyze PR #$PR_NUMBER for security issues.
+      Focus on: $CHANGED_FILES
+```
+
+**After (v1.0):**
+
+```yaml
+- uses: anthropics/claude-code-action@v1
+  with:
+    prompt: |
+      Analyze PR #${{ github.event.pull_request.number }} for security issues.
+      Focus on the changed files in this PR.
+```
+
+## Structured Outputs
+
+Get validated JSON results from Claude that automatically become GitHub Action outputs. This enables building complex automation workflows where Claude analyzes data and subsequent steps use the results.
+
+### Basic Example
+
+```yaml
+- name: Detect flaky tests
+  id: analyze
+  uses: anthropics/claude-code-action@v1
+  with:
+    anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+    prompt: |
+      Check the CI logs and determine if this is a flaky test.
+      Return: is_flaky (boolean), confidence (0-1), summary (string)
+    claude_args: |
+      --json-schema '{"type":"object","properties":{"is_flaky":{"type":"boolean"},"confidence":{"type":"number"},"summary":{"type":"string"}},"required":["is_flaky"]}'
+
+- name: Retry if flaky
+  if: fromJSON(steps.analyze.outputs.structured_output || '{}').is_flaky == true
+  run: gh workflow run CI
+```
+
+### How It Works
+
+1. **Define Schema**: Provide a JSON schema via `--json-schema` flag in `claude_args`
+2. **Claude Executes**: Claude uses tools to complete your task
+3. **Validated Output**: Result is validated against your schema
+4. **JSON Output**: All fields are returned in a single `structured_output` JSON string
+
+### Accessing Structured Outputs
+
+All structured output fields are available in the `structured_output` output as a JSON string. It is empty when the action skips the run, which is why these expressions fall back to `'{}'`. Test fields against `true`, because a missing field also equals `false`:
+
+**In GitHub Actions expressions:**
+
+```yaml
+if: |
+  fromJSON(steps.analyze.outputs.structured_output || '{}').is_flaky == true &&
+  fromJSON(steps.analyze.outputs.structured_output || '{}').confidence >= 0.7
+run: ./retry-tests.sh
+```
+
+**In bash with jq:**
+
+```yaml
+- name: Process results
+  env:
+    OUTPUT: ${{ steps.analyze.outputs.structured_output }}
+  run: |
+    IS_FLAKY=$(echo "$OUTPUT" | jq -r '.is_flaky')
+    SUMMARY=$(echo "$OUTPUT" | jq -r '.summary')
+```
+
+Always pass these values to a script through `env:`, as above. GitHub puts a `${{ }}` expression's value into the script before the shell reads it, so a quote or other shell syntax in Claude's answer can break the script or run as a command.
+
+**Note**: Due to GitHub Actions limitations, composite actions cannot expose dynamic outputs. All fields are bundled in the single `structured_output` JSON string.
+
+### Complete Example
+
+See `examples/test-failure-analysis.yml` for a working example that:
+
+- Detects flaky test failures
+- Uses confidence thresholds in conditionals
+- Auto-retries workflows
+- Comments on PRs
+
+### Documentation
+
+For complete details on JSON Schema syntax and Agent SDK structured outputs:
+https://docs.claude.com/en/docs/agent-sdk/structured-outputs
+
+## Ways to Tag @claude
+
+These examples show how to interact with Claude using comments in PRs and issues. By default, Claude will be triggered anytime you mention `@claude`, but you can customize the exact trigger phrase using the `trigger_phrase` input in the workflow.
+
+Claude will see the full PR context, including any comments.
+
+### Ask Questions
+
+Add a comment to a PR or issue:
+
+```
+@claude What does this function do and how could we improve it?
+```
+
+Claude will analyze the code and provide a detailed explanation with suggestions.
+
+### Request Fixes
+
+Ask Claude to implement specific changes:
+
+```
+@claude Can you add error handling to this function?
+```
+
+### Code Review
+
+Get a thorough review:
+
+```
+@claude Please review this PR and suggest improvements
+```
+
+Claude will analyze the changes and provide feedback.
+
+### Fix Bugs from Screenshots
+
+Upload a screenshot of a bug and ask Claude to fix it:
+
+```
+@claude Here's a screenshot of a bug I'm seeing [upload screenshot]. Can you fix it?
+```
+
+Claude can see and analyze images, making it easy to fix visual bugs or UI issues.
+
+If a description is edited after the event that triggered the run, Claude gets the text from that event without its images. A comment or review edited after that event is left out, or loses its images. Ticking a checkbox counts as an edit, and re-running the job does not help. If the images are still in the description, mentioning Claude in a new comment includes them.

@@ -1,10 +1,10 @@
 # Setup Guide
 
-This fork can run Claude, Codex, or CodeBuddy through repository workflows. Start with the [documentation index](./README.md), choose a path in [Usage](./usage.md#repository-workflows), and map repository variables and secrets in [Configuration](./configuration.md#repository-variables). GitHub-hosted acceptance for managed Codex and CodeBuddy is still pending; do not treat a local workflow check as evidence that a hosted run has passed.
+This fork can run Claude, Codex, or CodeBuddy through repository workflows. Start with the [documentation index](./README.md), choose a path in [Usage](guides/usage.md#repository-workflows), and map repository variables and secrets in [Configuration](guides/configuration.md#repository-variables). GitHub-hosted acceptance for managed Codex and CodeBuddy is still pending; do not treat a local workflow check as evidence that a hosted run has passed.
 
 ## Hosted workflow setup
 
-The fork's workflows run on `ubuntu-24.04-firewall`, a GitHub-hosted runner that applies the calling repository's egress policy. Keep the repository's `.github/egress-firewall.yaml` at `mode: enforce` and add only the exact hosts the selected provider needs. For managed Codex, the standard route uses `api.openai.com`; gateway mode uses the upstream hosts from [Managed Codex Responses gateway](./configuration.md#managed-codex-responses-gateway). Managed CodeBuddy uses `www.codebuddy.ai`. Other package and GitHub hosts are listed in the checked-in [firewall configuration](../.github/egress-firewall.yaml).
+The fork's workflows run on `ubuntu-24.04-firewall`, a GitHub-hosted runner that applies the calling repository's egress policy. Keep the repository's `.github/egress-firewall.yaml` at `mode: enforce` and add only the exact hosts the selected provider needs. For managed Codex, the standard route uses `api.openai.com`; gateway mode uses the upstream hosts from [Managed Codex Responses gateway](base-action/backend/codex.md#managed-codex-responses-gateway). Managed CodeBuddy uses `www.codebuddy.ai`. Other package and GitHub hosts are listed in the checked-in [firewall configuration](../.github/egress-firewall.yaml).
 
 Choose the workflow and credentials together:
 
@@ -15,7 +15,7 @@ Choose the workflow and credentials together:
 | Reusable prompt task                                  | The variables mapped by [examples/agent-run.yml](../examples/agent-run.yml), including `AGENT_INSTALL_POLICY` and `AGENT_TIMEOUT_SECONDS` for managed runs                           | `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` for Claude, `CODEX_API_KEY` for standard Codex, or `CODEBUDDY_API_KEY` for CodeBuddy. The workflow also accepts an optional `github_token`. |
 | Codex gateway                                         | `CODEX_GATEWAY_ENABLED=true` for Issue comments or `codex_gateway_enabled: true` as a boolean input to a gateway-capable reusable revision                                           | `CODEX_MAIN_API_KEY` and `CODEX_SUBAGENT_API_KEY`                                                                                                                                            |
 
-Set variables under **Settings → Secrets and variables → Actions → Variables** and secrets under the corresponding **Secrets** tab. The reusable caller maps values explicitly; see [Reusable workflow inputs](./configuration.md#reusable-workflow-inputs). Keep provider keys out of repository variables and workflow logs.
+Set variables under **Settings → Secrets and variables → Actions → Variables** and secrets under the corresponding **Secrets** tab. The reusable caller maps values explicitly; see [Reusable workflow inputs](workflows/agent-run.md#inputs). Keep provider keys out of repository variables and workflow logs.
 
 The Action's GitHub authentication is separate from model authentication. A user-provided `github_token` takes priority. Without it, the default path exchanges the workflow's OIDC token for a GitHub App installation token, so the job needs `id-token: write`. Managed Issue steps pass `github.token`. Reusable steps use their `github_token` secret input or fall back to the job token. See [Security](./security.md#backend-paths-and-trust-boundaries) and [Multi-backend architecture](architecture.md).
 

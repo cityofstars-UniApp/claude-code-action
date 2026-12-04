@@ -2,7 +2,7 @@
 
 ## 当前实现
 
-仓库 workflow 和根 Action 各有自己的默认值。普通 Issue 的 `@agent` 评论和可复用 prompt 任务默认选 Codex。PR 评论和自动 PR review 走 Claude。直接调用根 Action 仍默认走 Claude 兼容路径。触发条件和配置入口见 [工作流](workflows/README.md) 与 [配置](configuration.md)。
+仓库 workflow 和根 Action 各有自己的默认值。普通 Issue 的 `@agent` 评论和可复用 prompt 任务默认选 Codex。PR 评论和自动 PR review 走 Claude。直接调用根 Action 仍默认走 Claude 兼容路径。触发条件和配置入口见 [工作流](workflows/README.md) 与 [配置](guides/configuration.md)。
 
 | 层               | 职责                                                                                                                                      |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |

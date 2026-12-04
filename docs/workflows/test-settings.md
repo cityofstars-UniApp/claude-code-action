@@ -21,9 +21,3 @@ The workflow grants `contents: read` and `id-token: write`. It uses the OIDC fed
 ## Process and result
 
 The allow cases require a successful conclusion, absence of the expected denial message, and the echo output. The deny cases require the denial message for `Bash(echo:*)`. Each job can fail on its assertion; the workflow succeeds only when all four jobs pass.
-
-## Governance
-
-- **Source of truth:** the linked YAML and [Base Action reference](../actions/base-action.md).
-- **Security boundary:** keep the firewall runner, OIDC scope, and auto permission mode; the settings tests deliberately exercise command allow and deny behavior.
-- **Change review:** a broader allow rule can change what the model can execute, even if the test itself still passes.

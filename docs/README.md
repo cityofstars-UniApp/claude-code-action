@@ -2,13 +2,13 @@
 
 ## Run the Action
 
-| Task                                                                      | Guide                                                           |
-| ------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Run an Issue fix, reusable task, PR review, or local worktree             | [Usage](usage.md)                                               |
-| Set credentials and prepare the hosted runner                             | [Setup](setup.md)                                               |
-| Map GitHub variables to workflow inputs, Action inputs, and CLI arguments | [Configuration](configuration.md)                               |
-| Check supported operations and their limits                               | [Capabilities and limitations](capabilities-and-limitations.md) |
-| Troubleshoot a run                                                        | [FAQ](faq.md)                                                   |
+| Task                                                                      | Guide                                                                  |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Run an Issue fix, reusable task, PR review, or local worktree             | [Usage](guides/usage.md)                                               |
+| Set credentials and prepare the hosted runner                             | [Setup](setup.md)                                                      |
+| Map GitHub variables to workflow inputs, Action inputs, and CLI arguments | [Configuration](guides/configuration.md)                               |
+| Check supported operations and their limits                               | [Capabilities and limitations](guides/capabilities-and-limitations.md) |
+| Troubleshoot a run                                                        | [FAQ](faq.md)                                                          |
 
 ## Maintain the Action
 
@@ -19,12 +19,7 @@
 - Check trust boundaries, credential handling, and publication rules in [Security](security.md).
 - Check the standalone SDK contract in the [base-action README](../base-action/README.md).
 
-## Claude compatibility guides
-
-- [Cloud providers](cloud-providers.md)
-- [Custom automations](custom-automations.md) and [solutions](solutions.md)
-- [Execution modes and experimental features](experimental.md)
-- [Migration from v0.x to v1.0](migration-guide.md)
+See the [guide index](guides/README.md) for operator tasks and the [Claude compatibility guides](guides/claude/README.md) for direct Claude examples and advanced configuration.
 
 ## Verification status
 

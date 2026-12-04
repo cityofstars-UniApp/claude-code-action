@@ -22,9 +22,3 @@ The workflow grants `contents: read` and `id-token: write`. The OIDC permission 
 ## Process and result
 
 The six called workflows run as parallel jobs. CI All succeeds only when all called workflows succeed. It publishes no artifacts or outputs, but its success or failure is the result consumed by the release workflow.
-
-## Governance
-
-- **Source of truth:** the linked YAML; this page is a short reference only.
-- **Boundary:** keep runner, permissions, and authentication decisions in the called workflows rather than adding hidden work to the caller.
-- **Change review:** changing the `CI All` workflow name breaks the `workflow_run` filter in `release.yml`; adding Claude execution to the caller would also require the agent hardening rules.
