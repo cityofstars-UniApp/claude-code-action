@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   buildVariableDefinitions,
   buildVariableTarget,
@@ -7,6 +10,14 @@ import {
   variableListArguments,
   variableSetArguments,
 } from "../scripts/configure-github-variables";
+import {
+  buildActionModelChoices,
+  buildInteractiveDefinitions,
+  loadCcSwitchModelChoices,
+  parseCcSwitchModelChoices,
+  renderInteractivePage,
+  resolveInteractiveDecisions,
+} from "../scripts/interactive-variable-config";
 import { repositoryRoot } from "../scripts/generate-docs";
 
 test("discovers repository workflow variables with operator descriptions", async () => {
@@ -128,4 +139,133 @@ test("organization targets require an explicit safe visibility", () => {
   expect(() =>
     buildVariableTarget({ repo: "owner/repo", visibility: "all" }),
   ).toThrow("--visibility and --repos require --org");
+});
+
+test("interactive choices separate Action catalog models by backend protocol", () => {
+  const choices = buildActionModelChoices();
+  expect(choices).toContainEqual({
+    value: "allin-ai/gpt-6.2-sol",
+    label: "GPT-6.2 Sol (Allin AI) [allin-ai/gpt-6.2-sol]",
+    protocols: ["responses"],
+    source: "action",
+  });
+  expect(choices).toContainEqual({
+    value: "opencode/deepseek-v4.1-flash",
+    label: "DeepSeek V4.1 Flash (OpenCode Go) [opencode/deepseek-v4.1-flash]",
+    protocols: ["responses", "messages"],
+    source: "action",
+  });
+
+  const definitions = buildInteractiveDefinitions(
+    [
+      { name: "CODEX_MAIN_MODEL", description: "codex" },
+      { name: "CLAUDE_MAIN_MODEL", description: "claude" },
+    ],
+    new Map(),
+    choices,
+    [
+      {
+        value: "ccs-opencode/deepseek-v4.1-flash",
+        label: "Local DeepSeek [ccs-opencode/deepseek-v4.1-flash]",
+        source: "cc-switch",
+      },
+    ],
+  );
+  expect(definitions[0]?.options.map(({ value }) => value)).toEqual([
+    "allin-ai/gpt-6.2-sol",
+    "ccs-opencode/deepseek-v4.1-flash",
+    "opencode/deepseek-v4.1-flash",
+  ]);
+  expect(definitions[1]?.options.map(({ value }) => value)).toEqual([
+    "ccs-opencode/deepseek-v4.1-flash",
+    "opencode/deepseek-v4.1-flash",
+  ]);
+});
+
+test("CC Switch catalog parsing is optional and local-only", async () => {
+  const parsed = parseCcSwitchModelChoices({
+    models: [
+      { slug: "ccs-openai/gpt-6.2-sol", display_name: "Local GPT" },
+      { slug: "ccs-openai/gpt-6.2-sol", display_name: "Duplicate" },
+      { model: "ignored" },
+    ],
+  });
+  expect(parsed).toEqual([
+    {
+      value: "ccs-openai/gpt-6.2-sol",
+      label: "Local GPT [ccs-openai/gpt-6.2-sol] (CC Switch local)",
+      source: "cc-switch",
+    },
+  ]);
+
+  const root = mkdtempSync(join(tmpdir(), "cc-switch-catalog-"));
+  try {
+    const path = join(root, "catalog.json");
+    writeFileSync(path, JSON.stringify({ models: [{ slug: "local/model" }] }));
+    expect(await loadCcSwitchModelChoices(path)).toMatchObject({
+      path,
+      choices: [{ value: "local/model", source: "cc-switch" }],
+    });
+    expect(
+      await loadCcSwitchModelChoices(join(root, "missing.json")),
+    ).toMatchObject({
+      choices: [],
+      warning: "catalog file not found",
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("interactive decisions reuse existing values and accept explicit changes", () => {
+  const definitions = buildInteractiveDefinitions(
+    [
+      {
+        name: "AGENT_BACKEND",
+        description: "backend",
+        suggestedValue: "codex",
+      },
+      {
+        name: "CODEX_MAIN_MODEL",
+        description: "model",
+        suggestedValue: "allin-ai/gpt-6.2-sol",
+      },
+      { name: "AGENT_ARGS", description: "args" },
+      { name: "AGENT_CONFIG", description: "config" },
+    ],
+    new Map([["AGENT_BACKEND", "claude"]]),
+  );
+  expect(
+    resolveInteractiveDecisions(definitions, [
+      { name: "AGENT_BACKEND", mode: "default" },
+      {
+        name: "CODEX_MAIN_MODEL",
+        mode: "set",
+        value: " opencode/deepseek-v4.1-flash ",
+      },
+      { name: "AGENT_ARGS", mode: "empty" },
+      { name: "AGENT_CONFIG", mode: "skip" },
+    ]),
+  ).toEqual([
+    { name: "CODEX_MAIN_MODEL", value: "opencode/deepseek-v4.1-flash" },
+    { name: "AGENT_ARGS", value: "" },
+  ]);
+});
+
+test("interactive page injects state safely", () => {
+  const page = renderInteractivePage(
+    "<script>const state=__STATE_JSON__; const token='__TOKEN__';</script>",
+    {
+      targetLabel: "Repository: owner/repo",
+      dryRun: true,
+      actionCatalogCount: 2,
+      ccSwitch: { path: "local.json", count: 1 },
+      definitions: [],
+    },
+    "secret-token",
+  );
+  expect(page).not.toContain("__STATE_JSON__");
+  expect(page).not.toContain("__TOKEN__");
+  expect(page).toContain("secret-token");
+  expect(page).toContain("Repository: owner/repo");
 });

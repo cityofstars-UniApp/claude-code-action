@@ -4,6 +4,10 @@ import { stdin as input, stdout as output } from "node:process";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { collectWorkflowVariables } from "./workflow-variables";
+import {
+  buildInteractiveDefinitions,
+  runInteractiveConfiguration,
+} from "./interactive-variable-config";
 
 export interface VariableDefinition {
   name: string;
@@ -308,6 +312,8 @@ Target options:
 Other options:
       --only <names>       Comma-separated subset to configure.
       --dry-run            Ask for values and print the plan without changing GitHub.
+  -i, --interactive        Open a local browser UI instead of using terminal prompts.
+      --no-open            Do not auto-open the browser in interactive mode.
   -h, --help               Show this help.
 
 Prompt behavior:
@@ -330,6 +336,8 @@ async function main(): Promise<void> {
       repos: { type: "string" },
       only: { type: "string" },
       "dry-run": { type: "boolean", default: false },
+      interactive: { type: "boolean", short: "i", default: false },
+      "no-open": { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
     allowPositionals: false,
@@ -367,22 +375,35 @@ async function main(): Promise<void> {
   console.log(
     "GitHub Actions variables are non-secret. Keep API keys in repository secrets.",
   );
+  const targetLabel =
+    target.kind === "organization"
+      ? `Organization: ${target.org} (visibility: ${target.visibility}${
+          target.repos ? `; repositories: ${target.repos}` : ""
+        })`
+      : `Repository: ${target.repo}`;
+  console.log(targetLabel);
   if (target.kind === "organization") {
-    console.log(
-      `Organization: ${target.org} (visibility: ${target.visibility}${
-        target.repos ? `; repositories: ${target.repos}` : ""
-      })`,
-    );
     console.log(
       "Repository or environment variables with the same name override organization variables.",
     );
-  } else {
-    console.log(`Repository: ${target.repo}`);
   }
 
   const existing = values["dry-run"]
     ? new Map<string, string>()
     : existingVariables(target);
+
+  if (values.interactive) {
+    const result = await runInteractiveConfiguration({
+      targetLabel,
+      dryRun: values["dry-run"],
+      definitions: buildInteractiveDefinitions(definitions, existing),
+      openBrowser: !values["no-open"],
+      applyUpdate: (name, value) =>
+        runGhChecked(variableSetArguments(target, name, value)),
+    });
+    console.log(result.message);
+    return;
+  }
   const readline = createInterface({ input, output });
   const updates: { definition: VariableDefinition; value: string }[] = [];
   try {

@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Configure GitHub Agent Variables</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0d1117;
+        --panel: #161b22;
+        --panel-2: #1f2630;
+        --border: #30363d;
+        --text: #e6edf3;
+        --muted: #8b949e;
+        --accent: #2f81f7;
+        --accent-2: #238636;
+        --danger: #da3633;
+        --warning: #d29922;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          15px/1.5 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          sans-serif;
+      }
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        padding: 22px max(24px, calc((100vw - 1040px) / 2));
+        border-bottom: 1px solid var(--border);
+        background: rgba(13, 17, 23, 0.94);
+        backdrop-filter: blur(12px);
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: 24px;
+      }
+      p {
+        margin: 0;
+        color: var(--muted);
+      }
+      main {
+        width: min(1040px, calc(100vw - 32px));
+        margin: 24px auto 80px;
+      }
+      .banner {
+        display: grid;
+        gap: 6px;
+        margin-bottom: 18px;
+        padding: 14px 16px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--panel);
+      }
+      .banner strong {
+        color: var(--text);
+      }
+      .warning {
+        color: var(--warning);
+      }
+      .field {
+        margin-bottom: 14px;
+        padding: 18px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--panel);
+      }
+      .field-head {
+        display: flex;
+        gap: 16px;
+        align-items: flex-start;
+        justify-content: space-between;
+      }
+      .field h2 {
+        margin: 0 0 4px;
+        font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+        font-size: 16px;
+      }
+      .description {
+        color: var(--muted);
+      }
+      .meta {
+        display: grid;
+        gap: 3px;
+        margin-top: 12px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .meta code {
+        color: var(--text);
+        overflow-wrap: anywhere;
+      }
+      .control-grid {
+        display: grid;
+        grid-template-columns: minmax(190px, 0.3fr) minmax(260px, 1fr);
+        gap: 12px;
+        margin-top: 16px;
+      }
+      label {
+        display: grid;
+        gap: 6px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      select,
+      input {
+        width: 100%;
+        min-height: 40px;
+        padding: 8px 10px;
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        background: var(--bg);
+        color: var(--text);
+        font: inherit;
+      }
+      input:focus,
+      select:focus {
+        outline: 2px solid rgba(47, 129, 247, 0.45);
+        border-color: var(--accent);
+      }
+      .hidden {
+        display: none !important;
+      }
+      .actions {
+        position: sticky;
+        bottom: 0;
+        display: flex;
+        gap: 12px;
+        justify-content: flex-end;
+        padding: 16px;
+        margin-top: 20px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: rgba(22, 27, 34, 0.96);
+        backdrop-filter: blur(12px);
+      }
+      button {
+        min-height: 42px;
+        padding: 8px 18px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--panel-2);
+        color: var(--text);
+        font: inherit;
+        font-weight: 650;
+        cursor: pointer;
+      }
+      button.primary {
+        border-color: var(--accent-2);
+        background: var(--accent-2);
+      }
+      button.danger {
+        border-color: var(--danger);
+      }
+      button:disabled {
+        cursor: progress;
+        opacity: 0.65;
+      }
+      #result {
+        min-height: 52px;
+        margin-top: 18px;
+        padding: 14px 16px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--panel);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      #result:empty {
+        display: none;
+      }
+      @media (max-width: 700px) {
+        .control-grid {
+          grid-template-columns: 1fr;
+        }
+        .field-head {
+          display: block;
+        }
+        .actions {
+          flex-direction: column;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Configure GitHub Agent Variables</h1>
+      <p id="target"></p>
+    </header>
+    <main>
+      <section class="banner" id="banner"></section>
+      <form id="form"></form>
+      <div class="actions">
+        <button class="danger" type="button" id="cancel">Cancel</button>
+        <button class="primary" type="submit" id="apply">
+          Apply variables
+        </button>
+      </div>
+      <pre id="result" role="status" aria-live="polite"></pre>
+    </main>
+    <script>
+      const state = __STATE_JSON__;
+      const token = "__TOKEN__";
+      const form = document.getElementById("form");
+      const result = document.getElementById("result");
+      const applyButton = document.getElementById("apply");
+      const cancelButton = document.getElementById("cancel");
+      let datalistId = 0;
+
+      document.getElementById("target").textContent = state.targetLabel;
+
+      function appendText(parent, text, className) {
+        const element = document.createElement("div");
+        if (className) element.className = className;
+        element.textContent = text;
+        parent.appendChild(element);
+        return element;
+      }
+
+      function option(value, label, disabled) {
+        const element = document.createElement("option");
+        element.value = value;
+        element.textContent = label;
+        if (disabled) element.disabled = true;
+        return element;
+      }
+
+      function buildField(definition) {
+        const card = document.createElement("section");
+        card.className = "field";
+        const head = document.createElement("div");
+        head.className = "field-head";
+        const title = document.createElement("div");
+        const heading = document.createElement("h2");
+        heading.textContent = definition.name;
+        title.appendChild(heading);
+        appendText(title, definition.description, "description");
+        head.appendChild(title);
+        card.appendChild(head);
+
+        const meta = document.createElement("div");
+        meta.className = "meta";
+        const current = appendText(
+          meta,
+          "Current: " +
+            (definition.currentValue === undefined
+              ? "not set"
+              : definition.currentValue === ""
+                ? "<empty>"
+                : definition.currentValue),
+        );
+        current.title = definition.currentValue || "";
+        if (definition.suggestedValue !== undefined) {
+          appendText(
+            meta,
+            "Suggested when unset: " + definition.suggestedValue,
+          );
+        }
+        if (definition.source) {
+          appendText(meta, "Source: " + definition.source);
+        }
+        card.appendChild(meta);
+
+        const grid = document.createElement("div");
+        grid.className = "control-grid";
+
+        const modeLabel = document.createElement("label");
+        modeLabel.textContent = "Action";
+        const mode = document.createElement("select");
+        mode.name = definition.name + ".mode";
+        [
+          ["default", "Keep current / use suggestion"],
+          ["set", "Set value"],
+          ["empty", "Set empty"],
+          ["skip", "Skip explicitly"],
+        ].forEach(([value, label]) =>
+          mode.appendChild(option(value, label, false)),
+        );
+        modeLabel.appendChild(mode);
+        grid.appendChild(modeLabel);
+
+        const valueLabel = document.createElement("label");
+        valueLabel.textContent = "Value";
+        let valueControl;
+        if (definition.input === "select" && !definition.allowCustom) {
+          valueControl = document.createElement("select");
+          definition.options.forEach((entry) => {
+            valueControl.appendChild(option(entry.value, entry.label, false));
+          });
+        } else {
+          valueControl = document.createElement("input");
+          valueControl.type = "text";
+          valueControl.autocomplete = "off";
+          valueControl.spellcheck = false;
+          valueControl.placeholder = definition.placeholder || "Enter a value";
+          if (definition.options.length > 0) {
+            const id = "models-" + datalistId++;
+            valueControl.setAttribute("list", id);
+            const list = document.createElement("datalist");
+            list.id = id;
+            definition.options.forEach((entry) => {
+              list.appendChild(option(entry.value, entry.label, false));
+            });
+            valueLabel.appendChild(list);
+          }
+        }
+        valueControl.name = definition.name + ".value";
+        valueLabel.appendChild(valueControl);
+        grid.appendChild(valueLabel);
+        card.appendChild(grid);
+
+        const updateVisibility = () => {
+          const visible = mode.value === "set";
+          valueLabel.classList.toggle("hidden", !visible);
+          if (!visible) return;
+          if (
+            definition.currentValue !== undefined &&
+            valueControl.value === ""
+          ) {
+            valueControl.value = definition.currentValue;
+          } else if (
+            definition.suggestedValue !== undefined &&
+            valueControl.value === ""
+          ) {
+            valueControl.value = definition.suggestedValue;
+          }
+        };
+        mode.addEventListener("change", updateVisibility);
+        updateVisibility();
+        form.appendChild(card);
+        return { definition, mode, valueControl };
+      }
+
+      const fields = state.definitions.map(buildField);
+
+      function bannerText() {
+        const lines = [];
+        lines.push(
+          state.dryRun
+            ? "Dry run: nothing will be sent to GitHub."
+            : "Changes will be applied with gh variable set.",
+        );
+        lines.push(
+          "Action catalog: " + state.actionCatalogCount + " reviewed model(s).",
+        );
+        if (state.ccSwitch.warning) {
+          lines.push(
+            "CC Switch: " +
+              state.ccSwitch.warning +
+              " (" +
+              state.ccSwitch.path +
+              ")",
+          );
+        } else {
+          lines.push(
+            "CC Switch: " +
+              state.ccSwitch.count +
+              " local model(s) imported as suggestions from " +
+              state.ccSwitch.path,
+          );
+        }
+        lines.push(
+          "Only models in the Action catalog are accepted by the workflow runtime.",
+        );
+        return lines;
+      }
+
+      const banner = document.getElementById("banner");
+      bannerText().forEach((line, index) => {
+        appendText(
+          banner,
+          line,
+          index === bannerText().length - 1 ? "warning" : "",
+        );
+      });
+
+      async function call(path, payload) {
+        const response = await fetch(path, {
+          method: "POST",
+          headers: {
+            authorization: "Bearer " + token,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(payload || {}),
+        });
+        const text = await response.text();
+        let data;
+        try {
+          data = JSON.parse(text);
+        } catch {
+          data = { error: text };
+        }
+        if (!response.ok) throw new Error(data.error || "Request failed");
+        return data;
+      }
+
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        applyButton.disabled = true;
+        cancelButton.disabled = true;
+        result.textContent = "Applying...";
+        try {
+          const decisions = fields.map(
+            ({ definition, mode, valueControl }) => ({
+              name: definition.name,
+              mode: mode.value,
+              value: valueControl.value,
+            }),
+          );
+          const data = await call("/api/apply", { decisions });
+          result.textContent = data.message;
+          applyButton.textContent = "Done";
+        } catch (error) {
+          result.textContent =
+            error instanceof Error ? error.message : String(error);
+          applyButton.disabled = false;
+          cancelButton.disabled = false;
+        }
+      });
+
+      cancelButton.addEventListener("click", async () => {
+        applyButton.disabled = true;
+        cancelButton.disabled = true;
+        try {
+          await call("/api/cancel", {});
+          result.textContent = "Cancelled. No GitHub changes were made.";
+        } catch (error) {
+          result.textContent =
+            error instanceof Error ? error.message : String(error);
+        }
+      });
+    </script>
+  </body>
+</html>

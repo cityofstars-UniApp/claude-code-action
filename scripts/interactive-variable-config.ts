@@ -1,0 +1,526 @@
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import actionCatalog from "../src/providers/model-catalog.json";
+
+export interface InteractiveVariableDefinition {
+  name: string;
+  description: string;
+  suggestedValue?: string;
+  currentValue?: string;
+  input: "text" | "select";
+  allowCustom: boolean;
+  options: readonly { value: string; label: string; source: string }[];
+  placeholder?: string;
+  source?: string;
+}
+
+export type InteractiveDecisionMode = "default" | "set" | "empty" | "skip";
+
+export interface InteractiveDecision {
+  name: string;
+  mode: InteractiveDecisionMode;
+  value?: string;
+}
+
+export interface InteractiveUpdate {
+  name: string;
+  value: string;
+}
+
+export interface InteractiveConfigState {
+  targetLabel: string;
+  dryRun: boolean;
+  actionCatalogCount: number;
+  ccSwitch: {
+    path: string;
+    count: number;
+    warning?: string;
+  };
+  definitions: readonly InteractiveVariableDefinition[];
+}
+
+export interface ActionModelChoice {
+  value: string;
+  label: string;
+  protocols: readonly ("responses" | "messages")[];
+  source: "action";
+}
+
+export interface LocalModelChoice {
+  value: string;
+  label: string;
+  source: "cc-switch";
+}
+
+type ModelChoice = ActionModelChoice | LocalModelChoice;
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function stringValue(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+export function buildActionModelChoices(
+  value: unknown = actionCatalog,
+): ActionModelChoice[] {
+  const catalog = record(value);
+  const models = record(catalog?.models);
+  if (!models) return [];
+  const choices: ActionModelChoice[] = [];
+  for (const [reference, raw] of Object.entries(models)) {
+    const model = record(raw);
+    const protocols = Array.isArray(model?.protocols)
+      ? model.protocols.filter(
+          (protocol): protocol is "responses" | "messages" =>
+            protocol === "responses" || protocol === "messages",
+        )
+      : [];
+    if (protocols.length === 0) continue;
+    const metadata = record(model?.responsesModel);
+    const display = stringValue(metadata?.display_name) ?? reference;
+    choices.push({
+      value: reference,
+      label: display + " [" + reference + "]",
+      protocols,
+      source: "action",
+    });
+  }
+  return choices.sort((left, right) => left.value.localeCompare(right.value));
+}
+
+export function parseCcSwitchModelChoices(value: unknown): LocalModelChoice[] {
+  const root = record(value);
+  if (!Array.isArray(root?.models)) return [];
+  const choices: LocalModelChoice[] = [];
+  const seen = new Set<string>();
+  for (const raw of root.models) {
+    const model = record(raw);
+    const slug = stringValue(model?.slug);
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    const display =
+      stringValue(model?.display_name) ??
+      stringValue(model?.description) ??
+      slug;
+    choices.push({
+      value: slug,
+      label: display + " [" + slug + "] (CC Switch local)",
+      source: "cc-switch",
+    });
+  }
+  return choices.sort((left, right) => left.value.localeCompare(right.value));
+}
+
+export async function loadCcSwitchModelChoices(
+  path = process.env.CC_SWITCH_MODEL_CATALOG ||
+    join(homedir(), ".codex", "cc-switch-model-catalog.json"),
+): Promise<{
+  path: string;
+  choices: LocalModelChoice[];
+  warning?: string;
+}> {
+  try {
+    const text = await readFile(path, "utf8");
+    const choices = parseCcSwitchModelChoices(JSON.parse(text));
+    if (choices.length === 0) {
+      return { path, choices, warning: "the file has no model entries" };
+    }
+    return { path, choices };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") {
+      return { path, choices: [], warning: "catalog file not found" };
+    }
+    return {
+      path,
+      choices: [],
+      warning:
+        "could not read the local catalog: " +
+        (error instanceof Error ? error.message : String(error)),
+    };
+  }
+}
+
+function mergeOptions(
+  primary: readonly ModelChoice[],
+  secondary: readonly LocalModelChoice[],
+): { value: string; label: string; source: string }[] {
+  const merged = new Map<
+    string,
+    { value: string; label: string; source: string }
+  >();
+  for (const option of [...primary, ...secondary]) {
+    if (merged.has(option.value)) continue;
+    merged.set(option.value, {
+      value: option.value,
+      label: option.label,
+      source: option.source,
+    });
+  }
+  return [...merged.values()].sort((left, right) =>
+    left.value.localeCompare(right.value),
+  );
+}
+
+function modelOptionsFor(
+  name: string,
+  actionChoices: readonly ActionModelChoice[],
+  localChoices: readonly LocalModelChoice[],
+): { value: string; label: string; source: string }[] {
+  let protocol: "responses" | "messages" | undefined;
+  if (name.startsWith("CODEX_")) protocol = "responses";
+  if (name.startsWith("CLAUDE_")) protocol = "messages";
+  const action = protocol
+    ? actionChoices.filter((choice) => choice.protocols.includes(protocol))
+    : [];
+  return mergeOptions(action, localChoices);
+}
+
+export function buildInteractiveDefinitions(
+  definitions: readonly {
+    name: string;
+    description: string;
+    suggestedValue?: string;
+  }[],
+  current: ReadonlyMap<string, string>,
+  actionChoices: readonly ActionModelChoice[] = buildActionModelChoices(),
+  localChoices: readonly LocalModelChoice[] = [],
+): InteractiveVariableDefinition[] {
+  return definitions.map((definition) => {
+    const currentValue = current.get(definition.name);
+    const base = {
+      ...definition,
+      ...(currentValue === undefined ? {} : { currentValue }),
+    };
+    if (definition.name === "AGENT_BACKEND") {
+      return {
+        ...base,
+        input: "select" as const,
+        allowCustom: false,
+        options: [
+          { value: "codex", label: "Codex", source: "workflow" },
+          { value: "claude", label: "Claude", source: "workflow" },
+          { value: "codebuddy", label: "CodeBuddy", source: "workflow" },
+        ],
+        source: "Supported backend selector",
+      };
+    }
+    if (definition.name === "AGENT_INSTALL_POLICY") {
+      return {
+        ...base,
+        input: "select" as const,
+        allowCustom: false,
+        options: [
+          { value: "auto", label: "auto", source: "workflow" },
+          { value: "managed", label: "managed", source: "workflow" },
+        ],
+        source: "Managed install policy",
+      };
+    }
+    if (definition.name.endsWith("_MODEL")) {
+      const options = modelOptionsFor(
+        definition.name,
+        actionChoices,
+        localChoices,
+      );
+      if (
+        currentValue !== undefined &&
+        currentValue !== "" &&
+        !options.some((option) => option.value === currentValue)
+      ) {
+        options.push({
+          value: currentValue,
+          label: currentValue + " (current GitHub value)",
+          source: "github",
+        });
+      }
+      return {
+        ...base,
+        input: "text" as const,
+        allowCustom: true,
+        options,
+        placeholder: "Type a provider/model reference or select a suggestion",
+        source:
+          options.length > 0
+            ? "Action catalog and local CC Switch suggestions; custom text is allowed"
+            : "No matching catalog entry; enter a value manually",
+      };
+    }
+    return {
+      ...base,
+      input: "text" as const,
+      allowCustom: true,
+      options: [],
+      source: "Workflow variable",
+    };
+  });
+}
+
+export function resolveInteractiveDecisions(
+  definitions: readonly InteractiveVariableDefinition[],
+  decisions: readonly InteractiveDecision[],
+): InteractiveUpdate[] {
+  const known = new Set(definitions.map(({ name }) => name));
+  const byName = new Map<string, InteractiveDecision>();
+  for (const decision of decisions) {
+    if (!known.has(decision.name)) {
+      throw new Error("Unknown interactive variable: " + decision.name);
+    }
+    if (byName.has(decision.name)) {
+      throw new Error("Duplicate interactive variable: " + decision.name);
+    }
+    byName.set(decision.name, decision);
+  }
+  const updates: InteractiveUpdate[] = [];
+  for (const definition of definitions) {
+    const decision = byName.get(definition.name);
+    const mode = decision?.mode ?? "default";
+    if (mode === "skip") continue;
+    if (mode === "empty") {
+      updates.push({ name: definition.name, value: "" });
+      continue;
+    }
+    if (mode === "set") {
+      updates.push({
+        name: definition.name,
+        value: (decision?.value ?? "").trim(),
+      });
+      continue;
+    }
+    if (mode !== "default") {
+      throw new Error("Unknown interactive mode for " + definition.name);
+    }
+    if (definition.currentValue !== undefined) continue;
+    if (definition.suggestedValue !== undefined) {
+      updates.push({
+        name: definition.name,
+        value: definition.suggestedValue,
+      });
+    }
+  }
+  return updates;
+}
+
+function responseJson(status: number, value: unknown): Response {
+  return Response.json(value, {
+    status,
+    headers: {
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
+
+function responseHtml(html: string): Response {
+  return new Response(html, {
+    headers: {
+      "cache-control": "no-store",
+      "content-security-policy":
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "referrer-policy": "no-referrer",
+      "x-content-type-options": "nosniff",
+      "x-frame-options": "DENY",
+    },
+  });
+}
+
+export function renderInteractivePage(
+  html: string,
+  state: InteractiveConfigState,
+  token: string,
+): string {
+  const stateJson = JSON.stringify(state).replaceAll("<", "\\u003c");
+  return html.replace("__STATE_JSON__", stateJson).replace("__TOKEN__", token);
+}
+
+function authorized(request: Request, token: string): boolean {
+  if (request.headers.get("authorization") !== "Bearer " + token) return false;
+  const origin = request.headers.get("origin");
+  return origin !== null && origin === new URL(request.url).origin;
+}
+
+function launchBrowser(url: string): boolean {
+  try {
+    let command: string;
+    let args: string[];
+    if (process.platform === "win32") {
+      command = "cmd.exe";
+      args = ["/c", "start", "", url];
+    } else if (process.platform === "darwin") {
+      command = "open";
+      args = [url];
+    } else {
+      command = "xdg-open";
+      args = [url];
+    }
+    const child = spawn(command, args, {
+      detached: true,
+      stdio: "ignore",
+    });
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function runInteractiveConfiguration(options: {
+  targetLabel: string;
+  dryRun: boolean;
+  definitions: readonly InteractiveVariableDefinition[];
+  actionChoices?: readonly ActionModelChoice[];
+  ccSwitchPath?: string;
+  openBrowser?: boolean;
+  applyUpdate: (name: string, value: string) => string;
+}): Promise<{ message: string; updates: readonly InteractiveUpdate[] }> {
+  const local = await loadCcSwitchModelChoices(options.ccSwitchPath);
+  const actionChoices = options.actionChoices ?? buildActionModelChoices();
+  const state: InteractiveConfigState = {
+    targetLabel: options.targetLabel,
+    dryRun: options.dryRun,
+    actionCatalogCount: actionChoices.length,
+    ccSwitch: {
+      path: local.path,
+      count: local.choices.length,
+      ...(local.warning ? { warning: local.warning } : {}),
+    },
+    definitions: options.definitions,
+  };
+  const htmlTemplate = await readFile(
+    join(import.meta.dir, "configure-github-variables.html"),
+    "utf8",
+  );
+  const token = randomBytes(32).toString("hex");
+  let resolveDone!: (result: {
+    message: string;
+    updates: readonly InteractiveUpdate[];
+  }) => void;
+  const done = new Promise<{
+    message: string;
+    updates: readonly InteractiveUpdate[];
+  }>((resolve) => {
+    resolveDone = resolve;
+  });
+  let settled = false;
+  let server: ReturnType<typeof Bun.serve>;
+  const timeout = setTimeout(() => {
+    if (settled) return;
+    settled = true;
+    resolveDone({
+      message:
+        "Interactive configuration timed out. No GitHub changes were made.",
+      updates: [],
+    });
+    void server.stop(true);
+  }, 30 * 60_000);
+  const finish = (result: {
+    message: string;
+    updates: readonly InteractiveUpdate[];
+  }) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timeout);
+    resolveDone(result);
+    setTimeout(() => void server.stop(true), 100);
+  };
+  server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    maxRequestBodySize: 512 * 1024,
+    async fetch(request) {
+      const url = new URL(request.url);
+      if (request.method === "GET" && url.pathname === "/session/" + token) {
+        return responseHtml(renderInteractivePage(htmlTemplate, state, token));
+      }
+      if (
+        request.method !== "POST" ||
+        (url.pathname !== "/api/apply" && url.pathname !== "/api/cancel")
+      ) {
+        return responseJson(404, { error: "Not found" });
+      }
+      if (!authorized(request, token)) {
+        return responseJson(401, { error: "Unauthorized" });
+      }
+      if (url.pathname === "/api/cancel") {
+        finish({
+          message: "Cancelled. No GitHub changes were made.",
+          updates: [],
+        });
+        return responseJson(200, { message: "Cancelled" });
+      }
+      let body: unknown;
+      try {
+        body = await request.json();
+      } catch {
+        return responseJson(400, { error: "Invalid JSON" });
+      }
+      const decisions = record(body)?.decisions;
+      if (!Array.isArray(decisions)) {
+        return responseJson(400, { error: "decisions must be an array" });
+      }
+      try {
+        const updates = resolveInteractiveDecisions(
+          options.definitions,
+          decisions as InteractiveDecision[],
+        );
+        if (updates.length === 0) {
+          finish({ message: "No variable changes selected.", updates: [] });
+          return responseJson(200, {
+            message: "No variable changes selected.",
+          });
+        }
+        if (options.dryRun) {
+          const message =
+            "Dry run complete. Planned changes:\n" +
+            updates
+              .map(
+                ({ name, value }) =>
+                  name + "=" + (value === "" ? "<empty>" : value),
+              )
+              .join("\n");
+          finish({ message, updates });
+          return responseJson(200, { message });
+        }
+        for (const update of updates) {
+          options.applyUpdate(update.name, update.value);
+        }
+        const message =
+          "Updated " +
+          updates.length +
+          " " +
+          (options.targetLabel.includes("organization")
+            ? "organization"
+            : "repository") +
+          " variable(s).\n" +
+          updates
+            .map(
+              ({ name, value }) =>
+                name + "=" + (value === "" ? "<empty>" : value),
+            )
+            .join("\n");
+        finish({ message, updates });
+        return responseJson(200, { message });
+      } catch (error) {
+        return responseJson(400, {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    },
+  });
+  const url = "http://127.0.0.1:" + server.port + "/session/" + token;
+  console.log("Interactive variable configurator: " + url);
+  if (options.openBrowser !== false && !launchBrowser(url)) {
+    console.log("Open the URL above in a browser.");
+  }
+  console.log(
+    "This server listens only on 127.0.0.1 and does not read API keys.",
+  );
+  return await done;
+}
