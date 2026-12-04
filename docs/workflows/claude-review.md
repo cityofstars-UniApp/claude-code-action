@@ -8,6 +8,8 @@
 
 ## Configuration and execution
 
+See the [root Action reference](../actions/root-action.md) for the direct Action interface.
+
 1. Check out the repository at depth 1.
 2. Call the fork's root Action at `@codex` with the `/review-pr` prompt, repository name, and PR number. This uses the Action's direct-call Claude default.
 3. Pass `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, and optional `ANTHROPIC_SERVICE_ACCOUNT_ID` to the Action's federation inputs. The workflow supplies `claude-opus-4-7`, `--permission-mode auto`, and the inline-comment tool in `claude_args`. [Federation setup](../setup.md#workload-identity-federation)

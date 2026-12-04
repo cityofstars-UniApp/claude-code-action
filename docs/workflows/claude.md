@@ -21,6 +21,8 @@ The workflow checks for a substring before the Action validates the trigger and 
 
 ## Settings and Action calls
 
+See the [root Action reference](../actions/root-action.md#inputs-and-runtime-mapping) for input defaults and environment mappings.
+
 | Backend   | GitHub settings                                                                                                                                   | Action call                                                                                                                                   |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | Claude    | `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, and optional `ANTHROPIC_SERVICE_ACCOUNT_ID`                                          | Passes federation inputs and `claude_args` with the model, permission mode, and tool restrictions                                             |

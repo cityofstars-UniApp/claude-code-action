@@ -1,6 +1,6 @@
 # Migration Guide: v0.x to v1.0
 
-> **Scope:** This guide covers the Claude-compatible Action interface. It does not describe the fork's managed Codex or CodeBuddy workflow contract or its pending hosted acceptance. For the fork's repository routing, use [Usage](./usage.md#repository-workflows); for repository variables, reusable inputs, and the managed gateway, use [Configuration](./configuration.md#repository-variables). The implementation boundary is in [Multi-backend architecture](./MULTI_CLI_ARCHITECTURE.md).
+> **Scope:** This guide covers the Claude-compatible Action interface. It does not describe the fork's managed Codex or CodeBuddy workflow contract or its pending hosted acceptance. For the fork's repository routing, use [Usage](./usage.md#repository-workflows); for repository variables, reusable inputs, and the managed gateway, use [Configuration](./configuration.md#repository-variables). The implementation boundary is in [Multi-backend architecture](architecture.md).
 
 This guide helps you migrate from Claude Code Action v0.x to v1.0 on the compatibility path. The new version introduces intelligent mode detection and simplified configuration while maintaining backward compatibility for most use cases.
 

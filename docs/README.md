@@ -13,7 +13,9 @@
 ## Maintain the Action
 
 - Browse the [workflow reference](workflows/README.md) for triggers, permissions, and execution steps.
-- Follow the workflow, root Action, managed CLI, and SDK paths in the [multi-backend architecture](MULTI_CLI_ARCHITECTURE.md).
+- Look up the [Action interfaces](actions/README.md) for public inputs, outputs, and runtime mappings.
+- See the [shared execution library](base-action/README.md) and [backend index](base-action/backend/README.md) for SDK and CLI details.
+- Follow the workflow, root Action, managed CLI, and SDK paths in the [multi-backend architecture](architecture.md).
 - Check trust boundaries, credential handling, and publication rules in [Security](security.md).
 - Check the standalone SDK contract in the [base-action README](../base-action/README.md).
 

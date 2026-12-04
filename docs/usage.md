@@ -21,7 +21,7 @@ Issue assignments also reach the Claude precheck when the title or body contains
 
 For a small, well-scoped fix, post a comment such as `@agent Fix the parser regression in #42 and run the parser tests.` Review the linked task branch and open the PR yourself after a successful managed run.
 
-For the variable, input, and CLI-argument mapping, see [Repository variables](./configuration.md#repository-variables), [Reusable workflow inputs](./configuration.md#reusable-workflow-inputs), and [Managed Codex Responses gateway](./configuration.md#managed-codex-responses-gateway). The implementation and qualification boundaries are in [Multi-backend architecture](./MULTI_CLI_ARCHITECTURE.md).
+For the variable, input, and CLI-argument mapping, see [Repository variables](./configuration.md#repository-variables), [Reusable workflow inputs](./configuration.md#reusable-workflow-inputs), and [Managed Codex Responses gateway](./configuration.md#managed-codex-responses-gateway). The implementation and qualification boundaries are in [Multi-backend architecture](architecture.md).
 
 ## Local development
 

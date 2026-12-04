@@ -2,7 +2,7 @@
 
 **Note:** Experimental features are considered unstable and not supported for production use. They may change or be removed at any time.
 
-> **Fork scope:** This page documents mode detection and the Claude compatibility path. The fork's current backend routing, including `AGENT_BACKEND`, is defined in [Usage](./usage.md#repository-workflows) and [Configuration](./configuration.md#repository-variables). Managed Codex and CodeBuddy hosted acceptance remains pending; see the [documentation index](./README.md#verification-status) and [Multi-backend architecture](./MULTI_CLI_ARCHITECTURE.md).
+> **Fork scope:** This page documents mode detection and the Claude compatibility path. The fork's current backend routing, including `AGENT_BACKEND`, is defined in [Usage](./usage.md#repository-workflows) and [Configuration](./configuration.md#repository-variables). Managed Codex and CodeBuddy hosted acceptance remains pending; see the [documentation index](./README.md#verification-status) and [Multi-backend architecture](architecture.md).
 
 ## Automatic Mode Detection
 

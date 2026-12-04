@@ -1,6 +1,6 @@
 # Security
 
-This page covers the root Action and the fork's repository workflows. The direct Action and Claude compatibility path retain the detailed controls below. Managed Codex and CodeBuddy runs use a separate host-managed workspace and are still pending GitHub-hosted acceptance; see [Verification status](./README.md#verification-status). Start with [Usage](./usage.md#repository-workflows), map values in [Configuration](./configuration.md), and read [Multi-backend architecture](./MULTI_CLI_ARCHITECTURE.md) for the implementation boundary.
+This page covers the root Action and the fork's repository workflows. The direct Action and Claude compatibility path retain the detailed controls below. Managed Codex and CodeBuddy runs use a separate host-managed workspace and are still pending GitHub-hosted acceptance; see [Verification status](./README.md#verification-status). Start with [Usage](./usage.md#repository-workflows), map values in [Configuration](./configuration.md), and read [Multi-backend architecture](architecture.md) for the implementation boundary.
 
 ## Backend paths and trust boundaries
 

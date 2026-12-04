@@ -17,7 +17,7 @@ Choose the workflow and credentials together:
 
 Set variables under **Settings → Secrets and variables → Actions → Variables** and secrets under the corresponding **Secrets** tab. The reusable caller maps values explicitly; see [Reusable workflow inputs](./configuration.md#reusable-workflow-inputs). Keep provider keys out of repository variables and workflow logs.
 
-The Action's GitHub authentication is separate from model authentication. A user-provided `github_token` takes priority. Without it, the default path exchanges the workflow's OIDC token for a GitHub App installation token, so the job needs `id-token: write`. Managed Issue steps pass `github.token`. Reusable steps use their `github_token` secret input or fall back to the job token. See [Security](./security.md#backend-paths-and-trust-boundaries) and [Multi-backend architecture](./MULTI_CLI_ARCHITECTURE.md).
+The Action's GitHub authentication is separate from model authentication. A user-provided `github_token` takes priority. Without it, the default path exchanges the workflow's OIDC token for a GitHub App installation token, so the job needs `id-token: write`. Managed Issue steps pass `github.token`. Reusable steps use their `github_token` secret input or fall back to the job token. See [Security](./security.md#backend-paths-and-trust-boundaries) and [Multi-backend architecture](architecture.md).
 
 ## Manual Setup (Direct Claude API)
 

@@ -1,6 +1,6 @@
 # Solutions & Use Cases
 
-> **Scope:** These are Claude compatibility patterns. The fork's repository routing, managed Codex/CodeBuddy delivery, and local worktree flow are documented in [Usage](./usage.md#repository-workflows). Map repository values in [Configuration](./configuration.md#repository-variables), review the backend and runner boundaries in [Multi-backend architecture](./MULTI_CLI_ARCHITECTURE.md), and check [Verification status](./README.md#verification-status) before relying on a managed hosted run.
+> **Scope:** These are Claude compatibility patterns. The fork's repository routing, managed Codex/CodeBuddy delivery, and local worktree flow are documented in [Usage](./usage.md#repository-workflows). Map repository values in [Configuration](./configuration.md#repository-variables), review the backend and runner boundaries in [Multi-backend architecture](architecture.md), and check [Verification status](./README.md#verification-status) before relying on a managed hosted run.
 
 This guide provides complete, ready-to-use solutions for common automation scenarios on the Claude compatibility path. Each solution includes working examples, configuration details, and expected outcomes.
 

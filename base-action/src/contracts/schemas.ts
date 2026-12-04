@@ -1046,7 +1046,7 @@ export interface TrustedHostPolicy {
 /**
  * Host-build-only authorization for internal credential reference IDs.
  *
- * DELTA from docs/MULTI_CLI_ARCHITECTURE.md §4: `TrustedHostPolicy.toolEnvGrants`
+ * DELTA from docs/history/MULTI_CLI_ARCHITECTURE.md §4: `TrustedHostPolicy.toolEnvGrants`
  * authorizes environment variable *names*, and the architecture defines no
  * serializable field for internal credential ref IDs. This contract adds
  * `credentialGrants` as a host-build option (and a non-serializable Map on the

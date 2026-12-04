@@ -9,7 +9,7 @@ This fork exposes several different execution paths, so capabilities depend on t
 | Reusable managed task                 | Work from a read-only snapshot and report a normalized result.                                                         | It does not create a tracking comment, push a branch, or write to the caller repository. Read the step summary and scalar workflow outputs.                       |
 | Local worktree                        | Edit, test, commit, and push with the developer's own credentials.                                                     | This is the recommended path for maintaining this Action; it is not a GitHub Actions execution target.                                                            |
 
-See [Security](./security.md#backend-paths-and-trust-boundaries) for credentials and isolation, and [Multi-backend architecture](./MULTI_CLI_ARCHITECTURE.md) for the host, runner, and SDK boundaries.
+See [Security](./security.md#backend-paths-and-trust-boundaries) for credentials and isolation, and [Multi-backend architecture](architecture.md) for the host, runner, and SDK boundaries.
 
 ## Claude compatibility path
 

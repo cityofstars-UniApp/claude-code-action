@@ -12,7 +12,7 @@ Set GitHub variables and secrets for the workflow you use. Hosted runner accepta
 
 Start at the [documentation index](docs/README.md) for workflow routing, variable and CLI argument mappings, security, and the Claude compatibility guides.
 
-See the [multi-backend architecture](docs/MULTI_CLI_ARCHITECTURE.md) for the root Action, SDK layouts, managed CLI lifecycle, and gateway. See the [standalone base-action README](base-action/README.md) for that Action's contract.
+See the [multi-backend architecture](docs/architecture.md) for the root Action, SDK layouts, managed CLI lifecycle, and gateway. See the [standalone base-action README](base-action/README.md) for that Action's contract.
 
 ## License
 

@@ -15,6 +15,8 @@ The workflow runs through `workflow_call`. The caller owns its events, for examp
 
 ## Inputs
 
+See the [root Action reference](../actions/root-action.md#inputs-and-runtime-mapping) for the next layer of input mappings.
+
 | `workflow_call` input                                                        | Default and mapping                                                                                                                                                       |
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `prompt`                                                                     | Required. Passed as Action `prompt`.                                                                                                                                      |
