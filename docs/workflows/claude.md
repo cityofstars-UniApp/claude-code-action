@@ -4,24 +4,54 @@
 
 ## Triggers and gates
 
-| GitHub event                                 | Workflow filter                       | Backend                          |
-| -------------------------------------------- | ------------------------------------- | -------------------------------- |
-| `issue_comment.created` on an ordinary Issue | Comment body contains `@agent`        | `AGENT_BACKEND`, default `codex` |
-| `issue_comment.created` on a PR              | Comment body contains `@agent`        | `AGENT_BACKEND`, default `codex` |
-| `pull_request_review_comment.created`        | Comment body contains `@agent`        | `AGENT_BACKEND`, default `codex` |
-| `pull_request_review.submitted`              | Review body contains `@agent`         | `AGENT_BACKEND`, default `codex` |
-| `issues.opened` or `issues.assigned`         | Issue title or body contains `@agent` | Claude                           |
+<!-- BEGIN GENERATED: workflow-triggers -->
 
-The workflow checks for a substring before the Action validates the trigger and actor. The Action checks the title and body on Issue creation. Assignment requires an `assignee_trigger`, which this workflow leaves unset.
+| Event                         | Activity types       | Filters              |
+| ----------------------------- | -------------------- | -------------------- |
+| `issue_comment`               | `created`            | All/default activity |
+| `pull_request_review_comment` | `created`            | All/default activity |
+| `issues`                      | `opened`, `assigned` | All/default activity |
+| `pull_request_review`         | `submitted`          | All/default activity |
+
+<!-- END GENERATED: workflow-triggers -->
+
+The workflow-level condition requires `@agent` in the comment or review body, or in an Issue title or body. Comment and PR-review events use `AGENT_BACKEND`, with an empty value selecting `codex`. `issues.opened` and `issues.assigned` retain the legacy Claude path. Assignment requires an `assignee_trigger`, which this workflow leaves unset.
 
 ## Jobs and permissions
 
-1. `fork-check` runs on `ubuntu-latest` with `pull-requests: read`. For PR events it compares the head and base repository IDs using the job token and passes `run-claude=true` only for a same-repository PR. Ordinary Issue events pass this job without a PR lookup.
-2. The `claude` job runs on `ubuntu-24.04-firewall` after that gate. It has `contents`, `pull-requests`, `issues`, and `id-token` write access and `actions: read`. It checks out the repository and runs the selector for ordinary Issue comments. An invalid `AGENT_BACKEND` fails the job. Each step calls the fork's root Action at `@codex` with a literal backend and `trigger_phrase: "@agent"`. [Egress policy](../../.github/egress-firewall.yaml)
+<!-- BEGIN GENERATED: workflow-jobs -->
+
+**Workflow-level permissions:** Not declared
+
+The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
+
+| Job          | Runner                  | Needs        | Declared permissions                                                                                             | Condition / reusable call                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------ | ----------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fork-check` | `ubuntu-latest`         | —            | `pull-requests`: `read`                                                                                          | if: `(github.event_name == 'issue_comment' && contains(github.event.comment.body, '@agent')) \|\| (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@agent')) \|\| (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@agent')) \|\| (github.event_name == 'issues' && (contains(github.event.issue.body, '@agent') \|\| contains(github.event.issue.title, '@agent')))` |
+| `claude`     | `ubuntu-24.04-firewall` | `fork-check` | `contents`: `write`<br>`pull-requests`: `write`<br>`issues`: `write`<br>`id-token`: `write`<br>`actions`: `read` | if: `needs.fork-check.outputs.run-claude == 'true' && github.event.pull_request == null && github.event.issue.pull_request == null`                                                                                                                                                                                                                                                                                                                |
+| `pr-mention` | `ubuntu-24.04-firewall` | `fork-check` | `contents`: `read`<br>`pull-requests`: `write`                                                                   | if: `needs.fork-check.outputs.run-claude == 'true' && (github.event.pull_request != null \|\| github.event.issue.pull_request != null)`                                                                                                                                                                                                                                                                                                            |
+
+**Action calls**
+
+| Job / step                                             | Action reference                              | Declared condition                                                                                                               |
+| ------------------------------------------------------ | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `claude` / Checkout repository                         | `actions/checkout@v6`                         | —                                                                                                                                |
+| `claude` / `claude`<br>Run Claude Code                 | `cityofstars-UniApp/claude-code-action@codex` | `github.event_name == 'issues' \|\| (steps.select.outputs.backend == 'claude' && vars.CLAUDE_GATEWAY_ENABLED != 'true')`         |
+| `claude` / `claude-managed`<br>Run managed Claude Code | `cityofstars-UniApp/claude-code-action@codex` | `steps.select.outputs.backend == 'claude' && vars.CLAUDE_GATEWAY_ENABLED == 'true'`                                              |
+| `claude` / `codex`<br>Run Codex                        | `cityofstars-UniApp/claude-code-action@codex` | `github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'codex'`     |
+| `claude` / `codebuddy`<br>Run CodeBuddy                | `cityofstars-UniApp/claude-code-action@codex` | `github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'codebuddy'` |
+| `pr-mention` / Checkout the default branch             | `actions/checkout@v6`                         | —                                                                                                                                |
+| `pr-mention` / `claude`<br>Run Claude Code             | `cityofstars-UniApp/claude-code-action@codex` | `steps.select.outputs.backend == 'claude'`                                                                                       |
+| `pr-mention` / `codex`<br>Run Codex                    | `cityofstars-UniApp/claude-code-action@codex` | `steps.select.outputs.backend == 'codex'`                                                                                        |
+| `pr-mention` / `codebuddy`<br>Run CodeBuddy            | `cityofstars-UniApp/claude-code-action@codex` | `steps.select.outputs.backend == 'codebuddy'`                                                                                    |
+
+<!-- END GENERATED: workflow-jobs -->
+
+`fork-check` resolves the pull request and lets only same-repository heads continue; ordinary Issue events pass without a PR lookup. The `claude` job handles ordinary Issue work, while `pr-mention` handles PR comments and reviews. The Action separately validates the trigger and actor. Every managed step uses the job's built-in token. [Egress policy](../../.github/egress-firewall.yaml)
 
 ## Settings and Action calls
 
-The `pr-mention` job uses the same fork gate and firewall runner with `contents: read` and `pull-requests: write`. It checks out the default branch at depth 1 with credential persistence disabled and passes `managed_pr: mention`, `managed_cli: "true"`, and `trigger_phrase: "@agent"` to the selected backend. Both selectors accept `claude`, `codex`, and `codebuddy`.
+The selectors accept `claude`, `codex`, and `codebuddy`; an invalid value fails before a backend runs. Each backend is a separate literal Action step so workflow hardening can inspect its inputs independently.
 
 All backend steps use the job's built-in token without an explicit token input. New tracking comments are posted as `github-actions[bot]`.
 

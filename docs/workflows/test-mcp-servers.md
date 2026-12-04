@@ -8,15 +8,49 @@ Verify MCP server loading through both the checked-in `.mcp.json` and the `--mcp
 
 ## Trigger and filters
 
-Runs on pull requests, manual dispatch, and `workflow_call`. Both jobs run only for a non-PR event or a PR whose head repository is this repository; fork PRs skip them.
+<!-- BEGIN GENERATED: workflow-triggers -->
+
+| Event               | Activity types | Filters                    |
+| ------------------- | -------------- | -------------------------- |
+| `pull_request`      | —              | All/default activity       |
+| `workflow_dispatch` | —              | Manual dispatch            |
+| `workflow_call`     | —              | Reusable workflow contract |
+
+<!-- END GENERATED: workflow-triggers -->
+
+The job conditions allow manual and reusable runs and skip pull requests from forks.
 
 ## Runner and jobs
 
-Two parallel jobs use `ubuntu-24.04-firewall`. After a SHA-pinned checkout, both install Bun with the pinned setup action, install root dependencies, and install dependencies in `base-action/test/mcp-test`. `test-mcp-integration` loads the test directory's `.mcp.json`; `test-mcp-config-flag` passes an inline stdio server configuration to `--mcp-config`.
+<!-- BEGIN GENERATED: workflow-jobs -->
+
+**Workflow-level permissions:** `contents`: `read`<br>`id-token`: `write`
+
+The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
+
+| Job                    | Runner                  | Needs | Declared permissions | Condition / reusable call                                                                                         |
+| ---------------------- | ----------------------- | ----- | -------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `test-mcp-integration` | `ubuntu-24.04-firewall` | —     | Not declared         | if: `github.event_name != 'pull_request' \|\| github.event.pull_request.head.repo.full_name == github.repository` |
+| `test-mcp-config-flag` | `ubuntu-24.04-firewall` | —     | Not declared         | if: `github.event_name != 'pull_request' \|\| github.event.pull_request.head.repo.full_name == github.repository` |
+
+**Action calls**
+
+| Job / step                                                                              | Action reference                                             | Declared condition |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------ |
+| `test-mcp-integration` / Checkout repository                                            | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`  | —                  |
+| `test-mcp-integration` / Setup Bun                                                      | `oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6` | —                  |
+| `test-mcp-integration` / `claude-test`<br>Run Claude Code with MCP test                 | `./base-action`                                              | —                  |
+| `test-mcp-config-flag` / Checkout repository                                            | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`  | —                  |
+| `test-mcp-config-flag` / Setup Bun                                                      | `oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6` | —                  |
+| `test-mcp-config-flag` / `claude-config-test`<br>Run Claude Code with --mcp-config flag | `./base-action`                                              | —                  |
+
+<!-- END GENERATED: workflow-jobs -->
+
+Both jobs install root dependencies and dependencies in `base-action/test/mcp-test`. `test-mcp-integration` loads the test directory's `.mcp.json`; `test-mcp-config-flag` passes an inline stdio server configuration to `--mcp-config`.
 
 ## Permissions and authentication
 
-The workflow grants `contents: read` and `id-token: write`. Authentication uses the GitHub OIDC federation variables, and `ANTHROPIC_MODEL` is pinned to `claude-opus-5`.
+The generated declarations are complete. Authentication uses the GitHub OIDC federation variables, and `ANTHROPIC_MODEL` is pinned to `claude-opus-5`.
 
 ## Process and result
 

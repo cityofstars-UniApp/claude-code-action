@@ -8,15 +8,44 @@ Verify that the Action honors explicit paths to both the Bun and Claude Code exe
 
 ## Trigger and filters
 
-Runs on pull requests, manual dispatch, and `workflow_call`. The single job runs only for a non-PR event or a PR whose head repository is this repository; fork PRs skip it.
+<!-- BEGIN GENERATED: workflow-triggers -->
+
+| Event               | Activity types | Filters                    |
+| ------------------- | -------------- | -------------------------- |
+| `pull_request`      | —              | All/default activity       |
+| `workflow_dispatch` | —              | Manual dispatch            |
+| `workflow_call`     | —              | Reusable workflow contract |
+
+<!-- END GENERATED: workflow-triggers -->
+
+The job condition allows manual and reusable runs and skips pull requests from forks.
 
 ## Runner and jobs
 
-The `test-custom-executables` job uses `ubuntu-24.04-firewall`. It checks out the SHA-pinned repository, downloads Bun with the official installer, downloads the latest Claude Code CLI, and passes `/home/runner/.bun/bin/bun` and `/home/runner/.local/bin/claude` to `./base-action`.
+<!-- BEGIN GENERATED: workflow-jobs -->
+
+**Workflow-level permissions:** `contents`: `read`<br>`id-token`: `write`
+
+The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
+
+| Job                       | Runner                  | Needs | Declared permissions | Condition / reusable call                                                                                         |
+| ------------------------- | ----------------------- | ----- | -------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `test-custom-executables` | `ubuntu-24.04-firewall` | —     | Not declared         | if: `github.event_name != 'pull_request' \|\| github.event.pull_request.head.repo.full_name == github.repository` |
+
+**Action calls**
+
+| Job / step                                                                     | Action reference                                            | Declared condition |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------------- | ------------------ |
+| `test-custom-executables` / Step 1                                             | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd` | —                  |
+| `test-custom-executables` / `custom-test`<br>Test with both custom executables | `./base-action`                                             | —                  |
+
+<!-- END GENERATED: workflow-jobs -->
+
+The job downloads Bun with the official installer, downloads the latest Claude Code CLI, and passes `/home/runner/.bun/bin/bun` and `/home/runner/.local/bin/claude` to `./base-action`.
 
 ## Permissions and authentication
 
-The workflow grants `contents: read` and `id-token: write`. The Action exchanges the GitHub OIDC token using the federation rule, organization, and service-account variables. No API secret is declared, and `ANTHROPIC_MODEL` is pinned to `claude-opus-5`.
+The generated declarations are complete. The Action exchanges the GitHub OIDC token using the federation rule, organization, and service-account variables. No API secret is declared, and `ANTHROPIC_MODEL` is pinned to `claude-opus-5`.
 
 ## Process and result
 

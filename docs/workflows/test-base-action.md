@@ -8,15 +8,47 @@ Exercise the standalone action with an inline prompt and a prompt file.
 
 ## Trigger and filters
 
-Runs on pull requests, manual dispatch with an optional `test_prompt`, and `workflow_call`. Both jobs run only for `workflow_call`, manual runs, and pull requests whose head repository is this repository; fork PRs skip them.
+<!-- BEGIN GENERATED: workflow-triggers -->
+
+| Event               | Activity types | Filters                    |
+| ------------------- | -------------- | -------------------------- |
+| `pull_request`      | —              | All/default activity       |
+| `workflow_dispatch` | —              | Manual dispatch            |
+| `workflow_call`     | —              | Reusable workflow contract |
+
+<!-- END GENERATED: workflow-triggers -->
+
+Manual dispatch accepts an optional `test_prompt`. The job conditions allow manual and reusable runs and skip pull requests from forks.
 
 ## Runner and jobs
 
-The `test-inline-prompt` and `test-prompt-file` jobs run in parallel on `ubuntu-24.04-firewall`. Each checks out the SHA-pinned repository and invokes `./base-action` with the federation variables and `--permission-mode auto`; tools are limited to `LS` and `Read`.
+<!-- BEGIN GENERATED: workflow-jobs -->
+
+**Workflow-level permissions:** `contents`: `read`<br>`id-token`: `write`
+
+The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
+
+| Job                  | Runner                  | Needs | Declared permissions | Condition / reusable call                                                                                         |
+| -------------------- | ----------------------- | ----- | -------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `test-inline-prompt` | `ubuntu-24.04-firewall` | —     | Not declared         | if: `github.event_name != 'pull_request' \|\| github.event.pull_request.head.repo.full_name == github.repository` |
+| `test-prompt-file`   | `ubuntu-24.04-firewall` | —     | Not declared         | if: `github.event_name != 'pull_request' \|\| github.event.pull_request.head.repo.full_name == github.repository` |
+
+**Action calls**
+
+| Job / step                                                                         | Action reference                                            | Declared condition |
+| ---------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------ |
+| `test-inline-prompt` / Step 1                                                      | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd` | —                  |
+| `test-inline-prompt` / `inline-test`<br>Test with inline prompt                    | `./base-action`                                             | —                  |
+| `test-prompt-file` / Step 1                                                        | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd` | —                  |
+| `test-prompt-file` / `prompt-file-test`<br>Test with prompt file and allowed tools | `./base-action`                                             | —                  |
+
+<!-- END GENERATED: workflow-jobs -->
+
+Each job checks out the SHA-pinned repository and invokes `./base-action` with federation variables and `--permission-mode auto`; tools are limited to `LS` and `Read`.
 
 ## Permissions and authentication
 
-The workflow grants `contents: read` and `id-token: write` for workload identity federation. It uses the repository variables for the federation rule, organization, and service account. It declares no API secret; `ANTHROPIC_MODEL` is pinned to `claude-opus-5`.
+The generated declarations are complete. Workload identity federation uses the repository's federation rule, organization, and service-account variables. The workflow declares no API secret, and `ANTHROPIC_MODEL` is pinned to `claude-opus-5`.
 
 ## Process and result
 

@@ -8,15 +8,42 @@ Reject workflow changes that weaken the security controls around jobs that invok
 
 ## Trigger and filters
 
-Runs on every pull request and on pushes to `main`. There are no path filters, so workflow, action, policy, or check-script changes are all reviewed.
+<!-- BEGIN GENERATED: workflow-triggers -->
+
+| Event          | Activity types | Filters              |
+| -------------- | -------------- | -------------------- |
+| `pull_request` | —              | All/default activity |
+| `push`         | —              | `branches`: `main`   |
+
+<!-- END GENERATED: workflow-triggers -->
+
+There are no path filters, so workflow, action, policy, and check-script changes are all reviewed.
 
 ## Runner and jobs
 
-The single `workflow-hardening` job runs on `ubuntu-latest` with a five-minute timeout. It checks out a SHA-pinned repository and runs `python3 .github/scripts/check_workflow_hardening.py`.
+<!-- BEGIN GENERATED: workflow-jobs -->
+
+**Workflow-level permissions:** `contents`: `read`
+
+The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
+
+| Job                                             | Runner          | Needs | Declared permissions | Condition / reusable call |
+| ----------------------------------------------- | --------------- | ----- | -------------------- | ------------------------- |
+| `workflow-hardening`<br>Check security settings | `ubuntu-latest` | —     | Not declared         | —                         |
+
+**Action calls**
+
+| Job / step                                 | Action reference                                            | Declared condition |
+| ------------------------------------------ | ----------------------------------------------------------- | ------------------ |
+| `workflow-hardening` / Checkout repository | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd` | —                  |
+
+<!-- END GENERATED: workflow-jobs -->
+
+The job checks out the repository and runs `python3 .github/scripts/check_workflow_hardening.py`.
 
 ## Permissions and authentication
 
-The workflow grants only `contents: read`. It uses the default checkout token and declares no secrets or OIDC access.
+The generated declarations are complete. The job uses the default checkout token and declares no secrets or OIDC access.
 
 ## Process and result
 

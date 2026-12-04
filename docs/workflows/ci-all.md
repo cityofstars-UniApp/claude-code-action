@@ -8,16 +8,46 @@ Run the repository's core checks and all five Action integration suites through 
 
 ## Trigger and filters
 
-- Runs on every pull request, every push to `main`, and manual dispatch.
-- The push filter is branch-only; pull requests have no path filter.
+<!-- BEGIN GENERATED: workflow-triggers -->
+
+| Event               | Activity types | Filters              |
+| ------------------- | -------------- | -------------------- |
+| `push`              | —              | `branches`: `main`   |
+| `pull_request`      | —              | All/default activity |
+| `workflow_dispatch` | —              | Manual dispatch      |
+
+<!-- END GENERATED: workflow-triggers -->
+
+The push filter is branch-only. Pull requests have no path filter, so every review runs the complete aggregation.
 
 ## Runner and jobs
 
-The caller has six jobs and no runner of its own. It invokes the reusable workflows `ci.yml`, `test-base-action.yml`, `test-custom-executables.yml`, `test-mcp-servers.yml`, `test-settings.yml`, and `test-structured-output.yml`. Each called workflow chooses its own runner and steps.
+<!-- BEGIN GENERATED: workflow-jobs -->
+
+**Workflow-level permissions:** `contents`: `read`<br>`id-token`: `write`
+
+The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
+
+| Job                       | Runner                       | Needs | Declared permissions | Condition / reusable call                                   |
+| ------------------------- | ---------------------------- | ----- | -------------------- | ----------------------------------------------------------- |
+| `ci`                      | Delegated to called workflow | —     | Not declared         | Reusable: `./.github/workflows/ci.yml`                      |
+| `test-base-action`        | Delegated to called workflow | —     | Not declared         | Reusable: `./.github/workflows/test-base-action.yml`        |
+| `test-custom-executables` | Delegated to called workflow | —     | Not declared         | Reusable: `./.github/workflows/test-custom-executables.yml` |
+| `test-mcp-servers`        | Delegated to called workflow | —     | Not declared         | Reusable: `./.github/workflows/test-mcp-servers.yml`        |
+| `test-settings`           | Delegated to called workflow | —     | Not declared         | Reusable: `./.github/workflows/test-settings.yml`           |
+| `test-structured-output`  | Delegated to called workflow | —     | Not declared         | Reusable: `./.github/workflows/test-structured-output.yml`  |
+
+**Action calls**
+
+_No step-level Action calls._
+
+<!-- END GENERATED: workflow-jobs -->
+
+The caller declares no runner or steps. Each job delegates to a checked-in reusable workflow, which chooses its own runner and steps.
 
 ## Permissions and authentication
 
-The workflow grants `contents: read` and `id-token: write`. The OIDC permission is passed to the integration tests for workload identity federation. No secrets are declared here; the called workflows handle their own authentication.
+The generated declarations are the complete workflow permissions. `id-token: write` is forwarded to the integration workflows for workload identity federation. The caller declares no secrets; called workflows own their authentication.
 
 ## Process and result
 

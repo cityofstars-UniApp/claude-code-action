@@ -8,15 +8,57 @@ Exercise JSON Schema output, value conversion, field-name handling, and the stru
 
 ## Trigger and filters
 
-Runs on pull requests, manual dispatch, and `workflow_call`. The test jobs and final summary run only for a non-PR event or a PR whose head repository is this repository; fork PRs skip them.
+<!-- BEGIN GENERATED: workflow-triggers -->
+
+| Event               | Activity types | Filters                    |
+| ------------------- | -------------- | -------------------------- |
+| `pull_request`      | —              | All/default activity       |
+| `workflow_dispatch` | —              | Manual dispatch            |
+| `workflow_call`     | —              | Reusable workflow contract |
+
+<!-- END GENERATED: workflow-triggers -->
+
+The job conditions allow manual and reusable runs and skip pull requests from forks.
 
 ## Runner and jobs
 
-Five parallel test jobs use `ubuntu-24.04-firewall`. The `test-summary` job runs afterward on `ubuntu-latest` and depends on all five. Every test checks out the SHA-pinned repository and invokes `./base-action` with a distinct `--json-schema` and `--permission-mode auto`.
+<!-- BEGIN GENERATED: workflow-jobs -->
+
+**Workflow-level permissions:** `contents`: `read`<br>`id-token`: `write`
+
+The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
+
+| Job                                                           | Runner                  | Needs                                                                                                                  | Declared permissions | Condition / reusable call                                                                                                              |
+| ------------------------------------------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `test-basic-types`<br>Test Basic Type Conversions             | `ubuntu-24.04-firewall` | —                                                                                                                      | Not declared         | if: `github.event_name != 'pull_request' \|\| github.event.pull_request.head.repo.full_name == github.repository`                      |
+| `test-complex-types`<br>Test Arrays and Objects               | `ubuntu-24.04-firewall` | —                                                                                                                      | Not declared         | if: `github.event_name != 'pull_request' \|\| github.event.pull_request.head.repo.full_name == github.repository`                      |
+| `test-edge-cases`<br>Test Edge Cases                          | `ubuntu-24.04-firewall` | —                                                                                                                      | Not declared         | if: `github.event_name != 'pull_request' \|\| github.event.pull_request.head.repo.full_name == github.repository`                      |
+| `test-name-sanitization`<br>Test Output Name Sanitization     | `ubuntu-24.04-firewall` | —                                                                                                                      | Not declared         | if: `github.event_name != 'pull_request' \|\| github.event.pull_request.head.repo.full_name == github.repository`                      |
+| `test-execution-file-structure`<br>Test Execution File Format | `ubuntu-24.04-firewall` | —                                                                                                                      | Not declared         | if: `github.event_name != 'pull_request' \|\| github.event.pull_request.head.repo.full_name == github.repository`                      |
+| `test-summary`<br>Summary                                     | `ubuntu-latest`         | `test-basic-types`, `test-complex-types`, `test-edge-cases`, `test-name-sanitization`, `test-execution-file-structure` | Not declared         | if: `${{ always() && (github.event_name != 'pull_request' \|\| github.event.pull_request.head.repo.full_name == github.repository) }}` |
+
+**Action calls**
+
+| Job / step                                                                  | Action reference                                            | Declared condition |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------ |
+| `test-basic-types` / Checkout                                               | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd` | —                  |
+| `test-basic-types` / `test`<br>Test with explicit values                    | `./base-action`                                             | —                  |
+| `test-complex-types` / Checkout                                             | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd` | —                  |
+| `test-complex-types` / `test`<br>Test complex types                         | `./base-action`                                             | —                  |
+| `test-edge-cases` / Checkout                                                | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd` | —                  |
+| `test-edge-cases` / `test`<br>Test edge cases                               | `./base-action`                                             | —                  |
+| `test-name-sanitization` / Checkout                                         | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd` | —                  |
+| `test-name-sanitization` / `test`<br>Test special characters in field names | `./base-action`                                             | —                  |
+| `test-execution-file-structure` / Checkout                                  | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd` | —                  |
+| `test-execution-file-structure` / `test`<br>Run with structured output      | `./base-action`                                             | —                  |
+
+<!-- END GENERATED: workflow-jobs -->
+
+Every test invokes `./base-action` with a distinct `--json-schema` and `--permission-mode auto`. The summary job depends on all five test jobs.
 
 ## Permissions and authentication
 
-The workflow grants `contents: read` and `id-token: write`. It uses the GitHub OIDC federation variables for the model request, declares no API secret, and pins `ANTHROPIC_MODEL` to `claude-opus-5`.
+The generated declarations are complete. The model request uses OIDC federation variables, no API secret is declared, and `ANTHROPIC_MODEL` is pinned to `claude-opus-5`.
 
 ## Process and result
 

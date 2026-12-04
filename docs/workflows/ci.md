@@ -8,18 +8,50 @@ Run the repository's fast, model-free checks for tests, formatting, and TypeScri
 
 ## Trigger and filters
 
-- Runs directly on pull requests.
-- Runs when called by another workflow through `workflow_call`.
-- The main-branch path comes through [CI All](ci-all.md), not a direct `push` trigger.
+<!-- BEGIN GENERATED: workflow-triggers -->
+
+| Event           | Activity types | Filters                    |
+| --------------- | -------------- | -------------------------- |
+| `pull_request`  | —              | All/default activity       |
+| `workflow_call` | —              | Reusable workflow contract |
+
+<!-- END GENERATED: workflow-triggers -->
+
+The workflow has no direct `push` trigger. Main-branch coverage comes through [CI All](ci-all.md).
 
 ## Runner and jobs
 
-Three parallel jobs use `ubuntu-latest`: `test` runs `bun test`, `prettier` runs `bun run format:check`, and `typecheck` runs `bun run typecheck`. Each job checks out the repository, installs Bun `1.4.4` with `oven-sh/setup-bun`, and runs `bun install`.
+<!-- BEGIN GENERATED: workflow-jobs -->
+
+**Workflow-level permissions:** `contents`: `read`
+
+The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
+
+| Job         | Runner          | Needs | Declared permissions | Condition / reusable call |
+| ----------- | --------------- | ----- | -------------------- | ------------------------- |
+| `test`      | `ubuntu-latest` | —     | Not declared         | —                         |
+| `prettier`  | `ubuntu-latest` | —     | Not declared         | —                         |
+| `typecheck` | `ubuntu-latest` | —     | Not declared         | —                         |
+
+**Action calls**
+
+| Job / step           | Action reference       | Declared condition |
+| -------------------- | ---------------------- | ------------------ |
+| `test` / Step 1      | `actions/checkout@v6`  | —                  |
+| `test` / Step 2      | `oven-sh/setup-bun@v2` | —                  |
+| `prettier` / Step 1  | `actions/checkout@v6`  | —                  |
+| `prettier` / Step 2  | `oven-sh/setup-bun@v2` | —                  |
+| `typecheck` / Step 1 | `actions/checkout@v6`  | —                  |
+| `typecheck` / Step 2 | `oven-sh/setup-bun@v2` | —                  |
+
+<!-- END GENERATED: workflow-jobs -->
+
+Each job installs dependencies independently. The three checks are `bun test`, `bun run format:check`, and `bun run typecheck`; Bun is installed through `oven-sh/setup-bun`.
 
 ## Permissions and authentication
 
-The workflow grants only `contents: read`. It uses the default GitHub token for checkout and declares no secrets or OIDC access.
+The generated job table is the complete permission declaration. Checkout uses the job token; the workflow declares no secret or OIDC permission.
 
 ## Process and result
 
-Each job installs dependencies independently and runs its check. The workflow succeeds only if all three jobs pass; a failed command fails its job and therefore the workflow. There is no summary or artifact.
+Each job runs one check. The workflow succeeds only if all three jobs pass; a failed command fails its job and therefore the workflow. There is no summary or artifact.

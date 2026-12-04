@@ -4,7 +4,36 @@
 
 ## Trigger and runner
 
-`pull_request.opened` starts the workflow. The review job runs for PRs whose head belongs to this repository. It uses `ubuntu-24.04-firewall` with `contents: read` and `pull-requests: write`. [Egress policy](../../.github/egress-firewall.yaml)
+<!-- BEGIN GENERATED: workflow-triggers -->
+
+| Event          | Activity types | Filters              |
+| -------------- | -------------- | -------------------- |
+| `pull_request` | `opened`       | All/default activity |
+
+<!-- END GENERATED: workflow-triggers -->
+
+<!-- BEGIN GENERATED: workflow-jobs -->
+
+**Workflow-level permissions:** Not declared
+
+The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
+
+| Job      | Runner                  | Needs | Declared permissions                           | Condition / reusable call                                                |
+| -------- | ----------------------- | ----- | ---------------------------------------------- | ------------------------------------------------------------------------ |
+| `review` | `ubuntu-24.04-firewall` | —     | `contents`: `read`<br>`pull-requests`: `write` | if: `github.event.pull_request.head.repo.full_name == github.repository` |
+
+**Action calls**
+
+| Job / step                              | Action reference                              | Declared condition                            |
+| --------------------------------------- | --------------------------------------------- | --------------------------------------------- |
+| `review` / Checkout the default branch  | `actions/checkout@v6`                         | —                                             |
+| `review` / `claude`<br>Run Claude Code  | `cityofstars-UniApp/claude-code-action@codex` | `steps.select.outputs.backend == 'claude'`    |
+| `review` / `codex`<br>Run Codex         | `cityofstars-UniApp/claude-code-action@codex` | `steps.select.outputs.backend == 'codex'`     |
+| `review` / `codebuddy`<br>Run CodeBuddy | `cityofstars-UniApp/claude-code-action@codex` | `steps.select.outputs.backend == 'codebuddy'` |
+
+<!-- END GENERATED: workflow-jobs -->
+
+The job-level condition restricts automatic review to same-repository pull requests. The runner uses the enforced egress policy in [`.github/egress-firewall.yaml`](../../.github/egress-firewall.yaml).
 
 ## Configuration and execution
 

@@ -8,15 +8,39 @@ Warn maintainers when a pull request adds `allowed_non_write_users` to `.github`
 
 ## Trigger and filters
 
-Runs on pull requests that change at least one path under `.github/`.
+<!-- BEGIN GENERATED: workflow-triggers -->
+
+| Event          | Activity types | Filters               |
+| -------------- | -------------- | --------------------- |
+| `pull_request` | —              | `paths`: `.github/**` |
+
+<!-- END GENERATED: workflow-triggers -->
+
+The path filter limits the advisory check to changes below `.github/`.
 
 ## Runner and jobs
 
-One `ubuntu-latest` job, `allowed-non-write-check`, uses `gh` directly. It has no checkout step.
+<!-- BEGIN GENERATED: workflow-jobs -->
+
+**Workflow-level permissions:** `contents`: `read`<br>`pull-requests`: `write`
+
+The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
+
+| Job                       | Runner          | Needs | Declared permissions | Condition / reusable call |
+| ------------------------- | --------------- | ----- | -------------------- | ------------------------- |
+| `allowed-non-write-check` | `ubuntu-latest` | —     | Not declared         | —                         |
+
+**Action calls**
+
+_No step-level Action calls._
+
+<!-- END GENERATED: workflow-jobs -->
+
+The job calls `gh` directly and has no checkout step.
 
 ## Permissions and authentication
 
-The job can read repository contents and write pull-request comments. It exposes the default token as `GH_TOKEN`; no additional secret is used.
+The generated declarations are complete. The job exposes the default job token as `GH_TOKEN` and uses no repository secret.
 
 ## Process and result
 
