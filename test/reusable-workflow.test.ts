@@ -356,28 +356,16 @@ const SELECTED_CASES: ReadonlyArray<{
   readonly expected: Record<string, string>;
 }> = [
   {
-    name: "selects a single codex main model",
+    name: "selects equal Codex main and subagent models",
     env: {
       AGENT_BACKEND_CHOICE: "codex",
-      CODEX_MAIN_MODEL: "allin-ai/gpt-6.2-sol",
-    },
-    expected: {
-      backend: "codex",
-      model: "",
-      main_model: "allin-ai/gpt-6.2-sol",
-      subagent_model: "",
-    },
-  },
-  {
-    name: "selects a codex subagent-only model",
-    env: {
-      AGENT_BACKEND_CHOICE: "codex",
+      CODEX_MAIN_MODEL: "opencode/deepseek-v4.1-flash",
       CODEX_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash",
     },
     expected: {
       backend: "codex",
       model: "",
-      main_model: "",
+      main_model: "opencode/deepseek-v4.1-flash",
       subagent_model: "opencode/deepseek-v4.1-flash",
     },
   },
@@ -396,16 +384,17 @@ const SELECTED_CASES: ReadonlyArray<{
     },
   },
   {
-    name: "selects a Claude main model",
+    name: "selects equal Claude main and subagent models",
     env: {
       AGENT_BACKEND_CHOICE: "claude",
-      CLAUDE_MAIN_MODEL: "allin-ai/claude-opus-5",
+      CLAUDE_MAIN_MODEL: "opencode/deepseek-v4.1-flash",
+      CLAUDE_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash",
     },
     expected: {
       backend: "claude",
       model: "",
-      main_model: "allin-ai/claude-opus-5",
-      subagent_model: "",
+      main_model: "opencode/deepseek-v4.1-flash",
+      subagent_model: "opencode/deepseek-v4.1-flash",
     },
   },
   {
@@ -474,7 +463,8 @@ describe("reusable workflow backend selector", () => {
   test("validates the repository default only when the run adopts it", () => {
     const result = runSelector({
       AGENT_BACKEND_CHOICE: "claude",
-      CLAUDE_MAIN_MODEL: "allin-ai/claude-opus-5",
+      CLAUDE_MAIN_MODEL: "opencode/deepseek-v4.1-flash",
+      CLAUDE_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash",
       REPOSITORY_DEFAULT_BACKEND: "claude-code",
     });
 
@@ -483,8 +473,8 @@ describe("reusable workflow backend selector", () => {
     expect(result.outputs).toEqual({
       backend: "claude",
       model: "",
-      main_model: "allin-ai/claude-opus-5",
-      subagent_model: "",
+      main_model: "opencode/deepseek-v4.1-flash",
+      subagent_model: "opencode/deepseek-v4.1-flash",
       install_policy: "auto",
     });
   });
@@ -517,20 +507,43 @@ describe("reusable workflow backend selector", () => {
       message: /the repository default backend must be empty or one of/,
     },
     {
-      name: "requires a Codex main or subagent model",
-      env: { AGENT_BACKEND_CHOICE: "codex" },
-      message: /codex requires at least one provider\/model/,
+      name: "requires a Codex main model",
+      env: {
+        AGENT_BACKEND_CHOICE: "codex",
+        CODEX_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash",
+      },
+      message: /codex_main_model must be a provider\/model reference/,
     },
     {
-      name: "requires a Claude main or subagent model",
-      env: { AGENT_BACKEND_CHOICE: "claude" },
-      message: /claude requires at least one provider\/model/,
+      name: "requires a Codex subagent model",
+      env: {
+        AGENT_BACKEND_CHOICE: "codex",
+        CODEX_MAIN_MODEL: "opencode/deepseek-v4.1-flash",
+      },
+      message: /codex_subagent_model must be a provider\/model reference/,
+    },
+    {
+      name: "requires a Claude main model",
+      env: {
+        AGENT_BACKEND_CHOICE: "claude",
+        CLAUDE_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash",
+      },
+      message: /claude_main_model must be a provider\/model reference/,
+    },
+    {
+      name: "requires a Claude subagent model",
+      env: {
+        AGENT_BACKEND_CHOICE: "claude",
+        CLAUDE_MAIN_MODEL: "opencode/deepseek-v4.1-flash",
+      },
+      message: /claude_subagent_model must be a provider\/model reference/,
     },
     {
       name: "rejects a caller-supplied managed Codex config",
       env: {
         AGENT_BACKEND_CHOICE: "codex",
-        CODEX_MAIN_MODEL: "allin-ai/gpt-6.2-sol",
+        CODEX_MAIN_MODEL: "opencode/deepseek-v4.1-flash",
+        CODEX_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash",
         AGENT_CONFIG: ".github/agent.json",
       },
       message: /agent_config is not supported for managed runs/,
@@ -540,6 +553,7 @@ describe("reusable workflow backend selector", () => {
       env: {
         AGENT_BACKEND_CHOICE: "claude",
         CLAUDE_MAIN_MODEL: "opencode/deepseek-v4.1-flash",
+        CLAUDE_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash",
         AGENT_CONFIG: ".github/agent.json",
       },
       message: /agent_config is not supported for managed runs/,
@@ -556,7 +570,8 @@ describe("reusable workflow backend selector", () => {
       name: "rejects malformed managed arguments instead of falling back",
       env: {
         AGENT_BACKEND_CHOICE: "codex",
-        CODEX_MAIN_MODEL: "allin-ai/gpt-6.2-sol",
+        CODEX_MAIN_MODEL: "opencode/deepseek-v4.1-flash",
+        CODEX_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash",
         AGENT_ARGS: "not-json",
       },
       message: /agent_args is not supported for managed runs/,
@@ -565,7 +580,8 @@ describe("reusable workflow backend selector", () => {
       name: "rejects a preinstalled policy for the managed workflow",
       env: {
         AGENT_BACKEND_CHOICE: "codex",
-        CODEX_MAIN_MODEL: "allin-ai/gpt-6.2-sol",
+        CODEX_MAIN_MODEL: "opencode/deepseek-v4.1-flash",
+        CODEX_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash",
         INSTALL_POLICY: "preinstalled",
       },
       message: /install_policy must be 'auto' or 'managed'/,
@@ -574,7 +590,8 @@ describe("reusable workflow backend selector", () => {
       name: "rejects a newline in the selected main model",
       env: {
         AGENT_BACKEND_CHOICE: "codex",
-        CODEX_MAIN_MODEL: "allin-ai/gpt-6.2-sol\nbackend=claude",
+        CODEX_MAIN_MODEL: "opencode/deepseek-v4.1-flash\nbackend=claude",
+        CODEX_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash",
       },
       message: /codex_main_model must not contain NUL, CR or LF/,
     },
@@ -582,6 +599,7 @@ describe("reusable workflow backend selector", () => {
       name: "rejects a trailing CRLF on the selected subagent model",
       env: {
         AGENT_BACKEND_CHOICE: "codex",
+        CODEX_MAIN_MODEL: "opencode/deepseek-v4.1-flash",
         CODEX_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash\r\n",
       },
       message: /codex_subagent_model must not contain NUL, CR or LF/,
@@ -598,12 +616,20 @@ describe("reusable workflow backend selector", () => {
     },
     {
       name: "requires a prompt for a manual run",
-      env: { PROMPT: "   ", CODEX_MAIN_MODEL: "allin-ai/gpt-6.2-sol" },
+      env: {
+        PROMPT: "   ",
+        CODEX_MAIN_MODEL: "opencode/deepseek-v4.1-flash",
+        CODEX_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash",
+      },
       message: /prompt is required for an agent run/,
     },
     {
       name: "refuses to run outside a GitHub Actions job",
-      env: { GITHUB_OUTPUT: "", CODEX_MAIN_MODEL: "allin-ai/gpt-6.2-sol" },
+      env: {
+        GITHUB_OUTPUT: "",
+        CODEX_MAIN_MODEL: "opencode/deepseek-v4.1-flash",
+        CODEX_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash",
+      },
       message: /GITHUB_OUTPUT is not set/,
     },
   ];
@@ -611,7 +637,8 @@ describe("reusable workflow backend selector", () => {
   test("accepts a multi-line prompt, which only the action may rewrite", () => {
     const result = runSelector({
       PROMPT: "First line.\nSecond line.\n",
-      CODEX_MAIN_MODEL: "allin-ai/gpt-6.2-sol",
+      CODEX_MAIN_MODEL: "opencode/deepseek-v4.1-flash",
+      CODEX_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash",
     });
 
     expect(result.status).toBe(0);
@@ -634,7 +661,8 @@ describe("reusable workflow backend selector", () => {
   test("ignores another backend's values while still validating the selected one", () => {
     const result = runSelector({
       AGENT_BACKEND_CHOICE: "claude",
-      CLAUDE_MAIN_MODEL: "allin-ai/claude-opus-5",
+      CLAUDE_MAIN_MODEL: "opencode/deepseek-v4.1-flash",
+      CLAUDE_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash",
       CODEX_MAIN_MODEL: "bad\nvalue",
     });
 
@@ -642,8 +670,8 @@ describe("reusable workflow backend selector", () => {
     expect(result.outputs).toEqual({
       backend: "claude",
       model: "",
-      main_model: "allin-ai/claude-opus-5",
-      subagent_model: "",
+      main_model: "opencode/deepseek-v4.1-flash",
+      subagent_model: "opencode/deepseek-v4.1-flash",
       install_policy: "auto",
     });
   });
@@ -652,7 +680,8 @@ describe("reusable workflow backend selector", () => {
     for (const installPolicy of ["auto", "managed"]) {
       const result = runSelector({
         AGENT_BACKEND_CHOICE: "codex",
-        CODEX_MAIN_MODEL: "allin-ai/gpt-6.2-sol",
+        CODEX_MAIN_MODEL: "opencode/deepseek-v4.1-flash",
+        CODEX_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash",
         INSTALL_POLICY: installPolicy,
         AGENT_ARGS: " [ ] ",
       });
@@ -661,8 +690,8 @@ describe("reusable workflow backend selector", () => {
       expect(result.outputs).toEqual({
         backend: "codex",
         model: "",
-        main_model: "allin-ai/gpt-6.2-sol",
-        subagent_model: "",
+        main_model: "opencode/deepseek-v4.1-flash",
+        subagent_model: "opencode/deepseek-v4.1-flash",
         install_policy: installPolicy,
       });
     }

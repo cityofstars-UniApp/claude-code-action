@@ -9,9 +9,9 @@
 #   Repository variables (Settings > Secrets and variables > Actions > Variables)
 #     AGENT_BACKEND              default backend: claude, codex or codebuddy (empty means codex)
 #     CLAUDE_MAIN_MODEL          provider/model reference for the Claude main agent
-#     CLAUDE_SUBAGENT_MODEL      optional provider/model reference for Claude subagents
+#     CLAUDE_SUBAGENT_MODEL      required provider/model reference for Claude subagents
 #     CODEX_MAIN_MODEL           provider/model reference for the Codex main agent
-#     CODEX_SUBAGENT_MODEL       optional provider/model reference for Codex subagents
+#     CODEX_SUBAGENT_MODEL       required provider/model reference for Codex subagents
 #     CODEBUDDY_MODEL            native CodeBuddy model ID
 #     AGENT_INSTALL_POLICY       optional managed install policy: auto or managed
 #     AGENT_TIMEOUT_SECONDS      optional managed task timeout

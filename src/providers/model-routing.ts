@@ -302,11 +302,10 @@ export function resolveModelPair(
   const protocol = protocolForBackend(backend);
   const mainValue = mainSelection?.trim() ?? "";
   const subValue = subagentSelection?.trim() ?? "";
-  if (!mainValue && !subValue) {
-    throw new Error("A main or subagent model selection is required");
-  }
-  const mainReference = mainValue || subValue;
-  const subReference = subValue || mainValue;
+  if (!mainValue) throw new Error("A main model selection is required");
+  if (!subValue) throw new Error("A subagent model selection is required");
+  const mainReference = mainValue;
+  const subReference = subValue;
   return {
     protocol,
     main: parseModelReference(mainReference, protocol),

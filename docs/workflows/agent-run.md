@@ -39,7 +39,7 @@ The caller owns the event that reaches `workflow_call`. The host checks any asso
 
 1. Require a nonempty `prompt`.
 2. Choose an explicit `agent_backend` unless it is empty or `repository-default`. Resolve the repository default from `vars.AGENT_BACKEND`, then `repository_default_backend`, then `codex`. A selected backend must be `claude`, `codex`, or `codebuddy`.
-3. Read only the selected backend's model settings. Codex and Claude require at least one provider/model role; one filled role is copied to the other.
+3. Read only the selected backend's model settings. Codex and Claude require both main and subagent provider/model roles.
 4. Check out the calling repository at depth 1 with credential persistence disabled.
 5. Run the selected literal backend step from a read-only snapshot. All three Action steps pin the same full commit.
 
@@ -63,9 +63,9 @@ Generated from `on.workflow_call`.
 | `agent_args`                 | `string` | No       | `"[]"`                 | Legacy compatibility input. Managed runs accept only an empty array; arbitrary arguments are rejected.           |
 | `timeout_seconds`            | `string` | No       | `""`                   | Run deadline in seconds for the backend contract. Empty keeps the action's timing.                               |
 | `claude_main_model`          | `string` | No       | `""`                   | Provider/model reference for the Claude main agent, for example allin-ai/model-id.                               |
-| `claude_subagent_model`      | `string` | No       | `""`                   | Provider/model reference for Claude subagents. Empty uses the main model.                                        |
+| `claude_subagent_model`      | `string` | No       | `""`                   | Provider/model reference for Claude subagents. Required.                                                         |
 | `codex_main_model`           | `string` | No       | `""`                   | Provider/model reference for the Codex main agent, for example allin-ai/gpt-6.2-sol.                             |
-| `codex_subagent_model`       | `string` | No       | `""`                   | Provider/model reference for Codex subagents. Empty uses the main model.                                         |
+| `codex_subagent_model`       | `string` | No       | `""`                   | Provider/model reference for Codex subagents. Required.                                                          |
 | `codebuddy_model`            | `string` | No       | `""`                   | Native CodeBuddy model ID. Empty keeps the action's default.                                                     |
 
 ### Secrets

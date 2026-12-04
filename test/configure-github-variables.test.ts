@@ -7,6 +7,7 @@ import {
   buildVariableTarget,
   discoverWorkflowVariables,
   resolveVariableAnswer,
+  secretSetArguments,
   variableListArguments,
   variableSetArguments,
 } from "../scripts/configure-github-variables";
@@ -19,6 +20,7 @@ import {
   parseCcSwitchModelChoices,
   renderInteractivePage,
   resolveInteractiveDecisions,
+  resolveInteractiveSecrets,
   resolveSelectedRepositories,
 } from "../scripts/interactive-variable-config";
 import { repositoryRoot } from "../scripts/generate-docs";
@@ -122,6 +124,13 @@ test("repository and organization targets produce safe gh arguments", () => {
     "--repos",
     "repo-a,repo-b",
   ]);
+  expect(secretSetArguments("owner/repo", "CODEX_MAIN_API_KEY")).toEqual([
+    "secret",
+    "set",
+    "CODEX_MAIN_API_KEY",
+    "--repo",
+    "owner/repo",
+  ]);
 });
 
 test("organization targets require an explicit safe visibility", () => {
@@ -181,6 +190,7 @@ test("interactive choices separate Action catalog models by backend protocol", (
   });
   expect(definitions[1]?.input).toBe("select");
   expect(definitions[1]?.allowCustom).toBe(false);
+  expect(definitions[1]?.secretName).toBe("CODEX_MAIN_API_KEY");
   expect(definitions[1]?.options.map(({ value }) => value)).toEqual([
     "allin-ai/gpt-6.2-sol",
     "ccs-opencode/deepseek-v4.1-flash",
@@ -324,10 +334,14 @@ test("interactive page wires repository selection and backend-dependent models",
   expect(html).toContain("CLAUDE_MAIN_MODEL");
   expect(html).toContain("CODEBUDDY_MODEL");
   expect(html).toContain("selectedRepositories()");
-  expect(html).toContain('call("/api/apply", { decisions, repositories })');
+  expect(html).toContain('call("/api/apply", {');
+  expect(html).toContain("repositories,");
+  expect(html).toContain("secrets,");
   expect(html).toContain("Close session");
   expect(html).not.toContain('applyButton.textContent = "Done"');
   expect(html).toContain("applyButton.disabled = false;");
+  expect(html).toContain('secretControl.type = "password"');
+  expect(html).toContain("name: definition.secretName");
   expect(html).not.toContain('definition.name + ".mode"');
   expect(html).toContain("valueControl.name = definition.name;");
   expect(html).toContain("grid-template-columns: 20px minmax(0, 1fr)");
@@ -364,6 +378,34 @@ test("CodeBuddy CN choices include the current domestic CLI catalog", () => {
   );
   expect(definition?.input).toBe("select");
   expect(definition?.allowCustom).toBe(false);
+  expect(definition?.secretName).toBe("CODEBUDDY_API_KEY");
   expect(definition?.options).toHaveLength(17);
   expect(definition?.source).toContain("17 domestic CodeBuddy models");
+});
+
+test("interactive secrets are restricted to visible model roles", () => {
+  const definitions = buildInteractiveDefinitions(
+    [
+      { name: "AGENT_BACKEND", description: "backend" },
+      { name: "CODEX_MAIN_MODEL", description: "codex main" },
+      { name: "CODEX_SUBAGENT_MODEL", description: "codex sub" },
+      { name: "CODEBUDDY_MODEL", description: "codebuddy" },
+    ],
+    new Map(),
+  );
+  expect(
+    resolveInteractiveSecrets(definitions, [
+      { name: "CODEX_MAIN_API_KEY", value: " main-key " },
+      { name: "CODEBUDDY_API_KEY", value: "codebuddy-key" },
+      { name: "CODEX_SUBAGENT_API_KEY", value: "" },
+    ]),
+  ).toEqual([
+    { name: "CODEX_MAIN_API_KEY", value: "main-key" },
+    { name: "CODEBUDDY_API_KEY", value: "codebuddy-key" },
+  ]);
+  expect(() =>
+    resolveInteractiveSecrets(definitions, [
+      { name: "GITHUB_TOKEN", value: "not-allowed" },
+    ]),
+  ).toThrow("Unknown interactive secret");
 });

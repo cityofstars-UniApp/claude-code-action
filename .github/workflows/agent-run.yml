@@ -53,7 +53,7 @@ on:
         type: string
         default: ""
       claude_subagent_model:
-        description: "Provider/model reference for Claude subagents. Empty uses the main model."
+        description: "Provider/model reference for Claude subagents. Required."
         required: false
         type: string
         default: ""
@@ -63,7 +63,7 @@ on:
         type: string
         default: ""
       codex_subagent_model:
-        description: "Provider/model reference for Codex subagents. Empty uses the main model."
+        description: "Provider/model reference for Codex subagents. Required."
         required: false
         type: string
         default: ""
@@ -253,8 +253,8 @@ jobs:
               fail("install_policy must be 'auto' or 'managed'")
 
           # Only the selected backend's model roles are read, so values for
-          # another backend never reach this run. Strict provider/model catalog
-          # validation is performed by the Action after the CLI is installed.
+          # another backend never reach this run. Both roles are required;
+          # strict provider/model catalog validation is performed by the Action.
           main_model = ""
           subagent_model = ""
           model = ""
@@ -266,11 +266,10 @@ jobs:
               subagent_model = single_line(
                   f"{backend}_subagent_model", raw(f"{prefix}_SUBAGENT_MODEL")
               )
-              if not main_model and not subagent_model:
-                  fail(
-                      f"{backend} requires at least one provider/model value in "
-                      f"{backend}_main_model or {backend}_subagent_model"
-                  )
+              if not main_model:
+                  fail(f"{backend}_main_model must be a provider/model reference")
+              if not subagent_model:
+                  fail(f"{backend}_subagent_model must be a provider/model reference")
           else:
               model = single_line("codebuddy_model", raw("CODEBUDDY_MODEL"))
 

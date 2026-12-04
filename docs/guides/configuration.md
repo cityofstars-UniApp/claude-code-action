@@ -17,8 +17,7 @@ There is no Allin Claude main model entry yet because its exact model ID has not
 
 Role resolution is deterministic:
 
-- One role filled with a model copies that choice into both roles. It is a single-model run.
-- Both roles empty is an error.
+- Both model roles are required. Missing either main or subagent is an error.
 - Equal references select one model without a gateway.
 - Different models on the same provider use the provider directly when the roles have the same effective key and the provider does not require a per-request session header. A missing role key reuses the other role's key.
 - Different models on the same provider use the loopback gateway when both role keys are present and different.
@@ -30,13 +29,13 @@ There is no gateway enable/disable variable. The host derives the route from the
 
 For ordinary Issue `@agent` comments, PR `@agent` mentions, automatic PR reviews, and the reusable workflow, set `AGENT_BACKEND` and the selected backend's two model roles.
 
-| Backend               | Repository variables                                                                                                  | Repository secrets                               |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| Codex, single model   | `CODEX_MAIN_MODEL=allin-ai/gpt-6.2-sol`; leave `CODEX_SUBAGENT_MODEL` empty                                           | `CODEX_MAIN_API_KEY`                             |
-| Codex, two providers  | `CODEX_MAIN_MODEL=allin-ai/gpt-6.2-sol`, `CODEX_SUBAGENT_MODEL=opencode/deepseek-v4.1-flash`                          | `CODEX_MAIN_API_KEY`, `CODEX_SUBAGENT_API_KEY`   |
-| Claude, single model  | `AGENT_BACKEND=claude` and a Messages-capable catalog model; the catalog currently has `opencode/deepseek-v4.1-flash` | The corresponding main or subagent role key      |
-| Claude, two providers | Two Messages-capable catalog models from different providers                                                          | `CLAUDE_MAIN_API_KEY`, `CLAUDE_SUBAGENT_API_KEY` |
-| CodeBuddy, native     | `AGENT_BACKEND=codebuddy`; optionally `CODEBUDDY_MODEL`                                                               | `CODEBUDDY_API_KEY`                              |
+| Backend               | Repository variables                                                                         | Repository secrets                               |
+| --------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| Codex, single model   | Set both model roles to the same value, for example `opencode/deepseek-v4.1-flash`           | `CODEX_MAIN_API_KEY`                             |
+| Codex, two providers  | `CODEX_MAIN_MODEL=allin-ai/gpt-6.2-sol`, `CODEX_SUBAGENT_MODEL=opencode/deepseek-v4.1-flash` | `CODEX_MAIN_API_KEY`, `CODEX_SUBAGENT_API_KEY`   |
+| Claude, single model  | Set both Claude model roles to the same Messages-capable catalog model                       | `CLAUDE_MAIN_API_KEY`                            |
+| Claude, two providers | Two Messages-capable catalog models from different providers                                 | `CLAUDE_MAIN_API_KEY`, `CLAUDE_SUBAGENT_API_KEY` |
+| CodeBuddy, native     | `AGENT_BACKEND=codebuddy`; optionally `CODEBUDDY_MODEL`                                      | `CODEBUDDY_API_KEY`                              |
 
 Same-provider dual-model runs can use either one shared role key or two separate role keys. Different role keys select the gateway. Different providers always need both keys.
 
@@ -52,9 +51,9 @@ Run `bun run vars:configure` from the repository root after authenticating GitHu
 - Use `--dry-run` to inspect prompts and selected values without changing GitHub.
 - Use `--org <organization> --repos repo-a,repo-b` for organization variables limited to selected repositories, or use `--visibility all|private` explicitly.
 - Use `bun run vars:configure -- -i` to configure organization variables in a local browser form. Interactive mode is limited to the organization that owns the current repository, lets you choose target repositories, and writes repository-level variables to each selected repository. The server binds only to `127.0.0.1`.
-- The browser form reads current values from the selected GitHub repository or organization, uses `src/providers/model-catalog.json` as the reviewed model list, and optionally imports model names from `~/.codex/cc-switch-model-catalog.json` as local-only suggestions. It never reads API keys.
+- The browser form reads current values from the current repository, uses `src/providers/model-catalog.json` as the reviewed model list, and optionally imports model names from `~/.codex/cc-switch-model-catalog.json` as local-only suggestions. It includes write-only API-key fields under model selectors; blank key fields leave existing secrets unchanged.
 - Use `--repos repo-a,repo-b` to pre-select repositories; all organization repositories are offered in the browser. Add `--no-open` when browser auto-launch is not wanted, or combine the browser form with `--dry-run`.
-- This helper handles non-secret variables only. Add API keys under repository Actions secrets.
+- The terminal prompt mode handles non-secret variables only. Interactive mode can set variables and the selected backend model secrets for every chosen repository.
 
 ## Repository variables
 

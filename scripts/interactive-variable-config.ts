@@ -6,6 +6,13 @@ import { join } from "node:path";
 import actionCatalog from "../src/providers/model-catalog.json";
 import codebuddyCnModels from "./codebuddy-cn-models.json";
 
+export type ManagedSecretName =
+  | "CODEX_MAIN_API_KEY"
+  | "CODEX_SUBAGENT_API_KEY"
+  | "CLAUDE_MAIN_API_KEY"
+  | "CLAUDE_SUBAGENT_API_KEY"
+  | "CODEBUDDY_API_KEY";
+
 export interface InteractiveVariableDefinition {
   name: string;
   description: string;
@@ -16,6 +23,7 @@ export interface InteractiveVariableDefinition {
   options: readonly { value: string; label: string; source: string }[];
   placeholder?: string;
   source?: string;
+  secretName?: ManagedSecretName;
 }
 
 export type InteractiveDecisionMode = "default" | "set" | "empty" | "skip";
@@ -24,6 +32,11 @@ export interface InteractiveDecision {
   name: string;
   mode: InteractiveDecisionMode;
   value?: string;
+}
+
+export interface InteractiveSecretUpdate {
+  name: ManagedSecretName;
+  value: string;
 }
 
 export interface InteractiveUpdate {
@@ -283,6 +296,7 @@ export function buildInteractiveDefinitions(
         source:
           codebuddyChoices.length +
           " domestic CodeBuddy models from the installed CodeBuddy CN CLI",
+        secretName: modelSecretName(definition.name),
       };
     }
     if (definition.name.endsWith("_MODEL")) {
@@ -311,6 +325,7 @@ export function buildInteractiveDefinitions(
           options.length > 0
             ? "Action catalog and local CC Switch suggestions"
             : "No matching catalog entry; add one to the Action catalog first",
+        secretName: modelSecretName(definition.name),
       };
     }
     return {
@@ -345,6 +360,53 @@ export function resolveSelectedRepositories(
     throw new Error("Select at least one organization repository");
   }
   return selectedNames.sort();
+}
+
+function modelSecretName(name: string): ManagedSecretName | undefined {
+  switch (name) {
+    case "CODEX_MAIN_MODEL":
+      return "CODEX_MAIN_API_KEY";
+    case "CODEX_SUBAGENT_MODEL":
+      return "CODEX_SUBAGENT_API_KEY";
+    case "CLAUDE_MAIN_MODEL":
+      return "CLAUDE_MAIN_API_KEY";
+    case "CLAUDE_SUBAGENT_MODEL":
+      return "CLAUDE_SUBAGENT_API_KEY";
+    case "CODEBUDDY_MODEL":
+      return "CODEBUDDY_API_KEY";
+    default:
+      return undefined;
+  }
+}
+
+export function resolveInteractiveSecrets(
+  definitions: readonly InteractiveVariableDefinition[],
+  input: unknown,
+): InteractiveSecretUpdate[] {
+  if (input === undefined) return [];
+  if (!Array.isArray(input)) throw new Error("secrets must be an array");
+  const allowed = new Set(
+    definitions
+      .map(({ secretName }) => secretName)
+      .filter((name): name is ManagedSecretName => name !== undefined),
+  );
+  const seen = new Set<string>();
+  const updates: InteractiveSecretUpdate[] = [];
+  for (const raw of input) {
+    const recordValue = record(raw);
+    const name = stringValue(recordValue?.name);
+    const value =
+      typeof recordValue?.value === "string" ? recordValue.value.trim() : "";
+    if (!name || !allowed.has(name as ManagedSecretName)) {
+      throw new Error("Unknown interactive secret");
+    }
+    if (seen.has(name))
+      throw new Error("Duplicate interactive secret: " + name);
+    seen.add(name);
+    if (!value) continue;
+    updates.push({ name: name as ManagedSecretName, value });
+  }
+  return updates;
 }
 
 export function resolveInteractiveDecisions(
@@ -470,6 +532,11 @@ export async function runInteractiveConfiguration(options: {
     value: string,
     repositories: readonly string[],
   ) => string;
+  applySecret: (
+    name: ManagedSecretName,
+    value: string,
+    repositories: readonly string[],
+  ) => string;
 }): Promise<{ message: string; updates: readonly InteractiveUpdate[] }> {
   const local = await loadCcSwitchModelChoices(options.ccSwitchPath);
   const actionChoices = options.actionChoices ?? buildActionModelChoices();
@@ -503,6 +570,7 @@ export async function runInteractiveConfiguration(options: {
   });
   let settled = false;
   let appliedUpdates = 0;
+  let appliedSecrets = 0;
   const appliedRepositories = new Set<string>();
   let server: ReturnType<typeof Bun.serve>;
   const timeout = setTimeout(() => {
@@ -510,8 +578,8 @@ export async function runInteractiveConfiguration(options: {
     settled = true;
     resolveDone({
       message:
-        appliedUpdates > 0
-          ? `Interactive configuration timed out after applying ${appliedUpdates} variable(s) to ${appliedRepositories.size} repositor${appliedRepositories.size === 1 ? "y" : "ies"}.`
+        appliedUpdates > 0 || appliedSecrets > 0
+          ? `Interactive configuration timed out after applying ${appliedUpdates} variable(s) and ${appliedSecrets} secret(s) to ${appliedRepositories.size} repositor${appliedRepositories.size === 1 ? "y" : "ies"}.`
           : "Interactive configuration timed out. No GitHub changes were made.",
       updates: [],
     });
@@ -549,8 +617,8 @@ export async function runInteractiveConfiguration(options: {
       }
       if (url.pathname === "/api/cancel") {
         const message =
-          appliedUpdates > 0
-            ? `Session closed after applying ${appliedUpdates} variable(s) to ${appliedRepositories.size} repositor${appliedRepositories.size === 1 ? "y" : "ies"}.`
+          appliedUpdates > 0 || appliedSecrets > 0
+            ? `Session closed after applying ${appliedUpdates} variable(s) and ${appliedSecrets} secret(s) to ${appliedRepositories.size} repositor${appliedRepositories.size === 1 ? "y" : "ies"}.`
             : "Session closed. No GitHub changes were made.";
         finish({ message, updates: [] });
         return responseJson(200, { message });
@@ -575,20 +643,23 @@ export async function runInteractiveConfiguration(options: {
           options.definitions,
           decisions as InteractiveDecision[],
         );
-        if (updates.length === 0) {
+        const secrets = resolveInteractiveSecrets(
+          options.definitions,
+          bodyRecord?.secrets,
+        );
+        if (updates.length === 0 && secrets.length === 0) {
           return responseJson(200, {
-            message: "No variable changes selected.",
+            message: "No variable or secret changes selected.",
           });
         }
+        const variableLines = updates.map(
+          ({ name, value }) => name + "=" + (value === "" ? "<empty>" : value),
+        );
+        const secretLines = secrets.map(({ name }) => name + "=<updated>");
         if (options.dryRun) {
           const message =
             "Dry run complete. Planned changes:\n" +
-            updates
-              .map(
-                ({ name, value }) =>
-                  name + "=" + (value === "" ? "<empty>" : value),
-              )
-              .join("\n") +
+            [...variableLines, ...secretLines].join("\n") +
             "\nRepositories: " +
             selectedRepositories.join(", ");
           return responseJson(200, { message });
@@ -596,20 +667,25 @@ export async function runInteractiveConfiguration(options: {
         for (const update of updates) {
           options.applyUpdate(update.name, update.value, selectedRepositories);
         }
+        for (const secret of secrets) {
+          options.applySecret(secret.name, secret.value, selectedRepositories);
+        }
+        appliedUpdates += updates.length;
+        appliedSecrets += secrets.length;
+        for (const repository of selectedRepositories) {
+          appliedRepositories.add(repository);
+        }
         const message =
           "Updated " +
           updates.length +
-          " variable(s) for " +
+          " variable(s) and " +
+          secrets.length +
+          " secret(s) for " +
           selectedRepositories.length +
           " repositor" +
           (selectedRepositories.length === 1 ? "y" : "ies") +
           ".\n" +
-          updates
-            .map(
-              ({ name, value }) =>
-                name + "=" + (value === "" ? "<empty>" : value),
-            )
-            .join("\n") +
+          [...variableLines, ...secretLines].join("\n") +
           "\nRepositories: " +
           selectedRepositories.join(", ");
         return responseJson(200, { message });
@@ -626,7 +702,7 @@ export async function runInteractiveConfiguration(options: {
     console.log("Open the URL above in a browser.");
   }
   console.log(
-    "This server listens only on 127.0.0.1 and does not read API keys.",
+    "This server listens only on 127.0.0.1. API key fields stay local and are written through gh to selected repositories.",
   );
   return await done;
 }

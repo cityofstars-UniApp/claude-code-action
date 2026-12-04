@@ -188,6 +188,18 @@
         outline: 2px solid rgba(47, 129, 247, 0.45);
         border-color: var(--accent);
       }
+      .secret-field {
+        margin-top: 12px;
+        padding-top: 12px;
+        border-top: 1px dashed var(--border);
+      }
+      .secret-field input {
+        font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      }
+      .secret-hint {
+        color: var(--muted);
+        font-size: 12px;
+      }
       .hidden {
         display: none !important;
       }
@@ -408,8 +420,31 @@
         valueLabel.appendChild(valueControl);
         grid.appendChild(valueLabel);
         card.appendChild(grid);
+
+        let secretControl;
+        if (definition.secretName) {
+          const secretLabel = document.createElement("label");
+          secretLabel.className = "secret-field";
+          secretLabel.textContent = definition.secretName;
+          secretControl = document.createElement("input");
+          secretControl.type = "password";
+          secretControl.name = definition.secretName;
+          secretControl.autocomplete = "new-password";
+          secretControl.spellcheck = false;
+          secretControl.placeholder = "Leave empty to keep the existing secret";
+          secretLabel.appendChild(secretControl);
+          appendText(
+            secretLabel,
+            definition.secretName.includes("SUBAGENT")
+              ? "Empty reuses the main key for the same provider. Different providers or different role keys require this secret and use the loopback gateway."
+              : "Written as a repository secret to each selected repo. Empty keeps an existing secret.",
+            "secret-hint",
+          );
+          card.appendChild(secretLabel);
+        }
+
         form.appendChild(card);
-        return { definition, valueControl, card };
+        return { definition, valueControl, secretControl, card };
       }
 
       const fields = state.definitions.map(buildField);
@@ -431,9 +466,11 @@
       function updateBackendFields() {
         const backend = effectiveBackend();
         const visible = new Set(modelFieldNames.get(backend) || []);
-        fields.forEach(({ definition, card }) => {
+        fields.forEach(({ definition, secretControl, card }) => {
           if (!allModelNames.has(definition.name)) return;
-          card.classList.toggle("hidden", !visible.has(definition.name));
+          const isVisible = visible.has(definition.name);
+          card.classList.toggle("hidden", !isVisible);
+          if (!isVisible && secretControl) secretControl.value = "";
         });
       }
 
@@ -529,10 +566,29 @@
                 : "set",
             value: valueControl.value,
           }));
-          const data = await call("/api/apply", { decisions, repositories });
+          const secrets = fields
+            .filter(
+              ({ definition, secretControl }) =>
+                secretControl &&
+                (!allModelNames.has(definition.name) ||
+                  visibleModels.has(definition.name)),
+            )
+            .map(({ definition, secretControl }) => ({
+              name: definition.secretName,
+              value: secretControl.value,
+            }))
+            .filter(({ name, value }) => name && value.length > 0);
+          const data = await call("/api/apply", {
+            decisions,
+            repositories,
+            secrets,
+          });
           result.textContent =
             data.message +
             "\n\nYou can edit and apply again, or close this session.";
+          fields.forEach(({ secretControl }) => {
+            if (secretControl) secretControl.value = "";
+          });
           applyButton.disabled = false;
           cancelButton.disabled = false;
           applyButton.textContent = "Apply variables";

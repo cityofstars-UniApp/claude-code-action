@@ -57,13 +57,13 @@ Every Agent job runs on `ubuntu-24.04-firewall` and uses the job's built-in toke
 
 For ordinary Issue comments, the selector accepts `claude`, `codex`, and `codebuddy`. An invalid value fails before a backend starts. Each managed backend is a separate literal Action step so workflow hardening can audit its inputs independently. Opened and assigned Issue events bypass the selector and use the legacy direct Claude step.
 
-Codex and Claude accept provider/model role references. One filled role is copied to the other; both empty fails. The host chooses direct or loopback gateway routing from the catalog provider and effective role keys. There is no gateway switch.
+Codex and Claude accept provider/model role references. Both main and subagent roles are required. The host chooses direct or loopback gateway routing from the catalog provider and effective role keys. There is no gateway switch.
 
-| Backend   | GitHub settings                                                                                               | Action call                                                                                                       |
-| --------- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Claude    | `AGENT_BACKEND=claude`; `CLAUDE_MAIN_MODEL`, optional `CLAUDE_SUBAGENT_MODEL`; matching Claude role keys      | Passes the managed Claude role models and keys, `managed_cli: "true"`, and `claude_args: --permission-mode auto`. |
-| Codex     | `AGENT_BACKEND=codex` or empty; `CODEX_MAIN_MODEL`, optional `CODEX_SUBAGENT_MODEL`; matching Codex role keys | Passes the managed Codex role models and keys and `managed_cli: "true"`.                                          |
-| CodeBuddy | `AGENT_BACKEND=codebuddy`; optional `CODEBUDDY_MODEL`; `CODEBUDDY_API_KEY`                                    | Passes the native model, key, and `managed_cli: "true"`.                                                          |
+| Backend   | GitHub settings                                                                                                  | Action call                                                                                                       |
+| --------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Claude    | `AGENT_BACKEND=claude`; required `CLAUDE_MAIN_MODEL` and `CLAUDE_SUBAGENT_MODEL`; matching Claude role keys      | Passes the managed Claude role models and keys, `managed_cli: "true"`, and `claude_args: --permission-mode auto`. |
+| Codex     | `AGENT_BACKEND=codex` or empty; required `CODEX_MAIN_MODEL` and `CODEX_SUBAGENT_MODEL`; matching Codex role keys | Passes the managed Codex role models and keys and `managed_cli: "true"`.                                          |
+| CodeBuddy | `AGENT_BACKEND=codebuddy`; optional `CODEBUDDY_MODEL`; `CODEBUDDY_API_KEY`                                       | Passes the native model, key, and `managed_cli: "true"`.                                                          |
 
 The catalog currently has no verified Allin Claude main-model ID. Claude custom runs fail until a reviewed Messages-capable catalog entry is added. `opencode/deepseek-v4.1-flash` is the current Messages-capable entry.
 

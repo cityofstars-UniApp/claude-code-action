@@ -8,7 +8,7 @@ Managed Claude uses strict `provider/model` references from [`src/providers/mode
 
 Role resolution matches Codex:
 
-- One role filled copies to the other. Equal roles are a single-model run.
+- Both roles are required. Equal roles are a single-model run.
 - Different models on one provider use that provider directly when they share an effective role key and the provider needs no custom request header.
 - Different models on one provider use the loopback gateway when both role keys are different.
 - Different providers use the gateway and require both keys. A session-header provider such as OpenCode always uses the gateway, including in single-model mode.

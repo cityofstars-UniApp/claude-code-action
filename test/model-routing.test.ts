@@ -124,36 +124,30 @@ describe("model reference parsing", () => {
 });
 
 describe("model pair resolution", () => {
-  test("requires at least one selection", () => {
-    expect(() => resolveModelPair("codex", "", "   ")).toThrow(
-      "main or subagent",
+  test("requires both main and subagent selections", () => {
+    expect(() => resolveModelPair("codex", "", deepseek)).toThrow(
+      "main model selection is required",
+    );
+    expect(() => resolveModelPair("codex", allin, "")).toThrow(
+      "subagent model selection is required",
     );
   });
 
-  test("copies a single selection into both roles", () => {
-    const fromMain = resolveModelPair("codex", allin, "");
-    expect(fromMain.single).toBe(true);
-    expect(fromMain.main).toEqual(fromMain.sub);
-    expect(fromMain.main.reference).toBe(allin);
-
-    const fromSub = resolveModelPair("codex", undefined, deepseek);
-    expect(fromSub.single).toBe(true);
-    expect(fromSub.main).toEqual(fromSub.sub);
-    expect(fromSub.sub.reference).toBe(deepseek);
-
+  test("allows equal roles as a single-model pair", () => {
     const repeated = resolveModelPair("codex", allin, allin);
     expect(repeated.single).toBe(true);
     expect(repeated.main).toEqual(repeated.sub);
+    expect(repeated.main.reference).toBe(allin);
   });
 
-  test("uses Messages for Claude and copies a single selection", () => {
+  test("uses Messages for Claude and still requires both roles", () => {
     const pair = resolveModelPair("claude", deepseek, deepseek);
     expect(pair.protocol).toBe("messages");
     expect(pair.single).toBe(true);
-
-    const synthetic = resolveModelPair("claude", deepseek, "");
-    expect(synthetic.protocol).toBe("messages");
-    expect(() => resolveModelPair("claude", allin, "")).toThrow(
+    expect(() => resolveModelPair("claude", deepseek, "")).toThrow(
+      "subagent model selection is required",
+    );
+    expect(() => resolveModelPair("claude", allin, deepseek)).toThrow(
       "does not support the messages protocol",
     );
   });
@@ -162,7 +156,7 @@ describe("model pair resolution", () => {
 describe("routing decisions", () => {
   test("uses the gateway for providers that require a session header", () => {
     for (const backend of ["codex", "claude"] as const) {
-      const model = resolveModelPair(backend, deepseek, "");
+      const model = resolveModelPair(backend, deepseek, deepseek);
       expect(decideModelRouting(model, "provider-key", "")).toEqual({
         mode: "gateway",
         gateway: true,
@@ -173,7 +167,7 @@ describe("routing decisions", () => {
   });
 
   test("uses one key for a single-model run", () => {
-    const model = resolveModelPair("codex", allin, "");
+    const model = resolveModelPair("codex", allin, allin);
     expect(decideModelRouting(model, " main-key ", "")).toEqual({
       mode: "single",
       gateway: false,
@@ -249,7 +243,7 @@ describe("routing decisions", () => {
 
 describe("gateway catalog builders", () => {
   test("deduplicates repeated Codex model metadata", () => {
-    const single = resolveModelPair("codex", allin, "");
+    const single = resolveModelPair("codex", allin, allin);
     expect(buildCodexModelCatalog(single)).toEqual([
       expect.objectContaining({ slug: "gpt-6.2-sol" }),
     ]);
@@ -271,7 +265,7 @@ describe("gateway catalog builders", () => {
   });
 
   test("deduplicates Messages routes and retains OpenCode session routing", () => {
-    const single = resolveModelPair("claude", deepseek, "");
+    const single = resolveModelPair("claude", deepseek, deepseek);
     expect(buildMessagesRoutes(single)).toEqual([
       {
         model: "deepseek-v4.1-flash",
@@ -304,8 +298,8 @@ describe("gateway catalog builders", () => {
   });
 
   test("rejects protocol mismatches", () => {
-    const responses = resolveModelPair("codex", allin, "");
-    const messages = resolveModelPair("claude", deepseek, "");
+    const responses = resolveModelPair("codex", allin, allin);
+    const messages = resolveModelPair("claude", deepseek, deepseek);
     expect(() => buildMessagesRoutes(responses)).toThrow("messages protocol");
     expect(() => buildCodexModelCatalog(messages)).toThrow(
       "responses protocol",

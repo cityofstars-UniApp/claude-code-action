@@ -4,7 +4,11 @@ import { gatewayCliOptions } from "../src/codex/gateway-config";
 import { resolveModelPair } from "../src/providers/model-routing";
 
 test("Codex examples preserve launch order, sandbox, models, and routes", () => {
-  const single = resolveModelPair("codex", "allin-ai/gpt-6.2-sol", "");
+  const single = resolveModelPair(
+    "codex",
+    "allin-ai/gpt-6.2-sol",
+    "allin-ai/gpt-6.2-sol",
+  );
   const pair = resolveModelPair(
     "codex",
     "allin-ai/gpt-6.2-sol",

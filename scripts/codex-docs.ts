@@ -37,7 +37,11 @@ function renderInvocation(args: string[]): string {
 }
 
 function renderExamples() {
-  const single = resolveModelPair("codex", "allin-ai/gpt-6.2-sol", "");
+  const single = resolveModelPair(
+    "codex",
+    "allin-ai/gpt-6.2-sol",
+    "allin-ai/gpt-6.2-sol",
+  );
   const dual = modelPair();
   const examples = [
     {

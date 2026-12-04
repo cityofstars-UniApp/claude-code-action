@@ -155,7 +155,7 @@ inputs:
     required: false
     default: ""
   codex_subagent_model:
-    description: "Optional provider/model reference for managed Codex subagents. Empty uses the main model."
+    description: "Provider/model reference for managed Codex subagents. Required."
     required: false
     default: ""
   codex_main_api_key:
@@ -169,7 +169,7 @@ inputs:
     required: false
     default: ""
   claude_subagent_model:
-    description: "Optional provider/model reference for managed Claude subagents. Empty uses the main model."
+    description: "Provider/model reference for managed Claude subagents. Required."
     required: false
     default: ""
   claude_main_api_key:

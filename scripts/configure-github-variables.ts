@@ -50,7 +50,7 @@ const variableHelp: Record<string, Omit<VariableDefinition, "name">> = {
   },
   CLAUDE_SUBAGENT_MODEL: {
     description:
-      "Optional Claude subagent model as provider/model. Defaults to the OpenCode DeepSeek model.",
+      "Claude subagent model as provider/model. Required; defaults to the OpenCode DeepSeek model.",
     suggestedValue: "opencode/deepseek-v4.1-flash",
   },
   CODEBUDDY_MODEL: {
@@ -65,7 +65,7 @@ const variableHelp: Record<string, Omit<VariableDefinition, "name">> = {
   },
   CODEX_SUBAGENT_MODEL: {
     description:
-      "Optional Codex subagent model as provider/model. Defaults to the OpenCode DeepSeek model.",
+      "Codex subagent model as provider/model. Required; defaults to the OpenCode DeepSeek model.",
     suggestedValue: "opencode/deepseek-v4.1-flash",
   },
   AGENT_INSTALL_POLICY: {
@@ -191,6 +191,10 @@ export function variableListArguments(target: VariableTarget): string[] {
     : ["variable", "list", "--org", target.org, "--json", "name,value"];
 }
 
+export function secretSetArguments(repo: string, name: string): string[] {
+  return ["secret", "set", name, "--repo", repo];
+}
+
 export function variableSetArguments(
   target: VariableTarget,
   name: string,
@@ -241,6 +245,20 @@ function runGhChecked(args: string[]): string {
     );
   }
   return result.stdout.trim();
+}
+
+function runGhCheckedWithInput(args: string[], input: string): string {
+  const child = Bun.spawnSync(["gh", ...args], {
+    stdin: new TextEncoder().encode(input),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (child.exitCode !== 0) {
+    throw new Error(
+      `gh ${args.join(" ")} failed:\n${child.stderr?.toString().trim() || "unknown error"}`,
+    );
+  }
+  return child.stdout?.toString().trim() ?? "";
 }
 
 function resolveRepository(repoOption: string | undefined): string {
@@ -494,6 +512,12 @@ async function main(): Promise<void> {
           runGhChecked(
             variableSetArguments({ kind: "repository", repo }, name, value),
           );
+        }
+        return `${name} updated for ${selectedRepositories.join(", ")}`;
+      },
+      applySecret: (name, value, selectedRepositories) => {
+        for (const repo of selectedRepositories) {
+          runGhCheckedWithInput(secretSetArguments(repo, name), value);
         }
         return `${name} updated for ${selectedRepositories.join(", ")}`;
       },
