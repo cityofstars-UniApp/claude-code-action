@@ -10,8 +10,13 @@ import {
   finishCodeBuddyReduction,
   reduceCodeBuddyMessage,
 } from "./codebuddy/execution";
+import {
+  createClaudeReduction,
+  finishClaudeReduction,
+  reduceClaudeMessage,
+} from "./claude/execution";
 
-export type CliBackendId = "codex" | "codebuddy";
+export type CliBackendId = "codex" | "codebuddy" | "claude";
 
 export interface AgentCliProcess {
   process: ChildProcessWithoutNullStreams;
@@ -46,6 +51,32 @@ export function agentCliArguments(
       ...(model ? ["--model", model] : []),
       ...codexConfigOverrides,
       "-",
+    ];
+  }
+  if (backend === "claude") {
+    const tools = readOnly
+      ? "Read,Glob,Grep,Agent"
+      : "Read,Glob,Grep,Edit,Write,Bash,Agent";
+    if (!model) throw new Error("Managed Claude requires an explicit model");
+    return [
+      "--print",
+      "--verbose",
+      "--output-format",
+      "stream-json",
+      "--input-format",
+      "stream-json",
+      "--no-session-persistence",
+      "--strict-mcp-config",
+      "--mcp-config",
+      '{"mcpServers":{}}',
+      "--setting-sources",
+      "user",
+      "--permission-mode",
+      "auto",
+      "--tools",
+      tools,
+      "--model",
+      model,
     ];
   }
   const tools = readOnly ? "Read,Glob,Grep" : "Read,Glob,Grep,Edit,Write,Bash";
@@ -92,9 +123,12 @@ export async function executeAgentCli(
   emit: (event: BackendEvent) => Promise<void>,
   signal: AbortSignal,
   credential?: string,
+  expectedClaudeModel?: string,
 ): Promise<BackendExecutionResult> {
   let codex = createCodexReduction();
   let codebuddy = createCodeBuddyReduction();
+  let claude = createClaudeReduction();
+  let claudeInitialized = false;
   let pending = "";
   let records = 0;
   // Never relay diagnostic stderr or native records to workflow logs.
@@ -127,9 +161,35 @@ export async function executeAgentCli(
       const next = reduceCodexEvent(codex, scrubbed);
       codex = next.state;
       for (const event of next.events) await emit(event);
-    } else {
+    } else if (backend === "codebuddy") {
       const next = reduceCodeBuddyMessage(codebuddy, scrubbed);
       codebuddy = next.state;
+      for (const event of next.events) await emit(event);
+    } else {
+      if (scrubbed?.type === "system" && scrubbed.subtype === "init") {
+        if (
+          claudeInitialized ||
+          scrubbed.permissionMode !== "auto" ||
+          !expectedClaudeModel ||
+          scrubbed.model !== expectedClaudeModel
+        ) {
+          throw new Error(
+            "Managed Claude did not initialize with the required model and auto mode",
+          );
+        }
+        claudeInitialized = true;
+      } else if (!claudeInitialized) {
+        throw new Error("Managed Claude did not report its initial policy");
+      }
+      if (
+        (scrubbed?.permissionMode !== undefined &&
+          scrubbed.permissionMode !== "auto") ||
+        scrubbed?.type === "model_refusal_fallback"
+      ) {
+        throw new Error("Managed Claude changed its model or permission mode");
+      }
+      const next = reduceClaudeMessage(claude, scrubbed);
+      claude = next.state;
       for (const event of next.events) await emit(event);
     }
   }
@@ -152,7 +212,9 @@ export async function executeAgentCli(
     const result =
       backend === "codex"
         ? finishCodexReduction(codex, { outputSchemaRequested: false })
-        : finishCodeBuddyReduction(codebuddy);
+        : backend === "codebuddy"
+          ? finishCodeBuddyReduction(codebuddy)
+          : finishClaudeReduction(claude);
     if (result.status !== "success") return result;
     if (code !== 0)
       return {

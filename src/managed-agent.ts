@@ -1,5 +1,5 @@
 /**
- * Managed agent execution for the fixed Linux x64 Codex and CodeBuddy CLIs.
+ * Managed agent execution for fixed Linux x64 CLI packages.
  *
  * The registry remains a candidate registry: this module never marks a
  * historical registry entry as verified. Every invocation proves the host's
@@ -59,8 +59,13 @@ import {
   startResponsesGateway,
   type ResponsesGateway,
 } from "./codex/responses-gateway";
+import {
+  CLAUDE_SUBAGENT_MODEL,
+  isClaudeGatewayMainModel,
+  startClaudeMessagesGateway,
+} from "./claude/messages-gateway";
 
-export type ManagedAgentBackend = "codex" | "codebuddy";
+export type ManagedAgentBackend = "claude" | "codex" | "codebuddy";
 export type ManagedAgentProfile = "read-only" | "workspace-write";
 
 export interface RunManagedAgentOptions {
@@ -80,7 +85,7 @@ export interface ManagedAgentPin {
   readonly packageVersion: string;
   readonly cliVersion: string;
   readonly credentialNames: readonly string[];
-  readonly codexFallbackEntry?: string;
+  readonly fallbackEntry?: string;
 }
 
 /**
@@ -91,13 +96,21 @@ export interface ManagedAgentPin {
 export const MANAGED_AGENT_PINS: Readonly<
   Record<ManagedAgentBackend, ManagedAgentPin>
 > = Object.freeze({
+  claude: Object.freeze({
+    backend: "claude",
+    packageName: "@anthropic-ai/claude-code-linux-x64",
+    packageVersion: "2.1.332",
+    cliVersion: "2.1.332",
+    credentialNames: [],
+    fallbackEntry: "claude",
+  }),
   codex: Object.freeze({
     backend: "codex",
     packageName: "@openai/codex",
     packageVersion: "0.173.0-linux-x64",
     cliVersion: "0.173.0",
     credentialNames: ["CODEX_API_KEY"],
-    codexFallbackEntry: "vendor/x86_64-unknown-linux-musl/bin/codex",
+    fallbackEntry: "vendor/x86_64-unknown-linux-musl/bin/codex",
   }),
   codebuddy: Object.freeze({
     backend: "codebuddy",
@@ -221,8 +234,8 @@ function parseManagedOptions(
     throw invalid("Managed agent options are required");
   }
   const backend = options.backend;
-  if (backend !== "codex" && backend !== "codebuddy") {
-    throw invalid("Managed runs support only the codex and codebuddy backends");
+  if (backend !== "claude" && backend !== "codex" && backend !== "codebuddy") {
+    throw invalid("Managed runs require a supported backend");
   }
   if (
     options.profile !== "workspace-write" &&
@@ -253,7 +266,11 @@ function parseManagedOptions(
   }
 
   const selectedBackend = readInput(options.inputs, "agent_backend");
-  if (selectedBackend !== undefined && selectedBackend !== backend) {
+  if (
+    selectedBackend !== undefined &&
+    selectedBackend !== backend &&
+    !(backend === "claude" && selectedBackend === "cc")
+  ) {
     throw invalid("agent_backend does not match the managed backend");
   }
 
@@ -342,6 +359,22 @@ function parseManagedOptions(
   );
 
   let model = readInput(options.inputs, "model");
+  if (backend === "claude") {
+    const main = readInput(options.inputs, "claude_gateway_main_model");
+    if (
+      readInput(options.inputs, "claude_gateway_enabled") !== "true" ||
+      !main ||
+      !isClaudeGatewayMainModel(main)
+    ) {
+      throw invalid(
+        "Managed Claude requires the gateway and a valid main model ID",
+      );
+    }
+    if (model !== undefined && model !== main) {
+      throw invalid("model must match claude_gateway_main_model");
+    }
+    model = main;
+  }
   const gatewayEnabled = readInput(options.inputs, "codex_gateway_enabled");
   let gatewayProfile: CodexGatewayProfile | undefined;
   if (gatewayEnabled !== undefined && gatewayEnabled !== "false") {
@@ -739,9 +772,7 @@ async function resolvePackageEntry(
     );
   }
 
-  const preferredName = pin.backend === "codex" ? "codex" : "codebuddy";
-  const entry =
-    readManifestBin(manifest, preferredName) ?? pin.codexFallbackEntry;
+  const entry = readManifestBin(manifest, pin.backend) ?? pin.fallbackEntry;
   if (entry === undefined || entry.includes("\0")) {
     throw installError("Managed CLI package declares no executable entry");
   }
@@ -787,7 +818,7 @@ async function probeExecutableVersion(
       command: executablePath,
       args: ["--version"],
       env: {},
-      readOnly: false,
+      readOnly: true,
       ...(nodeEntry ? { node: true as const } : {}),
     });
   } catch {
@@ -858,15 +889,30 @@ function selectCredential(
 }
 
 function requireGatewayKey(
-  name: "CODEX_MAIN_API_KEY" | "CODEX_SUBAGENT_API_KEY",
+  name:
+    | "CODEX_MAIN_API_KEY"
+    | "CODEX_SUBAGENT_API_KEY"
+    | "CLAUDE_MAIN_API_KEY"
+    | "CLAUDE_SUBAGENT_API_KEY",
 ): string {
   const key = process.env[name];
   if (!key || !/^[!-~]+$/.test(key)) {
-    throw authError(
-      `Missing or invalid managed Codex gateway credential: ${name}`,
-    );
+    throw authError(`Missing or invalid managed gateway credential: ${name}`);
   }
   return key;
+}
+
+export function claudeGatewayEnvironment(
+  baseUrl: string,
+  token: string,
+): Record<string, string> {
+  return {
+    ANTHROPIC_BASE_URL: baseUrl,
+    ANTHROPIC_AUTH_TOKEN: token,
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    CLAUDE_CODE_SUBAGENT_MODEL: CLAUDE_SUBAGENT_MODEL,
+    CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1",
+  };
 }
 
 async function createRuntimeLayout(
@@ -1041,9 +1087,29 @@ function createManagedBackend(
 
           // Read the credential only after the host probe and pinned executable
           // version probe have both completed without credentials.
-          let credential: { readonly name: string; readonly value: string };
+          let credentialValue: string;
+          let env: Record<string, string>;
           let codexConfigOverrides: string[] | undefined;
-          if (gatewayProfile) {
+          if (pin.backend === "claude") {
+            const mainKey = requireGatewayKey("CLAUDE_MAIN_API_KEY");
+            const subagentKey = requireGatewayKey("CLAUDE_SUBAGENT_API_KEY");
+            const mainModel = request.model;
+            if (!mainModel)
+              throw invalid("Managed Claude requires a main model");
+            gateway = startClaudeMessagesGateway({
+              mainModel,
+              mainKey,
+              subagentKey,
+              signal: context.signal,
+              onRequest: ({ model, host, status }) => {
+                console.log(
+                  `Claude gateway routed ${model} to ${host} (${status})`,
+                );
+              },
+            });
+            credentialValue = gateway.token;
+            env = claudeGatewayEnvironment(gateway.baseUrl, gateway.token);
+          } else if (gatewayProfile) {
             const { main, subagent } = gatewayProfile;
             const mainKey = requireGatewayKey("CODEX_MAIN_API_KEY");
             const subagentKey = requireGatewayKey("CODEX_SUBAGENT_API_KEY");
@@ -1087,17 +1153,17 @@ function createManagedBackend(
               assertActive(context.signal);
               throw backendError("Managed Codex gateway could not be prepared");
             }
-            credential = {
-              name: CODEX_GATEWAY_TOKEN_ENV,
-              value: gateway.token,
-            };
+            credentialValue = gateway.token;
+            env = { [CODEX_GATEWAY_TOKEN_ENV]: credentialValue };
             codexConfigOverrides = gatewayCliOptions(
               gateway.baseUrl,
               catalogPath,
               subagent.model,
             );
           } else {
-            credential = selectCredential(pin.backend, pin);
+            const credential = selectCredential(pin.backend, pin);
+            credentialValue = credential.value;
+            env = { [credential.name]: credentialValue };
           }
           assertActive(context.signal);
 
@@ -1115,7 +1181,7 @@ function createManagedBackend(
                 readOnly: profile === "read-only",
                 codexConfigOverrides,
               }),
-              env: { [credential.name]: credential.value },
+              env,
               readOnly: profile === "read-only",
               ...(entry.nodeEntry ? { node: true as const } : {}),
             });
@@ -1129,7 +1195,8 @@ function createManagedBackend(
             promptText,
             emit,
             context.signal,
-            credential.value,
+            credentialValue,
+            pin.backend === "claude" ? request.model : undefined,
           );
         },
       };

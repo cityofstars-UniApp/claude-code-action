@@ -173,6 +173,19 @@ inputs:
   codex_api_key:
     description: "API key scoped to the managed Codex execution step."
     required: false
+  claude_gateway_enabled:
+    description: "Run Claude Code with the managed Allin and OpenCode Go Messages gateway."
+    required: false
+    default: "false"
+  claude_gateway_main_model:
+    description: "Exact Allin model ID for the Claude gateway's main agent."
+    required: false
+  claude_main_api_key:
+    description: "Allin credential for the Claude Messages gateway."
+    required: false
+  claude_subagent_api_key:
+    description: "OpenCode Go credential for the Claude Messages gateway."
+    required: false
   codex_gateway_enabled:
     description: "Use the Action's versioned two-model Responses gateway profile for managed Codex."
     required: false
@@ -311,7 +324,7 @@ runs:
         bun install --production --frozen-lockfile --ignore-scripts --omit optional
 
     - name: Prepare managed CLI isolation
-      if: ${{ inputs.managed_cli == 'true' && runner.os == 'Linux' }}
+      if: ${{ (inputs.managed_cli == 'true' || inputs.claude_gateway_enabled == 'true') && runner.os == 'Linux' }}
       shell: bash
       run: |
         if [[ ! -x /usr/bin/bwrap ]]; then
@@ -386,6 +399,10 @@ runs:
         # a host-qualified backend exists.
         INPUT_AGENT_BACKEND: ${{ inputs.agent_backend }}
         INPUT_MANAGED_CLI: ${{ inputs.managed_cli }}
+        INPUT_CLAUDE_GATEWAY_ENABLED: ${{ inputs.claude_gateway_enabled }}
+        INPUT_CLAUDE_GATEWAY_MAIN_MODEL: ${{ inputs.claude_gateway_main_model }}
+        CLAUDE_MAIN_API_KEY: ${{ (inputs.agent_backend == 'claude' || inputs.agent_backend == 'cc') && inputs.claude_gateway_enabled == 'true' && inputs.claude_main_api_key || '' }}
+        CLAUDE_SUBAGENT_API_KEY: ${{ (inputs.agent_backend == 'claude' || inputs.agent_backend == 'cc') && inputs.claude_gateway_enabled == 'true' && inputs.claude_subagent_api_key || '' }}
         INPUT_CODEX_GATEWAY_ENABLED: ${{ inputs.codex_gateway_enabled }}
         CODEX_API_KEY: ${{ inputs.agent_backend == 'codex' && inputs.managed_cli == 'true' && inputs.codex_gateway_enabled != 'true' && inputs.codex_api_key || '' }}
         CODEX_MAIN_API_KEY: ${{ inputs.agent_backend == 'codex' && inputs.managed_cli == 'true' && inputs.codex_gateway_enabled == 'true' && inputs.codex_main_api_key || '' }}

@@ -399,14 +399,24 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
   // Whether the backend-neutral agent contract was requested. This decides the
   // path only; the request itself is normalized after the GitHub preflight, so
   // the permission/trigger/fork behaviour stays exactly where it was.
-  const agentContractRequested = requiresTrustedHostContext(actionInputs);
   const selectedBackend = readActionInput(actionInputs, "agent_backend").value;
   const managedInput = readActionInput(actionInputs, "managed_cli").value;
+  const claudeGateway = readActionInput(
+    actionInputs,
+    "claude_gateway_enabled",
+  ).value;
+  const agentContractRequested =
+    requiresTrustedHostContext(actionInputs) || claudeGateway === "true";
   const managedBackend =
-    managedInput === "true" &&
-    (selectedBackend === "codex" || selectedBackend === "codebuddy")
-      ? selectedBackend
-      : undefined;
+    claudeGateway === "true" &&
+    (selectedBackend === "claude" ||
+      selectedBackend === "cc" ||
+      selectedBackend === undefined)
+      ? "claude"
+      : managedInput === "true" &&
+          (selectedBackend === "codex" || selectedBackend === "codebuddy")
+        ? selectedBackend
+        : undefined;
 
   let githubToken: string | undefined;
   let commentId: number | undefined;
@@ -485,6 +495,15 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     // Before the path split: an unroutable backend name must fail instead of
     // silently taking the legacy Claude path.
     assertRoutableAgentBackend(actionInputs);
+    if (
+      claudeGateway !== undefined &&
+      claudeGateway !== "false" &&
+      (claudeGateway !== "true" || managedBackend !== "claude")
+    ) {
+      throw new Error(
+        "claude_gateway_enabled must be true or false and can only enable the Claude backend",
+      );
+    }
     const codexGateway = readActionInput(
       actionInputs,
       "codex_gateway_enabled",
@@ -503,7 +522,9 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       managedInput !== "false" &&
       !managedBackend
     ) {
-      throw new Error("managed_cli requires the Codex or CodeBuddy backend");
+      throw new Error(
+        "managed_cli requires Codex, CodeBuddy, or Claude with its gateway enabled",
+      );
     }
     context = parseGitHubContext(dependencies.context);
     if (context.inputs.allowedNonWriteUsers) {

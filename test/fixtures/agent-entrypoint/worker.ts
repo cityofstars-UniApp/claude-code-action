@@ -33,7 +33,7 @@ import type {
 } from "../../../base-action/src/contracts";
 
 interface ManagedCallRecord {
-  readonly backend: "codex" | "codebuddy";
+  readonly backend: "claude" | "codex" | "codebuddy";
   readonly profile: "read-only" | "workspace-write";
   readonly cwd: string;
   readonly tempRoot: string;
@@ -228,7 +228,7 @@ function workspaceTarget(cwd: string, path: string): string {
 }
 
 async function runInjectedManagedAgent(request: {
-  backend: "codex" | "codebuddy";
+  backend: "claude" | "codex" | "codebuddy";
   cwd: string;
   tempRoot: string;
   prompt: string;
