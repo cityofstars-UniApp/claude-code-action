@@ -179,6 +179,7 @@ const TERMINATE_GRACE_MS = 1_000;
 const KILL_WAIT_MS = 2_000;
 const MAX_VERSION_OUTPUT_BYTES = 64 * 1024;
 const MANAGED_DIRECTORY = "managed-cli";
+const MANAGED_CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
 const INSTALL_POLICIES = new Set(["auto", "managed"]);
 
 interface ParsedManagedOptions {
@@ -736,6 +737,7 @@ async function installPinnedPackage(
     NO_COLOR: "1",
     // The egress-firewall runner installs its MITM CA in the system store.
     NODE_USE_SYSTEM_CA: "1",
+    NODE_EXTRA_CA_CERTS: MANAGED_CA_BUNDLE,
     npm_config_audit: "false",
     npm_config_fund: "false",
     npm_config_globalconfig: join(installDir, "global-npmrc"),
@@ -1340,6 +1342,7 @@ function createManagedBackend(
                     CODEBUDDY_INTERNET_ENVIRONMENT:
                       codebuddyInternetEnvironment,
                     NODE_USE_SYSTEM_CA: "1",
+                    NODE_EXTRA_CA_CERTS: MANAGED_CA_BUNDLE,
                   }
                 : {}),
             };

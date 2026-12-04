@@ -301,6 +301,7 @@ test("managed worker fixture", async () => {
       CODEBUDDY_API_KEY: "fixture-api-key",
       CODEBUDDY_INTERNET_ENVIRONMENT: "internal",
       NODE_USE_SYSTEM_CA: "1",
+      NODE_EXTRA_CA_CERTS: "/etc/ssl/certs/ca-certificates.crt",
     });
     expect(executionCall.args).not.toContain("-c");
   } else {
