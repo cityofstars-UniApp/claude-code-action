@@ -97,11 +97,13 @@ const SOURCE_SECRETS = [
   "codex_subagent_api_key",
 ] as const;
 
-// The example remains single-platform even when the pinned workflow supports
-// the optional gateway. GitHub access needs no caller secret.
+// The example maps the Claude gateway separately from standard model auth.
+// GitHub access needs no caller secret.
 const EXAMPLE_SECRETS = [
   "anthropic_api_key",
   "claude_code_oauth_token",
+  "claude_main_api_key",
+  "claude_subagent_api_key",
   "codebuddy_api_key",
   "codex_api_key",
 ] as const;
@@ -1454,6 +1456,8 @@ describe("caller example workflow", () => {
       prompt: "${{ inputs.prompt }}",
       repository_default_backend: "${{ vars.AGENT_BACKEND }}",
       claude_model: "${{ vars.CLAUDE_MODEL }}",
+      claude_gateway_enabled: "${{ vars.CLAUDE_GATEWAY_ENABLED == 'true' }}",
+      claude_gateway_main_model: "${{ vars.CLAUDE_GATEWAY_MAIN_MODEL }}",
       codex_model: "${{ vars.CODEX_MODEL }}",
       codebuddy_model: "${{ vars.CODEBUDDY_MODEL }}",
       claude_cli_path: "${{ vars.CLAUDE_CLI_PATH }}",
@@ -1490,6 +1494,12 @@ describe("caller example workflow", () => {
     );
     expect(secrets["claude_code_oauth_token"]).toBe(
       "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}",
+    );
+    expect(secrets["claude_main_api_key"]).toBe(
+      "${{ secrets.CLAUDE_MAIN_API_KEY }}",
+    );
+    expect(secrets["claude_subagent_api_key"]).toBe(
+      "${{ secrets.CLAUDE_SUBAGENT_API_KEY }}",
     );
     expect(secrets["codex_api_key"]).toBe("${{ secrets.CODEX_API_KEY }}");
     expect(secrets["codebuddy_api_key"]).toBe(

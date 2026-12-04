@@ -78,9 +78,9 @@ test.each([
         is_error: false,
         result: "done",
         session_id: "session",
-      num_turns: 1,
-      usage: { input_tokens: 1, output_tokens: 1 },
-      total_cost_usd: 0,
+        num_turns: 1,
+        usage: { input_tokens: 1, output_tokens: 1 },
+        total_cost_usd: 0,
       },
     ];
     stdin.on("finish", () =>

@@ -45,4 +45,4 @@ The current workflow only accepts model credentials. The root Action uses the bu
 
 The workflow exposes scalar outputs `backend`, `conclusion`, `run_status`, `session_id`, and `branch_name`. The selected backend supplies the applicable values. Managed tasks publish a step summary and leave the caller repository and Issue comments untouched.
 
-The template pins reusable workflow commit `64a4158b4d37c1e8b33e9fb1353ac67207ce0010`. It maps only single-platform model credentials; the pinned workflow also supports the optional gateway. Callers on older revisions need to update their pin and remove the old `github_token` Secret mapping together. [Verification status](../README.md#verification-status)
+The template pins reusable workflow commit `52bde97cfd9cc7f0289b334d625d21720ea2d539`. It maps the optional Claude gateway separately from single-platform credentials. It does not enable the Codex gateway; callers can add its separate inputs and secrets. Callers on older revisions need to update their pin and remove any old `github_token` Secret mapping. [Verification status](../README.md#verification-status)

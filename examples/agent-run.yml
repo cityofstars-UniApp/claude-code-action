@@ -9,6 +9,8 @@
 #   Repository variables (Settings > Secrets and variables > Actions > Variables)
 #     AGENT_BACKEND        default backend: claude, codex or codebuddy (empty means codex)
 #     CLAUDE_MODEL         optional, backend-native model ID
+#     CLAUDE_GATEWAY_ENABLED true to use the managed Claude Messages gateway
+#     CLAUDE_GATEWAY_MAIN_MODEL exact Allin model ID, required for that gateway
 #     CODEX_MODEL          optional, backend-native model ID
 #     CODEBUDDY_MODEL      optional, backend-native model ID
 #     CLAUDE_CLI_PATH      optional legacy Claude executable override
@@ -18,6 +20,8 @@
 #
 #   Repository secrets
 #     ANTHROPIC_API_KEY         or CLAUDE_CODE_OAUTH_TOKEN, for the Claude backend
+#     CLAUDE_MAIN_API_KEY       Allin credential for the Claude Messages gateway
+#     CLAUDE_SUBAGENT_API_KEY   OpenCode Go credential for the Claude Messages gateway
 #     CODEX_API_KEY             for the Codex backend
 #     CODEBUDDY_API_KEY         for the international CodeBuddy backend
 #
@@ -26,7 +30,8 @@
 # access granted when it is private). The host allow list that applies is this
 # repository's .github/egress-firewall.yaml, not the engine's: it must cover what
 # the action needs, including package hosts and the chosen provider API
-# (api.openai.com for Codex, www.codebuddy.ai for CodeBuddy). This example uses
+# (allincode.top and opencode.ai for the Claude gateway, api.openai.com for
+# standard Codex, www.codebuddy.ai for CodeBuddy). This example uses
 # read-only permissions and the engine stages its own fixed CLI versions.
 name: Agent run
 
@@ -60,7 +65,7 @@ jobs:
       contents: read
       pull-requests: read
     # Pin a real workflow revision separately from its internal action revision.
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@64a4158b4d37c1e8b33e9fb1353ac67207ce0010
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@52bde97cfd9cc7f0289b334d625d21720ea2d539
     # Variables are passed explicitly so it is clear that these are this
     # repository's values, not the engine repository's defaults.
     with:
@@ -68,6 +73,8 @@ jobs:
       prompt: ${{ inputs.prompt }}
       repository_default_backend: ${{ vars.AGENT_BACKEND }}
       claude_model: ${{ vars.CLAUDE_MODEL }}
+      claude_gateway_enabled: ${{ vars.CLAUDE_GATEWAY_ENABLED == 'true' }}
+      claude_gateway_main_model: ${{ vars.CLAUDE_GATEWAY_MAIN_MODEL }}
       codex_model: ${{ vars.CODEX_MODEL }}
       codebuddy_model: ${{ vars.CODEBUDDY_MODEL }}
       claude_cli_path: ${{ vars.CLAUDE_CLI_PATH }}
@@ -84,5 +91,7 @@ jobs:
     secrets:
       anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
       claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
+      claude_subagent_api_key: ${{ secrets.CLAUDE_SUBAGENT_API_KEY }}
       codex_api_key: ${{ secrets.CODEX_API_KEY }}
       codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}

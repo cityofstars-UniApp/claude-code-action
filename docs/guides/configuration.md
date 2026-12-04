@@ -33,9 +33,11 @@ Set variables under **Settings → Secrets and variables → Actions → Variabl
 | `CLAUDE_GATEWAY_ENABLED`       | [`.github/workflows/claude-review.yml`](../../.github/workflows/claude-review.yml) | `review / claude · with.claude_gateway_enabled`            | Value           |
 | `CLAUDE_GATEWAY_ENABLED`       | [`.github/workflows/claude-review.yml`](../../.github/workflows/claude-review.yml) | `review / claude · with.claude_main_api_key`               | Credential gate |
 | `CLAUDE_GATEWAY_ENABLED`       | [`.github/workflows/claude-review.yml`](../../.github/workflows/claude-review.yml) | `review / claude · with.claude_subagent_api_key`           | Credential gate |
+| `CLAUDE_GATEWAY_ENABLED`       | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.claude_gateway_enabled`                      | Value           |
 | `CLAUDE_GATEWAY_MAIN_MODEL`    | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `claude / claude-managed · with.claude_gateway_main_model` | Value           |
 | `CLAUDE_GATEWAY_MAIN_MODEL`    | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `pr-mention / claude · with.claude_gateway_main_model`     | Value           |
 | `CLAUDE_GATEWAY_MAIN_MODEL`    | [`.github/workflows/claude-review.yml`](../../.github/workflows/claude-review.yml) | `review / claude · with.claude_gateway_main_model`         | Value           |
+| `CLAUDE_GATEWAY_MAIN_MODEL`    | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.claude_gateway_main_model`                   | Value           |
 | `CLAUDE_MODEL`                 | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.claude_model`                                | Value           |
 | `CODEBUDDY_CLI_PATH`           | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.codebuddy_cli_path`                          | Value           |
 | `CODEBUDDY_CLI_VERSION`        | [`examples/agent-run.yml`](../../examples/agent-run.yml)                           | `agent · with.codebuddy_cli_version`                       | Value           |
@@ -61,7 +63,7 @@ Set variables under **Settings → Secrets and variables → Actions → Variabl
 
 <!-- END GENERATED: github-variables -->
 
-The table shows where a value is read. A **Credential gate** decides whether the named Action field receives its secret. The current reusable workflow and the pinned caller template are listed separately. The template uses the single-platform interface. [Caller pin](../workflows/agent-run.md#results-and-caller-pin)
+The table shows where a value is read. A **Credential gate** decides whether the named Action field receives its secret. The current reusable workflow and the pinned caller template are listed separately. The template maps the Claude gateway and leaves Codex on its single-platform interface. [Caller pin](../workflows/agent-run.md#results-and-caller-pin)
 
 - For ordinary Issue comments, an empty `AGENT_BACKEND` selects `codex`. PR comments and automatic PR reviews use Claude. For reusable tasks, an explicit backend takes precedence over the repository default. The selector reads `vars.AGENT_BACKEND` first, then the forwarded `repository_default_backend`, then defaults to `codex`. [Reusable selector](../workflows/agent-run.md#execution-flow)
 - When the model is unset, managed Codex and CodeBuddy use their CLI defaults. Gateway mode defaults to off. With the gateway enabled, Codex uses the main model from the versioned profile. Managed Claude requires an explicit Allin AI main model and both upstream keys. A gateway-off reusable Claude task with an empty `CLAUDE_MODEL` uses the Claude default. [Managed Claude inputs](../actions/root-action.md#managed-pr-modes)
@@ -100,7 +102,7 @@ All root Action entry points use the built-in job `GITHUB_TOKEN`; there is no Gi
 
 ### Trace a reusable gateway task
 
-1. Pin a gateway-capable reusable workflow revision. Set `agent_backend: codex`, `prompt`, and boolean `codex_gateway_enabled: true` under the calling job's `with:`. Map repository secrets `CODEX_MAIN_API_KEY` and `CODEX_SUBAGENT_API_KEY` to `codex_main_api_key` and `codex_subagent_api_key`. The [checked-in caller template](../../examples/agent-run.yml) uses the single-platform interface. [Caller pin](../workflows/agent-run.md#results-and-caller-pin)
+1. Pin a gateway-capable reusable workflow revision. Set `agent_backend: codex`, `prompt`, and boolean `codex_gateway_enabled: true` under the calling job's `with:`. Map repository secrets `CODEX_MAIN_API_KEY` and `CODEX_SUBAGENT_API_KEY` to `codex_main_api_key` and `codex_subagent_api_key`. The [checked-in caller template](../../examples/agent-run.yml) does not make these Codex gateway mappings. [Caller pin](../workflows/agent-run.md#results-and-caller-pin)
 2. The workflow selects the literal Codex step and passes `managed_cli: "true"`, `codex_gateway_enabled: "true"`, and the two key inputs to the root Action. The Action maps the switch to `INPUT_CODEX_GATEWAY_ENABLED` and gives the keys to the managed host. [Workflow inputs](../workflows/agent-run.md#inputs) · [Action mapping](../actions/root-action.md#inputs-and-runtime-mapping)
 3. The host runs `codex exec` with `--model gpt-6.2-sol` and passes the loopback provider, model catalog, and default subagent model `deepseek-v4.1-flash` through `-c` overrides. Codex receives a per-run gateway token. The gateway uses each upstream key on its corresponding route. [Gateway arguments and profile](../base-action/backend/codex.md#managed-codex-responses-gateway)
 

@@ -90,19 +90,26 @@ test("workflow variable references identify Action values and credential gates",
   });
 });
 
-test("the pinned caller maps CODEX_MODEL and omits a gateway variable", async () => {
+test("the pinned caller maps the Claude gateway and standard Codex model", async () => {
   const caller = await variablesIn("examples/agent-run.yml");
   expect(caller).toContainEqual({
     variable: "CODEX_MODEL",
     destination: "agent · with.codex_model",
     use: "Value",
   });
+  expect(caller).toContainEqual({
+    variable: "CLAUDE_GATEWAY_ENABLED",
+    destination: "agent · with.claude_gateway_enabled",
+    use: "Value",
+  });
+  expect(caller).toContainEqual({
+    variable: "CLAUDE_GATEWAY_MAIN_MODEL",
+    destination: "agent · with.claude_gateway_main_model",
+    use: "Value",
+  });
   expect(
-    caller.filter(
-      ({ variable, destination }) =>
-        variable.includes("GATEWAY") || destination.includes("codex_gateway"),
-    ),
-  ).toEqual([]);
+    caller.some(({ variable }) => variable === "CODEX_GATEWAY_ENABLED"),
+  ).toBe(false);
 });
 
 test("variable extraction reads job and step env/with expressions only", () => {
