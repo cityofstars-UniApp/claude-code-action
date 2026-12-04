@@ -110,4 +110,4 @@ When the host starts a gateway, provider keys remain in the host process. The CL
 
 The workflow returns scalar backend and run status outputs. Managed tasks publish a step summary and leave the caller repository and Issue comments untouched.
 
-The caller template currently pins reusable workflow commit `e49cf61cda4875acf10c249674e84b8fe8a0e06e`. Upgrade the pin only after the target revision's input names and workflow hardening checks have been reviewed. The workflow's three Action steps are separately pinned to the runtime commit described by the generated Action-call table. [Verification status](../README.md#verification-status)
+The caller template currently pins reusable workflow commit `31c86a3708eceec4b066e7eef387d9786dabfec7`. Upgrade the pin only after the target revision's input names and workflow hardening checks have been reviewed. The workflow's three Action steps are separately pinned to the runtime commit described by the generated Action-call table. [Verification status](../README.md#verification-status)
