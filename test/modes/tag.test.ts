@@ -23,8 +23,13 @@ describe("Tag Mode", () => {
     let spies: Array<{ mockRestore: () => void }>;
     let configureGitAuthSpy: any;
     let replaceCheckoutCredentialsSpy: any;
+    let actionPath: string;
+    let savedPath: string | undefined;
 
     beforeEach(() => {
+      savedPath = process.env.GITHUB_ACTION_PATH;
+      actionPath = mkdtempSync(join(tmpdir(), "tag-action-"));
+      process.env.GITHUB_ACTION_PATH = actionPath;
       configureGitAuthSpy = spyOn(
         gitConfig,
         "configureGitAuth",
@@ -57,9 +62,12 @@ describe("Tag Mode", () => {
     });
 
     afterEach(() => {
+      if (savedPath === undefined) delete process.env.GITHUB_ACTION_PATH;
+      else process.env.GITHUB_ACTION_PATH = savedPath;
       for (const spy of spies) {
         spy.mockRestore();
       }
+      rmSync(actionPath, { recursive: true, force: true });
     });
 
     test("uses full git auth on the non-signing path", async () => {
@@ -98,22 +106,8 @@ describe("Tag Mode", () => {
     );
 
     describe("push branch", () => {
-      const savedPath = process.env.GITHUB_ACTION_PATH;
-      let actionPath: string;
-
       const pinned = () =>
         readFileSync(join(actionPath, "scripts/.push-branch"), "utf8");
-
-      beforeEach(() => {
-        actionPath = mkdtempSync(join(tmpdir(), "tag-action-"));
-        process.env.GITHUB_ACTION_PATH = actionPath;
-      });
-
-      afterEach(() => {
-        rmSync(actionPath, { recursive: true, force: true });
-        if (savedPath === undefined) delete process.env.GITHUB_ACTION_PATH;
-        else process.env.GITHUB_ACTION_PATH = savedPath;
-      });
 
       test("pins the push wrapper to a new claude branch", async () => {
         await prepareTagMode({
@@ -145,7 +139,6 @@ describe("Tag Mode", () => {
 
     describe("a workflow's deny rules", () => {
       const savedArgs = process.env.CLAUDE_ARGS;
-      const savedPath = process.env.GITHUB_ACTION_PATH;
 
       beforeEach(() => {
         process.env.GITHUB_ACTION_PATH = "/action";
@@ -157,8 +150,6 @@ describe("Tag Mode", () => {
       afterEach(() => {
         if (savedArgs === undefined) delete process.env.CLAUDE_ARGS;
         else process.env.CLAUDE_ARGS = savedArgs;
-        if (savedPath === undefined) delete process.env.GITHUB_ACTION_PATH;
-        else process.env.GITHUB_ACTION_PATH = savedPath;
       });
 
       const prepare = async (userArgs: string) => {

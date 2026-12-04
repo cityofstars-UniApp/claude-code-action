@@ -85,7 +85,7 @@ export function readInlineCommentServerConfig(
     owner,
     repo,
     pullNumber,
-    bufferPath: resolveProducedBufferPath(env[INLINE_COMMENT_BUFFER_ENV]),
+    bufferPath: resolveProducedBufferPath(env[INLINE_COMMENT_BUFFER_ENV], env),
     classificationEnabled: env.CLASSIFY_INLINE_COMMENTS !== "false",
     githubToken: env.GITHUB_TOKEN,
   };

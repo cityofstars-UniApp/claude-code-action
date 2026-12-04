@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { tmpdir } from "node:os";
 import { execFileSync } from "child_process";
 import {
   existsSync,
@@ -24,12 +25,15 @@ describe("restoreConfigFromBase", () => {
 
   beforeEach(() => {
     originalCwd = process.cwd();
-    tempDir = mkdtempSync(join("/tmp", "restore-config-"));
+    tempDir = mkdtempSync(join(tmpdir(), "restore-config-"));
     repoDir = join(tempDir, "repo");
     remoteDir = join(tempDir, "origin.git");
 
     execFileSync("git", ["init", "--bare", remoteDir], { stdio: "pipe" });
     execFileSync("git", ["init", repoDir], { stdio: "pipe" });
+    // The fixtures assert exact LF contents and checkout of committed links.
+    git(["config", "core.autocrlf", "false"]);
+    git(["config", "core.symlinks", "true"]);
     git(["checkout", "-b", "main"]);
     git(["config", "user.email", "test@example.com"]);
     git(["config", "user.name", "Test User"]);

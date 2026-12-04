@@ -5,6 +5,8 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { GITHUB_API_URL } from "../github/api/config";
 import { mkdir, writeFile } from "fs/promises";
+import { join } from "path";
+import { actionTempRoot } from "../../base-action/src/temp-paths";
 import { Octokit } from "@octokit/rest";
 import {
   listWorkflowJobs,
@@ -15,7 +17,7 @@ const REPO_OWNER = process.env.REPO_OWNER;
 const REPO_NAME = process.env.REPO_NAME;
 const PR_NUMBER = process.env.PR_NUMBER;
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN;
-const RUNNER_TEMP = process.env.RUNNER_TEMP || "/tmp";
+const RUNNER_TEMP = actionTempRoot();
 
 // Job logs are fetched by ID from GitHub-hosted storage; bound the request so a
 // stalled fetch can't hang this MCP call forever. Mirrors the timeout added to
@@ -231,10 +233,10 @@ export async function downloadJobLog(
 
     const logsText = response.data as unknown as string;
 
-    const logsDir = `${runnerTemp}/github-ci-logs`;
+    const logsDir = join(runnerTemp, "github-ci-logs");
     await mkdir(logsDir, { recursive: true });
 
-    const logPath = `${logsDir}/job-${params.job_id}.log`;
+    const logPath = join(logsDir, `job-${params.job_id}.log`);
     await writeFile(logPath, logsText, "utf-8");
 
     return {

@@ -1,4 +1,5 @@
 import { describe, expect, test, beforeEach, afterEach } from "bun:test";
+import { tmpdir } from "node:os";
 import { mkdtempSync, rmSync } from "fs";
 import { join } from "path";
 import { setupBranch } from "../src/github/operations/branch";
@@ -32,7 +33,7 @@ describe("setupBranch generated branch name validation", () => {
     originalCwd = process.cwd();
     // Not a git repo, so the remote existence probe fails and setupBranch
     // continues with the generated name.
-    tempDir = mkdtempSync(join("/tmp", "setup-branch-"));
+    tempDir = mkdtempSync(join(tmpdir(), "setup-branch-"));
     process.chdir(tempDir);
 
     exitCode = undefined;

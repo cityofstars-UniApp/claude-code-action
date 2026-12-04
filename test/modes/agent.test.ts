@@ -7,6 +7,9 @@ import {
   spyOn,
   mock,
 } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { prepareAgentMode } from "../../src/modes/agent";
 import { createMockAutomationContext } from "../mockContext";
 import * as core from "@actions/core";
@@ -23,7 +26,13 @@ describe("Agent Mode", () => {
   const savedSettings = process.env.INPUT_SETTINGS;
   const savedExecutable = process.env.PATH_TO_CLAUDE_CODE_EXECUTABLE;
 
+  let runnerTemp: string;
+  let savedRunnerTemp: string | undefined;
+
   beforeEach(() => {
+    savedRunnerTemp = process.env.RUNNER_TEMP;
+    runnerTemp = mkdtempSync(join(tmpdir(), "agent mode "));
+    process.env.RUNNER_TEMP = runnerTemp;
     delete process.env.ANTHROPIC_BASE_URL;
     delete process.env.ALLOWED_NON_WRITE_USERS;
     delete process.env.INPUT_SETTINGS;
@@ -46,6 +55,9 @@ describe("Agent Mode", () => {
   });
 
   afterEach(() => {
+    if (savedRunnerTemp === undefined) delete process.env.RUNNER_TEMP;
+    else process.env.RUNNER_TEMP = savedRunnerTemp;
+    rmSync(runnerTemp, { recursive: true, force: true });
     if (savedBaseUrl === undefined) delete process.env.ANTHROPIC_BASE_URL;
     else process.env.ANTHROPIC_BASE_URL = savedBaseUrl;
     if (savedNonWriteUsers === undefined) {
@@ -463,8 +475,12 @@ describe("Agent Mode", () => {
       githubToken: "test-token",
     });
 
-    // Note: We can't easily test file creation in this unit test,
-    // but we can verify the method completes without errors
+    expect(
+      readFileSync(
+        join(runnerTemp, "claude-prompts", "claude-prompt.txt"),
+        "utf8",
+      ),
+    ).toBe("Custom prompt content");
     // With our conditional MCP logic, agent mode with no allowed tools
     // should not include any MCP config
     // Should be empty or just whitespace when no MCP servers are included

@@ -2,6 +2,8 @@
 
 import * as core from "@actions/core";
 import { writeFile, mkdir, rm } from "fs/promises";
+import { join } from "path";
+import { actionTempRoot } from "../../base-action/src/temp-paths";
 import type { FetchDataResult } from "../github/data/fetcher";
 import { isSameLogin } from "../github/validation/actor";
 import {
@@ -987,7 +989,7 @@ export async function createPrompt(
     // not reliably honored — a stale claude-user-request.txt left behind by a prior
     // mention-mode invocation would not be overwritten by a subsequent agent-mode
     // invocation, and would leak into the model's context.
-    const promptDir = `${process.env.RUNNER_TEMP || "/tmp"}/claude-prompts`;
+    const promptDir = join(actionTempRoot(), "claude-prompts");
     await rm(promptDir, { recursive: true, force: true });
     await mkdir(promptDir, { recursive: true });
 
@@ -1005,7 +1007,7 @@ export async function createPrompt(
     console.log("=======================");
 
     // Write the prompt file
-    await writeFile(`${promptDir}/claude-prompt.txt`, promptContent);
+    await writeFile(join(promptDir, "claude-prompt.txt"), promptContent);
 
     // Extract and write the user request separately for SDK multi-block messaging
     // This allows the CLI to process slash commands (e.g., "@claude /review-pr")
@@ -1014,7 +1016,7 @@ export async function createPrompt(
       githubData,
     );
     if (userRequest) {
-      await writeFile(`${promptDir}/${USER_REQUEST_FILENAME}`, userRequest);
+      await writeFile(join(promptDir, USER_REQUEST_FILENAME), userRequest);
       console.log("===== USER REQUEST =====");
       console.log(userRequest);
       console.log("========================");

@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "fs";
 import { basename, isAbsolute, join } from "path";
+import { actionTempRoot } from "../../base-action/src/temp-paths";
 
 /**
  * File name owned by the buffer module. Callers pass a run directory (or a
@@ -12,8 +13,9 @@ export const INLINE_COMMENT_BUFFER_FILENAME = "inline-comments.jsonl";
  * Legacy shared path. Only the legacy Claude flow keeps using it until the
  * outer entrypoint passes a per-run path; new backends must not.
  */
-export const LEGACY_INLINE_COMMENT_BUFFER_PATH =
-  "/tmp/inline-comments-buffer.jsonl";
+export function legacyInlineCommentBufferPath(env?: NodeJS.ProcessEnv) {
+  return join(actionTempRoot(env), "inline-comments-buffer.jsonl");
+}
 
 /**
  * Host-owned server environment variable carrying this run's buffer path.
@@ -69,9 +71,10 @@ export function resolveRunBufferPath(runDir: string): string {
  */
 export function resolveProducedBufferPath(
   configured: string | undefined,
+  env?: NodeJS.ProcessEnv,
 ): string {
   if (configured === undefined || configured.trim() === "") {
-    return LEGACY_INLINE_COMMENT_BUFFER_PATH;
+    return legacyInlineCommentBufferPath(env);
   }
 
   const path = configured.trim();

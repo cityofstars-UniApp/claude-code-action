@@ -18,6 +18,7 @@ import * as core from "@actions/core";
 import { createHash } from "crypto";
 import { mkdirSync, rmSync, writeFileSync } from "fs";
 import { isAbsolute, join } from "path";
+import { actionTempRoot } from "./temp-paths";
 
 /** How often the GitHub OIDC identity token file is rewritten. */
 const REFRESH_INTERVAL_MS = 4 * 60 * 1000;
@@ -262,8 +263,7 @@ export async function setupWorkloadIdentity({
 
   const audience = env.ANTHROPIC_OIDC_AUDIENCE?.trim() || DEFAULT_OIDC_AUDIENCE;
   const tokenDir =
-    explicitTokenDir ??
-    join(env.RUNNER_TEMP || "/tmp", "claude-workload-identity");
+    explicitTokenDir ?? join(actionTempRoot(env), "claude-workload-identity");
   const tokenFile = join(tokenDir, "identity-token");
 
   const controller = new AbortController();

@@ -1,4 +1,5 @@
 import * as core from "@actions/core";
+import { actionTempRoot } from "../../base-action/src/temp-paths";
 import { GITHUB_API_URL, GITHUB_SERVER_URL } from "../github/api/config";
 import type { GitHubContext } from "../github/context";
 import { isEntityContext } from "../github/context";
@@ -186,6 +187,7 @@ export async function prepareMcpConfig(
           REPO_NAME: repo,
           PR_NUMBER: context.entityNumber?.toString() || "",
           GITHUB_API_URL: GITHUB_API_URL,
+          RUNNER_TEMP: actionTempRoot(),
           CLASSIFY_INLINE_COMMENTS: context.inputs.classifyInlineComments
             ? "true"
             : "false",
@@ -232,7 +234,7 @@ export async function prepareMcpConfig(
             REPO_OWNER: owner,
             REPO_NAME: repo,
             PR_NUMBER: context.entityNumber?.toString() || "",
-            RUNNER_TEMP: process.env.RUNNER_TEMP || "/tmp",
+            RUNNER_TEMP: actionTempRoot(),
           },
         };
       }

@@ -15,12 +15,12 @@
  * the entry point still owns that file.
  */
 import * as core from "@actions/core";
-import { tmpdir } from "node:os";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute } from "node:path";
 
 import { collectActionInputs } from "./action-inputs";
 import { normalizeAgentInputs } from "./compat/legacy-inputs";
 import { ContractValidationError } from "./contracts";
+import { legacyInlinePromptPath } from "./temp-paths";
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -44,8 +44,7 @@ function resolveCwd(env: Environment): string {
  * the real, run-unique file.
  */
 function resolvePromptCandidate(env: Environment): string {
-  const base = hasText(env.RUNNER_TEMP) ? env.RUNNER_TEMP.trim() : tmpdir();
-  const candidate = resolve(base, "claude-action", "prompt.txt");
+  const candidate = legacyInlinePromptPath(env);
   if (!isAbsolute(candidate)) {
     throw new Error("preflight prompt candidate is not absolute");
   }

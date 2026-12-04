@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { execFileSync } from "child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
@@ -24,7 +26,7 @@ describe("setupBranch fetch depth", () => {
 
   beforeEach(() => {
     originalCwd = process.cwd();
-    tempDir = mkdtempSync(join("/tmp", "fetch-depth-"));
+    tempDir = mkdtempSync(join(tmpdir(), "fetch-depth-"));
     repoDir = join(tempDir, "repo");
     const remoteDir = join(tempDir, "origin.git");
 
@@ -86,7 +88,7 @@ describe("setupBranch fetch depth", () => {
       [
         "clone",
         "--depth=1",
-        `file://${join(tempDir, "origin.git")}`,
+        pathToFileURL(join(tempDir, "origin.git")).href,
         shallowDir,
       ],
       { stdio: "pipe" },

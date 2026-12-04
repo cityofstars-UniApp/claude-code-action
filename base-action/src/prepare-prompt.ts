@@ -1,6 +1,7 @@
 import { existsSync, statSync } from "fs";
 import { mkdir, open, unlink, writeFile } from "fs/promises";
 import { dirname, isAbsolute, join } from "path";
+import { legacyInlinePromptPath } from "./temp-paths";
 
 export type PreparePromptInput = {
   prompt: string;
@@ -53,7 +54,7 @@ async function validateAndPreparePrompt(
     throw new Error("Prompt is empty. Please provide a non-empty prompt.");
   }
 
-  const inlinePath = "/tmp/claude-action/prompt.txt";
+  const inlinePath = legacyInlinePromptPath();
   return {
     type: "inline",
     path: inlinePath,
@@ -110,8 +111,7 @@ export type RunOwnedPrompt = {
  * The file is created with `wx`/`0o600`, so a file this run did not create is
  * never overwritten or removed. POSIX modes are a real permission boundary on
  * Linux; on Windows a mode is not an ACL, so the caller must prove private
- * storage separately before asking for this file. The historical fixed
- * `/tmp/claude-action/prompt.txt` path stays legacy-only.
+ * storage separately before asking for this file. The shared inline prompt path stays legacy-only.
  */
 export async function createRunOwnedPromptFile(
   input: RunOwnedPromptInput,

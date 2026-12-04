@@ -1,4 +1,6 @@
 import { mkdir, rm, writeFile } from "fs/promises";
+import { join } from "path";
+import { actionTempRoot } from "../../../base-action/src/temp-paths";
 import { prepareMcpConfig } from "../../mcp/install-mcp-server";
 import { AgentRunCancelledError } from "../../agent-execution";
 import { parseAllowedTools } from "./parse-tools";
@@ -140,12 +142,12 @@ export async function prepareAgentMode({
     `Repository: ${context.repository.owner}/${context.repository.repo}`;
 
   if (writePromptFile) {
-    const promptDir = `${process.env.RUNNER_TEMP || "/tmp"}/claude-prompts`;
+    const promptDir = join(actionTempRoot(), "claude-prompts");
     throwIfCancelled();
     await rm(promptDir, { recursive: true, force: true });
     await mkdir(promptDir, { recursive: true });
     throwIfCancelled();
-    await writeFile(`${promptDir}/claude-prompt.txt`, promptContent);
+    await writeFile(join(promptDir, "claude-prompt.txt"), promptContent);
     throwIfCancelled();
   }
 

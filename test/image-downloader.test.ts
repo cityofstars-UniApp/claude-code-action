@@ -9,6 +9,8 @@ import {
   setSystemTime,
 } from "bun:test";
 import fs from "fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { downloadCommentImages } from "../src/github/utils/image-downloader";
 import type { CommentWithImages } from "../src/github/utils/image-downloader";
 import type { Octokits } from "../src/github/api/client";
@@ -25,6 +27,10 @@ const signedUrlFor = (guid: string, ext: string, token = "token") =>
   `https://private-user-images.githubusercontent.com/12345/98765432-${guid}${ext}?jwt=${token}`;
 
 describe("downloadCommentImages", () => {
+  const imageDir = join(tmpdir(), "github-images");
+  const imagePath = (filename: string) => join(imageDir, filename);
+  let savedRunnerTemp: string | undefined;
+
   let consoleLogSpy: any;
   let consoleWarnSpy: any;
   let consoleErrorSpy: any;
@@ -33,6 +39,9 @@ describe("downloadCommentImages", () => {
   let fetchSpy: any;
 
   beforeEach(() => {
+    savedRunnerTemp = process.env.RUNNER_TEMP;
+    delete process.env.RUNNER_TEMP;
+
     // Spy on console methods
     consoleLogSpy = spyOn(console, "log").mockImplementation(() => {});
     consoleWarnSpy = spyOn(console, "warn").mockImplementation(() => {});
@@ -47,6 +56,9 @@ describe("downloadCommentImages", () => {
   });
 
   afterEach(() => {
+    if (savedRunnerTemp === undefined) delete process.env.RUNNER_TEMP;
+    else process.env.RUNNER_TEMP = savedRunnerTemp;
+
     consoleLogSpy.mockRestore();
     consoleWarnSpy.mockRestore();
     consoleErrorSpy.mockRestore();
@@ -78,7 +90,18 @@ describe("downloadCommentImages", () => {
 
     await downloadCommentImages(mockOctokit, "owner", "repo", comments);
 
-    expect(fsMkdirSpy).toHaveBeenCalledWith("/tmp/github-images", {
+    expect(fsMkdirSpy).toHaveBeenCalledWith(imageDir, {
+      recursive: true,
+    });
+  });
+
+  test("uses a supplied runner temp containing spaces", async () => {
+    const runnerTemp = join(tmpdir(), "runner temp with spaces");
+    process.env.RUNNER_TEMP = runnerTemp;
+
+    await downloadCommentImages(createMockOctokit(), "owner", "repo", []);
+
+    expect(fsMkdirSpy).toHaveBeenCalledWith(join(runnerTemp, "github-images"), {
       recursive: true,
     });
   });
@@ -153,20 +176,18 @@ describe("downloadCommentImages", () => {
       signal: expect.any(AbortSignal),
     });
     expect(fsWriteFileSpy).toHaveBeenCalledWith(
-      "/tmp/github-images/image-1704067200000-0.png",
+      imagePath("image-1704067200000-0.png"),
       Buffer.from(mockArrayBuffer),
     );
 
     expect(result.size).toBe(1);
-    expect(result.get(imageUrl)).toBe(
-      "/tmp/github-images/image-1704067200000-0.png",
-    );
+    expect(result.get(imageUrl)).toBe(imagePath("image-1704067200000-0.png"));
     expect(consoleLogSpy).toHaveBeenCalledWith(
       "Found 1 image(s) in issue_comment 123",
     );
     expect(consoleLogSpy).toHaveBeenCalledWith(`Downloading ${imageUrl}...`);
     expect(consoleLogSpy).toHaveBeenCalledWith(
-      "✓ Saved: /tmp/github-images/image-1704067200000-0.png",
+      `✓ Saved: ${imagePath("image-1704067200000-0.png")}`,
     );
   });
 
@@ -210,12 +231,10 @@ describe("downloadCommentImages", () => {
     );
 
     expect(fsWriteFileSpy).toHaveBeenCalledWith(
-      "/tmp/github-images/image-1704067200000-0.jpg",
+      imagePath("image-1704067200000-0.jpg"),
       Buffer.from(jpegBytes.buffer),
     );
-    expect(result.get(imageUrl)).toBe(
-      "/tmp/github-images/image-1704067200000-0.jpg",
-    );
+    expect(result.get(imageUrl)).toBe(imagePath("image-1704067200000-0.jpg"));
   });
 
   test("should handle review comments", async () => {
@@ -258,9 +277,7 @@ describe("downloadCommentImages", () => {
       mediaType: { format: "full+json" },
     });
 
-    expect(result.get(imageUrl)).toBe(
-      "/tmp/github-images/image-1704067200000-0.jpg",
-    );
+    expect(result.get(imageUrl)).toBe(imagePath("image-1704067200000-0.jpg"));
   });
 
   test("should handle review bodies", async () => {
@@ -305,9 +322,7 @@ describe("downloadCommentImages", () => {
       mediaType: { format: "full+json" },
     });
 
-    expect(result.get(imageUrl)).toBe(
-      "/tmp/github-images/image-1704067200000-0.png",
-    );
+    expect(result.get(imageUrl)).toBe(imagePath("image-1704067200000-0.png"));
   });
 
   test("should handle issue bodies", async () => {
@@ -350,9 +365,7 @@ describe("downloadCommentImages", () => {
       mediaType: { format: "full+json" },
     });
 
-    expect(result.get(imageUrl)).toBe(
-      "/tmp/github-images/image-1704067200000-0.gif",
-    );
+    expect(result.get(imageUrl)).toBe(imagePath("image-1704067200000-0.gif"));
     expect(consoleLogSpy).toHaveBeenCalledWith(
       "Found 1 image(s) in issue_body 200",
     );
@@ -398,9 +411,7 @@ describe("downloadCommentImages", () => {
       mediaType: { format: "full+json" },
     });
 
-    expect(result.get(imageUrl)).toBe(
-      "/tmp/github-images/image-1704067200000-0.webp",
-    );
+    expect(result.get(imageUrl)).toBe(imagePath("image-1704067200000-0.webp"));
     expect(consoleLogSpy).toHaveBeenCalledWith(
       "Found 1 image(s) in pr_body 300",
     );
@@ -443,12 +454,8 @@ describe("downloadCommentImages", () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(result.size).toBe(2);
-    expect(result.get(imageUrl1)).toBe(
-      "/tmp/github-images/image-1704067200000-0.png",
-    );
-    expect(result.get(imageUrl2)).toBe(
-      "/tmp/github-images/image-1704067200000-1.jpg",
-    );
+    expect(result.get(imageUrl1)).toBe(imagePath("image-1704067200000-0.png"));
+    expect(result.get(imageUrl2)).toBe(imagePath("image-1704067200000-1.jpg"));
     expect(consoleLogSpy).toHaveBeenCalledWith(
       "Found 2 image(s) in issue_comment 999",
     );
@@ -497,12 +504,8 @@ describe("downloadCommentImages", () => {
     expect(fetchSpy).toHaveBeenNthCalledWith(2, signedUrl2, {
       signal: expect.any(AbortSignal),
     });
-    expect(result.get(imageUrl1)).toBe(
-      "/tmp/github-images/image-1704067200000-0.png",
-    );
-    expect(result.get(imageUrl2)).toBe(
-      "/tmp/github-images/image-1704067200000-1.png",
-    );
+    expect(result.get(imageUrl1)).toBe(imagePath("image-1704067200000-0.png"));
+    expect(result.get(imageUrl2)).toBe(imagePath("image-1704067200000-1.png"));
   });
 
   test("should match asset identifiers case-insensitively", async () => {
@@ -541,9 +544,7 @@ describe("downloadCommentImages", () => {
     expect(fetchSpy).toHaveBeenCalledWith(signedUrl, {
       signal: expect.any(AbortSignal),
     });
-    expect(result.get(imageUrl)).toBe(
-      "/tmp/github-images/image-1704067200000-0.png",
-    );
+    expect(result.get(imageUrl)).toBe(imagePath("image-1704067200000-0.png"));
   });
 
   test("should skip an image whose signed URL refers to a different asset", async () => {
@@ -712,9 +713,7 @@ describe("downloadCommentImages", () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1); // Only downloaded once
     expect(result.size).toBe(1);
-    expect(result.get(imageUrl)).toBe(
-      "/tmp/github-images/image-1704067200000-0.png",
-    );
+    expect(result.get(imageUrl)).toBe(imagePath("image-1704067200000-0.png"));
   });
 
   test("should handle missing HTML body", async () => {
@@ -958,7 +957,7 @@ describe("downloadCommentImages", () => {
         comments,
       );
       expect(result.get(url)).toBe(
-        `/tmp/github-images/image-${1704067200000 + callIndex}-0${ext}`,
+        imagePath(`image-${1704067200000 + callIndex}-0${ext}`),
       );
 
       // Reset for next iteration
@@ -1004,9 +1003,7 @@ describe("downloadCommentImages", () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(result.size).toBe(1);
-    expect(result.get(imageUrl1)).toBe(
-      "/tmp/github-images/image-1704067200000-0.png",
-    );
+    expect(result.get(imageUrl1)).toBe(imagePath("image-1704067200000-0.png"));
     expect(result.get(imageUrl2)).toBeUndefined();
     expect(consoleWarnSpy).toHaveBeenCalledWith(
       `No matching signed URL found for ${imageUrl2}, skipping`,
@@ -1060,20 +1057,18 @@ describe("downloadCommentImages", () => {
       signal: expect.any(AbortSignal),
     });
     expect(fsWriteFileSpy).toHaveBeenCalledWith(
-      "/tmp/github-images/image-1704067200000-0.png",
+      imagePath("image-1704067200000-0.png"),
       Buffer.from(mockArrayBuffer),
     );
 
     expect(result.size).toBe(1);
-    expect(result.get(imageUrl)).toBe(
-      "/tmp/github-images/image-1704067200000-0.png",
-    );
+    expect(result.get(imageUrl)).toBe(imagePath("image-1704067200000-0.png"));
     expect(consoleLogSpy).toHaveBeenCalledWith(
       "Found 1 image(s) in issue_comment 777",
     );
     expect(consoleLogSpy).toHaveBeenCalledWith(`Downloading ${imageUrl}...`);
     expect(consoleLogSpy).toHaveBeenCalledWith(
-      "✓ Saved: /tmp/github-images/image-1704067200000-0.png",
+      `✓ Saved: ${imagePath("image-1704067200000-0.png")}`,
     );
   });
 
@@ -1114,12 +1109,8 @@ describe("downloadCommentImages", () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(result.size).toBe(2);
-    expect(result.get(imageUrl1)).toBe(
-      "/tmp/github-images/image-1704067200000-0.jpg",
-    );
-    expect(result.get(imageUrl2)).toBe(
-      "/tmp/github-images/image-1704067200000-1.png",
-    );
+    expect(result.get(imageUrl1)).toBe(imagePath("image-1704067200000-0.jpg"));
+    expect(result.get(imageUrl2)).toBe(imagePath("image-1704067200000-1.png"));
     expect(consoleLogSpy).toHaveBeenCalledWith(
       "Found 2 image(s) in issue_comment 888",
     );
@@ -1165,11 +1156,9 @@ describe("downloadCommentImages", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(result.size).toBe(2);
     expect(result.get(markdownUrl)).toBe(
-      "/tmp/github-images/image-1704067200000-0.png",
+      imagePath("image-1704067200000-0.png"),
     );
-    expect(result.get(htmlUrl)).toBe(
-      "/tmp/github-images/image-1704067200000-1.jpg",
-    );
+    expect(result.get(htmlUrl)).toBe(imagePath("image-1704067200000-1.jpg"));
     expect(consoleLogSpy).toHaveBeenCalledWith(
       "Found 2 image(s) in issue_comment 999",
     );
@@ -1210,9 +1199,7 @@ describe("downloadCommentImages", () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1); // Only downloaded once
     expect(result.size).toBe(1);
-    expect(result.get(imageUrl)).toBe(
-      "/tmp/github-images/image-1704067200000-0.png",
-    );
+    expect(result.get(imageUrl)).toBe(imagePath("image-1704067200000-0.png"));
     expect(consoleLogSpy).toHaveBeenCalledWith(
       "Found 1 image(s) in issue_comment 1000",
     );
@@ -1253,9 +1240,7 @@ describe("downloadCommentImages", () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(result.size).toBe(1);
-    expect(result.get(imageUrl)).toBe(
-      "/tmp/github-images/image-1704067200000-0.webp",
-    );
+    expect(result.get(imageUrl)).toBe(imagePath("image-1704067200000-0.webp"));
     expect(consoleLogSpy).toHaveBeenCalledWith(
       "Found 1 image(s) in issue_comment 1001",
     );

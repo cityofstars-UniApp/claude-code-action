@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 
-import { describe, test, expect, beforeAll } from "bun:test";
+import { describe, test, expect } from "bun:test";
 import {
   extractUserRequestFromContext,
   generatePrompt,
@@ -11,10 +11,6 @@ import {
 } from "../src/create-prompt";
 import type { PreparedContext } from "../src/create-prompt";
 import { createMockContext } from "./mockContext";
-
-beforeAll(() => {
-  process.env.GITHUB_ACTION_PATH = "/test/action/path";
-});
 
 describe("generatePrompt", () => {
   const mockGitHubData = {

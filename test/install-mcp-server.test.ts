@@ -10,6 +10,7 @@ describe("prepareMcpConfig", () => {
   let setFailedSpy: any;
   let processExitSpy: any;
   let fetchSpy: any;
+  let savedActionPath: string | undefined;
 
   // Create a mock context for tests
   const mockContext: ParsedGitHubContext = {
@@ -74,12 +75,13 @@ describe("prepareMcpConfig", () => {
     );
 
     // Set up required environment variables
-    if (!process.env.GITHUB_ACTION_PATH) {
-      process.env.GITHUB_ACTION_PATH = "/test/action/path";
-    }
+    savedActionPath = process.env.GITHUB_ACTION_PATH;
+    process.env.GITHUB_ACTION_PATH = "/test/action/path";
   });
 
   afterEach(() => {
+    if (savedActionPath === undefined) delete process.env.GITHUB_ACTION_PATH;
+    else process.env.GITHUB_ACTION_PATH = savedActionPath;
     consoleInfoSpy.mockRestore();
     consoleWarningSpy.mockRestore();
     setFailedSpy.mockRestore();

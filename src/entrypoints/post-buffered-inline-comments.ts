@@ -21,7 +21,7 @@ import { isEntityContext, type GitHubContext } from "../github/context";
 import { redactSecrets } from "../github/utils/sanitizer";
 import { getActionInput } from "./collect-inputs";
 import {
-  LEGACY_INLINE_COMMENT_BUFFER_PATH,
+  legacyInlineCommentBufferPath,
   assertExplicitBufferPath,
   dedupeBufferedComments,
   readBufferedComments,
@@ -126,7 +126,7 @@ function resolveBufferPath(
   }
 
   if (policy === "legacy-claude") {
-    return LEGACY_INLINE_COMMENT_BUFFER_PATH;
+    return legacyInlineCommentBufferPath();
   }
 
   throw new InlineCommentPolicyError(

@@ -81,6 +81,7 @@ import { validateEnvironmentVariables } from "../../base-action/src/validate-env
 import { setupClaudeCodeSettings } from "../../base-action/src/setup-claude-code-settings";
 import { installPlugins } from "../../base-action/src/install-plugins";
 import { preparePrompt } from "../../base-action/src/prepare-prompt";
+import { actionTempRoot } from "../../base-action/src/temp-paths";
 import {
   onCancel,
   registerAsyncCancellation,
@@ -963,7 +964,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
 
       const promptFile =
         process.env.INPUT_PROMPT_FILE ||
-        `${process.env.RUNNER_TEMP}/claude-prompts/claude-prompt.txt`;
+        join(actionTempRoot(), "claude-prompts", "claude-prompt.txt");
       const promptConfig = await preparePrompt({
         prompt: "",
         promptFile,

@@ -69,10 +69,19 @@ describe("inline comment buffer paths", () => {
     );
   });
 
-  test("keeps the legacy path when the server environment has none", () => {
-    expect(readInlineCommentServerConfig(process.env).bufferPath).toBe(
-      "/tmp/inline-comments-buffer.jsonl",
-    );
+  test("uses the OS temp directory when the server has no runner temp or buffer path", () => {
+    expect(
+      readInlineCommentServerConfig({ ...process.env, RUNNER_TEMP: undefined })
+        .bufferPath,
+    ).toBe(join(tmpdir(), "inline-comments-buffer.jsonl"));
+  });
+
+  test("uses the supplied runner temp for the legacy buffer", () => {
+    const runnerTemp = join(tmpdir(), "runner temp with spaces");
+    expect(
+      readInlineCommentServerConfig({ ...process.env, RUNNER_TEMP: runnerTemp })
+        .bufferPath,
+    ).toBe(join(runnerTemp, "inline-comments-buffer.jsonl"));
   });
 
   test("accepts an explicit run-scoped server path", () => {

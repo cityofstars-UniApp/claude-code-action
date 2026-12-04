@@ -1,5 +1,6 @@
 import fs from "fs/promises";
 import path from "path";
+import { actionTempRoot } from "../../../base-action/src/temp-paths";
 import type { Octokits } from "../api/client";
 import { GITHUB_SERVER_URL } from "../api/config";
 
@@ -104,7 +105,7 @@ export async function downloadCommentImages(
 ): Promise<Map<string, string>> {
   const urlToPathMap = new Map<string, string>();
   const timeoutMs = options.timeoutMs ?? DEFAULT_IMAGE_DOWNLOAD_TIMEOUT_MS;
-  const downloadsDir = "/tmp/github-images";
+  const downloadsDir = path.join(actionTempRoot(), "github-images");
 
   await fs.mkdir(downloadsDir, { recursive: true });
 

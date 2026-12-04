@@ -1,16 +1,12 @@
 #!/usr/bin/env bun
 
-import { describe, expect, test, beforeAll } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { generatePrompt } from "../src/create-prompt";
 import type { PreparedContext } from "../src/create-prompt";
 import {
   commitFilesPayloadSchema,
   deleteFilesPayloadSchema,
 } from "../src/mcp/github-file-ops-schemas";
-
-beforeAll(() => {
-  process.env.GITHUB_ACTION_PATH = "/test/action/path";
-});
 
 const mockGitHubData = {
   contextData: {

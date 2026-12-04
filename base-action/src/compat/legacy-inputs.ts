@@ -12,6 +12,7 @@
 import { readFile, stat } from "fs/promises";
 import { isAbsolute, resolve } from "path";
 import { z } from "zod";
+import { legacyInlinePromptPath } from "../temp-paths";
 
 import {
   ContractValidationError,
@@ -181,7 +182,6 @@ const EXECUTION_FORMATS = ["auto", "legacy-claude", "normalized-v1"] as const;
 type ExecutionFormat = (typeof EXECUTION_FORMATS)[number];
 
 const NEW_CONTRACT_DEFAULT_TIMEOUT_SECONDS = 1800;
-const LEGACY_INLINE_PROMPT_PATH = "/tmp/claude-action/prompt.txt";
 const MAX_AGENT_CONFIG_BYTES = 1024 * 1024;
 
 /**
@@ -258,6 +258,7 @@ export async function normalizeAgentInputs(
     cwd,
     newContract,
     options.generatedPromptPath,
+    raw,
   );
 
   if (!newContract) {
@@ -488,6 +489,7 @@ function buildPromptIntent(
   cwd: string,
   newContract: boolean,
   generatedPromptPath: string | undefined,
+  env: Readonly<Record<string, string | undefined>>,
 ): PromptIntent | undefined {
   const promptFile = reader.get(F.promptFile).value;
   const prompt = reader.get(F.prompt).value;
@@ -507,7 +509,7 @@ function buildPromptIntent(
     return {
       kind: "inline",
       text: prompt,
-      requestFile: LEGACY_INLINE_PROMPT_PATH,
+      requestFile: legacyInlinePromptPath(env),
     };
   }
 

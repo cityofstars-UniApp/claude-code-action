@@ -396,8 +396,6 @@ describe("agent run artifacts to report and comment", () => {
     async (backend) => {
       const chain = await runChain(backend, "success");
 
-      process.env.GITHUB_ACTION_PATH =
-        process.env.GITHUB_ACTION_PATH ?? "/action";
       const mcpConfig = JSON.parse(
         await prepareMcpConfig({
           githubToken: "token",

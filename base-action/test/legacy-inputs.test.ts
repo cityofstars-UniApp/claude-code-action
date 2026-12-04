@@ -154,16 +154,22 @@ describe("legacy Claude selection", () => {
     expect(result.legacyOptions.plugins).toBe("a@market");
   });
 
-  test("legacy inline prompt keeps the historical fixed path", async () => {
+  test("legacy inline prompt uses the runner temp or falls back to the OS temp", async () => {
     const root = makeRoot();
-    const result = asLegacy(
-      await normalizeAgentInputs({ prompt: "do it" }, { cwd: root }),
-    );
-    expect(result.promptIntent).toEqual({
-      kind: "inline",
-      text: "do it",
-      requestFile: "/tmp/claude-action/prompt.txt",
-    });
+    const runnerTemp = join(root, "runner temp with spaces");
+    for (const temp of [undefined, runnerTemp]) {
+      const result = asLegacy(
+        await normalizeAgentInputs(
+          { prompt: "do it", RUNNER_TEMP: temp },
+          { cwd: root },
+        ),
+      );
+      expect(result.promptIntent).toEqual({
+        kind: "inline",
+        text: "do it",
+        requestFile: join(temp ?? tmpdir(), "claude-action", "prompt.txt"),
+      });
+    }
   });
 
   test("legacy prompt and prompt_file remain mutually exclusive", async () => {

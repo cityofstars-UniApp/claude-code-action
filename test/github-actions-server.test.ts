@@ -1,5 +1,5 @@
 import { describe, test, expect, afterEach } from "bun:test";
-import { readFile, rm } from "fs/promises";
+import { mkdtemp, readFile, rm } from "fs/promises";
 import os from "os";
 import path from "path";
 import { downloadJobLog } from "../src/mcp/github-actions-server";
@@ -8,11 +8,8 @@ import type { Octokit } from "@octokit/rest";
 describe("downloadJobLog", () => {
   const tmpDirs: string[] = [];
 
-  const makeRunnerTemp = () => {
-    const dir = path.join(
-      os.tmpdir(),
-      `download-job-log-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    );
+  const makeRunnerTemp = async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "download job log "));
     tmpDirs.push(dir);
     return dir;
   };
@@ -49,7 +46,7 @@ describe("downloadJobLog", () => {
 
   test("rejects with a timeout instead of hanging when the download stalls", async () => {
     const { client, getSignal } = createStallingClient();
-    const runnerTemp = makeRunnerTemp();
+    const runnerTemp = await makeRunnerTemp();
 
     await expect(
       downloadJobLog(
@@ -64,7 +61,7 @@ describe("downloadJobLog", () => {
   });
 
   test("writes the log to disk and clears the timeout when the download succeeds", async () => {
-    const runnerTemp = makeRunnerTemp();
+    const runnerTemp = await makeRunnerTemp();
     const client = {
       actions: {
         downloadJobLogsForWorkflowRun: async (params: {
@@ -83,7 +80,9 @@ describe("downloadJobLog", () => {
       30_000,
     );
 
-    expect(result.path).toBe(`${runnerTemp}/github-ci-logs/job-456.log`);
+    expect(result.path).toBe(
+      path.join(runnerTemp, "github-ci-logs", "job-456.log"),
+    );
     expect(result.size_bytes).toBe(
       Buffer.byteLength("log line 1\nlog line 2\n", "utf-8"),
     );

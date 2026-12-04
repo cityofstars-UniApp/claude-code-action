@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { execFileSync } from "child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
@@ -155,7 +157,7 @@ describe("in a shallow checkout of the default branch", () => {
 
   beforeEach(() => {
     originalCwd = process.cwd();
-    dir = mkdtempSync(join("/tmp", "config-branch-"));
+    dir = mkdtempSync(join(tmpdir(), "config-branch-"));
     const source = join(dir, "source");
     git(dir, "init", "-b", "trunk", source);
     git(source, "config", "uploadpack.allowAnySHA1InWant", "true");
@@ -170,7 +172,7 @@ describe("in a shallow checkout of the default branch", () => {
 
     const checkout = join(dir, "checkout");
     git(dir, "init", checkout);
-    git(checkout, "remote", "add", "origin", `file://${source}`);
+    git(checkout, "remote", "add", "origin", pathToFileURL(source).href);
     git(checkout, "fetch", "--depth=1", "origin", "trunk");
     git(checkout, "checkout", "-B", "trunk", "origin/trunk");
     process.chdir(checkout);
@@ -248,7 +250,7 @@ describe("in a shallow checkout whose history contains the config branch", () =>
     "the base can still be compared (tag in the history: %p, commits since: %p)",
     (withTag, commitsSince) => {
       const originalCwd = process.cwd();
-      const dir = mkdtempSync(join("/tmp", "config-branch-"));
+      const dir = mkdtempSync(join(tmpdir(), "config-branch-"));
       const git = (cwd: string, ...args: string[]) =>
         execFileSync(
           "git",
@@ -283,7 +285,7 @@ describe("in a shallow checkout whose history contains the config branch", () =>
         for (let i = 0; i < commitsSince; i++) commit(`later-${i}`);
 
         git(dir, "init", checkout);
-        git(checkout, "remote", "add", "origin", `file://${source}`);
+        git(checkout, "remote", "add", "origin", pathToFileURL(source).href);
         git(checkout, "fetch", "--depth=1", "origin", "trunk");
         git(checkout, "fetch", "--depth=8", "origin", head);
         git(checkout, "checkout", "--detach", head);
