@@ -16,7 +16,7 @@ This page covers the root Action and the fork's repository workflows. Start with
 
 - Run every job that invokes an agent on `ubuntu-24.04-firewall`; do not move it to a self-hosted runner or a generic hosted runner.
 - Keep `.github/egress-firewall.yaml` at `mode: enforce`. Add only exact hosts required by the selected model provider, setup tools, and gateway routes; never use a wildcard.
-- Claude steps keep `--permission-mode auto`. Managed Codex and CodeBuddy steps use their own sandbox profiles and must not receive Claude-only inputs or `ANTHROPIC_*`/`CLAUDE_*` variables. The workflow hardening check audits both conditions.
+- Claude steps keep `--permission-mode auto` and receive only Claude role credentials. Codex and CodeBuddy steps must not receive Claude-only inputs or `ANTHROPIC_*`/`CLAUDE_*` variables. The workflow hardening check audits both conditions.
 - Pin cross-repository workflows and Action references to reviewed full commits. A reusable workflow cannot safely claim to test an arbitrary remote branch.
 - See [Verification status](./README.md#verification-status) for checks still pending on the hosted runner. Local fixtures do not verify real model authentication or hosted isolation.
 
@@ -265,7 +265,7 @@ Commits will show as verified and attributed to the GitHub account that owns the
 
 **CRITICAL: Never hardcode your Anthropic API key or OAuth token in workflow files!**
 
-The same rule applies to `CODEX_API_KEY`, `CODEBUDDY_API_KEY`, and the two Codex gateway keys. Codex and CodeBuddy credentials belong in repository secrets, not variables or checked-in config. The gateway host keeps `CODEX_MAIN_API_KEY` and `CODEX_SUBAGENT_API_KEY` out of the CLI environment.
+The same rule applies to `CODEX_MAIN_API_KEY`, `CODEX_SUBAGENT_API_KEY`, `CLAUDE_MAIN_API_KEY`, `CLAUDE_SUBAGENT_API_KEY`, and `CODEBUDDY_API_KEY`. Model credentials belong in repository secrets, not variables or checked-in config. A direct route gives the CLI only the selected provider key. A gateway route keeps both upstream keys in the host and gives the CLI a per-run loopback token.
 
 Your authentication credentials must always be stored in GitHub secrets to prevent unauthorized access:
 

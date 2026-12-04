@@ -8,7 +8,7 @@
 
 ## Claude compatibility reference
 
-For this fork's `@agent` workflows, start with the [repository usage guide](usage.md#repository-workflows) and [configuration checklist](configuration.md#what-to-configure). Selecting Claude for a PR uses the [managed Messages gateway](../base-action/backend/claude.md#managed-claude-messages-gateway), not the direct Action settings below.
+For this fork's `@agent` workflows, start with the [repository usage guide](usage.md#repository-workflows) and [configuration checklist](configuration.md#what-to-configure). Selecting Claude for a PR uses the [managed model and Messages path](../base-action/backend/claude.md#managed-messages-gateway), not the direct Action settings below.
 
 ### Direct Action calls
 

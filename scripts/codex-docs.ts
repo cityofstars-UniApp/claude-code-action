@@ -1,15 +1,21 @@
 import { agentCliArguments } from "../base-action/src/backends/cli-stream";
-import {
-  gatewayCliOptions,
-  loadCodexGatewayProfile,
-} from "../src/codex/gateway-config";
+import { gatewayCliOptions } from "../src/codex/gateway-config";
+import { resolveModelPair } from "../src/providers/model-routing";
 
-function gatewayOptions(profile = loadCodexGatewayProfile()) {
-  return gatewayCliOptions(
-    "http://127.0.0.1:<port>/v1",
-    "/<runtime-dir>/codex-model-catalog.json",
-    profile.subagent.model,
+function modelPair() {
+  return resolveModelPair(
+    "codex",
+    "allin-ai/gpt-6.2-sol",
+    "opencode/deepseek-v4.1-flash",
   );
+}
+
+function gatewayOptions(pair = modelPair()) {
+  return gatewayCliOptions({
+    baseUrl: "http://127.0.0.1:<port>/v1",
+    catalogPath: "/<runtime-dir>/codex-model-catalog.json",
+    subagentModel: pair.sub.metadata,
+  });
 }
 
 function renderInvocation(args: string[]): string {
@@ -31,25 +37,37 @@ function renderInvocation(args: string[]): string {
 }
 
 function renderExamples() {
-  const profile = loadCodexGatewayProfile();
+  const single = resolveModelPair("codex", "allin-ai/gpt-6.2-sol", "");
+  const dual = modelPair();
   const examples = [
     {
-      title: "Issue run with a model override",
+      title: "Issue run with allin-ai/gpt-6.2-sol",
       args: agentCliArguments("codex", {
         readOnly: false,
-        model: "<model-id>",
+        model: single.main.model,
+        codexConfigOverrides: gatewayCliOptions({
+          baseUrl: single.main.endpoint,
+          catalogPath: "/<runtime-dir>/codex-model-catalog.json",
+        }),
       }),
     },
     {
-      title: "Reusable run with the CLI default model",
-      args: agentCliArguments("codex", { readOnly: true }),
-    },
-    {
-      title: "Reusable run with the gateway enabled",
+      title: "Reusable run with allin-ai/gpt-6.2-sol",
       args: agentCliArguments("codex", {
         readOnly: true,
-        model: profile.main.model.slug,
-        codexConfigOverrides: gatewayOptions(profile),
+        model: single.main.model,
+        codexConfigOverrides: gatewayCliOptions({
+          baseUrl: single.main.endpoint,
+          catalogPath: "/<runtime-dir>/codex-model-catalog.json",
+        }),
+      }),
+    },
+    {
+      title: "Reusable run with the two-provider gateway",
+      args: agentCliArguments("codex", {
+        readOnly: true,
+        model: dual.main.model,
+        codexConfigOverrides: gatewayOptions(dual),
       }),
     },
   ];
@@ -61,15 +79,14 @@ function renderExamples() {
 }
 
 function renderRoutes() {
-  const { main, subagent } = loadCodexGatewayProfile();
+  const pair = modelPair();
   return [
-    "| Role | Responses base URL | Catalog model |",
+    "| Role | Provider/model | Responses base URL |",
     "| --- | --- | --- |",
-    `| Main | \`${main.baseUrl}\` | \`${main.model.slug}\` |`,
-    `| Subagent | \`${subagent.baseUrl}\` | \`${subagent.model.slug}\` |`,
+    `| Main | \`${pair.main.reference}\` | \`${pair.main.endpoint}\` |`,
+    `| Subagent | \`${pair.sub.reference}\` | \`${pair.sub.endpoint}\` |`,
   ].join("\n");
 }
-
 function renderOverrides() {
   const args = gatewayOptions();
   const rows: string[] = [];

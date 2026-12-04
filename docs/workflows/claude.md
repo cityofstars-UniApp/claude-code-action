@@ -15,7 +15,9 @@
 
 <!-- END GENERATED: workflow-triggers -->
 
-The workflow-level condition requires `@agent` in the comment or review body, or in an Issue title or body. Comment and PR-review events use `AGENT_BACKEND`, with an empty value selecting `codex`. `issues.opened` and `issues.assigned` retain the legacy Claude path. Assignment requires an `assignee_trigger`, which this workflow leaves unset.
+The workflow-level condition requires `@agent` in the comment or review body, or in an Issue title or body. Ordinary Issue comments, PR mentions, and submitted PR reviews select `AGENT_BACKEND`; an empty value means `codex`. The legacy `issues.opened` and `issues.assigned` events continue through the direct Claude compatibility path.
+
+The `fork-check` job resolves PR identity before any agent job starts. Same-repository PRs continue. Fork PRs stop. The Action separately validates the event, trigger phrase, actor permissions, and repository restrictions.
 
 ## Jobs and permissions
 
@@ -33,38 +35,44 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 **Action calls**
 
-| Job / step                                             | Action reference                              | Declared condition                                                                                                               |
-| ------------------------------------------------------ | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `claude` / Checkout repository                         | `actions/checkout@v6`                         | —                                                                                                                                |
-| `claude` / `claude`<br>Run Claude Code                 | `cityofstars-UniApp/claude-code-action@codex` | `github.event_name == 'issues' \|\| (steps.select.outputs.backend == 'claude' && vars.CLAUDE_GATEWAY_ENABLED != 'true')`         |
-| `claude` / `claude-managed`<br>Run managed Claude Code | `cityofstars-UniApp/claude-code-action@codex` | `steps.select.outputs.backend == 'claude' && vars.CLAUDE_GATEWAY_ENABLED == 'true'`                                              |
-| `claude` / `codex`<br>Run Codex                        | `cityofstars-UniApp/claude-code-action@codex` | `github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'codex'`     |
-| `claude` / `codebuddy`<br>Run CodeBuddy                | `cityofstars-UniApp/claude-code-action@codex` | `github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'codebuddy'` |
-| `pr-mention` / Checkout the default branch             | `actions/checkout@v6`                         | —                                                                                                                                |
-| `pr-mention` / `claude`<br>Run Claude Code             | `cityofstars-UniApp/claude-code-action@codex` | `steps.select.outputs.backend == 'claude'`                                                                                       |
-| `pr-mention` / `codex`<br>Run Codex                    | `cityofstars-UniApp/claude-code-action@codex` | `steps.select.outputs.backend == 'codex'`                                                                                        |
-| `pr-mention` / `codebuddy`<br>Run CodeBuddy            | `cityofstars-UniApp/claude-code-action@codex` | `steps.select.outputs.backend == 'codebuddy'`                                                                                    |
+| Job / step                                                     | Action reference                              | Declared condition                                                                                                               |
+| -------------------------------------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `claude` / Checkout repository                                 | `actions/checkout@v6`                         | —                                                                                                                                |
+| `claude` / `claude-legacy`<br>Run Claude Code for Issue events | `cityofstars-UniApp/claude-code-action@codex` | `github.event_name == 'issues'`                                                                                                  |
+| `claude` / `claude`<br>Run managed Claude Code                 | `cityofstars-UniApp/claude-code-action@codex` | `github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'claude'`    |
+| `claude` / `codex`<br>Run Codex                                | `cityofstars-UniApp/claude-code-action@codex` | `github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'codex'`     |
+| `claude` / `codebuddy`<br>Run CodeBuddy                        | `cityofstars-UniApp/claude-code-action@codex` | `github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'codebuddy'` |
+| `pr-mention` / Checkout the default branch                     | `actions/checkout@v6`                         | —                                                                                                                                |
+| `pr-mention` / `claude`<br>Run Claude Code                     | `cityofstars-UniApp/claude-code-action@codex` | `steps.select.outputs.backend == 'claude'`                                                                                       |
+| `pr-mention` / `codex`<br>Run Codex                            | `cityofstars-UniApp/claude-code-action@codex` | `steps.select.outputs.backend == 'codex'`                                                                                        |
+| `pr-mention` / `codebuddy`<br>Run CodeBuddy                    | `cityofstars-UniApp/claude-code-action@codex` | `steps.select.outputs.backend == 'codebuddy'`                                                                                    |
 
 <!-- END GENERATED: workflow-jobs -->
 
-`fork-check` resolves the pull request and lets only same-repository heads continue; ordinary Issue events pass without a PR lookup. The `claude` job handles ordinary Issue work, while `pr-mention` handles PR comments and reviews. The Action separately validates the trigger and actor. Every managed step uses the job's built-in token. [Egress policy](../../.github/egress-firewall.yaml)
+The `claude` job handles ordinary Issue work with `contents: write`, `pull-requests: write`, `issues: write`, and `actions: read`. Managed ordinary Issue comments can publish a tracking comment and a task branch after a successful change. Opened and assigned Issue events use the legacy Claude step with `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`. The `pr-mention` job uses `contents: read` and `pull-requests: write`. It analyzes a host-provided diff without checking out the PR branch and publishes a reply or `COMMENT` review.
+
+Every Agent job runs on `ubuntu-24.04-firewall` and uses the job's built-in token. New comments and reviews are published as `github-actions[bot]`.
 
 ## Settings and Action calls
 
-The selectors accept `claude`, `codex`, and `codebuddy`; an invalid value fails before a backend runs. Each backend is a separate literal Action step so workflow hardening can inspect its inputs independently.
+For ordinary Issue comments, the selector accepts `claude`, `codex`, and `codebuddy`. An invalid value fails before a backend starts. Each managed backend is a separate literal Action step so workflow hardening can audit its inputs independently. Opened and assigned Issue events bypass the selector and use the legacy direct Claude step.
 
-All backend steps use the job's built-in token without an explicit token input. New tracking comments are posted as `github-actions[bot]`.
+Codex and Claude accept provider/model role references. One filled role is copied to the other; both empty fails. The host chooses direct or loopback gateway routing from the catalog provider and effective role keys. There is no gateway switch.
 
-See the [root Action reference](../actions/root-action.md#inputs-and-runtime-mapping) for input defaults and environment mappings.
+| Backend   | GitHub settings                                                                                               | Action call                                                                                                       |
+| --------- | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Claude    | `AGENT_BACKEND=claude`; `CLAUDE_MAIN_MODEL`, optional `CLAUDE_SUBAGENT_MODEL`; matching Claude role keys      | Passes the managed Claude role models and keys, `managed_cli: "true"`, and `claude_args: --permission-mode auto`. |
+| Codex     | `AGENT_BACKEND=codex` or empty; `CODEX_MAIN_MODEL`, optional `CODEX_SUBAGENT_MODEL`; matching Codex role keys | Passes the managed Codex role models and keys and `managed_cli: "true"`.                                          |
+| CodeBuddy | `AGENT_BACKEND=codebuddy`; optional `CODEBUDDY_MODEL`; `CODEBUDDY_API_KEY`                                    | Passes the native model, key, and `managed_cli: "true"`.                                                          |
 
-| Backend   | GitHub settings                                                                                                                                   | Action call                                                                                                                   |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Claude    | `CLAUDE_GATEWAY_ENABLED=true`, `CLAUDE_GATEWAY_MAIN_MODEL`, and the two Claude gateway Secrets                                                    | Passes the managed gateway inputs and `claude_args` with the permission mode.                                                 |
-| Codex     | Optional `CODEX_MODEL`, `CODEX_API_KEY` for standard mode, or `CODEX_GATEWAY_ENABLED=true` with `CODEX_MAIN_API_KEY` and `CODEX_SUBAGENT_API_KEY` | Passes `model`, `managed_cli: "true"` and the selected credential inputs. The root Action forwards the key used by that mode. |
-| CodeBuddy | Optional `CODEBUDDY_MODEL` and `CODEBUDDY_API_KEY`                                                                                                | Passes `model`, `managed_cli: "true"` and `codebuddy_api_key`                                                                 |
+The catalog currently has no verified Allin Claude main-model ID. Claude custom runs fail until a reviewed Messages-capable catalog entry is added. `opencode/deepseek-v4.1-flash` is the current Messages-capable entry.
+
+See the [root Action reference](../actions/root-action.md#inputs-and-runtime-mapping) for input defaults and environment mappings. See [Configuration](../guides/configuration.md#model-selection) for the full routing table.
 
 ## Results
 
-Managed PR mentions use the backend settings above for Codex and CodeBuddy. For Claude, they require `CLAUDE_GATEWAY_ENABLED=true`, `CLAUDE_GATEWAY_MAIN_MODEL`, and both gateway secrets, `CLAUDE_MAIN_API_KEY` and `CLAUDE_SUBAGENT_API_KEY`. The Claude PR step passes `--permission-mode auto` and authenticates through the gateway. Ordinary Issue comments that select Claude can enable the same settings to use the managed task branch path. Gateway-off Claude compatibility uses an API key or OAuth token.
+For an Issue, the Action reports progress in a tracking comment. On managed success with changes, it commits and pushes a task branch and reports the branch in the comment and run summary. The maintainer opens the PR from that branch.
 
-For Issues, the Action reports progress in a tracking comment. On managed success with changes, the Action commits and pushes a task branch and reports it in the comment and run summary. The maintainer opens the PR from that branch. For PR mentions, the host publishes the response from the isolated review run. Hosted acceptance is pending. [Managed PR modes](../actions/root-action.md#managed-pr-modes)
+For a PR mention, the host publishes the model's validated reply. For automatic review, the host publishes a `COMMENT` review with only changed-line findings. The model process has no GitHub credentials and no writable PR checkout. The host does not approve, block, or merge the PR. Failed, cancelled, invalid, or stale results are not published.
+
+Hosted acceptance remains pending for real provider authentication, model delegation, isolation, and publication. [Verification status](../README.md#verification-status)

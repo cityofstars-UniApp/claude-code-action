@@ -1,21 +1,25 @@
 # Setup Guide
 
-This fork can run Claude, Codex, or CodeBuddy through repository workflows. Start with the [documentation index](./README.md), choose a path in [Usage](guides/usage.md#repository-workflows), and map repository variables and secrets in [Configuration](guides/configuration.md#repository-variables). GitHub-hosted acceptance for managed Codex and CodeBuddy is still pending; do not treat a local workflow check as evidence that a hosted run has passed.
+This fork can run Claude, Codex, or CodeBuddy through repository workflows. Start with the [documentation index](./README.md), choose a path in [Usage](guides/usage.md#repository-workflows), and map repository variables and secrets in [Configuration](guides/configuration.md#what-to-configure). GitHub-hosted acceptance remains pending for the managed paths.
 
 ## Hosted workflow setup
 
-The fork's workflows run on `ubuntu-24.04-firewall`, a GitHub-hosted runner that applies the calling repository's egress policy. Keep the repository's `.github/egress-firewall.yaml` at `mode: enforce` and add only the exact hosts the selected provider needs. For managed Codex, the standard route uses `api.openai.com`; gateway mode uses the upstream hosts from [Managed Codex Responses gateway](base-action/backend/codex.md#managed-codex-responses-gateway). Managed CodeBuddy uses `www.codebuddy.ai`. Other package and GitHub hosts are listed in the checked-in [firewall configuration](../.github/egress-firewall.yaml).
+The fork's workflows run on `ubuntu-24.04-firewall`, a GitHub-hosted runner that applies the calling repository's egress policy. Keep `.github/egress-firewall.yaml` at `mode: enforce` and add only the exact hosts the selected providers need. The current catalog uses `allincode.top`, `opencode.ai`, the CodeBuddy host, and GitHub/package hosts listed in the checked-in [firewall configuration](../.github/egress-firewall.yaml).
 
-Choose the workflow and credentials together:
+Set `AGENT_BACKEND`. An empty value means `codex`. Codex and Claude model roles use strict `provider/model` references from [`src/providers/model-catalog.json`](../src/providers/model-catalog.json). One role may be empty and is copied from the other. Both empty is an error. The host derives single-model, direct dual-model, or gateway routing from the model pair and role keys. A provider that requires a session header, such as OpenCode, always uses the loopback gateway.
 
-| Workflow path                                         | Repository variables                                                                                                                                       | Secrets                                                                                                                                |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Ordinary Issue comment with Codex or CodeBuddy        | `AGENT_BACKEND` (empty means codex) and optional `CODEX_MODEL` or `CODEBUDDY_MODEL`                                                                        | `CODEX_API_KEY` for standard Codex or `CODEBUDDY_API_KEY` for CodeBuddy                                                                |
-| Claude Issue and PR paths, including automatic review | `AGENT_BACKEND=claude`, `CLAUDE_GATEWAY_ENABLED=true`, and `CLAUDE_GATEWAY_MAIN_MODEL`                                                                     | `CLAUDE_MAIN_API_KEY` and `CLAUDE_SUBAGENT_API_KEY`                                                                                    |
-| Reusable prompt task                                  | The variables mapped by [examples/agent-run.yml](../examples/agent-run.yml), including `AGENT_INSTALL_POLICY` and `AGENT_TIMEOUT_SECONDS` for managed runs | `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` for Claude, `CODEX_API_KEY` for standard Codex, or `CODEBUDDY_API_KEY` for CodeBuddy. |
-| Codex gateway                                         | `CODEX_GATEWAY_ENABLED=true` for Issue comments or `codex_gateway_enabled: true` as a boolean input to a gateway-capable reusable revision                 | `CODEX_MAIN_API_KEY` and `CODEX_SUBAGENT_API_KEY`                                                                                      |
+| Workflow path                                      | Repository variables                                                                                                  | Secrets                                                      |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Ordinary Issue, PR mention, or automatic PR review | `AGENT_BACKEND`, plus the selected backend's main/subagent model roles                                                | The matching main/subagent role keys, or `CODEBUDDY_API_KEY` |
+| Codex single model                                 | `CODEX_MAIN_MODEL=allin-ai/gpt-6.2-sol`; leave `CODEX_SUBAGENT_MODEL` empty                                           | `CODEX_MAIN_API_KEY`                                         |
+| Codex two-provider run                             | `CODEX_MAIN_MODEL=allin-ai/gpt-6.2-sol`, `CODEX_SUBAGENT_MODEL=opencode/deepseek-v4.1-flash`                          | `CODEX_MAIN_API_KEY`, `CODEX_SUBAGENT_API_KEY`               |
+| Claude single model                                | `AGENT_BACKEND=claude` and a Messages-capable catalog model                                                           | The corresponding Claude role key                            |
+| Reusable prompt task                               | Variables mapped by [examples/agent-run.yml](../examples/agent-run.yml), including the selected backend's model roles | The role keys mapped by the caller                           |
+| CodeBuddy                                          | `AGENT_BACKEND=codebuddy`, optionally `CODEBUDDY_MODEL`                                                               | `CODEBUDDY_API_KEY`                                          |
 
-Set variables under **Settings → Secrets and variables → Actions → Variables** and secrets under the corresponding **Secrets** tab. The reusable caller maps values explicitly; see [Reusable workflow inputs](workflows/agent-run.md#inputs). Keep provider keys out of repository variables and workflow logs.
+No Claude main model is registered because the Allin model ID is not verified. The current Messages-capable catalog entry is `opencode/deepseek-v4.1-flash`. Add a reviewed catalog entry before configuring an Allin Claude main model.
+
+The reusable caller maps values explicitly. See [Reusable workflow inputs](workflows/agent-run.md#workflow-call-contract). Keep provider keys out of repository variables and workflow logs.
 
 The root Action uses the job's built-in `GITHUB_TOKEN` automatically. Set access in the job's `permissions:` block; do not pass a GitHub credential. Model credentials are separate from GitHub permissions. See [Security](./security.md#backend-paths-and-trust-boundaries).
 
@@ -23,62 +27,27 @@ The root Action uses the job's built-in `GITHUB_TOKEN` automatically. Set access
 
 **Requirements**: You must be a repository admin to complete these steps.
 
-1. Add model authentication to your repository secrets ([Learn how to use secrets in GitHub Actions](https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions)):
-   - Either `ANTHROPIC_API_KEY` for API key authentication
-   - Or `CLAUDE_CODE_OAUTH_TOKEN` for OAuth token authentication (Pro and Max users can generate this by running `claude setup-token` locally)
-2. Copy the workflow file from [`examples/claude.yml`](../examples/claude.yml) into your repository's `.github/workflows/`
+1. Add model authentication to repository secrets:
+   - `ANTHROPIC_API_KEY` for API-key authentication
+   - or `CLAUDE_CODE_OAUTH_TOKEN` for OAuth-token authentication
+2. Copy the workflow file from [`examples/claude.yml`](../examples/claude.yml) into your repository's `.github/workflows/`.
+
+The manual direct-Claude path is separate from the managed role-model workflows. The bundled `claude.yml` and `claude-review.yml` use managed backends and the model catalog.
 
 ## Security Best Practices
 
-**⚠️ IMPORTANT: Never commit API keys directly to your repository! Always use GitHub Actions secrets.**
+**IMPORTANT: Never commit API keys directly to a repository. Always use GitHub Actions secrets.**
 
-To securely use your Anthropic API key:
-
-1. Add your API key as a repository secret:
-
-   - Go to your repository's Settings
-   - Navigate to "Secrets and variables" → "Actions"
-   - Click "New repository secret"
-   - Name it `ANTHROPIC_API_KEY`
-   - Paste your API key as the value
-
-2. Reference the secret in your workflow:
-   ```yaml
-   anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-   ```
-
-**Never do this:**
+This applies to `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_MAIN_API_KEY`, `CODEX_SUBAGENT_API_KEY`, `CLAUDE_MAIN_API_KEY`, `CLAUDE_SUBAGENT_API_KEY`, and `CODEBUDDY_API_KEY`.
 
 ```yaml
-# ❌ WRONG - Exposes your API key
-anthropic_api_key: "sk-ant-..."
-```
-
-**Always do this:**
-
-```yaml
-# ✅ CORRECT - Uses GitHub secrets
+# Correct: reference a repository secret.
 anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
 
-This applies to all sensitive values including API keys, access tokens, and credentials.
-We also recommend that you always use short-lived tokens when possible
+```yaml
+# Wrong: the credential is exposed in the repository.
+anthropic_api_key: "sk-ant-..."
+```
 
-## Setting Up Claude Credentials
-
-1. Go to your repository's Settings
-2. Click on "Secrets and variables" → "Actions"
-3. Click "New repository secret"
-4. For authentication, choose one:
-   - API Key: Name: `ANTHROPIC_API_KEY`, Value: Your Anthropic API key (starting with `sk-ant-`)
-   - OAuth Token: Name: `CLAUDE_CODE_OAUTH_TOKEN`, Value: Your Claude Code OAuth token (Pro and Max users can generate this by running `claude setup-token` locally)
-5. Click "Add secret"
-
-### Best Practices for Authentication
-
-1. ✅ Always use `${{ secrets.ANTHROPIC_API_KEY }}` or `${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}` in workflows
-2. ✅ Never commit API keys or tokens to version control
-3. ✅ Regularly rotate your API keys and tokens
-4. ✅ Use environment secrets for organization-wide access
-5. ❌ Never share API keys or tokens in pull requests or issues
-6. ❌ Avoid logging workflow variables that might contain keys
+Rotate keys regularly, avoid logging environment variables, and use organization or environment secrets only with a deliberate access policy.

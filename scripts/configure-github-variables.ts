@@ -39,28 +39,45 @@ const variableHelp: Record<string, Omit<VariableDefinition, "name">> = {
       "Default backend: claude, codex, or codebuddy. Empty also selects codex.",
     suggestedValue: "codex",
   },
-
-  CLAUDE_GATEWAY_ENABLED: {
+  CLAUDE_MAIN_MODEL: {
     description:
-      "true enables the managed two-provider Claude gateway. Managed PR review requires it.",
-    suggestedValue: "false",
+      "Claude main model as provider/model. It must declare the Messages protocol in the versioned model catalog; no Allin Claude model is registered yet.",
   },
-  CLAUDE_GATEWAY_MAIN_MODEL: {
+  CLAUDE_SUBAGENT_MODEL: {
     description:
-      "Exact Allin AI model ID for the Claude gateway main agent. Required when CLAUDE_GATEWAY_ENABLED=true.",
+      "Optional Claude subagent model as provider/model. Empty uses the main model.",
   },
   CODEBUDDY_MODEL: {
     description:
-      "Optional CodeBuddy model ID. Empty uses the selected CLI default.",
+      "Optional native CodeBuddy model ID. Empty uses the selected CLI default.",
   },
-  CODEX_GATEWAY_ENABLED: {
+  CODEX_MAIN_MODEL: {
     description:
-      "true uses the versioned two-provider Codex gateway; false uses standard Codex authentication.",
-    suggestedValue: "false",
+      "Codex main model as provider/model. The initial known value is allin-ai/gpt-6.2-sol.",
+    suggestedValue: "allin-ai/gpt-6.2-sol",
   },
-  CODEX_MODEL: {
+  CODEX_SUBAGENT_MODEL: {
     description:
-      "Optional Codex model ID. Empty uses the selected CLI default.",
+      "Optional Codex subagent model as provider/model. Empty uses the main model.",
+    suggestedValue: "opencode/deepseek-v4.1-flash",
+  },
+  AGENT_INSTALL_POLICY: {
+    description:
+      "Optional managed install policy. Accepted values are auto or managed.",
+    suggestedValue: "auto",
+  },
+  AGENT_TIMEOUT_SECONDS: {
+    description:
+      "Optional positive task timeout in seconds. Empty uses the default deadline.",
+  },
+  AGENT_CONFIG: {
+    description:
+      "Legacy compatibility config path. Leave empty for every managed backend.",
+  },
+  AGENT_ARGS: {
+    description:
+      "Legacy compatibility argument array. Leave empty or use [] for every managed backend.",
+    suggestedValue: "[]",
   },
 };
 

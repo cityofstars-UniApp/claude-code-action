@@ -1,48 +1,68 @@
 import { expect, test } from "bun:test";
 import { codexDocsBlocks } from "../scripts/codex-docs";
-import {
-  gatewayCliOptions,
-  loadCodexGatewayProfile,
-} from "../src/codex/gateway-config";
+import { gatewayCliOptions } from "../src/codex/gateway-config";
+import { resolveModelPair } from "../src/providers/model-routing";
 
-test("Codex examples preserve the launch order, sandbox, and model arguments", () => {
-  const { main, subagent } = loadCodexGatewayProfile();
-  const overrides = gatewayCliOptions(
-    "http://127.0.0.1:<port>/v1",
-    "/<runtime-dir>/codex-model-catalog.json",
-    subagent.model,
+test("Codex examples preserve launch order, sandbox, models, and routes", () => {
+  const single = resolveModelPair("codex", "allin-ai/gpt-6.2-sol", "");
+  const pair = resolveModelPair(
+    "codex",
+    "allin-ai/gpt-6.2-sol",
+    "opencode/deepseek-v4.1-flash",
   );
+  const singleOverrides = gatewayCliOptions({
+    baseUrl: single.main.endpoint,
+    catalogPath: "/<runtime-dir>/codex-model-catalog.json",
+  });
+  const dualOverrides = gatewayCliOptions({
+    baseUrl: "http://127.0.0.1:<port>/v1",
+    catalogPath: "/<runtime-dir>/codex-model-catalog.json",
+    subagentModel: pair.sub.metadata,
+  });
   const examples = Array.from(
     codexDocsBlocks["codex-cli-examples"]().matchAll(
-      /```text\n([\s\S]*?)\n```/g,
+      /\`\`\`text\n([\s\S]*?)\n\`\`\`/g,
     ),
     ([, invocation]) => invocation,
   );
   const prefix =
     "codex --ask-for-approval never exec --json --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check";
-
-  expect(examples).toEqual([
-    `${prefix}\n  --sandbox workspace-write --model <model-id> -`,
-    `${prefix}\n  --sandbox read-only -`,
+  const configLines = (overrides: string[]) =>
+    overrides
+      .filter((_, index) => index % 2 === 1)
+      .map((assignment) => `  -c '${assignment}'`);
+  const singleExample = (sandbox: "workspace-write" | "read-only") =>
     [
       prefix,
-      `  --sandbox read-only --model ${main.model.slug}`,
-      ...overrides
-        .filter((_, index) => index % 2 === 1)
-        .map((assignment) => `  -c '${assignment}'`),
+      `  --sandbox ${sandbox} --model ${single.main.model}`,
+      ...configLines(singleOverrides),
+      "  -",
+    ].join("\n");
+
+  expect(examples).toEqual([
+    singleExample("workspace-write"),
+    singleExample("read-only"),
+    [
+      prefix,
+      `  --sandbox read-only --model ${pair.main.model}`,
+      ...configLines(dualOverrides),
       "  -",
     ].join("\n"),
   ]);
 });
 
 test("gateway tables include both configured routes and every CLI override", () => {
-  const { main, subagent } = loadCodexGatewayProfile();
+  const pair = resolveModelPair(
+    "codex",
+    "allin-ai/gpt-6.2-sol",
+    "opencode/deepseek-v4.1-flash",
+  );
   const routes = codexDocsBlocks["codex-gateway-routes"]();
   expect(routes).toContain(
-    `| Main | \`${main.baseUrl}\` | \`${main.model.slug}\` |`,
+    `| Main | \`${pair.main.reference}\` | \`${pair.main.endpoint}\` |`,
   );
   expect(routes).toContain(
-    `| Subagent | \`${subagent.baseUrl}\` | \`${subagent.model.slug}\` |`,
+    `| Subagent | \`${pair.sub.reference}\` | \`${pair.sub.endpoint}\` |`,
   );
   const assignments = Array.from(
     codexDocsBlocks["codex-gateway-overrides"]().matchAll(
@@ -51,10 +71,10 @@ test("gateway tables include both configured routes and every CLI override", () 
     ([, key, value]) => ["-c", `${key}=${value}`],
   ).flat();
   expect(assignments).toEqual(
-    gatewayCliOptions(
-      "http://127.0.0.1:<port>/v1",
-      "/<runtime-dir>/codex-model-catalog.json",
-      subagent.model,
-    ),
+    gatewayCliOptions({
+      baseUrl: "http://127.0.0.1:<port>/v1",
+      catalogPath: "/<runtime-dir>/codex-model-catalog.json",
+      subagentModel: pair.sub.metadata,
+    }),
   );
 });

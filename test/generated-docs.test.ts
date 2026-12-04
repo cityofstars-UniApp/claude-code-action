@@ -36,11 +36,12 @@ test("the variable table combines references into one numbered row per variable"
     "1. `claude / select · env.AGENT_BACKEND`<br>2. `pr-mention / select · env.AGENT_BACKEND`<br>3. `review / select · env.AGENT_BACKEND`",
   );
 
-  const gateway = rows.find(
-    ([, variable]) => variable === "CODEX_GATEWAY_ENABLED",
+  const codexModel = rows.find(
+    ([, variable]) => variable === "CODEX_MAIN_MODEL",
   )?.[0];
-  expect(gateway).toContain("1, 4, 7: Value");
-  expect(gateway).toContain("2, 3, 5, 6, 8, 9: Credential gate");
+  expect(codexModel).toContain("1, 2: [`.github/workflows/claude.yml`]");
+  expect(codexModel).toContain("3: [`.github/workflows/claude-review.yml`]");
+  expect(codexModel).toContain("4: [`examples/agent-run.yml`]");
 });
 
 async function variablesIn(file: string) {
@@ -49,64 +50,47 @@ async function variablesIn(file: string) {
   );
 }
 
-test("workflow variable references identify Action values and credential gates", async () => {
+test("workflow variable references identify model role values", async () => {
   const issue = await variablesIn(".github/workflows/claude.yml");
   expect(issue).toContainEqual({
-    variable: "CODEX_MODEL",
-    destination: "claude / codex · with.model",
+    variable: "CODEX_MAIN_MODEL",
+    destination: "claude / codex · with.codex_main_model",
     use: "Value",
   });
-  expect(
-    issue.filter(
-      ({ variable, destination }) =>
-        variable === "CODEX_GATEWAY_ENABLED" &&
-        destination.startsWith("claude / "),
-    ),
-  ).toEqual([
-    {
-      variable: "CODEX_GATEWAY_ENABLED",
-      destination: "claude / codex · with.codex_gateway_enabled",
-      use: "Value",
-    },
-    {
-      variable: "CODEX_GATEWAY_ENABLED",
-      destination: "claude / codex · with.codex_main_api_key",
-      use: "Credential gate",
-    },
-    {
-      variable: "CODEX_GATEWAY_ENABLED",
-      destination: "claude / codex · with.codex_subagent_api_key",
-      use: "Credential gate",
-    },
-  ]);
+  expect(issue).toContainEqual({
+    variable: "CODEX_SUBAGENT_MODEL",
+    destination: "claude / codex · with.codex_subagent_model",
+    use: "Value",
+  });
+  expect(issue).toContainEqual({
+    variable: "CLAUDE_MAIN_MODEL",
+    destination: "claude / claude · with.claude_main_model",
+    use: "Value",
+  });
+  expect(issue).toContainEqual({
+    variable: "CLAUDE_SUBAGENT_MODEL",
+    destination: "claude / claude · with.claude_subagent_model",
+    use: "Value",
+  });
+  for (const removed of [
+    "CODEX_MODEL",
+    "CLAUDE_MODEL",
+    "CODEX_GATEWAY_ENABLED",
+    "CLAUDE_GATEWAY_ENABLED",
+    "CLAUDE_GATEWAY_MAIN_MODEL",
+  ]) {
+    expect(issue.some(({ variable }) => variable === removed)).toBe(false);
+  }
 
   const review = await variablesIn(".github/workflows/claude-review.yml");
   expect(review.some(({ variable }) => variable.startsWith("ANTHROPIC_"))).toBe(
     false,
   );
-  for (const [references, job, claude] of [
-    [issue, "claude", "claude-managed"],
-    [issue, "pr-mention", "claude"],
-    [review, "review", "claude"],
-  ] as const) {
-    expect(references).toContainEqual({
-      variable: "AGENT_BACKEND",
-      destination: `${job} / select · env.AGENT_BACKEND`,
-      use: "Value",
-    });
-    expect(references).toContainEqual({
-      variable: "CLAUDE_GATEWAY_MAIN_MODEL",
-      destination: `${job} / ${claude} · with.claude_gateway_main_model`,
-      use: "Value",
-    });
-    for (const role of ["main", "subagent"]) {
-      expect(references).toContainEqual({
-        variable: "CLAUDE_GATEWAY_ENABLED",
-        destination: `${job} / ${claude} · with.claude_${role}_api_key`,
-        use: "Credential gate",
-      });
-    }
-  }
+  expect(review).toContainEqual({
+    variable: "CODEX_MAIN_MODEL",
+    destination: "review / codex · with.codex_main_model",
+    use: "Value",
+  });
 
   expect(await variablesIn(".github/workflows/agent-run.yml")).toContainEqual({
     variable: "AGENT_BACKEND",
@@ -115,26 +99,30 @@ test("workflow variable references identify Action values and credential gates",
   });
 });
 
-test("the pinned caller maps the Claude gateway and standard Codex model", async () => {
+test("the pinned caller maps main and subagent model roles", async () => {
   const caller = await variablesIn("examples/agent-run.yml");
-  expect(caller).toContainEqual({
-    variable: "CODEX_MODEL",
-    destination: "agent · with.codex_model",
-    use: "Value",
-  });
-  expect(caller).toContainEqual({
-    variable: "CLAUDE_GATEWAY_ENABLED",
-    destination: "agent · with.claude_gateway_enabled",
-    use: "Value",
-  });
-  expect(caller).toContainEqual({
-    variable: "CLAUDE_GATEWAY_MAIN_MODEL",
-    destination: "agent · with.claude_gateway_main_model",
-    use: "Value",
-  });
-  expect(
-    caller.some(({ variable }) => variable === "CODEX_GATEWAY_ENABLED"),
-  ).toBe(false);
+  for (const [variable, field] of [
+    ["CODEX_MAIN_MODEL", "codex_main_model"],
+    ["CODEX_SUBAGENT_MODEL", "codex_subagent_model"],
+    ["CLAUDE_MAIN_MODEL", "claude_main_model"],
+    ["CLAUDE_SUBAGENT_MODEL", "claude_subagent_model"],
+    ["CODEBUDDY_MODEL", "codebuddy_model"],
+  ] as const) {
+    expect(caller).toContainEqual({
+      variable,
+      destination: `agent · with.${field}`,
+      use: "Value",
+    });
+  }
+  for (const removed of [
+    "CODEX_MODEL",
+    "CLAUDE_MODEL",
+    "CODEX_GATEWAY_ENABLED",
+    "CLAUDE_GATEWAY_ENABLED",
+    "CLAUDE_GATEWAY_MAIN_MODEL",
+  ]) {
+    expect(caller.some(({ variable }) => variable === removed)).toBe(false);
+  }
 });
 
 test("variable extraction reads job and step env/with expressions only", () => {

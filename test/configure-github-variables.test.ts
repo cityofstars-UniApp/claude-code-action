@@ -12,8 +12,10 @@ import { repositoryRoot } from "../scripts/generate-docs";
 test("discovers repository workflow variables with operator descriptions", async () => {
   const names = await discoverWorkflowVariables(repositoryRoot);
   expect(names).toContain("AGENT_BACKEND");
-  expect(names).toContain("CODEX_GATEWAY_ENABLED");
-  expect(names).toContain("CLAUDE_GATEWAY_MAIN_MODEL");
+  expect(names).toContain("CODEX_MAIN_MODEL");
+  expect(names).toContain("CODEX_SUBAGENT_MODEL");
+  expect(names).toContain("CLAUDE_MAIN_MODEL");
+  expect(names).toContain("CLAUDE_SUBAGENT_MODEL");
 
   expect(names).toEqual([...names].sort());
 
@@ -25,9 +27,8 @@ test("discovers repository workflow variables with operator descriptions", async
     suggestedValue: "codex",
   });
   expect(
-    definitions.find(({ name }) => name === "CODEX_GATEWAY_ENABLED")
-      ?.suggestedValue,
-  ).toBe("false");
+    definitions.find(({ name }) => name === "CODEX_MAIN_MODEL")?.suggestedValue,
+  ).toBe("allin-ai/gpt-6.2-sol");
 });
 
 test("unknown workflow variables receive a safe generic description", () => {
