@@ -65,7 +65,7 @@ jobs:
       contents: read
       pull-requests: read
     # Pin a real workflow revision separately from its internal action revision.
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@6e79f2e65e87392a1d50df179a9c4f599ab96b23
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@aea265a935a4e2607ad290c1c36d4033865dc9ec
     # Variables are passed explicitly so it is clear that these are this
     # repository's values, not the engine repository's defaults.
     with:
