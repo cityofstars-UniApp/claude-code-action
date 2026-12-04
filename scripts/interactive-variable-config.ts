@@ -318,10 +318,11 @@ function responseJson(status: number, value: unknown): Response {
   });
 }
 
-function responseHtml(html: string): Response {
+export function interactivePageResponse(html: string): Response {
   return new Response(html, {
     headers: {
       "cache-control": "no-store",
+      "content-type": "text/html; charset=utf-8",
       "content-security-policy":
         "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
       "referrer-policy": "no-referrer",
@@ -437,7 +438,9 @@ export async function runInteractiveConfiguration(options: {
     async fetch(request) {
       const url = new URL(request.url);
       if (request.method === "GET" && url.pathname === "/session/" + token) {
-        return responseHtml(renderInteractivePage(htmlTemplate, state, token));
+        return interactivePageResponse(
+          renderInteractivePage(htmlTemplate, state, token),
+        );
       }
       if (
         request.method !== "POST" ||

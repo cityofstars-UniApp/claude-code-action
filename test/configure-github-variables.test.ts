@@ -13,6 +13,7 @@ import {
 import {
   buildActionModelChoices,
   buildInteractiveDefinitions,
+  interactivePageResponse,
   loadCcSwitchModelChoices,
   parseCcSwitchModelChoices,
   renderInteractivePage,
@@ -268,4 +269,13 @@ test("interactive page injects state safely", () => {
   expect(page).not.toContain("__TOKEN__");
   expect(page).toContain("secret-token");
   expect(page).toContain("Repository: owner/repo");
+});
+
+test("interactive page is served as HTML with restrictive browser headers", async () => {
+  const response = interactivePageResponse("<html><body>ok</body></html>");
+  expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
+  expect(response.headers.get("content-security-policy")).toContain(
+    "default-src 'none'",
+  );
+  expect(await response.text()).toBe("<html><body>ok</body></html>");
 });
