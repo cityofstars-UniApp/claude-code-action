@@ -69,6 +69,65 @@
       .warning {
         color: var(--warning);
       }
+      .repositories {
+        margin-bottom: 18px;
+        padding: 18px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--panel);
+      }
+      .repositories h2 {
+        margin: 0 0 6px;
+        font-size: 18px;
+      }
+      .repo-toolbar {
+        display: flex;
+        gap: 8px;
+        margin: 14px 0 10px;
+      }
+      .repo-toolbar button {
+        min-height: 34px;
+        padding: 4px 12px;
+      }
+      .repo-list {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+        gap: 8px;
+        max-height: 260px;
+        overflow: auto;
+      }
+      .repo-option {
+        display: grid;
+        grid-template-columns: 20px minmax(0, 1fr);
+        gap: 10px;
+        align-items: center;
+        justify-items: start;
+        padding: 10px 12px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--bg);
+        color: var(--text);
+      }
+      .repo-option input {
+        width: 17px;
+        height: 17px;
+        min-height: 17px;
+        margin: 0;
+      }
+      .repo-option code {
+        width: 100%;
+        padding: 4px 7px;
+        border-radius: 6px;
+        background: var(--panel-2);
+        color: var(--text);
+        font:
+          13px/1.4 ui-monospace,
+          SFMono-Regular,
+          Consolas,
+          monospace;
+        overflow-wrap: anywhere;
+        box-sizing: border-box;
+      }
       .field {
         margin-bottom: 14px;
         padding: 18px;
@@ -103,7 +162,7 @@
       }
       .control-grid {
         display: grid;
-        grid-template-columns: minmax(190px, 0.3fr) minmax(260px, 1fr);
+        grid-template-columns: minmax(0, 1fr);
         gap: 12px;
         margin-top: 16px;
       }
@@ -241,7 +300,7 @@
         checkbox.type = "checkbox";
         checkbox.value = repository.name;
         checkbox.checked = repository.selected;
-        const text = document.createElement("span");
+        const text = document.createElement("code");
         text.textContent =
           repository.name + (repository.archived ? " (archived)" : "");
         label.appendChild(checkbox);
@@ -309,10 +368,7 @@
         );
         current.title = definition.currentValue || "";
         if (definition.suggestedValue !== undefined) {
-          appendText(
-            meta,
-            "Suggested when unset: " + definition.suggestedValue,
-          );
+          appendText(meta, "Default: " + definition.suggestedValue);
         }
         if (definition.source) {
           appendText(meta, "Source: " + definition.source);
@@ -321,22 +377,6 @@
 
         const grid = document.createElement("div");
         grid.className = "control-grid";
-
-        const modeLabel = document.createElement("label");
-        modeLabel.textContent = "Action";
-        const mode = document.createElement("select");
-        mode.name = definition.name + ".mode";
-        [
-          ["default", "Keep current / use suggestion"],
-          ["set", "Set value"],
-          ["empty", "Set empty"],
-          ["skip", "Skip explicitly"],
-        ].forEach(([value, label]) =>
-          mode.appendChild(option(value, label, false)),
-        );
-        modeLabel.appendChild(mode);
-        grid.appendChild(modeLabel);
-
         const valueLabel = document.createElement("label");
         valueLabel.textContent = "Value";
         let valueControl;
@@ -362,31 +402,14 @@
             valueLabel.appendChild(list);
           }
         }
-        valueControl.name = definition.name + ".value";
+        valueControl.name = definition.name;
+        valueControl.value =
+          definition.currentValue ?? definition.suggestedValue ?? "";
         valueLabel.appendChild(valueControl);
         grid.appendChild(valueLabel);
         card.appendChild(grid);
-
-        const updateVisibility = () => {
-          const visible = mode.value === "set";
-          valueLabel.classList.toggle("hidden", !visible);
-          if (!visible) return;
-          if (
-            definition.currentValue !== undefined &&
-            valueControl.value === ""
-          ) {
-            valueControl.value = definition.currentValue;
-          } else if (
-            definition.suggestedValue !== undefined &&
-            valueControl.value === ""
-          ) {
-            valueControl.value = definition.suggestedValue;
-          }
-        };
-        mode.addEventListener("change", updateVisibility);
-        updateVisibility();
         form.appendChild(card);
-        return { definition, mode, valueControl };
+        return { definition, valueControl, card };
       }
 
       const fields = state.definitions.map(buildField);
@@ -402,28 +425,19 @@
 
       function effectiveBackend() {
         if (!backendField) return "codex";
-        const current = backendField.definition.currentValue;
-        if (backendField.mode.value === "set") {
-          return backendField.valueControl.value || "codex";
-        }
-        if (backendField.mode.value === "default" && current) {
-          return current;
-        }
-        return "codex";
+        return backendField.valueControl.value || "codex";
       }
 
       function updateBackendFields() {
         const backend = effectiveBackend();
         const visible = new Set(modelFieldNames.get(backend) || []);
-        fields.forEach(({ definition, mode }) => {
+        fields.forEach(({ definition, card }) => {
           if (!allModelNames.has(definition.name)) return;
-          const card = mode.closest(".field");
           card.classList.toggle("hidden", !visible.has(definition.name));
         });
       }
 
       if (backendField) {
-        backendField.mode.addEventListener("change", updateBackendFields);
         backendField.valueControl.addEventListener(
           "change",
           updateBackendFields,
@@ -506,17 +520,15 @@
           }
           const backend = effectiveBackend();
           const visibleModels = new Set(modelFieldNames.get(backend) || []);
-          const decisions = fields.map(
-            ({ definition, mode, valueControl }) => ({
-              name: definition.name,
-              mode:
-                allModelNames.has(definition.name) &&
-                !visibleModels.has(definition.name)
-                  ? "skip"
-                  : mode.value,
-              value: valueControl.value,
-            }),
-          );
+          const decisions = fields.map(({ definition, valueControl }) => ({
+            name: definition.name,
+            mode:
+              allModelNames.has(definition.name) &&
+              !visibleModels.has(definition.name)
+                ? "skip"
+                : "set",
+            value: valueControl.value,
+          }));
           const data = await call("/api/apply", { decisions, repositories });
           result.textContent = data.message;
           applyButton.textContent = "Done";

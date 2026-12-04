@@ -45,11 +45,13 @@ const variableHelp: Record<string, Omit<VariableDefinition, "name">> = {
   },
   CLAUDE_MAIN_MODEL: {
     description:
-      "Claude main model as provider/model. It must declare the Messages protocol in the versioned model catalog; no Allin Claude model is registered yet.",
+      "Claude main model as provider/model. It must declare the Messages protocol in the versioned model catalog.",
+    suggestedValue: "opencode/deepseek-v4.1-flash",
   },
   CLAUDE_SUBAGENT_MODEL: {
     description:
-      "Optional Claude subagent model as provider/model. Empty uses the main model.",
+      "Optional Claude subagent model as provider/model. Defaults to the OpenCode DeepSeek model.",
+    suggestedValue: "opencode/deepseek-v4.1-flash",
   },
   CODEBUDDY_MODEL: {
     description:
@@ -57,12 +59,12 @@ const variableHelp: Record<string, Omit<VariableDefinition, "name">> = {
   },
   CODEX_MAIN_MODEL: {
     description:
-      "Codex main model as provider/model. The initial known value is allin-ai/gpt-6.2-sol.",
-    suggestedValue: "allin-ai/gpt-6.2-sol",
+      "Codex main model as provider/model. Defaults to the OpenCode DeepSeek model.",
+    suggestedValue: "opencode/deepseek-v4.1-flash",
   },
   CODEX_SUBAGENT_MODEL: {
     description:
-      "Optional Codex subagent model as provider/model. Empty uses the main model.",
+      "Optional Codex subagent model as provider/model. Defaults to the OpenCode DeepSeek model.",
     suggestedValue: "opencode/deepseek-v4.1-flash",
   },
   AGENT_INSTALL_POLICY: {

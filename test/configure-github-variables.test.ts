@@ -40,7 +40,7 @@ test("discovers repository workflow variables with operator descriptions", async
   });
   expect(
     definitions.find(({ name }) => name === "CODEX_MAIN_MODEL")?.suggestedValue,
-  ).toBe("allin-ai/gpt-6.2-sol");
+  ).toBe("opencode/deepseek-v4.1-flash");
 });
 
 test("unknown workflow variables receive a safe generic description", () => {
@@ -322,4 +322,7 @@ test("interactive page wires repository selection and backend-dependent models",
   expect(html).toContain("CODEBUDDY_MODEL");
   expect(html).toContain("selectedRepositories()");
   expect(html).toContain('call("/api/apply", { decisions, repositories })');
+  expect(html).not.toContain('definition.name + ".mode"');
+  expect(html).toContain("valueControl.name = definition.name;");
+  expect(html).toContain("grid-template-columns: 20px minmax(0, 1fr)");
 });
