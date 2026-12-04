@@ -734,6 +734,8 @@ async function installPinnedPackage(
     PATH: [dirname(nodePath), "/usr/local/bin", "/usr/bin", "/bin"].join(":"),
     CI: "true",
     NO_COLOR: "1",
+    // The egress-firewall runner installs its MITM CA in the system store.
+    NODE_USE_SYSTEM_CA: "1",
     npm_config_audit: "false",
     npm_config_fund: "false",
     npm_config_globalconfig: join(installDir, "global-npmrc"),
