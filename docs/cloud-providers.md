@@ -1,6 +1,8 @@
 # Cloud Providers
 
-You can authenticate with Claude using any of these four methods:
+> **Scope:** This guide covers provider routing for the Claude compatibility path. Managed Codex and CodeBuddy use their own provider credentials, and the managed Codex gateway is configured separately in [Managed Codex Responses gateway](./configuration.md#managed-codex-responses-gateway). The fork's workflow selection is in [Usage](./usage.md#repository-workflows); architecture is in [Multi-backend architecture](./MULTI_CLI_ARCHITECTURE.md). Hosted managed-backend acceptance remains pending.
+
+You can authenticate the Claude compatibility path using any of these four methods:
 
 1. Direct Anthropic API (default)
 2. Amazon Bedrock with OIDC authentication

@@ -1,5 +1,24 @@
 # Security
 
+This page covers the root Action and the fork's repository workflows. The direct Action and Claude compatibility path retain the detailed controls below. Managed Codex and CodeBuddy runs use a separate host-managed workspace and are still pending GitHub-hosted acceptance; see [Verification status](./README.md#verification-status). Start with [Usage](./usage.md#repository-workflows), map values in [Configuration](./configuration.md), and read [Multi-backend architecture](./MULTI_CLI_ARCHITECTURE.md) for the implementation boundary.
+
+## Backend paths and trust boundaries
+
+| Path                                                    | Trust boundary                                                                                                                                                                                     | Credential and publication behavior                                                                                                                                                                                                                                                                         |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Direct Action or PR Claude path                         | Actor permission, trigger, and fork checks run before checkout. Auto mode's safety review is a review, not a sandbox.                                                                              | The Action obtains a GitHub token through a supplied `github_token` or the OIDC app exchange. Claude receives only the model and tool credentials configured for that path. Project configuration is restored from the base branch as described below.                                                      |
+| Ordinary Issue `@agent` with managed Codex or CodeBuddy | Only a new comment on an ordinary Issue starts this path. The actor must be human and have write, maintain, or admin permission; fork PRs and non-write-user or allowed-bot overrides are refused. | The host creates a separate workspace, installs the pinned CLI, probes the version without credentials, then starts the CLI under Bubblewrap with a private home and temporary directory. Changed files are committed and pushed by the host to the task branch; the CLI does not receive the GitHub token. |
+| Reusable managed task                                   | The reusable workflow checks the actor and fork status before checkout and passes a literal backend to a separate Action step. The selected managed backend runs with a read-only snapshot.        | The caller gets a step summary and scalar workflow outputs. Managed Codex and CodeBuddy do not publish a branch or tracking comment in this path.                                                                                                                                                           |
+| Codex Responses gateway                                 | The host owns both upstream API keys and starts a loopback-only gateway for the isolated Codex process.                                                                                            | Codex receives a per-run `CODEX_GATEWAY_TOKEN`, not the upstream keys. The calling repository's enforced egress allow list must include the configured upstream hosts.                                                                                                                                      |
+
+## Workflow and runner protections
+
+- Run every job that invokes an agent on `ubuntu-24.04-firewall`; do not move it to a self-hosted runner or a generic hosted runner.
+- Keep `.github/egress-firewall.yaml` at `mode: enforce`. Add only exact hosts required by the selected model provider, setup tools, and gateway routes; never use a wildcard.
+- Claude steps keep `--permission-mode auto`. Managed Codex and CodeBuddy steps use their own sandbox profiles and must not receive Claude-only inputs or `ANTHROPIC_*`/`CLAUDE_*` variables. The workflow hardening check audits both conditions.
+- Pin cross-repository workflows and Action references to reviewed full commits. A reusable workflow cannot safely claim to test an arbitrary remote branch.
+- Hosted acceptance is pending for managed Codex and CodeBuddy. Offline fixtures, local gateway tests, and workflow selector checks are not a real model, credential, cancellation, or runner test.
+
 ## Access Control
 
 - **Text From Other People**: Triggering a run does not make someone else's text a request. When a maintainer labels or assigns another person's issue, slash commands in its body do not run, but Claude still reads the body to understand the task, so review it first. A pull request's body can also start a run when a maintainer pushes to, reopens or labels it, where `track_progress` is set. Editing or dismissing another person's comment or review, or deleting any comment, does not start a run, even with a `prompt`.
@@ -177,6 +196,8 @@ By default the action uses [auto mode](./usage.md#permission-mode), where a safe
 
 ## GitHub App Permissions
 
+This section describes the default GitHub App path used by direct Claude calls without a token and by the repository's Claude Issue and PR workflows. Managed Issue steps use the job token, whose scope is the job's `permissions:` block. Reusable steps use the job token by default and accept an explicit `github_token` secret.
+
 The [Claude Code GitHub app](https://github.com/apps/claude) requests the following permissions:
 
 ### Currently Used Permissions
@@ -261,6 +282,8 @@ Commits will show as verified and attributed to the GitHub account that owns the
 
 **CRITICAL: Never hardcode your Anthropic API key or OAuth token in workflow files!**
 
+The same rule applies to `CODEX_API_KEY`, `CODEBUDDY_API_KEY`, and the two Codex gateway keys. Codex and CodeBuddy credentials belong in repository secrets, not variables or checked-in config. The gateway host keeps `CODEX_MAIN_API_KEY` and `CODEX_SUBAGENT_API_KEY` out of the CLI environment.
+
 Your authentication credentials must always be stored in GitHub secrets to prevent unauthorized access:
 
 ```yaml
@@ -275,6 +298,8 @@ claude_code_oauth_token: "oauth_token_..." # Exposed and vulnerable!
 ```
 
 ## ⚠️ Full Output Security Warning
+
+This section applies to the Claude compatibility path. Managed Codex and CodeBuddy publish normalized reports rather than raw provider output, and `capture_native_output` is disabled in the checked-in managed workflow.
 
 The `show_full_output` option is **disabled by default** for security reasons. When enabled, it outputs ALL Claude Code messages including:
 

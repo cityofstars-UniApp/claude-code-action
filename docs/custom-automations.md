@@ -1,5 +1,7 @@
 # Custom Automations
 
+> **Scope:** This is a Claude compatibility guide. Its prompts, `claude_args`, and tool names apply to the Claude path. For the fork's repository routing and managed Codex/CodeBuddy delivery, start with [Usage](./usage.md#repository-workflows). Repository values are mapped in [Configuration](./configuration.md#repository-variables), and the backend boundaries are in [Multi-backend architecture](./MULTI_CLI_ARCHITECTURE.md). The examples below use the upstream-compatible Action reference; this fork's checked-in workflows use `cityofstars-UniApp/claude-code-action@codex`.
+
 These examples show how to configure Claude to act automatically based on GitHub events. When you provide a `prompt` input, the action automatically runs in agent mode without requiring manual @mentions. Without a `prompt`, it runs in interactive mode, responding to @claude mentions.
 
 ## Mode Detection & Tracking Comments
@@ -22,7 +24,7 @@ This action supports the following GitHub events ([learn more GitHub event trigg
 - `pull_request_review` - When PR reviews are submitted
 - `pull_request_review_comment` - When comments are made on PR reviews
 - `repository_dispatch` - Custom events triggered via API
-- `workflow_dispatch` - Manual workflow triggers (coming soon)
+- `workflow_dispatch` - Manual workflow triggers with an explicit prompt
 
 ## Automated Documentation Updates
 

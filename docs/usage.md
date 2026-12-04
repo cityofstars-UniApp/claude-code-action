@@ -1,5 +1,46 @@
 # Usage
 
+This fork runs repository workflows on GitHub-hosted, egress-firewall runners and can route a task to Claude, Codex, or CodeBuddy. Start with the [documentation index](./README.md), then map repository values in [Configuration](./configuration.md#repository-variables). Managed Codex and CodeBuddy workflow acceptance is still pending; see [Verification status](./README.md#verification-status).
+
+The checked-in repository workflows use `@agent`. A direct Action call keeps the Claude-compatible default trigger, `@claude`, unless `trigger_phrase` changes it.
+
+## Repository workflows
+
+| Path                      | Trigger                                                                             | Backend selection                                                                                    | Delivery                                                                                                                     |
+| ------------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Issue task                | A new ordinary Issue comment contains `@agent`                                      | `AGENT_BACKEND`, or `codex` when unset                                                               | A tracking comment reports progress. A successful managed Codex or CodeBuddy run publishes changed files to its task branch. |
+| Issue creation            | A new Issue contains `@agent` in its title or body                                  | Claude compatibility path                                                                            | Claude reports progress in a tracking comment.                                                                               |
+| PR conversation or review | A comment or submitted review on a pull request contains `@agent`                   | Claude compatibility path                                                                            | Claude updates the run's tracking comment and PR discussion while it works.                                                  |
+| Automatic PR review       | A same-repository pull request is opened                                            | Claude compatibility path                                                                            | The review workflow posts inline and top-level PR feedback.                                                                  |
+| Reusable prompt task      | A caller invokes the `workflow_call` workflow, for example from `workflow_dispatch` | Explicit `agent_backend`, then `vars.AGENT_BACKEND`, then `repository_default_backend`, then `codex` | Results appear in the step summary and workflow outputs. Managed Codex and CodeBuddy run against a read-only snapshot.       |
+| Local worktree            | A developer starts a task locally                                                   | Developer-selected                                                                                   | The developer edits, tests, commits, and pushes a branch for a PR.                                                           |
+
+The checked-in entry points are [the repository Issue and PR workflow](../.github/workflows/claude.yml), [automatic PR review](../.github/workflows/claude-review.yml), and [the reusable agent workflow](../.github/workflows/agent-run.yml). The copyable caller is [`examples/agent-run.yml`](../examples/agent-run.yml). Keep each `uses:` reference pinned to a reviewed full commit when calling across repositories.
+
+Issue assignments also reach the Claude precheck when the title or body contains `@agent`. The Action checks `assignee_trigger` on assignment events, and this workflow leaves that input unset.
+
+For a small, well-scoped fix, post a comment such as `@agent Fix the parser regression in #42 and run the parser tests.` Review the linked task branch and open the PR yourself after a successful managed run.
+
+For the variable, input, and CLI-argument mapping, see [Repository variables](./configuration.md#repository-variables), [Reusable workflow inputs](./configuration.md#reusable-workflow-inputs), and [Managed Codex Responses gateway](./configuration.md#managed-codex-responses-gateway). The implementation and qualification boundaries are in [Multi-backend architecture](./MULTI_CLI_ARCHITECTURE.md).
+
+## Local development
+
+Use one Git worktree and branch per change. Work in the worktree on your machine, run the repository checks, and push the branch only when it is ready for a pull request. This is the local development workflow for the Action; it is not a self-hosted execution path for GitHub jobs.
+
+```bash
+git worktree add ../claude-code-action-my-change -b work/my-change
+cd ../claude-code-action-my-change
+bun test
+bun run typecheck
+bun run format:check
+# After committing the change:
+git push -u origin work/my-change
+```
+
+## Direct Action compatibility example
+
+The following form calls the Action directly. With no `prompt`, it keeps the Claude compatibility path and waits for its trigger phrase. For the fork's repository routing, use the workflows above instead of copying this example unchanged.
+
 Add a workflow file to your repository (e.g., `.github/workflows/claude.yml`):
 
 ```yaml
@@ -16,9 +57,12 @@ on:
 
 jobs:
   claude-response:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-firewall
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      - uses: anthropics/claude-code-action@v1
+      - uses: cityofstars-UniApp/claude-code-action@codex
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           # Or use OAuth token instead:
@@ -27,10 +71,9 @@ jobs:
           # Optional: provide a prompt for automation workflows
           # prompt: "Review this PR for security issues"
 
-          # Optional: pass advanced arguments to Claude CLI
-          # claude_args: |
-          #   --max-turns 10
-          #   --model claude-4-0-sonnet-20250805
+          claude_args: |
+            --permission-mode auto
+            --model claude-opus-4-7
 
           # Optional: add custom plugin marketplaces
           # plugin_marketplaces: "https://github.com/anthropics/claude-plugins-official.git\nhttps://github.com/user/marketplace.git"
@@ -50,7 +93,27 @@ jobs:
           # allowed_bots: "dependabot[bot],renovate[bot]"
 ```
 
-## Inputs
+## Backend inputs
+
+These inputs select and configure the non-Claude paths. The checked-in workflows set them for you; use [Configuration](./configuration.md#reusable-workflow-inputs) for the caller and workflow mapping.
+
+| Input                                                                   | Scope                              | Notes                                                                                                                                                                                   |
+| ----------------------------------------------------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agent_backend`                                                         | Direct Action or reusable workflow | Supported backend IDs are `claude`, `codex`, and `codebuddy`. The direct Action defaults to Claude and also accepts `cc` as its alias.                                                  |
+| `managed_cli`                                                           | Root Action                        | The Issue and reusable workflows both set `"true"` for Codex and CodeBuddy. A managed run requires Linux x64, Bubblewrap, and the host-owned isolated workspace.                        |
+| `prompt`                                                                | Agent mode or reusable task        | Required task text for the reusable workflow. For managed Issue runs, the Action builds the prompt from the Issue context.                                                              |
+| `model`                                                                 | Selected backend                   | Native model ID for that backend. In gateway mode, Codex must use the profile's main model.                                                                                             |
+| `install_policy`                                                        | Reusable workflow                  | The reusable selector accepts `auto` or `managed`; managed Codex and CodeBuddy otherwise use the engine-pinned CLI.                                                                     |
+| `timeout_seconds`                                                       | Agent contract                     | Run deadline. Empty keeps the Action's timing.                                                                                                                                          |
+| `working_directory`                                                     | Backend-neutral contract           | Managed Codex and CodeBuddy reject it; the workflow owns the isolated task workspace.                                                                                                   |
+| `codex_api_key`, `codebuddy_api_key`                                    | Managed provider credential        | Use the matching secret for the selected non-Claude backend.                                                                                                                            |
+| `codex_gateway_enabled`, `codex_main_api_key`, `codex_subagent_api_key` | Managed Codex gateway              | Enable with the repository variable or `workflow_call` input and provide both upstream keys. See [Managed Codex Responses gateway](./configuration.md#managed-codex-responses-gateway). |
+
+`agent_args`, `agent_config`, `output_schema_file`, `resume_session`, `execution_format`, and `capture_native_output` belong to the standalone backend-neutral contract. The checked-in managed workflow keeps those values empty while its hosted acceptance is pending; see the [base-action contract](../base-action/README.md#backend-neutral-agent-contract-candidate-closed).
+
+## Claude-compatible Action inputs
+
+The following table describes the direct Action and Claude compatibility inputs. CLI flags and tool names in this table do not apply to managed Codex or CodeBuddy runs.
 
 | Input                            | Description                                                                                                                                                                                                                            | Required | Default                     |
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------------------------- |
@@ -61,7 +124,7 @@ jobs:
 | `anthropic_service_account_id`   | Service account ID (`svac_...`) the federated token acts as (optional)                                                                                                                                                                 | No       | -                           |
 | `anthropic_workspace_id`         | Workspace ID (`wrkspc_...`) for workload identity federation. Optional when the federation rule targets a single workspace                                                                                                             | No       | -                           |
 | `anthropic_oidc_audience`        | Audience requested on the GitHub OIDC token used for workload identity federation                                                                                                                                                      | No       | `https://api.anthropic.com` |
-| `prompt`                         | Instructions for Claude. Can be a direct prompt or custom template for automation workflows                                                                                                                                            | No       | -                           |
+| `prompt`                         | Instructions for the selected agent. A direct prompt or custom template switches to agent mode                                                                                                                                         | No       | -                           |
 | `track_progress`                 | Force tag mode with tracking comments. Only works with specific PR/issue events. Preserves GitHub context                                                                                                                              | No       | `false`                     |
 | `include_fix_links`              | Include 'Fix this' links in PR code review feedback that open Claude Code with context to fix the identified issue                                                                                                                     | No       | `true`                      |
 | `claude_args`                    | Additional [arguments to pass directly to Claude CLI](https://docs.claude.com/en/docs/claude-code/cli-reference#cli-flags) (e.g., `--max-turns 10 --model claude-4-0-sonnet-20250805`)                                                 | No       | ""                          |
@@ -123,7 +186,7 @@ The action runs Claude in [auto mode](https://code.claude.com/docs/en/permission
 Set another mode in `claude_args`. These are the earlier defaults:
 
 ```yaml
-- uses: anthropics/claude-code-action@v1
+- uses: cityofstars-UniApp/claude-code-action@codex
   with:
     # For @claude mentions: allow file edits in the workspace, and deny what no rule covers
     claude_args: --permission-mode acceptEdits

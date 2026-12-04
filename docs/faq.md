@@ -1,6 +1,32 @@
 # Frequently Asked Questions (FAQ)
 
-This FAQ addresses common questions and gotchas when using the Claude Code GitHub Action.
+This FAQ covers the fork's repository workflows and its Claude compatibility path. Start with the [documentation index](./README.md), and map repository values in [Configuration](./configuration.md#repository-variables). Managed Codex and CodeBuddy hosted acceptance is still pending.
+
+## Fork Routing
+
+### Which trigger does this repository use?
+
+The checked-in [Issue and PR workflow](../.github/workflows/claude.yml) passes `trigger_phrase: "@agent"`. Use `@agent` in a new ordinary Issue comment to start the backend selected by `AGENT_BACKEND` (default `codex`). A direct Action call without that override still defaults to `@claude`.
+
+### Why did my PR comment stay on Claude?
+
+The repository workflow deliberately routes only an ordinary Issue comment through `AGENT_BACKEND`. PR conversation comments, review comments, and submitted reviews use the Claude compatibility path. This keeps PR review behavior separate from the managed Issue task path.
+
+### Where do managed Issue changes go?
+
+For Codex and CodeBuddy, the Action creates an isolated workspace, runs the pinned CLI, and lets the host commit and push changed files to the task branch shown in the tracking comment. The CLI does not receive the GitHub token and does not create or merge a pull request. If the task makes no changes, no branch is published.
+
+### Why does a reusable prompt task have no tracking comment or branch?
+
+The reusable managed path uses a read-only snapshot. Its normalized result is in the step summary and scalar workflow outputs. It does not publish a branch or update an Issue comment. See [Reusable workflow inputs](./configuration.md#reusable-workflow-inputs) and [Usage](./usage.md#repository-workflows).
+
+### Why is Workflow acceptance still pending?
+
+Local tests cover the workflow selector, hardening checks, managed CLI fixtures, and a substitute upstream gateway. They do not prove GitHub-hosted CLI installation, real provider authentication, isolation, cancellation, Issue delivery, or gateway delegation. See [Verification status](./README.md#verification-status) before treating a managed run as production-ready.
+
+### How do I configure a reusable task with the gateway?
+
+Use a gateway-capable reusable workflow revision. Select Codex, enable the gateway input, and provide both upstream keys through the caller's `secrets:` mapping. Leave the model unset or use the profile's main model. See [Managed Codex Responses gateway](./configuration.md#managed-codex-responses-gateway) for the current upstreams and allow-list hosts.
 
 ## Triggering and Authentication
 
@@ -125,7 +151,8 @@ If you need full history, you can configure this in your workflow before calling
 
 ```
 - uses: actions/checkout@v6
-  depth: 0 # will fetch full repo history
+  with:
+    fetch-depth: 0 # will fetch full repo history
 ```
 
 ## Configuration and Tools
@@ -206,9 +233,9 @@ However, tools from these servers still need to be explicitly allowed via `claud
 
 Check the GitHub Action log for Claude's run for the full execution trace.
 
-### Why can't I trigger Claude with `@claude-mention` or `claude!`?
+### What text matches the trigger phrase?
 
-The trigger uses word boundaries, so `@claude` must be a complete word. Variations like `@claude-bot`, `@claude!`, or `claude@mention` won't work unless you customize the `trigger_phrase`.
+The trigger must start after whitespace or at the beginning of the text. It can end at whitespace, the end of the text, or one of `.,!?;:`. For the direct Action, `@claude!` matches and `@claude-bot` does not. The same rule applies to `@agent` in the checked-in Issue and PR comment workflow.
 
 ### How can I use custom executables in specialized environments?
 
