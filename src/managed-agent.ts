@@ -664,15 +664,32 @@ async function runHostProcess(
 ): Promise<void> {
   assertActive(options.signal);
   let child: ChildProcess;
+  let stderrBytes = 0;
+  const stderrChunks: Buffer[] = [];
   try {
     child = spawn(command, [...args], {
       cwd: options.cwd,
       env: { ...options.env },
-      stdio: "ignore",
+      stdio: ["ignore", "ignore", "pipe"],
     });
   } catch {
-    throw installError(options.failureMessage);
+    throw installError(
+      hostProcessFailureMessage(
+        options.failureMessage,
+        Buffer.concat(stderrChunks).toString("utf8"),
+      ),
+    );
   }
+  child.stderr?.on("data", (chunk: Buffer | string) => {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    stderrChunks.push(buffer);
+    stderrBytes += buffer.byteLength;
+    while (stderrBytes > 32 * 1024 && stderrChunks.length > 1) {
+      const removed = stderrChunks.shift();
+      stderrBytes -= removed?.byteLength ?? 0;
+    }
+  });
+  child.stderr?.on("error", () => {});
   const exited = observeChild(child);
   const onAbort = () => {
     void terminateChild(child, exited).catch(() => {});
@@ -681,12 +698,22 @@ async function runHostProcess(
   try {
     if (!(await settleWithin(exited, options.timeoutMs))) {
       await terminateChild(child, exited);
-      throw installError(options.failureMessage);
+      throw installError(
+        hostProcessFailureMessage(
+          options.failureMessage,
+          Buffer.concat(stderrChunks).toString("utf8"),
+        ),
+      );
     }
     const result = await exited;
     assertActive(options.signal);
     if (result.failed || result.code !== 0) {
-      throw installError(options.failureMessage);
+      throw installError(
+        hostProcessFailureMessage(
+          options.failureMessage,
+          Buffer.concat(stderrChunks).toString("utf8"),
+        ),
+      );
     }
   } finally {
     options.signal.removeEventListener("abort", onAbort);
@@ -1086,15 +1113,22 @@ function createManagedBackend(
       }
       assertActive(context.signal);
 
-      await installPinnedPackage(
-        pin,
-        layout.runtimeDir,
-        layout.installDir,
-        layout.home,
-        npmPath,
-        nodePath,
-        context.signal,
-      );
+      try {
+        await installPinnedPackage(
+          pin,
+          layout.runtimeDir,
+          layout.installDir,
+          layout.home,
+          npmPath,
+          nodePath,
+          context.signal,
+        );
+      } catch (error) {
+        diagnosticContext.session.host(
+          "install failure " + errorMessage(error),
+        );
+        throw error;
+      }
       assertActive(context.signal);
 
       try {
@@ -1473,4 +1507,11 @@ function runErrorCode(error: unknown): RunErrorCode {
   if (error instanceof ManagedRunError) return error.code;
   if (error instanceof ContractValidationError) return error.code;
   return "BACKEND_ERROR";
+}
+
+function hostProcessFailureMessage(base: string, stderr: string): string {
+  const normalized = stderr.replace(/\s+/g, " ").trim();
+  if (normalized.length === 0) return base;
+  const tail = normalized.length <= 4096 ? normalized : normalized.slice(-4096);
+  return base + ": " + tail;
 }
