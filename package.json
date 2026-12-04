@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
+    "docs:generate": "bun scripts/generate-docs.ts",
+    "docs:check": "bun scripts/generate-docs.ts check",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "install-hooks": "bun run scripts/install-hooks.sh",

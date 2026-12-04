@@ -1,0 +1,199 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  collectWorkflowVariables,
+  regenerationCommand,
+  repositoryRoot,
+  syncGeneratedDocs,
+  type GeneratedPage,
+} from "../scripts/generate-docs";
+
+test("checked-in generated documentation is current", async () => {
+  const stale = await syncGeneratedDocs(repositoryRoot, "check");
+  expect(
+    stale,
+    `Stale generated documentation:\n${stale.join("\n")}\nRun ${regenerationCommand}`,
+  ).toEqual([]);
+});
+
+async function variablesIn(file: string) {
+  return collectWorkflowVariables(
+    await readFile(join(repositoryRoot, file), "utf8"),
+  );
+}
+
+test("workflow variable references identify Action values and credential gates", async () => {
+  const issue = await variablesIn(".github/workflows/claude.yml");
+  expect(issue).toContainEqual({
+    variable: "CODEX_MODEL",
+    destination: "claude / codex · with.model",
+    use: "Value",
+  });
+  expect(
+    issue.filter(({ variable }) => variable === "CODEX_GATEWAY_ENABLED"),
+  ).toEqual([
+    {
+      variable: "CODEX_GATEWAY_ENABLED",
+      destination: "claude / codex · with.codex_gateway_enabled",
+      use: "Value",
+    },
+    {
+      variable: "CODEX_GATEWAY_ENABLED",
+      destination: "claude / codex · with.codex_main_api_key",
+      use: "Credential gate",
+    },
+    {
+      variable: "CODEX_GATEWAY_ENABLED",
+      destination: "claude / codex · with.codex_subagent_api_key",
+      use: "Credential gate",
+    },
+  ]);
+
+  const review = await variablesIn(".github/workflows/claude-review.yml");
+  expect(review.map(({ variable }) => variable)).toEqual([
+    "ANTHROPIC_FEDERATION_RULE_ID",
+    "ANTHROPIC_ORGANIZATION_ID",
+    "ANTHROPIC_SERVICE_ACCOUNT_ID",
+  ]);
+
+  expect(await variablesIn(".github/workflows/agent-run.yml")).toContainEqual({
+    variable: "AGENT_BACKEND",
+    destination: "agent-run / select · env.REPOSITORY_DEFAULT_BACKEND",
+    use: "Value",
+  });
+});
+
+test("the pinned caller maps CODEX_MODEL and omits a gateway variable", async () => {
+  const caller = await variablesIn("examples/agent-run.yml");
+  expect(caller).toContainEqual({
+    variable: "CODEX_MODEL",
+    destination: "agent · with.codex_model",
+    use: "Value",
+  });
+  expect(
+    caller.filter(
+      ({ variable, destination }) =>
+        variable.includes("GATEWAY") || destination.includes("codex_gateway"),
+    ),
+  ).toEqual([]);
+});
+
+test("variable extraction reads job and step env/with expressions only", () => {
+  const yaml = `
+env:
+  GLOBAL: \${{ vars.WORKFLOW_ENV }}
+jobs:
+  job:
+    env:
+      JOB_ENV: "prefix-\${{ format('vars.QUOTED }}', vars.ACTUAL) }}-\${{ vars.ACTUAL }}"
+      LITERAL: "vars.PLAIN_TEXT"
+    steps:
+      - id: step
+        if: \${{ vars.CONDITION }}
+        run: echo \${{ vars.SHELL }}
+        env:
+          STEP_ENV: \${{ vars.STEP_ENV || 'fallback' }}
+`;
+  expect(collectWorkflowVariables(yaml)).toEqual([
+    { variable: "ACTUAL", destination: "job · env.JOB_ENV", use: "Value" },
+    {
+      variable: "STEP_ENV",
+      destination: "job / step · env.STEP_ENV",
+      use: "Value",
+    },
+  ]);
+});
+
+const pages: GeneratedPage[] = [
+  {
+    path: "first.md",
+    blocks: { first: () => "| A | B |\n|---|---|\n|alpha|beta|" },
+  },
+  { path: "second.md", blocks: { second: () => "New output." } },
+];
+
+const begin = (name: string) => `<!-- BEGIN GENERATED: ${name} -->`;
+const end = (name: string) => `<!-- END GENERATED: ${name} -->`;
+const oldFirst = [
+  "Intro with intentional trailing spaces.  ",
+  "",
+  begin("first"),
+  "old output",
+  end("first"),
+  "",
+  "Closing prose without a final newline.",
+];
+
+test.each([
+  ["LF", "\n"],
+  ["CRLF", "\r\n"],
+])(
+  "check detects stale %s blocks and only generation rewrites them",
+  async (_label, eol) => {
+    const root = await mkdtemp(join(tmpdir(), "generated-docs-"));
+    try {
+      const page = join(root, "first.md");
+      const old = oldFirst.join(eol);
+      await writeFile(page, old);
+      await writeFile(
+        join(root, "second.md"),
+        [begin("second"), "", "New output.", "", end("second")].join(eol),
+      );
+
+      expect(await syncGeneratedDocs(root, "check", pages)).toEqual([
+        "first.md",
+      ]);
+      expect(await readFile(page, "utf8")).toBe(old);
+      expect(await syncGeneratedDocs(root, "write", pages)).toEqual([
+        "first.md",
+      ]);
+      const updated = [
+        ...oldFirst.slice(0, 3),
+        "",
+        "| A     | B    |",
+        "| ----- | ---- |",
+        "| alpha | beta |",
+        "",
+        ...oldFirst.slice(4),
+      ].join(eol);
+      expect(await readFile(page, "utf8")).toBe(updated);
+      expect(await syncGeneratedDocs(root, "check", pages)).toEqual([]);
+      expect(await syncGeneratedDocs(root, "write", pages)).toEqual([]);
+      expect(await readFile(page, "utf8")).toBe(updated);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
+
+test.each([
+  [begin("second"), "missing END GENERATED"],
+  [end("second"), "unmatched END GENERATED"],
+  [
+    [begin("second"), end("second"), begin("second")].join("\n"),
+    "invalid BEGIN GENERATED",
+  ],
+  [[begin("second"), end("wrong")].join("\n"), "unexpected generated marker"],
+  ["<!-- BEGIN GENERATED second -->", "unexpected generated marker"],
+  ["No markers.", "missing BEGIN GENERATED"],
+])(
+  "invalid markers in the second page prevent writes (%s)",
+  async (contents, error) => {
+    const root = await mkdtemp(join(tmpdir(), "generated-docs-"));
+    try {
+      const page = join(root, "first.md");
+      const old = oldFirst.join("\n");
+      await writeFile(page, old);
+      await writeFile(join(root, "second.md"), contents + "\n");
+
+      await expect(syncGeneratedDocs(root, "write", pages)).rejects.toThrow(
+        `second.md: ${error}`,
+      );
+      expect(await readFile(page, "utf8")).toBe(old);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
