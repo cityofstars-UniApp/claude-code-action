@@ -16,6 +16,7 @@
 #     CODEBUDDY_INTERNET_ENVIRONMENT  CodeBuddy network environment (default: internal)
 #     AGENT_INSTALL_POLICY       optional managed install policy: auto or managed
 #     AGENT_TIMEOUT_SECONDS      optional managed task timeout
+#     AGENT_DIAGNOSTIC_MODE      managed diagnostics: summary or full (default: summary)
 #
 #   Repository secrets
 #     CLAUDE_MAIN_API_KEY        API key for the selected Claude main provider
@@ -76,6 +77,7 @@ jobs:
       codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
       codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
       codebuddy_model: ${{ vars.CODEBUDDY_MODEL }}
+      diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
       codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
       agent_config: ${{ vars.AGENT_CONFIG }}
       install_policy: ${{ vars.AGENT_INSTALL_POLICY || 'auto' }}

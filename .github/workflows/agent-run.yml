@@ -77,6 +77,11 @@ on:
         required: false
         type: string
         default: "internal"
+      diagnostic_mode:
+        description: "Managed diagnostic capture: summary or full."
+        required: false
+        type: string
+        default: "summary"
     secrets:
       claude_main_api_key:
         description: "API key for the selected Claude main model provider."
@@ -345,10 +350,11 @@ jobs:
       - name: Run the Claude backend
         id: claude
         if: steps.select.outputs.backend == 'claude'
-        uses: cityofstars-UniApp/claude-code-action@39b8d8019e32567bdc505344245bf6e47807986d
+        uses: cityofstars-UniApp/claude-code-action@510149054e7469d9fe0c78f72dd215c8202ec59d
         with:
           agent_backend: claude
           managed_cli: "true"
+          diagnostic_mode: ${{ inputs.diagnostic_mode }}
           prompt: ${{ inputs.prompt }}
           claude_main_model: ${{ steps.select.outputs.main_model }}
           claude_subagent_model: ${{ steps.select.outputs.subagent_model }}
@@ -361,10 +367,11 @@ jobs:
       - name: Run the Codex backend
         id: codex
         if: steps.select.outputs.backend == 'codex'
-        uses: cityofstars-UniApp/claude-code-action@39b8d8019e32567bdc505344245bf6e47807986d
+        uses: cityofstars-UniApp/claude-code-action@510149054e7469d9fe0c78f72dd215c8202ec59d
         with:
           agent_backend: codex
           managed_cli: "true"
+          diagnostic_mode: ${{ inputs.diagnostic_mode }}
           prompt: ${{ inputs.prompt }}
           codex_main_model: ${{ steps.select.outputs.main_model }}
           codex_subagent_model: ${{ steps.select.outputs.subagent_model }}
@@ -376,13 +383,23 @@ jobs:
       - name: Run the CodeBuddy backend
         id: codebuddy
         if: steps.select.outputs.backend == 'codebuddy'
-        uses: cityofstars-UniApp/claude-code-action@39b8d8019e32567bdc505344245bf6e47807986d
+        uses: cityofstars-UniApp/claude-code-action@510149054e7469d9fe0c78f72dd215c8202ec59d
         with:
           agent_backend: codebuddy
           managed_cli: "true"
+          diagnostic_mode: ${{ inputs.diagnostic_mode }}
           codebuddy_api_key: ${{ secrets.codebuddy_api_key }}
           codebuddy_internet_environment: ${{ steps.select.outputs.codebuddy_internet_environment }}
           prompt: ${{ inputs.prompt }}
           install_policy: ${{ steps.select.outputs.install_policy }}
           timeout_seconds: ${{ inputs.timeout_seconds }}
           model: ${{ steps.select.outputs.model }}
+
+      - name: Upload agent diagnostics
+        if: ${{ always() && steps.select.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: agent-diagnostics-${{ steps.select.outputs.backend }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/agent-diagnostics
+          if-no-files-found: warn
+          retention-days: 7

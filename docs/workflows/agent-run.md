@@ -24,12 +24,13 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 **Action calls**
 
-| Job / step                                             | Action reference                                                                 | Declared condition                            |
-| ------------------------------------------------------ | -------------------------------------------------------------------------------- | --------------------------------------------- |
-| `agent-run` / Checkout the calling repository          | `actions/checkout@v6`                                                            | —                                             |
-| `agent-run` / `claude`<br>Run the Claude backend       | `cityofstars-UniApp/claude-code-action@39b8d8019e32567bdc505344245bf6e47807986d` | `steps.select.outputs.backend == 'claude'`    |
-| `agent-run` / `codex`<br>Run the Codex backend         | `cityofstars-UniApp/claude-code-action@39b8d8019e32567bdc505344245bf6e47807986d` | `steps.select.outputs.backend == 'codex'`     |
-| `agent-run` / `codebuddy`<br>Run the CodeBuddy backend | `cityofstars-UniApp/claude-code-action@39b8d8019e32567bdc505344245bf6e47807986d` | `steps.select.outputs.backend == 'codebuddy'` |
+| Job / step                                             | Action reference                                                                 | Declared condition                                     |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `agent-run` / Checkout the calling repository          | `actions/checkout@v6`                                                            | —                                                      |
+| `agent-run` / `claude`<br>Run the Claude backend       | `cityofstars-UniApp/claude-code-action@510149054e7469d9fe0c78f72dd215c8202ec59d` | `steps.select.outputs.backend == 'claude'`             |
+| `agent-run` / `codex`<br>Run the Codex backend         | `cityofstars-UniApp/claude-code-action@510149054e7469d9fe0c78f72dd215c8202ec59d` | `steps.select.outputs.backend == 'codex'`              |
+| `agent-run` / `codebuddy`<br>Run the CodeBuddy backend | `cityofstars-UniApp/claude-code-action@510149054e7469d9fe0c78f72dd215c8202ec59d` | `steps.select.outputs.backend == 'codebuddy'`          |
+| `agent-run` / Upload agent diagnostics                 | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}` |
 
 <!-- END GENERATED: workflow-jobs -->
 
@@ -68,6 +69,7 @@ Generated from `on.workflow_call`.
 | `codex_subagent_model`           | `string` | No       | `""`                   | Provider/model reference for Codex subagents. Required.                                                          |
 | `codebuddy_model`                | `string` | No       | `""`                   | Native CodeBuddy model ID. Empty keeps the action's default.                                                     |
 | `codebuddy_internet_environment` | `string` | No       | `"internal"`           | CodeBuddy network environment. Domestic CodeBuddy uses internal.                                                 |
+| `diagnostic_mode`                | `string` | No       | `"summary"`            | Managed diagnostic capture: summary or full.                                                                     |
 
 ### Secrets
 

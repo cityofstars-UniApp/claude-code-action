@@ -82,6 +82,11 @@ const variableHelp: Record<string, Omit<VariableDefinition, "name">> = {
     description:
       "Optional positive task timeout in seconds. Empty uses the default deadline.",
   },
+  AGENT_DIAGNOSTIC_MODE: {
+    description:
+      "Managed runner diagnostics: summary records commands and bounded output tails; full also keeps native JSONL.",
+    suggestedValue: "summary",
+  },
   AGENT_CONFIG: {
     description:
       "Legacy compatibility config path. Leave empty for every managed backend.",

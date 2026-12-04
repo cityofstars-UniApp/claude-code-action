@@ -74,6 +74,7 @@ const SOURCE_INPUTS = [
   "codebuddy_model",
   "codex_main_model",
   "codex_subagent_model",
+  "diagnostic_mode",
   "install_policy",
   "prompt",
   "repository_default_backend",
@@ -1036,7 +1037,7 @@ describe("reusable agent workflow", () => {
     expect(select).toBeGreaterThan(gate);
     expect(checkout).toBeGreaterThan(select);
     expect(firstBackend).toBeGreaterThan(checkout);
-    expect(steps.length).toBe(6);
+    expect(steps.length).toBe(7);
 
     const gateRun = defined(steps[gate]?.run, "run script of the gate step");
     expect(gateRun).toContain("pull requests from forks");
@@ -1278,6 +1279,7 @@ describe("caller example workflow", () => {
         "${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}",
       codebuddy_model: "${{ vars.CODEBUDDY_MODEL }}",
       agent_config: "${{ vars.AGENT_CONFIG }}",
+      diagnostic_mode: "${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}",
     };
 
     for (const [name, value] of Object.entries(expected)) {

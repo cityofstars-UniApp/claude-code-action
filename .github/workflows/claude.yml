@@ -110,6 +110,7 @@ jobs:
           agent_backend: claude
           trigger_phrase: "@agent"
           managed_cli: "true"
+          diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           claude_args: --permission-mode auto
           claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
           claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
@@ -124,6 +125,7 @@ jobs:
           agent_backend: codex
           trigger_phrase: "@agent"
           managed_cli: "true"
+          diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
           codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
           codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
@@ -138,8 +140,18 @@ jobs:
           trigger_phrase: "@agent"
           model: ${{ vars.CODEBUDDY_MODEL }}
           managed_cli: "true"
+          diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
           codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
+
+      - name: Upload agent diagnostics
+        if: ${{ always() && steps.select.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: agent-diagnostics-${{ steps.select.outputs.backend }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/agent-diagnostics
+          if-no-files-found: warn
+          retention-days: 7
 
   pr-mention:
     needs: fork-check
@@ -183,6 +195,7 @@ jobs:
           agent_backend: claude
           managed_pr: mention
           managed_cli: "true"
+          diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           trigger_phrase: "@agent"
           claude_args: --permission-mode auto
           claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
@@ -198,6 +211,7 @@ jobs:
           agent_backend: codex
           managed_pr: mention
           managed_cli: "true"
+          diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           trigger_phrase: "@agent"
           codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
           codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
@@ -212,7 +226,17 @@ jobs:
           agent_backend: codebuddy
           managed_pr: mention
           managed_cli: "true"
+          diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           trigger_phrase: "@agent"
           model: ${{ vars.CODEBUDDY_MODEL }}
           codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
           codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
+
+      - name: Upload agent diagnostics
+        if: ${{ always() && steps.select.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: agent-diagnostics-${{ steps.select.outputs.backend }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/agent-diagnostics
+          if-no-files-found: warn
+          retention-days: 7

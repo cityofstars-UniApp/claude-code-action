@@ -1,0 +1,87 @@
+# Manual hosted smoke test for the managed backends.
+name: Agent smoke test
+
+on:
+  workflow_dispatch:
+    inputs:
+      backend:
+        description: Backend to test
+        required: true
+        type: choice
+        options:
+          - codex
+          - codebuddy
+          - claude
+        default: codex
+      diagnostic_mode:
+        description: Diagnostic capture mode
+        required: true
+        type: choice
+        options:
+          - summary
+          - full
+        default: full
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Smoke ${{ inputs.backend }}
+    runs-on: ubuntu-24.04-firewall
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - name: Run Codex smoke
+        id: codex
+        if: inputs.backend == 'codex'
+        uses: ./
+        with:
+          agent_backend: codex
+          managed_cli: "true"
+          prompt: "Return exactly SMOKE_OK. Do not use tools and do not edit files."
+          diagnostic_mode: ${{ inputs.diagnostic_mode }}
+          codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
+          codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
+          codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
+          codex_subagent_api_key: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
+
+      - name: Run CodeBuddy smoke
+        id: codebuddy
+        if: inputs.backend == 'codebuddy'
+        uses: ./
+        with:
+          agent_backend: codebuddy
+          managed_cli: "true"
+          prompt: "Return exactly SMOKE_OK. Do not use tools and do not edit files."
+          diagnostic_mode: ${{ inputs.diagnostic_mode }}
+          model: ${{ vars.CODEBUDDY_MODEL }}
+          codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
+          codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
+
+      - name: Run Claude smoke
+        id: claude
+        if: inputs.backend == 'claude'
+        uses: ./
+        with:
+          agent_backend: claude
+          managed_cli: "true"
+          prompt: "Return exactly SMOKE_OK. Do not use tools and do not edit files."
+          diagnostic_mode: ${{ inputs.diagnostic_mode }}
+          claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
+          claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
+          claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
+          claude_subagent_api_key: ${{ secrets.CLAUDE_SUBAGENT_API_KEY }}
+          claude_args: --permission-mode auto
+
+      - name: Upload smoke diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: agent-diagnostics-${{ inputs.backend }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/agent-diagnostics
+          if-no-files-found: warn
+          retention-days: 7

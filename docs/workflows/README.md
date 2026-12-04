@@ -6,11 +6,12 @@ Each page links to the checked-in YAML and describes when it runs, what it calls
 
 ## Agent entry points
 
-| Workflow                          | YAML                                                                               | Events                                                                          | Coverage                                              |
-| --------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| [claude](claude.md)               | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)               | `issue_comment`, `pull_request_review_comment`, `issues`, `pull_request_review` | `@agent` on Issues and PRs                            |
-| [claude-review](claude-review.md) | [`.github/workflows/claude-review.yml`](../../.github/workflows/claude-review.yml) | `pull_request`                                                                  | Automatic review of a newly opened same-repository PR |
-| [agent-run](agent-run.md)         | [`.github/workflows/agent-run.yml`](../../.github/workflows/agent-run.yml)         | `workflow_call`                                                                 | Reusable prompt task for a calling repository         |
+| Workflow                                | YAML                                                                                     | Events                                                                          | Coverage                                              |
+| --------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| [claude](claude.md)                     | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)                     | `issue_comment`, `pull_request_review_comment`, `issues`, `pull_request_review` | `@agent` on Issues and PRs                            |
+| [claude-review](claude-review.md)       | [`.github/workflows/claude-review.yml`](../../.github/workflows/claude-review.yml)       | `pull_request`                                                                  | Automatic review of a newly opened same-repository PR |
+| [agent-run](agent-run.md)               | [`.github/workflows/agent-run.yml`](../../.github/workflows/agent-run.yml)               | `workflow_call`                                                                 | Reusable prompt task for a calling repository         |
+| [agent-smoke-test](agent-smoke-test.md) | [`.github/workflows/agent-smoke-test.yml`](../../.github/workflows/agent-smoke-test.yml) | `workflow_dispatch`                                                             | Manual hosted backend connectivity smoke test         |
 
 ## CI and validation
 

@@ -62,7 +62,18 @@ test("generated job and Action tables preserve runners, permissions, and pins", 
   }
 
   const reusable = await renderWorkflowJobs(repositoryRoot, "agent-run");
-  const pin = "5903615d1eb8d66a1cd87c323fc8909baf42f9df";
+  const source = await readFile(
+    join(repositoryRoot, ".github/workflows/agent-run.yml"),
+    "utf8",
+  );
+  const pins = [
+    ...source.matchAll(
+      /cityofstars-UniApp\/claude-code-action@([0-9a-f]{40})/g,
+    ),
+  ].map((match) => match[1]);
+  expect(pins).toHaveLength(3);
+  expect(new Set(pins).size).toBe(1);
+  const pin = pins[0]!;
   expect(reusable.match(new RegExp(pin, "g"))).toHaveLength(3);
   expect(reusable).toContain("`actions/checkout@v6`");
   expect(reusable).toContain("`ubuntu-24.04-firewall`");
