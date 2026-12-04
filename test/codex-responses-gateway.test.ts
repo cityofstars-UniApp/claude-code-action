@@ -278,6 +278,78 @@ describe("startResponsesGateway", () => {
     }
   });
 
+  test("maps the native Codex session ID only on the OpenCode Go route", async () => {
+    const calls: Array<{
+      url: string;
+      session: string | null;
+      userAgent: string | null;
+      auth: string | null;
+    }> = [];
+    const gateway = startGateway({
+      routes: [
+        {
+          model: "main",
+          baseUrl: "https://allincode.top/v1",
+          apiKey: "main-key",
+        },
+        {
+          model: "deepseek-v4.1-flash",
+          baseUrl: "https://opencode.ai/inference/go/openai/v1",
+          apiKey: "subagent-key",
+          sessionHeader: "opencode",
+        },
+      ],
+      signal: new AbortController().signal,
+      fetchUpstream: async (url, init) => {
+        const headers = headersFor(init);
+        expect(headers.has("session-id")).toBe(false);
+        calls.push({
+          url: url.href,
+          session: headers.get("x-opencode-session"),
+          userAgent: headers.get("user-agent"),
+          auth: headers.get("authorization"),
+        });
+        return Response.json({});
+      },
+    });
+
+    async function request(model: string, sessionId?: string) {
+      const headers = new Headers({
+        authorization: `Bearer ${gateway.token}`,
+        "x-opencode-session": "untrusted-override",
+      });
+      if (sessionId !== undefined) headers.set("session-id", sessionId);
+      const response = await fetch(`${gateway.baseUrl}/responses`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ model }),
+      });
+      await response.arrayBuffer();
+      return response.status;
+    }
+
+    expect(await request("deepseek-v4.1-flash")).toBe(400);
+    expect(await request("deepseek-v4.1-flash", "one, two")).toBe(400);
+    expect(calls).toHaveLength(0);
+    expect(await request("main", "main-session")).toBe(200);
+    expect(await request("deepseek-v4.1-flash", "child-session")).toBe(200);
+    expect(await request("deepseek-v4.1-flash", "child-session")).toBe(200);
+    expect(calls).toEqual([
+      {
+        url: "https://allincode.top/v1/responses",
+        session: null,
+        userAgent: null,
+        auth: "Bearer main-key",
+      },
+      ...Array.from({ length: 2 }, () => ({
+        url: "https://opencode.ai/inference/go/openai/v1/responses",
+        session: "child-session",
+        userAgent: "claude-code-action-codex-gateway/1.0",
+        auth: "Bearer subagent-key",
+      })),
+    ]);
+  });
+
   test("rejects invalid route configurations without contacting upstream", () => {
     let upstreamCalls = 0;
     const fetchUpstream = async () => {

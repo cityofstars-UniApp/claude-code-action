@@ -367,7 +367,9 @@ The versioned gateway profile lives in `src/codex/gateway-profile.json` in the A
 
 Add the exact upstream domains to the firewall allowlist for the job that runs Codex. Store the two Bearer API keys separately in `CODEX_MAIN_API_KEY` and `CODEX_SUBAGENT_API_KEY`. The gateway uses these keys for its upstream requests. Codex receives a per-run loopback gateway token. An explicit Codex `model` must match the profile's main model when the gateway is enabled.
 
-The shipped profile is `null` pending configuration of the actual upstreams. Only enable the gateway with a configured Action version. The standard managed Codex invocation uses `CODEX_API_KEY` when the gateway input is disabled.
+The shipped profile uses `gpt-6.2-sol` on Allin AI and `deepseek-v4.1-flash` on OpenCode Go. The OpenCode route uses the [Codex Responses endpoint documented by OpenCode](https://opencode.ai/docs/console/harnesses/codex). The gateway maps the pinned Codex CLI's conversation header to `x-opencode-session` for that route. The model catalog uses the upstream model ID for DeepSeek.
+
+The gateway is off by default. Set the repository variable `CODEX_GATEWAY_ENABLED` to `true` for ordinary Issue comments or pass `codex_gateway_enabled: true` to the reusable workflow. The standard managed Codex invocation uses `CODEX_API_KEY` when the gateway input is disabled.
 
 ## Migration from Deprecated Inputs
 

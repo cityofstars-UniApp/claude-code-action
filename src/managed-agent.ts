@@ -1067,11 +1067,13 @@ function createManagedBackend(
                     model: main.model.slug,
                     baseUrl: main.baseUrl,
                     apiKey: mainKey,
+                    sessionHeader: main.sessionHeader,
                   },
                   {
                     model: subagent.model.slug,
                     baseUrl: subagent.baseUrl,
                     apiKey: subagentKey,
+                    sessionHeader: subagent.sessionHeader,
                   },
                 ],
                 signal: context.signal,
@@ -1092,7 +1094,7 @@ function createManagedBackend(
             codexConfigOverrides = gatewayCliOptions(
               gateway.baseUrl,
               catalogPath,
-              subagent.model.slug,
+              subagent.model,
             );
           } else {
             credential = selectCredential(pin.backend, pin);

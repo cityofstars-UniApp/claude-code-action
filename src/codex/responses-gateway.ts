@@ -4,6 +4,7 @@ export interface ResponsesRoute {
   readonly model: string;
   readonly baseUrl: string;
   readonly apiKey: string;
+  readonly sessionHeader?: "opencode";
 }
 
 interface GatewayOptions {
@@ -59,11 +60,14 @@ export function startResponsesGateway({
     throw new Error("Responses gateway needs two distinct models");
   }
   const upstreams = new Map(
-    routes.map(({ model, baseUrl, apiKey }) => {
+    routes.map(({ model, baseUrl, apiKey, sessionHeader }) => {
       if (!model.trim() || !/^[!-~]+$/.test(apiKey)) {
         throw new Error("Responses gateway route requires a model and API key");
       }
-      return [model, { endpoint: responsesEndpoint(baseUrl), apiKey }];
+      return [
+        model,
+        { endpoint: responsesEndpoint(baseUrl), apiKey, sessionHeader },
+      ];
     }),
   );
 
@@ -105,6 +109,23 @@ export function startResponsesGateway({
         return gatewayError(400, "Unknown gateway model");
       }
 
+      const headers = new Headers({
+        authorization: `Bearer ${route.apiKey}`,
+        "content-type": "application/json",
+        accept: "text/event-stream, application/json",
+      });
+      if (route.sessionHeader === "opencode") {
+        const sessionId = request.headers.get("session-id");
+        if (!sessionId || !/^[a-zA-Z0-9_.:-]{1,128}$/.test(sessionId)) {
+          return gatewayError(
+            400,
+            "OpenCode Go requires a valid Codex session ID",
+          );
+        }
+        headers.set("x-opencode-session", sessionId);
+        headers.set("user-agent", "claude-code-action-codex-gateway/1.0");
+      }
+
       const upstreamSignal = AbortSignal.any([request.signal, shutdown.signal]);
       const observe = (status: number) => {
         onRequest?.({ model, host: route.endpoint.hostname, status });
@@ -116,11 +137,7 @@ export function startResponsesGateway({
           method: "POST",
           redirect: "manual",
           signal: upstreamSignal,
-          headers: {
-            authorization: `Bearer ${route.apiKey}`,
-            "content-type": "application/json",
-            accept: "text/event-stream, application/json",
-          },
+          headers,
           body,
         });
       } catch {
@@ -140,10 +157,13 @@ export function startResponsesGateway({
         );
       }
 
-      const headers = new Headers({ "cache-control": "no-store" });
+      const responseHeaders = new Headers({ "cache-control": "no-store" });
       const contentType = upstream.headers.get("content-type");
-      if (contentType) headers.set("content-type", contentType);
-      return new Response(upstream.body, { status: upstream.status, headers });
+      if (contentType) responseHeaders.set("content-type", contentType);
+      return new Response(upstream.body, {
+        status: upstream.status,
+        headers: responseHeaders,
+      });
     },
   });
 

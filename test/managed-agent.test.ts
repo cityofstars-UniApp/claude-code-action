@@ -57,7 +57,7 @@ let gatewayBaseUrl;
 if (useGateway) {
   mock.module(fixture.gatewayProfileModule, () => ({ default: fixture.scenario === "gateway missing profile" ? null : {
     main: { baseUrl: "https://main.example/v1", model: { slug: "gpt-test", display_name: "Main", context_window: 32000, multi_agent_version: "v2" } },
-    subagent: { baseUrl: "https://sub.example/v1", model: { slug: "subagent-test", display_name: "Subagent", context_window: 16000 } },
+    subagent: { baseUrl: "https://sub.example/v1", sessionHeader: "opencode", model: { slug: "subagent-test", display_name: "Subagent", context_window: 16000, default_reasoning_level: "high" } },
   } }));
 }
 
@@ -102,6 +102,7 @@ mock.module(fixture.isolatedCliModule, () => ({
       expect(gatewayUrl.pathname).toBe("/v1");
       expect(option("model_providers.ci_gateway.env_key")).toBe("CODEX_GATEWAY_TOKEN");
       expect(option("agents.default_subagent_model")).toBe("subagent-test");
+      expect(option("agents.default_subagent_reasoning_effort")).toBe("high");
       expect(option("features.multi_agent_v2")).toBe(false);
       expect(options.args).toContain("--ignore-user-config");
       const catalog = option("model_catalog_json");

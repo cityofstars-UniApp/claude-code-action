@@ -1,13 +1,13 @@
 import profile from "./gateway-profile.json";
-import { responsesEndpoint } from "./responses-gateway";
+import { responsesEndpoint, type ResponsesRoute } from "./responses-gateway";
 
 interface GatewayModel {
   readonly slug: string;
   readonly [key: string]: unknown;
 }
 
-interface GatewayRouteConfig {
-  readonly baseUrl: string;
+interface GatewayRouteConfig
+  extends Pick<ResponsesRoute, "baseUrl" | "sessionHeader"> {
   readonly model: GatewayModel;
 }
 
@@ -36,7 +36,8 @@ function readRoute(value: unknown): GatewayRouteConfig {
     !model.display_name.trim() ||
     typeof model.context_window !== "number" ||
     !Number.isSafeInteger(model.context_window) ||
-    model.context_window <= 0
+    model.context_window <= 0 ||
+    (route.sessionHeader !== undefined && route.sessionHeader !== "opencode")
   ) {
     throw new Error(
       "Each gateway route requires a base URL and model metadata",
@@ -45,6 +46,9 @@ function readRoute(value: unknown): GatewayRouteConfig {
   responsesEndpoint(route.baseUrl);
   return {
     baseUrl: route.baseUrl,
+    ...(route.sessionHeader === "opencode"
+      ? { sessionHeader: "opencode" }
+      : {}),
     model: {
       // Required by Codex 0.173.0 when deserializing an explicit model catalog.
       supported_reasoning_levels: [],
@@ -81,7 +85,7 @@ export function loadCodexGatewayProfile(): CodexGatewayProfile {
 export function gatewayCliOptions(
   baseUrl: string,
   catalogPath: string,
-  subagentModel: string,
+  subagentModel: GatewayModel,
 ): string[] {
   const values: Record<string, string | boolean> = {
     model_provider: "ci_gateway",
@@ -94,8 +98,12 @@ export function gatewayCliOptions(
     model_catalog_json: catalogPath,
     "features.multi_agent_v2": false,
     "agents.enabled": true,
-    "agents.default_subagent_model": subagentModel,
+    "agents.default_subagent_model": subagentModel.slug,
   };
+  if (typeof subagentModel.default_reasoning_level === "string") {
+    values["agents.default_subagent_reasoning_effort"] =
+      subagentModel.default_reasoning_level;
+  }
   return Object.entries(values).flatMap(([key, value]) => [
     "-c",
     `${key}=${JSON.stringify(value)}`,
