@@ -350,7 +350,7 @@ jobs:
       - name: Run the Claude backend
         id: claude
         if: steps.select.outputs.backend == 'claude'
-        uses: cityofstars-UniApp/claude-code-action@a8f406205655bb876ca3d18254e91c90a721a46f
+        uses: cityofstars-UniApp/claude-code-action@b07d68afadb33d1c01fb31982d28b7dde54be6d3
         with:
           agent_backend: claude
           managed_cli: "true"
@@ -367,7 +367,7 @@ jobs:
       - name: Run the Codex backend
         id: codex
         if: steps.select.outputs.backend == 'codex'
-        uses: cityofstars-UniApp/claude-code-action@a8f406205655bb876ca3d18254e91c90a721a46f
+        uses: cityofstars-UniApp/claude-code-action@b07d68afadb33d1c01fb31982d28b7dde54be6d3
         with:
           agent_backend: codex
           managed_cli: "true"
@@ -383,7 +383,7 @@ jobs:
       - name: Run the CodeBuddy backend
         id: codebuddy
         if: steps.select.outputs.backend == 'codebuddy'
-        uses: cityofstars-UniApp/claude-code-action@a8f406205655bb876ca3d18254e91c90a721a46f
+        uses: cityofstars-UniApp/claude-code-action@b07d68afadb33d1c01fb31982d28b7dde54be6d3
         with:
           agent_backend: codebuddy
           managed_cli: "true"
