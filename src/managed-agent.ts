@@ -758,7 +758,7 @@ async function installPinnedPackage(
       "--no-audit",
       "--no-fund",
       "--no-save",
-      "--omit=optional",
+      ...(pin.backend === "codebuddy" ? [] : ["--omit=optional"]),
       "--package-lock=false",
       "--prefix",
       runtimeDir,
