@@ -90,15 +90,13 @@ const SOURCE_SECRETS = [
   "codex_subagent_api_key",
 ] as const;
 
-// The caller example intentionally remains on its reviewed rollout pin. That
-// revision declares only the Claude and GitHub secrets; it must not receive a
-// secret that it does not declare. Roll the pin forward before extending this.
+// The example remains single-platform even when the pinned workflow supports
+// the optional gateway. GitHub access needs no caller secret.
 const EXAMPLE_SECRETS = [
   "anthropic_api_key",
   "claude_code_oauth_token",
   "codebuddy_api_key",
   "codex_api_key",
-  "github_token",
 ] as const;
 
 const SOURCE_OUTPUTS = [
@@ -1310,6 +1308,7 @@ describe("caller example workflow", () => {
         pinnedEngine.on?.["workflow_call"] as CallContract | undefined,
         "pinned workflow_call",
       );
+      expect(pinnedCall.secrets?.github_token).toBeUndefined();
       for (const name of Object.keys(
         defined(callerJob.secrets, "example secrets"),
       )) {
@@ -1363,7 +1362,6 @@ describe("caller example workflow", () => {
     expect(secrets["claude_code_oauth_token"]).toBe(
       "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}",
     );
-    expect(secrets["github_token"]).toBe("${{ secrets.GITHUB_TOKEN }}");
     expect(secrets["codex_api_key"]).toBe("${{ secrets.CODEX_API_KEY }}");
     expect(secrets["codebuddy_api_key"]).toBe(
       "${{ secrets.CODEBUDDY_API_KEY }}",
