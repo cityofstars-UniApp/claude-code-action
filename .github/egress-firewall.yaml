@@ -14,8 +14,10 @@ allow:
   # direct requests or requests forwarded by the local Codex/Claude gateways.
   - allincode.top
   - opencode.ai
-  # CodeBuddy international model requests. The fixed CLI 2.188.1 declares
-  # https://www.codebuddy.ai as its default endpoint in product.json.
+  # CodeBuddy model requests. The fixed CLI uses the Tencent domestic
+  # endpoints with CODEBUDDY_INTERNET_ENVIRONMENT=internal, and can use the
+  # international endpoint otherwise.
+  - wb.tencentbuddy.com
   - www.codebuddy.ai
   # Claude Code install script fetched by the Claude Code action.
   - claude.ai
