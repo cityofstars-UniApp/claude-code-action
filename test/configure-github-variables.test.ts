@@ -335,7 +335,7 @@ test("CodeBuddy CN choices include the current domestic CLI catalog", () => {
   expect(choices).toHaveLength(17);
   expect(choices).toContainEqual({
     value: "deepseek-v4.1-flash",
-    label: "DeepSeek · V4.1 Flash",
+    label: "DeepSeek-V4.1-Flash",
     source: "codebuddy-cn",
   });
   for (const id of [

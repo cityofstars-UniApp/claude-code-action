@@ -2,87 +2,87 @@
   "models": [
     {
       "value": "hy4free",
-      "label": "Hunyuan · Hy4 (free)",
+      "label": "Hy4 (hy4free)",
       "group": "Hunyuan"
     },
     {
       "value": "hy4std",
-      "label": "Hunyuan · Hy4",
+      "label": "Hy4 (hy4std)",
       "group": "Hunyuan"
     },
     {
       "value": "hy3",
-      "label": "Hunyuan · Hy3",
+      "label": "Hy3 (hy3)",
       "group": "Hunyuan"
     },
     {
       "value": "hy3-x",
-      "label": "Hunyuan · Hy3 x",
+      "label": "Hy3 x",
       "group": "Hunyuan"
     },
     {
       "value": "deepseek-v4.1-flash",
-      "label": "DeepSeek · V4.1 Flash",
+      "label": "DeepSeek-V4.1-Flash",
       "group": "DeepSeek"
     },
     {
       "value": "deepseek-v4-pro",
-      "label": "DeepSeek · V4 Pro",
+      "label": "DeepSeek-V4-Pro",
       "group": "DeepSeek"
     },
     {
       "value": "glm-5.3",
-      "label": "GLM · 5.3",
+      "label": "GLM-5.3",
       "group": "GLM"
     },
     {
       "value": "glm-5.3-flash",
-      "label": "GLM · 5.3 Flash",
+      "label": "GLM-5.3-Flash",
       "group": "GLM"
     },
     {
       "value": "glm-5.2",
-      "label": "GLM · 5.2",
+      "label": "GLM-5.2",
       "group": "GLM"
     },
     {
       "value": "space-bunny",
-      "label": "CodeBuddy · Space-Bunny",
+      "label": "Space-Bunny",
       "group": "CodeBuddy"
     },
     {
       "value": "minimax-m3.1-flash",
-      "label": "MiniMax · M3.1 Flash",
+      "label": "MiniMax-M3.1-Flash",
       "group": "MiniMax"
     },
     {
       "value": "minimax-m2.7",
-      "label": "MiniMax · M2.7",
+      "label": "MiniMax-M2.7",
       "group": "MiniMax"
     },
     {
       "value": "kimi-k3.1-pro",
-      "label": "Kimi · K3.1 Pro",
+      "label": "Kimi-K3.1-Pro",
       "group": "Kimi"
     },
     {
       "value": "kimi-k3-1",
-      "label": "Kimi · K3",
+      "label": "Kimi-K3",
       "group": "Kimi"
     },
     {
       "value": "kimi-k2.8-preview",
-      "label": "Kimi · K2.8 Preview",
+      "label": "Kimi-K2.8-Preview",
       "group": "Kimi"
     },
     {
       "value": "step-5-preview",
-      "label": "StepFun · Step-5 Preview",
+      "label": "Step-5-Preview",
       "group": "StepFun"
     },
     {
       "value": "mimo-v2.6-pro",
-      "label": "Xiaomi MiMo · V2.6 Pro",
+      "label": "Xiaomi MiMo-V2.6-Pro",
       "group": "Xiaomi"
     }
   ]
