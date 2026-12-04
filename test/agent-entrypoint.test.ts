@@ -83,6 +83,18 @@ let responseDelayPaths: readonly string[] = [];
 let unexpectedResponses = 0;
 let checkoutSha = "0".repeat(40);
 let nextCommentId = 1000;
+const prHead = "a".repeat(40);
+const prBase = "b".repeat(40);
+const prRepo = {
+  id: 1,
+  full_name: "o/r",
+  name: "r",
+  owner: { login: "o" },
+};
+let managedPrApi = false;
+let movePrHeadAtPublication = false;
+let prReads = 0;
+let reviews: unknown[] = [];
 const issueComments = new Map<
   number,
   { id: number; body: string; user: { login: string; type: string } }
@@ -199,10 +211,45 @@ const server = Bun.serve({
     // before it will skip the run.
     const pull = pathname.match(/^\/repos\/[^/]+\/[^/]+\/pulls\/\d+$/);
     if (pull) {
+      if (managedPrApi) {
+        prReads++;
+        const head =
+          movePrHeadAtPublication && prReads >= 3 ? "c".repeat(40) : prHead;
+        return Response.json({
+          number: 7,
+          state: "open",
+          merged: false,
+          title: "PR fixture",
+          body: "PR body",
+          head: { sha: head, repo: prRepo },
+          base: { sha: prBase, repo: prRepo },
+        });
+      }
       return Response.json({
         head: { repo: { id: 2, full_name: "outsider/r" } },
         base: { repo: { id: 1, full_name: "o/r" } },
       });
+    }
+    if (
+      managedPrApi &&
+      pathname === "/repos/o/r/pulls/7/files" &&
+      request.method === "GET"
+    ) {
+      return Response.json([
+        {
+          filename: "fixture.ts",
+          patch: "@@ -1 +1 @@\n-old\n+new",
+          status: "modified",
+        },
+      ]);
+    }
+    if (
+      managedPrApi &&
+      pathname === "/repos/o/r/pulls/7/reviews" &&
+      request.method === "POST"
+    ) {
+      reviews.push(await request.json());
+      return Response.json({ id: 1 });
     }
     unexpectedResponses += 1;
     return Response.json({ message: "Not Found" }, { status: 404 });
@@ -276,16 +323,19 @@ function changedProtectedFiles(): string[] {
  * ------------------------------------------------------------------------ */
 
 interface ManagedCallRecord {
-  readonly backend: "codex" | "codebuddy";
+  readonly backend: "claude" | "codex" | "codebuddy";
   readonly profile: "read-only" | "workspace-write";
   readonly cwd: string;
   readonly tempRoot: string;
   readonly prompt: string;
   readonly wrote: string[];
+  readonly initialFiles: string[];
+  readonly gitTokenExported: boolean;
   readonly checked?: string;
 }
 
 interface ManagedScenario {
+  readonly finalText?: string;
   readonly edits?: readonly { path: string; contents: string }[];
   readonly check?: { path: string; expected: string };
 }
@@ -491,8 +541,8 @@ const pullRequestPayload = (author: string): Record<string, unknown> => ({
     title: "Task",
     body: "please do the task",
     user: { login: author, type: "User" },
-    head: { ref: "feature", repo: { id: 1, full_name: "o/r" } },
-    base: { ref: "main", repo: { id: 1, full_name: "o/r" } },
+    head: { ref: "feature", sha: prHead, repo: prRepo },
+    base: { ref: "main", sha: prBase, repo: prRepo },
   },
   repository: { default_branch: "main", private: false },
   sender: { login: author },
@@ -760,6 +810,10 @@ function remoteFile(
 
 beforeEach(() => {
   requests = [];
+  managedPrApi = false;
+  movePrHeadAtPublication = false;
+  prReads = 0;
+  reviews = [];
 });
 
 afterEach(() => {
@@ -789,6 +843,104 @@ const managedInputs = (extra: Record<string, string> = {}) => ({
   execution_format: "normalized-v1",
   capture_native_output: "false",
   ...extra,
+});
+
+describe("managed pull request delivery", () => {
+  const report = (line = 1) =>
+    JSON.stringify({
+      summary: "Review complete.",
+      findings: [{ path: "fixture.ts", line, body: "Check this change." }],
+    });
+
+  const review = (options: HarnessOptions = {}) => {
+    managedPrApi = true;
+    return runHarness({
+      eventName: "pull_request",
+      inputs: managedInputs({ managed_pr: "review" }),
+      managed: { finalText: report() },
+      withHost: false,
+      gitCheckout: false,
+      promptText: "",
+      ...options,
+    });
+  };
+
+  for (const backend of ["claude", "codex", "codebuddy"] as const) {
+    test(`publishes a host-only COMMENT review for ${backend}`, async () => {
+      const result = await review({
+        inputs: managedInputs({
+          agent_backend: backend,
+          managed_pr: "review",
+          ...(backend === "claude" ? { claude_gateway_enabled: "true" } : {}),
+        }),
+      });
+      expect(result.errors).toEqual([]);
+      expect(result.managedCalls).toHaveLength(1);
+      expect(result.managedCalls[0]).toMatchObject({
+        backend,
+        profile: "read-only",
+        initialFiles: [],
+        gitTokenExported: false,
+      });
+      expect(result.managedCalls[0]?.prompt).toContain("+new");
+      expect(result.outputs.branch_name ?? "").toBe("");
+      expect(reviews).toEqual([
+        expect.objectContaining({ event: "COMMENT", commit_id: prHead }),
+      ]);
+      expect(requests.filter(({ method }) => method !== "GET")).toEqual([
+        { method: "POST", path: "/repos/o/r/pulls/7/reviews" },
+      ]);
+    });
+  }
+
+  test("reuses the mention trigger and publishes a conversation reply", async () => {
+    const payload = issueCommentPayload("writer", "@agent explain this PR");
+    Object.assign(payload.issue as object, { pull_request: {} });
+    const result = await review({
+      eventName: "issue_comment",
+      payload,
+      extraEnv: { TRIGGER_PHRASE: "@agent" },
+      inputs: managedInputs({ managed_pr: "mention" }),
+    });
+    expect(result.errors).toEqual([]);
+    expect(result.managedCalls[0]?.prompt).toContain("@agent explain this PR");
+    expect(reviews).toHaveLength(0);
+    expect(requests.filter(({ method }) => method === "POST")).toEqual([
+      { method: "POST", path: "/repos/o/r/issues/7/comments" },
+    ]);
+  });
+
+  test("does not publish an invalid result or one for a changed head", async () => {
+    const invalid = await review({ managed: { finalText: report(200) } });
+    expect(invalid.errors).toHaveLength(1);
+    expect(reviews).toHaveLength(0);
+
+    prReads = 0;
+    movePrHeadAtPublication = true;
+    const stale = await review();
+    expect(stale.errors).toHaveLength(1);
+    expect(reviews).toHaveLength(0);
+  });
+
+  test("does not publish failed or cancelled model runs", async () => {
+    const failed = await review({ behaviour: "failure" });
+    expect(failed.outputs.run_status).toBe("failure");
+    const cancelled = await review({ cancel: "execute" });
+    expect(cancelled.outputs.run_status).toBe("cancelled");
+    expect(reviews).toHaveLength(0);
+  });
+
+  test("blocks read-only actors, forks, and pull_request_target", async () => {
+    const readOnly = await review({ permission: "read" });
+    expect(readOnly.errors.join()).toContain("does not have write permissions");
+    expect(readOnly.managedCalls).toHaveLength(0);
+    const fork = await review({ payload: forkPullRequestPayload(false) });
+    expect(fork.managedCalls).toHaveLength(0);
+    const target = await review({ eventName: "pull_request_target" });
+    expect(target.errors).toHaveLength(1);
+    expect(target.managedCalls).toHaveLength(0);
+    expect(reviews).toHaveLength(0);
+  });
 });
 
 /* --------------------------------------------------------------------------

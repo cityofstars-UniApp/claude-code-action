@@ -167,9 +167,12 @@ inputs:
     required: false
     default: "claude"
   managed_cli:
-    description: "Run Codex or CodeBuddy in an isolated Linux workspace with a fixed CLI version."
+    description: "Run a fixed backend CLI in an isolated Linux workspace. Claude requires its gateway."
     required: false
     default: "false"
+  managed_pr:
+    description: "Read-only managed PR analysis: 'mention' for PR comments or 'review' for pull_request.opened. Never checks out PR code."
+    required: false
   codex_api_key:
     description: "API key scoped to the managed Codex execution step."
     required: false
@@ -399,6 +402,7 @@ runs:
         # a host-qualified backend exists.
         INPUT_AGENT_BACKEND: ${{ inputs.agent_backend }}
         INPUT_MANAGED_CLI: ${{ inputs.managed_cli }}
+        INPUT_MANAGED_PR: ${{ inputs.managed_pr }}
         INPUT_CLAUDE_GATEWAY_ENABLED: ${{ inputs.claude_gateway_enabled }}
         INPUT_CLAUDE_GATEWAY_MAIN_MODEL: ${{ inputs.claude_gateway_main_model }}
         CLAUDE_MAIN_API_KEY: ${{ (inputs.agent_backend == 'claude' || inputs.agent_backend == 'cc') && inputs.claude_gateway_enabled == 'true' && inputs.claude_main_api_key || '' }}

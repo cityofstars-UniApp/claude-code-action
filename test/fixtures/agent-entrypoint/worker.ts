@@ -15,7 +15,7 @@
  * named by the scenario.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, relative } from "node:path";
 
@@ -39,6 +39,8 @@ interface ManagedCallRecord {
   readonly tempRoot: string;
   readonly prompt: string;
   readonly wrote: string[];
+  readonly initialFiles: string[];
+  readonly gitTokenExported: boolean;
   readonly checked?: string;
 }
 
@@ -55,6 +57,7 @@ interface Scenario {
   readonly privateStorage?: "host-verified";
   /** Inject a managed model result into this scenario. */
   readonly managed?: {
+    readonly finalText?: string;
     readonly edits?: readonly { path: string; contents: string }[];
     readonly check?: { path: string; expected: string };
   };
@@ -236,7 +239,9 @@ async function runInjectedManagedAgent(request: {
   profile: "read-only" | "workspace-write";
 }): Promise<AgentRunOutcome> {
   const wrote: string[] = [];
+  const initialFiles = readdirSync(request.cwd);
   let checked: string | undefined;
+  if (scenario.cancel === "execute") abort?.();
   const success = scenario.behaviour === "success" && !request.signal.aborted;
 
   if (success) {
@@ -267,6 +272,8 @@ async function runInjectedManagedAgent(request: {
     tempRoot: request.tempRoot,
     prompt: request.prompt,
     wrote,
+    initialFiles,
+    gitTokenExported: Boolean(process.env.GITHUB_TOKEN || process.env.GH_TOKEN),
     ...(checked === undefined ? {} : { checked }),
   });
 
@@ -293,7 +300,9 @@ async function runInjectedManagedAgent(request: {
     status,
     conclusion: status === "success" ? "success" : "failure",
     phase: "execute",
-    finalText: status === "success" ? "managed task completed" : undefined,
+    finalText: status === "success"
+      ? scenario.managed?.finalText ?? "managed task completed"
+      : undefined,
     durationMs: 0,
     error:
       status === "success"

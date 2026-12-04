@@ -9,7 +9,7 @@
 import * as core from "@actions/core";
 import { dirname, isAbsolute, join } from "path";
 import { execFileSync, spawn } from "child_process";
-import { appendFile, mkdtemp, rm } from "fs/promises";
+import { appendFile, mkdir, mkdtemp, rm } from "fs/promises";
 import { existsSync, readFileSync } from "fs";
 import { setupGitHubToken } from "../github/token";
 import {
@@ -27,12 +27,17 @@ import type { Octokits } from "../github/api/client";
 import {
   parseGitHubContext,
   isEntityContext,
+  isIssueCommentEvent,
   isPullRequestEvent,
   isPullRequestReviewEvent,
   isPullRequestReviewCommentEvent,
   isWorkflowRunEvent,
 } from "../github/context";
 import type { GitHubContext, GitHubContextSource } from "../github/context";
+import {
+  preparePrAgentReview,
+  publishPrAgentReview,
+} from "../github/pr-agent-review";
 import { detectMode } from "../modes/detector";
 import { prepareManagedIssueTask, prepareTagMode } from "../modes/tag";
 import {
@@ -401,12 +406,15 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
   // the permission/trigger/fork behaviour stays exactly where it was.
   const selectedBackend = readActionInput(actionInputs, "agent_backend").value;
   const managedInput = readActionInput(actionInputs, "managed_cli").value;
+  const managedPr = readActionInput(actionInputs, "managed_pr").value;
   const claudeGateway = readActionInput(
     actionInputs,
     "claude_gateway_enabled",
   ).value;
   const agentContractRequested =
-    requiresTrustedHostContext(actionInputs) || claudeGateway === "true";
+    requiresTrustedHostContext(actionInputs) ||
+    claudeGateway === "true" ||
+    managedPr !== undefined;
   const managedBackend =
     claudeGateway === "true" &&
     (selectedBackend === "claude" ||
@@ -495,6 +503,16 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     // Before the path split: an unroutable backend name must fail instead of
     // silently taking the legacy Claude path.
     assertRoutableAgentBackend(actionInputs);
+    if (managedPr !== undefined) {
+      if (managedPr !== "mention" && managedPr !== "review") {
+        throw new Error("managed_pr must be mention or review");
+      }
+      if (managedInput !== "true" || !managedBackend) {
+        throw new Error(
+          "managed_pr requires managed_cli and a configured backend (Claude requires its gateway)",
+        );
+      }
+    }
     if (
       claudeGateway !== undefined &&
       claudeGateway !== "false" &&
@@ -534,6 +552,44 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     }
     assertAgentNotCancelled();
 
+    let prRequest = "";
+    if (managedPr !== undefined) {
+      if (
+        context.inputs.prompt ||
+        readActionInput(actionInputs, "prompt").value ||
+        (dependencies.context?.eventName ?? process.env.GITHUB_EVENT_NAME) ===
+          "pull_request_target" ||
+        !isEntityContext(context) ||
+        !context.isPR
+      ) {
+        throw new Error(
+          "managed_pr requires a supported PR event without a prompt input",
+        );
+      }
+      if (managedPr === "review") {
+        if (!isPullRequestEvent(context) || context.eventAction !== "opened") {
+          throw new Error("managed_pr review requires pull_request.opened");
+        }
+        prRequest =
+          "Review this pull request for actionable correctness, regression, and security issues.";
+      } else if (
+        (isIssueCommentEvent(context) ||
+          isPullRequestReviewCommentEvent(context)) &&
+        context.eventAction === "created"
+      ) {
+        prRequest = context.payload.comment.body;
+      } else if (
+        isPullRequestReviewEvent(context) &&
+        context.eventAction === "submitted"
+      ) {
+        prRequest = context.payload.review.body ?? "";
+      } else {
+        throw new Error(
+          "managed_pr mention requires a new PR comment or review",
+        );
+      }
+    }
+
     // A fork's event with no credentials is skipped before a token is needed. One that
     // has them goes through the actor checks first: a run those refuse must fail, as
     // later steps in the job could use the credentials. pull_request_target and
@@ -554,9 +610,11 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
 
     octokit = createOctokit(githubToken);
 
-    // Set GITHUB_TOKEN and GH_TOKEN in process env for downstream usage
-    process.env.GITHUB_TOKEN = githubToken;
-    process.env.GH_TOKEN = githubToken;
+    // The PR controller uses Octokit directly; it does not export a Git token.
+    if (managedPr === undefined) {
+      process.env.GITHUB_TOKEN = githubToken;
+      process.env.GH_TOKEN = githubToken;
+    }
 
     // Check write permissions for entity contexts, and for workflow_run
     // events, whose upstream run may have been started by an actor without
@@ -576,10 +634,12 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
 
     // Check trigger conditions
     const containsTrigger =
-      modeName === "tag"
-        ? isEntityContext(context) && checkContainsTrigger(context)
-        : !!context.inputs?.prompt &&
-          !(isEntityContext(context) && isModeration(context));
+      managedPr === "review"
+        ? true
+        : managedPr === "mention" || modeName === "tag"
+          ? isEntityContext(context) && checkContainsTrigger(context)
+          : !!context.inputs?.prompt &&
+            !(isEntityContext(context) && isModeration(context));
     console.log(`Mode: ${modeName}`);
     console.log(`Trigger result: ${containsTrigger}`);
 
@@ -616,11 +676,13 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
 
     if (managedBackend) {
       managedIssue =
+        managedPr === undefined &&
         modeName === "tag" &&
         context.eventName === "issue_comment" &&
         !context.isPR &&
         context.eventAction === "created";
       if (
+        managedPr === undefined &&
         !managedIssue &&
         (modeName !== "agent" ||
           isEntityContext(context) ||
@@ -644,6 +706,50 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
         throw new Error(
           "Managed CLI requires a runner-owned temporary directory",
         );
+      }
+      if (managedPr !== undefined && isEntityContext(context)) {
+        await checkHumanActor(octokit.rest, context);
+        assertAgentNotCancelled();
+        const snapshot = await preparePrAgentReview(
+          octokit.rest,
+          context,
+          managedPr,
+          prRequest,
+          agentController.signal,
+        );
+        assertAgentNotCancelled();
+        taskDirectory = await mkdtemp(join(tempRoot, "managed-pr-"));
+        const workspace = join(taskDirectory, "workspace");
+        await mkdir(workspace);
+        const runTempRoot = await mkdtemp(
+          join(tempRoot, "managed-agent-result-"),
+        );
+        prepareCompleted = true;
+        assertAgentNotCancelled();
+        agentOutcome = await (dependencies.runManagedAgent ?? runManagedAgent)({
+          backend: managedBackend,
+          inputs: actionInputs,
+          cwd: workspace,
+          tempRoot: runTempRoot,
+          profile: "read-only",
+          prompt: snapshot.prompt,
+          signal: agentController.signal,
+        });
+        assertAgentNotCancelled();
+        if (agentOutcome.status === "success") {
+          const publication = await publishPrAgentReview(
+            octokit.rest,
+            snapshot,
+            agentOutcome.finalText ?? "",
+            agentController.signal,
+          );
+          assertAgentNotCancelled();
+          if (publication.status !== "published") {
+            throw new Error(publication.message);
+          }
+        }
+        publishAgentOutcome(agentOutcome);
+        return;
       }
       const task = managedIssue
         ? await prepareManagedIssueTask(context, octokit, githubToken, {

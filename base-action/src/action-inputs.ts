@@ -14,6 +14,7 @@ import type { InputSource } from "./compat/legacy-inputs";
 export const AGENT_CONTRACT_INPUT_NAMES: readonly string[] = Object.freeze([
   "agent_backend",
   "managed_cli",
+  "managed_pr",
   "codex_gateway_enabled",
   "claude_gateway_enabled",
   "claude_gateway_main_model",
