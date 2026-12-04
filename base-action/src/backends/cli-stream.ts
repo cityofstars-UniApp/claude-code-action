@@ -254,6 +254,9 @@ export async function executeAgentCli(
       const next = reduceCodeBuddyMessage(codebuddy, scrubbed);
       codebuddy = next.state;
       for (const event of next.events) await emit(event);
+      if (scrubbed?.type === "result" && !cli.process.stdin.writableEnded) {
+        cli.process.stdin.end();
+      }
     } else {
       if (scrubbed?.type === "system" && scrubbed.subtype === "init") {
         if (
@@ -285,7 +288,9 @@ export async function executeAgentCli(
 
   try {
     signal.throwIfAborted();
-    cli.process.stdin.end(inputFor(backend, prompt));
+    const initialInput = inputFor(backend, prompt);
+    if (backend === "codebuddy") cli.process.stdin.write(initialInput);
+    else cli.process.stdin.end(initialInput);
     cli.process.stdout.setEncoding("utf8");
     for await (const chunk of cli.process.stdout) {
       signal.throwIfAborted();

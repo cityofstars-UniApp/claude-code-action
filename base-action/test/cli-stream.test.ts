@@ -43,13 +43,23 @@ async function run(backend: CliBackendId, output: string, code: number) {
     "-e",
     [
       "let input = '';",
-      "process.stdin.on('data', chunk => input += chunk);",
-      "process.stdin.on('end', () => {",
-      backend === "codex"
-        ? "if (input !== 'fixture prompt') process.exit(99);"
-        : "if (JSON.parse(input).message.content[0].text !== 'fixture prompt') process.exit(99);",
-      "process.stdout.write(" + JSON.stringify(output) + ");",
-      "process.exitCode = " + code + "; });",
+      ...(backend === "codebuddy"
+        ? [
+            "process.stdin.on('data', chunk => { input += chunk;",
+            "if (!input.includes('\\n')) return;",
+            "if (JSON.parse(input).message.content[0].text !== 'fixture prompt') process.exit(99);",
+            "process.stdout.write(" + JSON.stringify(output) + ");",
+            "process.stdin.destroy(); process.exitCode = " + code + "; });",
+          ]
+        : [
+            "process.stdin.on('data', chunk => input += chunk);",
+            "process.stdin.on('end', () => {",
+            backend === "codex"
+              ? "if (input !== 'fixture prompt') process.exit(99);"
+              : "if (JSON.parse(input).message.content[0].text !== 'fixture prompt') process.exit(99);",
+            "process.stdout.write(" + JSON.stringify(output) + ");",
+            "process.exitCode = " + code + "; });",
+          ]),
     ].join("\n"),
   ]);
   const exited = new Promise<{
@@ -144,4 +154,66 @@ test("CodeBuddy uses the host isolation instead of a nested sandbox", () => {
   expect(args[args.indexOf("--settings") + 1]).toBe(
     '{"sandbox":{"enabled":false}}',
   );
+});
+
+test("answers a CodeBuddy tool request while stdin remains open", async () => {
+  const init = codebuddy[0];
+  const result = codebuddy[1];
+  const script = [
+    "let buffer = '';",
+    "let sentRequest = false;",
+    "process.stdin.on('data', chunk => {",
+    "  buffer += chunk;",
+    "  let newline;",
+    "  while ((newline = buffer.indexOf('\\n')) >= 0) {",
+    "    const message = JSON.parse(buffer.slice(0, newline));",
+    "    buffer = buffer.slice(newline + 1);",
+    "    if (!sentRequest) {",
+    "      if (message.type !== 'user') process.exit(90);",
+    "      sentRequest = true;",
+    "      process.stdout.write(JSON.stringify(" +
+      JSON.stringify(init) +
+      ") + '\\n');",
+    "      process.stdout.write(JSON.stringify({ type: 'control_request', request_id: 'perm-1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'pwd' }, tool_use_id: 'tool-1' } }) + '\\n');",
+    "    } else if (message.type === 'control_response') {",
+    "      if (message.response?.response?.allowed !== true) process.exit(91);",
+    "      process.stdout.write(JSON.stringify(" +
+      JSON.stringify(result) +
+      ") + '\\n', () => {",
+    "        process.stdin.destroy();",
+    "      });",
+    "    }",
+    "  }",
+    "});",
+  ].join("\n");
+  const proc = spawn(process.execPath, ["-e", script]);
+  const exited = new Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+  }>((resolve) =>
+    proc.on("close", (code, signal) => resolve({ code, signal })),
+  );
+  const events: BackendEvent[] = [];
+  const outcome = await executeAgentCli(
+    "codebuddy",
+    {
+      process: proc,
+      exited,
+      terminate: async () => {
+        proc.kill();
+        await exited;
+      },
+    },
+    "fixture prompt",
+    async (event) => {
+      events.push(event);
+    },
+    new AbortController().signal,
+    undefined,
+    undefined,
+    ["Bash"],
+  );
+
+  expect(outcome.status).toBe("success");
+  expect(JSON.stringify(events)).toContain("CODEBUDDY_TOOL_ALLOWED");
 });
