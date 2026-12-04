@@ -1386,6 +1386,11 @@ function createManagedBackend(
             context.signal,
             credentialValue,
             pin.backend === "claude" ? request.model : undefined,
+            pin.backend === "codebuddy"
+              ? profile === "read-only"
+                ? ["Read", "Glob", "Grep"]
+                : ["Read", "Glob", "Grep", "Edit", "Write", "Bash"]
+              : undefined,
             (record) => diagnosticContext.session.observeNativeRecord(record),
           );
         },

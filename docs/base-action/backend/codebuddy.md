@@ -1,6 +1,6 @@
 # CodeBuddy backend
 
-The root Action's managed path installs and checks CodeBuddy CLI `2.188.1` on Linux x64. Its execution environment includes `CODEBUDDY_API_KEY` from Action input `codebuddy_api_key` and uses the international API host `www.codebuddy.ai`. The Action owns a temporary home and wraps the process with Bubblewrap. The separate closed SDK profile uses `@tencent-ai/agent-sdk` `0.3.308` with its bundled CLI `2.188.0`. [Managed host](../../../src/managed-agent.ts) · [Execution contract](../README.md#execution-contract)
+The root Action's managed path installs and checks CodeBuddy CLI `2.188.1` on Linux x64. Its execution environment includes `CODEBUDDY_API_KEY` from Action input `codebuddy_api_key`; `CODEBUDDY_INTERNET_ENVIRONMENT=internal` selects the domestic endpoint, while other values use the international endpoint. CodeBuddy is the only backend that installs its platform optional dependencies, because those packages provide the CLI tool/terminal runtime. The Action owns a temporary home, trusts the hosted runner CA through the system bundle, and wraps the process with Bubblewrap. The separate closed SDK profile uses `@tencent-ai/agent-sdk` `0.3.308` with its bundled CLI `2.188.0`. [Managed host](../../../src/managed-agent.ts) · [Execution contract](../README.md#execution-contract)
 
 ## Runtime environment
 
@@ -8,11 +8,13 @@ The generated table is the documentation source for the managed CodeBuddy proces
 
 <!-- BEGIN GENERATED: codebuddy-runtime-environment -->
 
-| Runtime setting                  | Action and repository source                                                                                                     | Managed CLI behavior                                                                                             |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `CODEBUDDY_API_KEY`              | Secret `CODEBUDDY_API_KEY` mapped to Action input `codebuddy_api_key`                                                            | Injected only into the selected CodeBuddy managed process. The value is never rendered in documentation or logs. |
-| `CODEBUDDY_INTERNET_ENVIRONMENT` | Repository variable `CODEBUDDY_INTERNET_ENVIRONMENT` mapped to Action input `codebuddy_internet_environment`; default `internal` | Injected only into the CodeBuddy CLI environment. The CLI has no documented argument for this setting.           |
-| CLI model                        | Action input `model` (ordinary workflows map `CODEBUDDY_MODEL`; the reusable workflow exposes `codebuddy_model`)                 | A non-empty value adds `--model <value>`; an empty value leaves the CodeBuddy CLI default model unchanged.       |
+| Runtime setting                  | Action and repository source                                                                                                     | Managed CLI behavior                                                                                                  |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `CODEBUDDY_API_KEY`              | Secret `CODEBUDDY_API_KEY` mapped to Action input `codebuddy_api_key`                                                            | Injected only into the selected CodeBuddy managed process. The value is never rendered in documentation or logs.      |
+| `CODEBUDDY_INTERNET_ENVIRONMENT` | Repository variable `CODEBUDDY_INTERNET_ENVIRONMENT` mapped to Action input `codebuddy_internet_environment`; default `internal` | Injected only into the CodeBuddy CLI environment. The CLI has no documented argument for this setting.                |
+| `NODE_USE_SYSTEM_CA`             | Host fixed setting                                                                                                               | Allows Node runtimes that support system certificates to trust the hosted runner CA store.                            |
+| `NODE_EXTRA_CA_CERTS`            | Host fixed setting: `/etc/ssl/certs/ca-certificates.crt`                                                                         | Explicit CA bundle available read-only inside Bubblewrap for bundled Node runtimes. TLS verification remains enabled. |
+| CLI model                        | Action input `model` (ordinary workflows map `CODEBUDDY_MODEL`; the reusable workflow exposes `codebuddy_model`)                 | A non-empty value adds `--model <value>`; an empty value leaves the CodeBuddy CLI default model unchanged.            |
 
 <!-- END GENERATED: codebuddy-runtime-environment -->
 
@@ -24,4 +26,4 @@ codebuddy --print --verbose --output-format stream-json --input-format stream-js
   --permission-mode MODE --tools TOOLS --allowedTools TOOLS [--model MODEL]
 ```
 
-The host sends a JSON user message on stdin and reduces the streamed responses. A managed Issue uses `acceptEdits` with `Read,Glob,Grep,Edit,Write,Bash`. An explicit task uses `default` with `Read,Glob,Grep` and a read-only snapshot. The input `model` adds `--model` when supplied. The host handles process cleanup and terminal status. [CLI argument builder](../../../base-action/src/backends/cli-stream.ts) · [Verification status](../../README.md#verification-status)
+The host sends a JSON user message on stdin and reduces the streamed responses. A managed Issue uses `acceptEdits` with `Read,Glob,Grep,Edit,Write,Bash`. An explicit task uses `default` with `Read,Glob,Grep` and a read-only snapshot. CodeBuddy may still emit `control_request(can_use_tool)` in headless stream mode; the host answers each request and allows only a tool named in that fixed list. The outer Bubblewrap policy remains the write and filesystem boundary. The input `model` adds `--model` when supplied. The host handles process cleanup and terminal status. [CLI argument builder](../../../base-action/src/backends/cli-stream.ts) · [Verification status](../../README.md#verification-status)

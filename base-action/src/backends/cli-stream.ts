@@ -116,6 +116,63 @@ function inputFor(backend: CliBackendId, prompt: string): string {
 const maxLine = 1024 * 1024;
 const maxRecords = 10000;
 
+export function codeBuddyControlResponse(
+  record: unknown,
+  approvedTools: ReadonlySet<string>,
+): unknown | undefined {
+  if (typeof record !== "object" || record === null) return undefined;
+  const message = record as Record<string, unknown>;
+  if (message.type !== "control_request") return undefined;
+  const requestId = message.request_id;
+  const request =
+    typeof message.request === "object" && message.request !== null
+      ? (message.request as Record<string, unknown>)
+      : undefined;
+  if (typeof requestId !== "string" || request === undefined) {
+    return {
+      type: "control_response",
+      response: {
+        subtype: "error",
+        request_id: typeof requestId === "string" ? requestId : "unknown",
+        error: "Malformed CodeBuddy control request",
+      },
+    };
+  }
+  if (request.subtype !== "can_use_tool") {
+    return {
+      type: "control_response",
+      response: {
+        subtype: "error",
+        request_id: requestId,
+        error: "Unsupported CodeBuddy control request",
+      },
+    };
+  }
+
+  const toolName = request.tool_name;
+  const toolUseId = request.tool_use_id;
+  const allowed = typeof toolName === "string" && approvedTools.has(toolName);
+  const input =
+    typeof request.input === "object" && request.input !== null
+      ? request.input
+      : undefined;
+  return {
+    type: "control_response",
+    response: {
+      subtype: "success",
+      request_id: requestId,
+      response: {
+        allowed,
+        ...(allowed && input !== undefined ? { updatedInput: input } : {}),
+        ...(!allowed
+          ? { reason: "Tool is not allowed by the managed host" }
+          : {}),
+        ...(typeof toolUseId === "string" ? { tool_use_id: toolUseId } : {}),
+      },
+    },
+  };
+}
+
 export async function executeAgentCli(
   backend: CliBackendId,
   cli: AgentCliProcess,
@@ -124,6 +181,7 @@ export async function executeAgentCli(
   signal: AbortSignal,
   credential?: string,
   expectedClaudeModel?: string,
+  approvedTools?: readonly string[],
   diagnosticRecord?: (record: unknown) => void,
 ): Promise<BackendExecutionResult> {
   let codex = createCodexReduction();
@@ -159,6 +217,33 @@ export async function executeAgentCli(
         )
       : record;
     diagnosticRecord?.(scrubbed);
+    if (backend === "codebuddy") {
+      const controlResponse = codeBuddyControlResponse(
+        scrubbed,
+        new Set(approvedTools ?? []),
+      );
+      if (controlResponse !== undefined) {
+        cli.process.stdin.write(JSON.stringify(controlResponse) + "\n");
+        const response = (
+          controlResponse as { response?: { response?: { allowed?: boolean } } }
+        ).response?.response;
+        await emit({
+          kind: "diagnostic",
+          data: {
+            severity: "info",
+            code:
+              response?.allowed === true
+                ? "CODEBUDDY_TOOL_ALLOWED"
+                : "CODEBUDDY_CONTROL_HANDLED",
+            message:
+              response?.allowed === true
+                ? "Managed host approved an allowed CodeBuddy tool"
+                : "Managed host answered a CodeBuddy control request",
+          },
+        });
+        return;
+      }
+    }
     if (backend === "codex") {
       const next = reduceCodexEvent(codex, scrubbed);
       codex = next.state;

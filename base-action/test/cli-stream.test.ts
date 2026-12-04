@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { executeAgentCli, type CliBackendId } from "../src/backends/cli-stream";
+import {
+  codeBuddyControlResponse,
+  executeAgentCli,
+  type CliBackendId,
+} from "../src/backends/cli-stream";
 import type { BackendEvent } from "../src/contracts";
 
 const usage = {
@@ -93,4 +97,40 @@ test("rejects an invalid or unterminated event stream", async () => {
     const { result } = await run("codex", text, 0);
     expect(result.error?.code).toBe("PROTOCOL_ERROR");
   }
+});
+
+test("allows only host-approved CodeBuddy tool requests", () => {
+  const request = {
+    type: "control_request",
+    request_id: "permission-1",
+    request: {
+      subtype: "can_use_tool",
+      tool_name: "Bash",
+      input: { command: "pwd" },
+      tool_use_id: "tool-1",
+    },
+  };
+
+  expect(codeBuddyControlResponse(request, new Set(["Bash"]))).toEqual({
+    type: "control_response",
+    response: {
+      subtype: "success",
+      request_id: "permission-1",
+      response: {
+        allowed: true,
+        updatedInput: { command: "pwd" },
+        tool_use_id: "tool-1",
+      },
+    },
+  });
+
+  const denied = codeBuddyControlResponse(request, new Set(["Read"]));
+  expect(denied).toMatchObject({
+    response: {
+      response: {
+        allowed: false,
+        reason: "Tool is not allowed by the managed host",
+      },
+    },
+  });
 });
