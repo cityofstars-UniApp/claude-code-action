@@ -248,13 +248,14 @@ test("managed worker fixture", async () => {
       INPUT_AGENT_BACKEND: backend,
       INPUT_AGENT_CONFIG: "",
       INPUT_AGENT_ARGS: "[]",
+      INPUT_CODEBUDDY_INTERNET_ENVIRONMENT: "internal",
       INPUT_INSTALL_POLICY: "managed",
       ...(backend === "codex"
         ? {
             INPUT_CODEX_MAIN_MODEL: "allin-ai/gpt-6.2-sol",
             INPUT_CODEX_SUBAGENT_MODEL: useGateway
               ? "opencode/deepseek-v4.1-flash"
-              : "",
+              : "allin-ai/gpt-6.2-sol",
           }
         : backend === "codebuddy"
           ? { INPUT_MODEL: "codebuddy-model" }
@@ -291,7 +292,10 @@ test("managed worker fixture", async () => {
     expect(executionCall.env).toEqual({ CODEX_GATEWAY_TOKEN: expect.stringMatching(/^[a-f0-9]{64}$/) });
     await expect(fetch(gatewayBaseUrl + "/responses")).rejects.toThrow();
   } else if (backend === "codebuddy") {
-    expect(executionCall.env).toEqual({ CODEBUDDY_API_KEY: "fixture-api-key" });
+    expect(executionCall.env).toEqual({
+      CODEBUDDY_API_KEY: "fixture-api-key",
+      CODEBUDDY_INTERNET_ENVIRONMENT: "internal",
+    });
     expect(executionCall.args).not.toContain("-c");
   } else {
     expect(executionCall.env).toEqual({

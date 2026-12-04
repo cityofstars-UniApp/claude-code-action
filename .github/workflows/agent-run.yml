@@ -72,6 +72,11 @@ on:
         required: false
         type: string
         default: ""
+      codebuddy_internet_environment:
+        description: "CodeBuddy network environment. Domestic CodeBuddy uses internal."
+        required: false
+        type: string
+        default: "internal"
     secrets:
       claude_main_api_key:
         description: "API key for the selected Claude main model provider."
@@ -185,6 +190,7 @@ jobs:
           CODEX_MAIN_MODEL: ${{ inputs.codex_main_model }}
           CODEX_SUBAGENT_MODEL: ${{ inputs.codex_subagent_model }}
           CODEBUDDY_MODEL: ${{ inputs.codebuddy_model }}
+          CODEBUDDY_INTERNET_ENVIRONMENT: ${{ inputs.codebuddy_internet_environment }}
           INSTALL_POLICY: ${{ inputs.install_policy }}
           AGENT_CONFIG: ${{ inputs.agent_config }}
           AGENT_ARGS: ${{ inputs.agent_args }}
@@ -192,6 +198,7 @@ jobs:
           python3 - <<'PY'
           import json
           import os
+          import re
           import sys
 
           BACKENDS = ("claude", "codex", "codebuddy")
@@ -258,6 +265,7 @@ jobs:
           main_model = ""
           subagent_model = ""
           model = ""
+          codebuddy_internet_environment = "internal"
           if backend in ("claude", "codex"):
               prefix = backend.upper()
               main_model = single_line(
@@ -272,6 +280,14 @@ jobs:
                   fail(f"{backend}_subagent_model must be a provider/model reference")
           else:
               model = single_line("codebuddy_model", raw("CODEBUDDY_MODEL"))
+              codebuddy_internet_environment = single_line(
+                  "codebuddy_internet_environment",
+                  raw("CODEBUDDY_INTERNET_ENVIRONMENT"),
+              )
+              if not codebuddy_internet_environment:
+                  fail("codebuddy_internet_environment must not be empty")
+              if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", codebuddy_internet_environment):
+                  fail("codebuddy_internet_environment contains unsupported characters")
 
           agent_config = single_line("agent_config", raw("AGENT_CONFIG"))
           if agent_config:
@@ -301,14 +317,17 @@ jobs:
               "subagent_model": subagent_model,
               "install_policy": install_policy,
           }
+          if backend == "codebuddy":
+              outputs["codebuddy_internet_environment"] = codebuddy_internet_environment
 
           destination = os.environ.get("GITHUB_OUTPUT")
           if not destination:
               fail("GITHUB_OUTPUT is not set; this step runs only inside a GitHub Actions job")
 
           with open(destination, "a", encoding="utf-8", newline="\n") as handle:
-              for key in ("backend", "model", "main_model", "subagent_model", "install_policy"):
-                  handle.write(f"{key}={outputs[key]}\n")
+              for key in ("backend", "model", "main_model", "subagent_model", "codebuddy_internet_environment", "install_policy"):
+                  if key in outputs:
+                      handle.write(f"{key}={outputs[key]}\n")
 
           print(f"Selected backend: {backend}")
           PY
@@ -362,6 +381,7 @@ jobs:
           agent_backend: codebuddy
           managed_cli: "true"
           codebuddy_api_key: ${{ secrets.codebuddy_api_key }}
+          codebuddy_internet_environment: ${{ steps.select.outputs.codebuddy_internet_environment }}
           prompt: ${{ inputs.prompt }}
           install_policy: ${{ steps.select.outputs.install_policy }}
           timeout_seconds: ${{ inputs.timeout_seconds }}

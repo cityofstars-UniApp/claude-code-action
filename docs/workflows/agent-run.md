@@ -53,20 +53,21 @@ Generated from `on.workflow_call`.
 
 ### Inputs
 
-| Input                        | Type     | Required | Default                | Description                                                                                                      |
-| ---------------------------- | -------- | -------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `agent_backend`              | `string` | No       | `"repository-default"` | Backend for this run: 'repository-default', 'claude', 'codex' or 'codebuddy'. Empty means 'repository-default'.  |
-| `prompt`                     | `string` | Yes      | —                      | Task text for the agent. It travels as an input, never as shell text.                                            |
-| `repository_default_backend` | `string` | No       | `""`                   | The calling repository's default backend, normally its AGENT_BACKEND variable. Empty means 'codex'.              |
-| `agent_config`               | `string` | No       | `""`                   | Legacy compatibility input. Managed runs use the engine-pinned fixed config, so any non-empty value is rejected. |
-| `install_policy`             | `string` | No       | `"auto"`               | Managed backend installation policy: 'auto' or 'managed'. Other values are rejected.                             |
-| `agent_args`                 | `string` | No       | `"[]"`                 | Legacy compatibility input. Managed runs accept only an empty array; arbitrary arguments are rejected.           |
-| `timeout_seconds`            | `string` | No       | `""`                   | Run deadline in seconds for the backend contract. Empty keeps the action's timing.                               |
-| `claude_main_model`          | `string` | No       | `""`                   | Provider/model reference for the Claude main agent, for example allin-ai/model-id.                               |
-| `claude_subagent_model`      | `string` | No       | `""`                   | Provider/model reference for Claude subagents. Required.                                                         |
-| `codex_main_model`           | `string` | No       | `""`                   | Provider/model reference for the Codex main agent, for example allin-ai/gpt-6.2-sol.                             |
-| `codex_subagent_model`       | `string` | No       | `""`                   | Provider/model reference for Codex subagents. Required.                                                          |
-| `codebuddy_model`            | `string` | No       | `""`                   | Native CodeBuddy model ID. Empty keeps the action's default.                                                     |
+| Input                            | Type     | Required | Default                | Description                                                                                                      |
+| -------------------------------- | -------- | -------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `agent_backend`                  | `string` | No       | `"repository-default"` | Backend for this run: 'repository-default', 'claude', 'codex' or 'codebuddy'. Empty means 'repository-default'.  |
+| `prompt`                         | `string` | Yes      | —                      | Task text for the agent. It travels as an input, never as shell text.                                            |
+| `repository_default_backend`     | `string` | No       | `""`                   | The calling repository's default backend, normally its AGENT_BACKEND variable. Empty means 'codex'.              |
+| `agent_config`                   | `string` | No       | `""`                   | Legacy compatibility input. Managed runs use the engine-pinned fixed config, so any non-empty value is rejected. |
+| `install_policy`                 | `string` | No       | `"auto"`               | Managed backend installation policy: 'auto' or 'managed'. Other values are rejected.                             |
+| `agent_args`                     | `string` | No       | `"[]"`                 | Legacy compatibility input. Managed runs accept only an empty array; arbitrary arguments are rejected.           |
+| `timeout_seconds`                | `string` | No       | `""`                   | Run deadline in seconds for the backend contract. Empty keeps the action's timing.                               |
+| `claude_main_model`              | `string` | No       | `""`                   | Provider/model reference for the Claude main agent, for example allin-ai/model-id.                               |
+| `claude_subagent_model`          | `string` | No       | `""`                   | Provider/model reference for Claude subagents. Required.                                                         |
+| `codex_main_model`               | `string` | No       | `""`                   | Provider/model reference for the Codex main agent, for example allin-ai/gpt-6.2-sol.                             |
+| `codex_subagent_model`           | `string` | No       | `""`                   | Provider/model reference for Codex subagents. Required.                                                          |
+| `codebuddy_model`                | `string` | No       | `""`                   | Native CodeBuddy model ID. Empty keeps the action's default.                                                     |
+| `codebuddy_internet_environment` | `string` | No       | `"internal"`           | CodeBuddy network environment. Domestic CodeBuddy uses internal.                                                 |
 
 ### Secrets
 

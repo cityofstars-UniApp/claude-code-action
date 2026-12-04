@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { format, resolveConfig } from "prettier";
+import { codebuddyDocsBlocks } from "./codebuddy-docs";
 import { codexDocsBlocks } from "./codex-docs";
 import { workflowDocsPages } from "./workflow-docs";
 import { workflowVariablesDocsBlocks } from "./workflow-variables";
@@ -17,6 +18,10 @@ const generatedPages: readonly GeneratedPage[] = [
   {
     path: "docs/guides/configuration.md",
     blocks: workflowVariablesDocsBlocks,
+  },
+  {
+    path: "docs/base-action/backend/codebuddy.md",
+    blocks: codebuddyDocsBlocks,
   },
   {
     path: "docs/base-action/backend/codex.md",

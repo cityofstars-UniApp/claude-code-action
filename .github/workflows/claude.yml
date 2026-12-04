@@ -139,6 +139,7 @@ jobs:
           model: ${{ vars.CODEBUDDY_MODEL }}
           managed_cli: "true"
           codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
+          codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
 
   pr-mention:
     needs: fork-check
@@ -214,3 +215,4 @@ jobs:
           trigger_phrase: "@agent"
           model: ${{ vars.CODEBUDDY_MODEL }}
           codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
+          codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}

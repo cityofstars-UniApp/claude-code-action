@@ -73,3 +73,4 @@ jobs:
           managed_cli: "true"
           model: ${{ vars.CODEBUDDY_MODEL }}
           codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
+          codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}

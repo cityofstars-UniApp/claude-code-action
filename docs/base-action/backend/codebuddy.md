@@ -2,6 +2,20 @@
 
 The root Action's managed path installs and checks CodeBuddy CLI `2.188.1` on Linux x64. Its execution environment includes `CODEBUDDY_API_KEY` from Action input `codebuddy_api_key` and uses the international API host `www.codebuddy.ai`. The Action owns a temporary home and wraps the process with Bubblewrap. The separate closed SDK profile uses `@tencent-ai/agent-sdk` `0.3.308` with its bundled CLI `2.188.0`. [Managed host](../../../src/managed-agent.ts) · [Execution contract](../README.md#execution-contract)
 
+## Runtime environment
+
+The generated table is the documentation source for the managed CodeBuddy process environment and model argument.
+
+<!-- BEGIN GENERATED: codebuddy-runtime-environment -->
+
+| Runtime setting                  | Action and repository source                                                                                                     | Managed CLI behavior                                                                                             |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `CODEBUDDY_API_KEY`              | Secret `CODEBUDDY_API_KEY` mapped to Action input `codebuddy_api_key`                                                            | Injected only into the selected CodeBuddy managed process. The value is never rendered in documentation or logs. |
+| `CODEBUDDY_INTERNET_ENVIRONMENT` | Repository variable `CODEBUDDY_INTERNET_ENVIRONMENT` mapped to Action input `codebuddy_internet_environment`; default `internal` | Injected only into the CodeBuddy CLI environment. The CLI has no documented argument for this setting.           |
+| CLI model                        | Action input `model` (ordinary workflows map `CODEBUDDY_MODEL`; the reusable workflow exposes `codebuddy_model`)                 | A non-empty value adds `--model <value>`; an empty value leaves the CodeBuddy CLI default model unchanged.       |
+
+<!-- END GENERATED: codebuddy-runtime-environment -->
+
 ## Managed CLI arguments
 
 ```text

@@ -58,6 +58,11 @@ const variableHelp: Record<string, Omit<VariableDefinition, "name">> = {
       "Native CodeBuddy CN model ID. Defaults to deepseek-v4.1-flash.",
     suggestedValue: "deepseek-v4.1-flash",
   },
+  CODEBUDDY_INTERNET_ENVIRONMENT: {
+    description:
+      "CodeBuddy network environment. Domestic CodeBuddy uses internal.",
+    suggestedValue: "internal",
+  },
   CODEX_MAIN_MODEL: {
     description:
       "Codex main model as provider/model. Defaults to the OpenCode DeepSeek model.",

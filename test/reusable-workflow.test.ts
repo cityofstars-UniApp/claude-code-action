@@ -70,6 +70,7 @@ const SOURCE_INPUTS = [
   "agent_config",
   "claude_main_model",
   "claude_subagent_model",
+  "codebuddy_internet_environment",
   "codebuddy_model",
   "codex_main_model",
   "codex_subagent_model",
@@ -281,6 +282,7 @@ const SELECTOR_ENV = [
   "CODEX_MAIN_MODEL",
   "CODEX_SUBAGENT_MODEL",
   "CODEBUDDY_MODEL",
+  "CODEBUDDY_INTERNET_ENVIRONMENT",
 ] as const;
 
 type SelectorResult = {
@@ -326,6 +328,7 @@ function runSelector(values: Record<string, string>): SelectorResult {
     env.PROMPT = "Summarize the repository README.";
     env.INSTALL_POLICY = "auto";
     env.AGENT_ARGS = "[]";
+    env.CODEBUDDY_INTERNET_ENVIRONMENT = "internal";
     Object.assign(env, values);
 
     const result = spawnSync(interpreter, [script], {
@@ -409,6 +412,7 @@ const SELECTED_CASES: ReadonlyArray<{
       model: "codebuddy-model",
       main_model: "",
       subagent_model: "",
+      codebuddy_internet_environment: "internal",
     },
   },
 ];
@@ -1270,6 +1274,8 @@ describe("caller example workflow", () => {
       claude_subagent_model: "${{ vars.CLAUDE_SUBAGENT_MODEL }}",
       codex_main_model: "${{ vars.CODEX_MAIN_MODEL }}",
       codex_subagent_model: "${{ vars.CODEX_SUBAGENT_MODEL }}",
+      codebuddy_internet_environment:
+        "${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}",
       codebuddy_model: "${{ vars.CODEBUDDY_MODEL }}",
       agent_config: "${{ vars.AGENT_CONFIG }}",
     };

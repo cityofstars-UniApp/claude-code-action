@@ -181,6 +181,10 @@ inputs:
   codebuddy_api_key:
     description: "API key scoped to the managed CodeBuddy execution step."
     required: false
+  codebuddy_internet_environment:
+    description: "CodeBuddy network environment. Domestic CodeBuddy uses internal."
+    required: false
+    default: "internal"
   install_policy:
     description: "Backend installation policy: 'auto' or 'managed'."
     required: false
@@ -366,6 +370,7 @@ runs:
         INPUT_CODEX_SUBAGENT_MODEL: ${{ inputs.codex_subagent_model }}
         CODEX_MAIN_API_KEY: ${{ inputs.agent_backend == 'codex' && inputs.managed_cli == 'true' && inputs.codex_main_api_key || '' }}
         CODEX_SUBAGENT_API_KEY: ${{ inputs.agent_backend == 'codex' && inputs.managed_cli == 'true' && inputs.codex_subagent_api_key || '' }}
+        INPUT_CODEBUDDY_INTERNET_ENVIRONMENT: ${{ inputs.codebuddy_internet_environment }}
         CODEBUDDY_API_KEY: ${{ inputs.agent_backend == 'codebuddy' && inputs.managed_cli == 'true' && inputs.codebuddy_api_key || '' }}
         INPUT_INSTALL_POLICY: ${{ inputs.install_policy }}
         INPUT_AGENT_ARGS: ${{ inputs.agent_args }}

@@ -19,6 +19,7 @@ export const AGENT_CONTRACT_INPUT_NAMES: readonly string[] = Object.freeze([
   "codex_subagent_model",
   "claude_main_model",
   "claude_subagent_model",
+  "codebuddy_internet_environment",
   "install_policy",
   "agent_args",
   "agent_config",

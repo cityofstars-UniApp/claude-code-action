@@ -133,6 +133,7 @@ interface ParsedManagedOptions {
   readonly installPolicy: "auto" | "managed";
   readonly model?: string;
   readonly modelPair?: ResolvedModelPair;
+  readonly codebuddyInternetEnvironment: string;
   readonly timeoutSeconds: number;
 }
 
@@ -366,6 +367,14 @@ function parseManagedOptions(
     model = modelPair.main.model;
   }
 
+  const codebuddyInternetEnvironment =
+    readInput(options.inputs, "codebuddy_internet_environment") ?? "internal";
+  if (!/^[A-Za-z0-9._-]{1,64}$/.test(codebuddyInternetEnvironment)) {
+    throw invalid(
+      "codebuddy_internet_environment must be 1-64 safe identifier characters",
+    );
+  }
+
   const timeoutRaw = readInput(options.inputs, "timeout_seconds");
   let timeoutSeconds = DEFAULT_TIMEOUT_SECONDS;
   if (timeoutRaw !== undefined) {
@@ -384,6 +393,7 @@ function parseManagedOptions(
     installPolicy: installPolicy as "auto" | "managed",
     ...(model !== undefined ? { model } : {}),
     ...(modelPair === undefined ? {} : { modelPair }),
+    codebuddyInternetEnvironment,
     timeoutSeconds,
   };
 }
@@ -928,6 +938,7 @@ function createManagedBackend(
   pin: ManagedAgentPin,
   profile: ManagedAgentProfile,
   modelPair: ResolvedModelPair | undefined,
+  codebuddyInternetEnvironment: string,
 ): AgentBackend {
   return {
     id: pin.backend,
@@ -1203,7 +1214,15 @@ function createManagedBackend(
           } else {
             const credential = selectCredential(pin.backend, pin);
             credentialValue = credential.value;
-            env = { [credential.name]: credentialValue };
+            env = {
+              [credential.name]: credentialValue,
+              ...(pin.backend === "codebuddy"
+                ? {
+                    CODEBUDDY_INTERNET_ENVIRONMENT:
+                      codebuddyInternetEnvironment,
+                  }
+                : {}),
+            };
           }
           assertActive(context.signal);
 
@@ -1272,6 +1291,7 @@ export async function runManagedAgent(
     MANAGED_AGENT_PINS[parsed.backend],
     parsed.profile,
     parsed.modelPair,
+    parsed.codebuddyInternetEnvironment,
   );
   const runner = createAgentRunner({ backend, platform: "linux" });
   return runner(request, {

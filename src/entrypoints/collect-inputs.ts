@@ -23,6 +23,7 @@ export function collectActionInputsPresence(): string {
     codex_subagent_model: "",
     claude_main_model: "",
     claude_subagent_model: "",
+    codebuddy_internet_environment: "internal",
     anthropic_model: "",
     fallback_model: "",
     allowed_tools: "",
