@@ -111,6 +111,7 @@ jobs:
           trigger_phrase: "@agent"
           managed_cli: "true"
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
+          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
           claude_args: --permission-mode auto
           claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
           claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
@@ -126,6 +127,7 @@ jobs:
           trigger_phrase: "@agent"
           managed_cli: "true"
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
+          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
           codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
           codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
           codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
@@ -141,6 +143,7 @@ jobs:
           model: ${{ vars.CODEBUDDY_MODEL }}
           managed_cli: "true"
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
+          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
           codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
           codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
 
@@ -196,6 +199,7 @@ jobs:
           managed_pr: mention
           managed_cli: "true"
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
+          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
           trigger_phrase: "@agent"
           claude_args: --permission-mode auto
           claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
@@ -212,6 +216,7 @@ jobs:
           managed_pr: mention
           managed_cli: "true"
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
+          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
           trigger_phrase: "@agent"
           codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
           codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
@@ -227,6 +232,7 @@ jobs:
           managed_pr: mention
           managed_cli: "true"
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
+          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
           trigger_phrase: "@agent"
           model: ${{ vars.CODEBUDDY_MODEL }}
           codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}

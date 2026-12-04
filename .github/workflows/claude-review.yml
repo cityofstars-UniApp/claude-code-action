@@ -47,6 +47,7 @@ jobs:
           claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
           managed_cli: "true"
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
+          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
           claude_args: --permission-mode auto
           claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
           claude_subagent_api_key: ${{ secrets.CLAUDE_SUBAGENT_API_KEY }}
@@ -62,6 +63,7 @@ jobs:
           codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
           managed_cli: "true"
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
+          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
           codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
           codex_subagent_api_key: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
 
@@ -74,6 +76,7 @@ jobs:
           managed_pr: review
           managed_cli: "true"
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
+          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
           model: ${{ vars.CODEBUDDY_MODEL }}
           codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
           codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
