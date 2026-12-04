@@ -45,7 +45,6 @@ CLAUDE_ONLY_INPUTS = frozenset(
         "anthropic_api_key",
         "claude_args",
         "claude_code_oauth_token",
-        "path_to_claude_code_executable",
         "plugin_marketplaces",
         "plugins",
         "settings",

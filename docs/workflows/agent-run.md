@@ -64,12 +64,6 @@ Generated from `on.workflow_call`.
 | `codex_model`                | `string`  | No       | `""`                   | Codex model ID. Empty keeps the action's default.                                                                                              |
 | `codex_gateway_enabled`      | `boolean` | No       | `false`                | Use the Action version's managed Codex Responses gateway profile.                                                                              |
 | `codebuddy_model`            | `string`  | No       | `""`                   | CodeBuddy model ID. Empty keeps the action's default.                                                                                          |
-| `claude_cli_path`            | `string`  | No       | `""`                   | Absolute path to a Claude Code executable on the runner. Empty uses the action's installer.                                                    |
-| `codex_cli_path`             | `string`  | No       | `""`                   | Legacy compatibility input. Managed Codex uses the engine-pinned CLI, so any non-empty value is rejected.                                      |
-| `codebuddy_cli_path`         | `string`  | No       | `""`                   | Legacy compatibility input. Managed CodeBuddy uses the engine-pinned CLI, so any non-empty value is rejected.                                  |
-| `claude_cli_version`         | `string`  | No       | `""`                   | Unsupported for the Claude backend, which pins an executable path instead of a version; a non-empty value fails the run.                       |
-| `codex_cli_version`          | `string`  | No       | `""`                   | Legacy compatibility input. Managed Codex uses the engine-pinned version, so any non-empty value is rejected.                                  |
-| `codebuddy_cli_version`      | `string`  | No       | `""`                   | Legacy compatibility input. Managed CodeBuddy uses the engine-pinned version, so any non-empty value is rejected.                              |
 
 ### Secrets
 

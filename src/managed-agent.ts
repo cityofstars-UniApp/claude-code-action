@@ -274,27 +274,16 @@ function parseManagedOptions(
     throw invalid("agent_backend does not match the managed backend");
   }
 
-  // Custom configuration, executable, version and working-directory inputs
-  // are intentionally outside the managed contract. The host supplies cwd and
-  // the fixed package pin instead.
+  // Custom configuration and working-directory inputs are intentionally
+  // outside the managed contract. The host supplies cwd and the fixed package
+  // and executable pins instead.
   rejectIfPresent(
     options.inputs,
     "agent_config",
     "agent_config is not allowed for a managed run",
     unsupportedPolicy("Custom agent configuration is not supported"),
   );
-  rejectIfPresent(
-    options.inputs,
-    "path_to_agent_executable",
-    "path_to_agent_executable is not allowed for a managed run",
-    unsupportedPolicy("Custom agent executables are not supported"),
-  );
-  rejectIfPresent(
-    options.inputs,
-    "agent_version",
-    "agent_version is not allowed for a managed run",
-    unsupportedPolicy("Custom agent versions are not supported"),
-  );
+
   rejectIfPresent(
     options.inputs,
     "working_directory",

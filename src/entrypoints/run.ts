@@ -7,7 +7,7 @@
  */
 
 import * as core from "@actions/core";
-import { dirname, isAbsolute, join } from "path";
+import { isAbsolute, join } from "path";
 import { execFileSync, spawn } from "child_process";
 import { appendFile, mkdir, mkdtemp, rm } from "fs/promises";
 import { existsSync, readFileSync } from "fs";
@@ -139,29 +139,10 @@ export function buildInstallCommand(version: string): string {
 }
 
 /**
- * Install Claude Code CLI, handling retry logic and custom executable paths.
+ * Install the pinned Claude Code CLI with retry logic.
  * Returns the absolute path to the claude executable.
  */
 async function installClaudeCode(): Promise<string> {
-  const customExecutable = process.env.PATH_TO_CLAUDE_CODE_EXECUTABLE;
-  if (customExecutable) {
-    if (/[\x00-\x1f\x7f]/.test(customExecutable)) {
-      throw new Error(
-        "PATH_TO_CLAUDE_CODE_EXECUTABLE contains control characters (e.g. newlines), which is not allowed",
-      );
-    }
-    console.log(`Using custom Claude Code executable: ${customExecutable}`);
-    const claudeDir = dirname(customExecutable);
-    // Add to PATH by appending to GITHUB_PATH
-    const githubPath = process.env.GITHUB_PATH;
-    if (githubPath) {
-      await appendFile(githubPath, `${claudeDir}\n`);
-    }
-    // Also add to current process PATH
-    process.env.PATH = `${claudeDir}:${process.env.PATH}`;
-    return customExecutable;
-  }
-
   const claudeCodeVersion = "2.1.332";
   console.log(`Installing Claude Code v${claudeCodeVersion}...`);
 

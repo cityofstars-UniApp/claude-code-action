@@ -110,11 +110,12 @@ Supporting modules:
   stay inside that `node_modules`, and the manifest and declared entry must
   resolve inside the canonical package; a realpath failure or escape fails
   instead of falling back.
-- `src/backends/{claude,codex,codebuddy}/`: adapters and execution. Each
-  adapter requires `install_policy: preinstalled`, an explicit executable path
-  and the exact registry CLI pin. `auto`/`managed` are refused as unavailable.
-  The SDK is imported dynamically from its resolved package only when that
-  backend runs; that import does not select, download or prepare an install.
+- `src/backends/{claude,codex,codebuddy}/`: adapters and execution. The closed
+  SDK candidate expects a host-internal executable path and the exact registry
+  CLI pin; public Action inputs no longer expose path or version overrides.
+  `auto`/`managed` are refused as unavailable in the standalone candidate. The
+  SDK is imported dynamically from its resolved package only when that backend
+  runs; that import does not select, download or prepare an install.
 - `src/contracts/` and `src/contracts/schemas.ts`: typed request/outcome
   contracts and validation.
 - `src/artifacts/writer.ts`: one run directory with `result.json`,

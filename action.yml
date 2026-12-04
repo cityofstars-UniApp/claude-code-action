@@ -118,14 +118,6 @@ inputs:
     description: "Include 'Fix this' links in PR code review feedback that open Claude Code with context to fix the identified issue"
     required: false
     default: "true"
-  path_to_claude_code_executable:
-    description: "Optional path to a custom Claude Code executable. If provided, skips automatic installation and uses this executable instead. WARNING: Using an older version may cause problems if the action begins taking advantage of new Claude Code features. This input is typically not needed unless you're debugging something specific or have unique needs in your environment."
-    required: false
-    default: ""
-  path_to_bun_executable:
-    description: "Optional path to a custom Bun executable. If provided, skips automatic Bun installation and uses this executable instead. WARNING: Using an incompatible version may cause problems if the action requires specific Bun features. This input is typically not needed unless you're debugging something specific or have unique needs in your environment."
-    required: false
-    default: ""
   display_report:
     description: "Whether to display the Claude Code Report in GitHub Step Summary. Set to 'false' to disable when using custom formatting solutions. WARNING: This outputs Claude-authored content in the GitHub Step Summary. This should only be used in cases where the action is used solely with trusted input."
     required: false
@@ -187,16 +179,8 @@ inputs:
   codebuddy_api_key:
     description: "API key scoped to the managed CodeBuddy execution step."
     required: false
-  agent_version:
-    description: "Version of the selected backend to use. Empty selects the version verified for that backend instead of resolving 'latest' (candidate)."
-    required: false
-    default: ""
-  path_to_agent_executable:
-    description: "Optional path to a custom backend executable. Skips the download, but the path, version and policy are still verified (candidate)."
-    required: false
-    default: ""
   install_policy:
-    description: "Backend installation policy: 'auto', 'managed' or 'preinstalled' (candidate)."
+    description: "Backend installation policy: 'auto' or 'managed'."
     required: false
     default: "auto"
   agent_args:
@@ -279,8 +263,6 @@ runs:
         exit 1
 
     - name: Install Bun
-      id: setup-bun
-      if: inputs.path_to_bun_executable == ''
       uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # https://github.com/oven-sh/setup-bun/releases/tag/v2.2.0
       with:
         bun-version: 1.4.4
@@ -293,17 +275,6 @@ runs:
         # The 35 MB Bun binary downloads in 2-3s, so disabling the cache is a net
         # wallclock win and removes the noisy warning. See issue #1252.
         no-cache: true
-
-    - name: Setup Custom Bun Path
-      if: inputs.path_to_bun_executable != ''
-      shell: bash
-      env:
-        PATH_TO_BUN_EXECUTABLE: ${{ inputs.path_to_bun_executable }}
-      run: |
-        echo "Using custom Bun executable: $PATH_TO_BUN_EXECUTABLE"
-        # Add the directory containing the custom executable to PATH
-        BUN_DIR=$(dirname "$PATH_TO_BUN_EXECUTABLE")
-        echo "$BUN_DIR" >> "$GITHUB_PATH"
 
     - name: Install Dependencies
       shell: bash
@@ -374,13 +345,10 @@ runs:
         INPUT_PROMPT_FILE: ${{ runner.temp }}/claude-prompts/claude-prompt.txt
         INPUT_SETTINGS: ${{ inputs.settings }}
         INPUT_EXPERIMENTAL_SLASH_COMMANDS_DIR: ${{ github.action_path }}/slash-commands
-        INPUT_PATH_TO_CLAUDE_CODE_EXECUTABLE: ${{ inputs.path_to_claude_code_executable }}
-        INPUT_PATH_TO_BUN_EXECUTABLE: ${{ inputs.path_to_bun_executable }}
         INPUT_SHOW_FULL_OUTPUT: ${{ inputs.show_full_output }}
         DISPLAY_REPORT: ${{ inputs.display_report }}
         INPUT_PLUGINS: ${{ inputs.plugins }}
         INPUT_PLUGIN_MARKETPLACES: ${{ inputs.plugin_marketplaces }}
-        PATH_TO_CLAUDE_CODE_EXECUTABLE: ${{ inputs.path_to_claude_code_executable }}
 
         # Backend-neutral agent contract inputs (candidate). The same names as
         # the standalone base action; the entry point refuses the contract until
@@ -397,8 +365,6 @@ runs:
         CODEX_MAIN_API_KEY: ${{ inputs.agent_backend == 'codex' && inputs.managed_cli == 'true' && inputs.codex_gateway_enabled == 'true' && inputs.codex_main_api_key || '' }}
         CODEX_SUBAGENT_API_KEY: ${{ inputs.agent_backend == 'codex' && inputs.managed_cli == 'true' && inputs.codex_gateway_enabled == 'true' && inputs.codex_subagent_api_key || '' }}
         CODEBUDDY_API_KEY: ${{ inputs.agent_backend == 'codebuddy' && inputs.managed_cli == 'true' && inputs.codebuddy_api_key || '' }}
-        INPUT_AGENT_VERSION: ${{ inputs.agent_version }}
-        INPUT_PATH_TO_AGENT_EXECUTABLE: ${{ inputs.path_to_agent_executable }}
         INPUT_INSTALL_POLICY: ${{ inputs.install_policy }}
         INPUT_AGENT_ARGS: ${{ inputs.agent_args }}
         INPUT_AGENT_CONFIG: ${{ inputs.agent_config }}

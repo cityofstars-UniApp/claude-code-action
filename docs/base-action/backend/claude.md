@@ -1,6 +1,6 @@
 # Claude backend
 
-Claude is the direct root and standalone Action default. The compatibility installer pins Claude Code `2.1.332`. A supplied `path_to_claude_code_executable` uses that executable. The distribution uses `@anthropic-ai/claude-agent-sdk` `0.3.333`. The separate closed SDK registry profile records CLI `2.1.333`.
+Claude is the direct root and standalone Action default. The compatibility installer pins Claude Code `2.1.332`. The distribution uses `@anthropic-ai/claude-agent-sdk` `0.3.333`. The separate closed SDK registry profile records CLI `2.1.333`.
 
 ## Configuration and execution
 

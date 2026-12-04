@@ -41,7 +41,6 @@ export type NormalizedField =
   | "backend"
   | "executionFormat"
   | "version"
-  | "executablePath"
   | "installPolicy"
   | "agentArgs"
   | "agentConfig"
@@ -123,8 +122,6 @@ export type NormalizedAgentInputs =
 
 const F = {
   backend: "agent_backend",
-  version: "agent_version",
-  executablePath: "path_to_agent_executable",
   installPolicy: "install_policy",
   agentArgs: "agent_args",
   agentConfig: "agent_config",
@@ -142,7 +139,6 @@ const F = {
   settings: "settings",
   plugins: "plugins",
   pluginMarketplaces: "plugin_marketplaces",
-  pathToClaude: "path_to_claude_code_executable",
   allowedTools: "allowed_tools",
   disallowedTools: "disallowed_tools",
   maxTurns: "max_turns",
@@ -153,7 +149,7 @@ const F = {
 } as const;
 
 const CLAUDE_ONLY_INPUTS = (
-  "claude_args settings plugins plugin_marketplaces path_to_claude_code_executable " +
+  "claude_args settings plugins plugin_marketplaces " +
   "allowed_tools disallowed_tools max_turns mcp_config system_prompt " +
   "append_system_prompt fallback_model"
 ).split(" ");
@@ -169,11 +165,7 @@ const DEFAULTABLE_FIELDS: ReadonlySet<string> = new Set(
   ),
 );
 
-const INSTALL_POLICIES: readonly InstallPolicy[] = [
-  "auto",
-  "managed",
-  "preinstalled",
-];
+const INSTALL_POLICIES: readonly InstallPolicy[] = ["auto", "managed"];
 
 const EXECUTION_FORMATS = ["auto", "legacy-claude", "normalized-v1"] as const;
 type ExecutionFormat = (typeof EXECUTION_FORMATS)[number];
@@ -417,7 +409,7 @@ function resolveInstallPolicy(
   if ((INSTALL_POLICIES as readonly string[]).includes(value)) {
     return value as InstallPolicy;
   }
-  fail("INVALID_INPUT", "install_policy must be auto, managed or preinstalled");
+  fail("INVALID_INPUT", "install_policy must be auto or managed");
 }
 
 function resolveCaptureNativeOutput(
@@ -535,16 +527,6 @@ function assertCompatConflicts(reader: InputReader): void {
       "agent_args and claude_args cannot both be used; [] counts as empty",
     );
   }
-
-  if (
-    reader.get(F.executablePath).value !== undefined &&
-    reader.get(F.pathToClaude).value !== undefined
-  ) {
-    fail(
-      "INVALID_INPUT",
-      "path_to_agent_executable and path_to_claude_code_executable cannot both be set",
-    );
-  }
 }
 
 function parsedArgsAreNonEmpty(raw: string): boolean {
@@ -570,15 +552,9 @@ function hasEffectiveGenericInput(
     scaled.installPolicy !== "auto" ||
     scaled.captureNativeOutput ||
     scaled.agentArgs.argv.length > 0 ||
-    [
-      F.version,
-      F.executablePath,
-      F.agentConfig,
-      F.workingDirectory,
-      F.model,
-      F.schema,
-      F.resume,
-    ].some((field) => reader.get(field).value !== undefined)
+    [F.agentConfig, F.workingDirectory, F.model, F.schema, F.resume].some(
+      (field) => reader.get(field).value !== undefined,
+    )
   );
 }
 
@@ -704,7 +680,6 @@ function buildLegacyOptions(reader: InputReader): LegacyClaudeOptions {
     appendSystemPrompt: value(F.appendSystemPrompt),
     fallbackModel: value(F.fallbackModel),
     model: reader.named("ANTHROPIC_MODEL").value,
-    pathToClaudeCodeExecutable: value(F.pathToClaude),
     showFullOutput: value(F.showFullOutput),
     settings: value(F.settings),
     plugins: value(F.plugins),
@@ -761,11 +736,6 @@ async function normalizeNewContract(
     context.cwd,
     reader.get(F.schema).value,
   );
-  const executableValue = reader.get(F.executablePath).value;
-  const executablePath =
-    executableValue === undefined
-      ? undefined
-      : absoluteFrom(context.cwd, executableValue.trim());
 
   const request = buildAgentRequest({
     context,
@@ -773,7 +743,6 @@ async function normalizeNewContract(
     backendOptions,
     resume,
     outputSchemaFile,
-    executablePath,
     promptIntent,
   });
 
@@ -1082,7 +1051,6 @@ interface BuildRequestContext {
   readonly backendOptions: Readonly<Record<string, unknown>>;
   readonly resume: ResumeHandle | undefined;
   readonly outputSchemaFile: string | undefined;
-  readonly executablePath: string | undefined;
   readonly promptIntent: PromptIntent;
 }
 
@@ -1092,14 +1060,12 @@ function buildAgentRequest({
   backendOptions,
   resume,
   outputSchemaFile,
-  executablePath,
   promptIntent,
 }: BuildRequestContext): AgentRunRequest {
   const { reader, backend } = context;
   const requestFile =
     promptIntent.kind === "file" ? promptIntent.path : promptIntent.requestFile;
   const model = reader.get(F.model).value;
-  const version = reader.get(F.version).value;
 
   const request: AgentRunRequest = {
     backend,
@@ -1107,8 +1073,6 @@ function buildAgentRequest({
     prompt: { requestFile },
     installation: {
       policy: context.installPolicy,
-      ...(version !== undefined && { version: version.trim() }),
-      ...(executablePath !== undefined && { executablePath }),
     },
     ...(model !== undefined && { model: model.trim() }),
     argv: context.agentArgs.argv,
@@ -1155,8 +1119,6 @@ function buildSources(
   }
 
   const fields: readonly (readonly [NormalizedField, string])[] = [
-    ["version", F.version],
-    ["executablePath", F.executablePath],
     ["agentArgs", F.agentArgs],
     ["agentConfig", F.agentConfig],
     ["workingDirectory", F.workingDirectory],

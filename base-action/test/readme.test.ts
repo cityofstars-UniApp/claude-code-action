@@ -64,8 +64,6 @@ describe("base action README", () => {
 
     for (const input of [
       "agent_backend",
-      "agent_version",
-      "path_to_agent_executable",
       "install_policy",
       "agent_args",
       "agent_config",

@@ -338,7 +338,7 @@ describe("managed agent", () => {
     });
   });
 
-  test("rejects custom config, version, executable and agent args from INPUT_* inputs", async () => {
+  test("rejects custom config and agent args from INPUT_* inputs", async () => {
     const base = {
       backend: "codex" as const,
       cwd: tmpdir(),
@@ -350,15 +350,6 @@ describe("managed agent", () => {
 
     await expect(
       runManagedAgent({ ...base, inputs: { INPUT_AGENT_CONFIG: "{}" } }),
-    ).rejects.toMatchObject({ code: "UNSUPPORTED_POLICY" });
-    await expect(
-      runManagedAgent({ ...base, inputs: { INPUT_AGENT_VERSION: "0.173.0" } }),
-    ).rejects.toMatchObject({ code: "UNSUPPORTED_POLICY" });
-    await expect(
-      runManagedAgent({
-        ...base,
-        inputs: { INPUT_PATH_TO_AGENT_EXECUTABLE: "/tmp/codex" },
-      }),
     ).rejects.toMatchObject({ code: "UNSUPPORTED_POLICY" });
     await expect(
       runManagedAgent({ ...base, inputs: { INPUT_AGENT_ARGS: '["--model"]' } }),

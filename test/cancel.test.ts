@@ -108,6 +108,15 @@ async function cancelStep(
     writeFileSync(path("prompt.txt"), "x");
     writeFileSync(path("claude"), SESSION, { mode: 0o755 });
     writeFileSync(
+      path("bin/curl"),
+      `#!/bin/bash
+mkdir -p "$HOME/.local/bin"
+cp "$TEST_DIR/claude" "$HOME/.local/bin/claude"
+chmod 0755 "$HOME/.local/bin/claude"
+`,
+      { mode: 0o755 },
+    );
+    writeFileSync(
       path("step.sh"),
       stepScript(readFileSync(join(source, "action.yml"), "utf8")),
     );
@@ -151,8 +160,6 @@ async function cancelStep(
           ANTHROPIC_API_KEY: "test-api-key",
           PROMPT: "x",
           INPUT_PROMPT_FILE: path("prompt.txt"),
-          PATH_TO_CLAUDE_CODE_EXECUTABLE: path("claude"),
-          INPUT_PATH_TO_CLAUDE_CODE_EXECUTABLE: path("claude"),
         },
       },
     );

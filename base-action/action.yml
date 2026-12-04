@@ -51,14 +51,6 @@ inputs:
     description: "Whether to use Node.js dependency caching (set to true only for Node.js projects with lock files)"
     required: false
     default: "false"
-  path_to_claude_code_executable:
-    description: "Optional path to a custom Claude Code executable. If provided, skips automatic installation and uses this executable instead. WARNING: Using an older version may cause problems if the action begins taking advantage of new Claude Code features. This input is typically not needed unless you're debugging something specific or have unique needs in your environment."
-    required: false
-    default: ""
-  path_to_bun_executable:
-    description: "Optional path to a custom Bun executable. If provided, skips automatic Bun installation and uses this executable instead. WARNING: Using an incompatible version may cause problems if the action requires specific Bun features. This input is typically not needed unless you're debugging something specific or have unique needs in your environment."
-    required: false
-    default: ""
   show_full_output:
     description: "Show full JSON output from Claude Code. WARNING: This outputs ALL Claude messages including tool execution results which may contain secrets, API keys, or other sensitive information. These logs are publicly visible in GitHub Actions. Only enable for debugging in non-sensitive environments."
     required: false
@@ -78,16 +70,8 @@ inputs:
     description: "Agent backend to run ('claude', 'cc', 'codex' or 'codebuddy'). Choosing a non-Claude backend selects the backend-neutral contract (candidate)."
     required: false
     default: "claude"
-  agent_version:
-    description: "Version of the selected backend to use. Empty selects the version verified for that backend instead of resolving 'latest' (candidate)."
-    required: false
-    default: ""
-  path_to_agent_executable:
-    description: "Optional path to a custom backend executable. Skips the download, but the path, version and policy are still verified (candidate)."
-    required: false
-    default: ""
   install_policy:
-    description: "Backend installation policy: 'auto', 'managed' or 'preinstalled' (candidate)."
+    description: "Backend installation policy: 'auto' or 'managed'."
     required: false
     default: "auto"
   agent_args:
@@ -167,23 +151,11 @@ runs:
         package-manager-cache: false
 
     - name: Install Bun
-      if: inputs.path_to_bun_executable == ''
       uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # https://github.com/oven-sh/setup-bun/releases/tag/v2.2.0
       with:
         bun-version: 1.4.4
         # Disable setup-bun's cache. See action.yml for details and issue #1252.
         no-cache: true
-
-    - name: Setup Custom Bun Path
-      if: inputs.path_to_bun_executable != ''
-      shell: bash
-      env:
-        PATH_TO_BUN_EXECUTABLE: ${{ inputs.path_to_bun_executable }}
-      run: |
-        echo "Using custom Bun executable: $PATH_TO_BUN_EXECUTABLE"
-        # Add the directory containing the custom executable to PATH
-        BUN_DIR=$(dirname "$PATH_TO_BUN_EXECUTABLE")
-        echo "$BUN_DIR" >> "$GITHUB_PATH"
 
     - name: Install Dependencies
       shell: bash
@@ -217,15 +189,12 @@ runs:
         INPUT_USE_BEDROCK: ${{ inputs.use_bedrock }}
         INPUT_USE_VERTEX: ${{ inputs.use_vertex }}
         INPUT_USE_FOUNDRY: ${{ inputs.use_foundry }}
-        INPUT_PATH_TO_CLAUDE_CODE_EXECUTABLE: ${{ inputs.path_to_claude_code_executable }}
         INPUT_SHOW_FULL_OUTPUT: ${{ inputs.show_full_output }}
         INPUT_PLUGINS: ${{ inputs.plugins }}
         INPUT_PLUGIN_MARKETPLACES: ${{ inputs.plugin_marketplaces }}
 
         # Backend-neutral inputs (candidate)
         INPUT_AGENT_BACKEND: ${{ inputs.agent_backend }}
-        INPUT_AGENT_VERSION: ${{ inputs.agent_version }}
-        INPUT_PATH_TO_AGENT_EXECUTABLE: ${{ inputs.path_to_agent_executable }}
         INPUT_INSTALL_POLICY: ${{ inputs.install_policy }}
         INPUT_AGENT_ARGS: ${{ inputs.agent_args }}
         INPUT_AGENT_CONFIG: ${{ inputs.agent_config }}
@@ -240,37 +209,25 @@ runs:
     - name: Install Claude Code
       if: steps.preflight.outputs.mode == 'legacy-claude'
       shell: bash
-      env:
-        PATH_TO_CLAUDE_CODE_EXECUTABLE: ${{ inputs.path_to_claude_code_executable }}
       run: |
-        if [ -z "$PATH_TO_CLAUDE_CODE_EXECUTABLE" ]; then
-          CLAUDE_CODE_VERSION="2.1.332"
-          echo "Installing Claude Code v${CLAUDE_CODE_VERSION}..."
-          for attempt in 1 2 3; do
-            echo "Installation attempt $attempt..."
-            if command -v timeout &> /dev/null; then
-              # Use --foreground to kill entire process group on timeout, --kill-after to send SIGKILL if SIGTERM fails
-              timeout --foreground --kill-after=10 120 bash -c "curl -fsSL https://claude.ai/install.sh | bash -s -- $CLAUDE_CODE_VERSION" && break
-            else
-              curl -fsSL https://claude.ai/install.sh | bash -s -- "$CLAUDE_CODE_VERSION" && break
-            fi
-            if [ $attempt -eq 3 ]; then
-              echo "Failed to install Claude Code after 3 attempts"
-              exit 1
-            fi
-            echo "Installation failed, retrying..."
-            sleep 5
-          done
-          echo "Claude Code installed successfully"
-          # Add ~/.local/bin to PATH so the claude executable is available in subsequent steps
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-        else
-          echo "Using custom Claude Code executable: $PATH_TO_CLAUDE_CODE_EXECUTABLE"
-          # Add the directory containing the custom executable to PATH
-          CLAUDE_DIR=$(dirname "$PATH_TO_CLAUDE_CODE_EXECUTABLE")
-          echo "$CLAUDE_DIR" >> "$GITHUB_PATH"
-        fi
-
+        CLAUDE_CODE_VERSION="2.1.332"
+        echo "Installing Claude Code v${CLAUDE_CODE_VERSION}..."
+        for attempt in 1 2 3; do
+          echo "Installation attempt $attempt..."
+          if command -v timeout &> /dev/null; then
+            timeout --foreground --kill-after=10 120 bash -c "curl -fsSL https://claude.ai/install.sh | bash -s -- $CLAUDE_CODE_VERSION" && break
+          else
+            curl -fsSL https://claude.ai/install.sh | bash -s -- "$CLAUDE_CODE_VERSION" && break
+          fi
+          if [ $attempt -eq 3 ]; then
+            echo "Failed to install Claude Code after 3 attempts"
+            exit 1
+          fi
+          echo "Installation failed, retrying..."
+          sleep 5
+        done
+        echo "Claude Code installed successfully"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
     - name: Run Claude Code Action
       shell: bash
       id: run_claude
@@ -295,8 +252,6 @@ runs:
         INPUT_PROMPT_FILE: ${{ inputs.prompt_file }}
         INPUT_SETTINGS: ${{ inputs.settings }}
         INPUT_CLAUDE_ARGS: ${{ inputs.claude_args }}
-        INPUT_PATH_TO_CLAUDE_CODE_EXECUTABLE: ${{ inputs.path_to_claude_code_executable }}
-        INPUT_PATH_TO_BUN_EXECUTABLE: ${{ inputs.path_to_bun_executable }}
         INPUT_SHOW_FULL_OUTPUT: ${{ inputs.show_full_output }}
         INPUT_PLUGINS: ${{ inputs.plugins }}
         INPUT_PLUGIN_MARKETPLACES: ${{ inputs.plugin_marketplaces }}
@@ -304,8 +259,6 @@ runs:
         # Backend-neutral inputs (candidate); the entry point normalizes them
         # with the same rules the preflight step used
         INPUT_AGENT_BACKEND: ${{ inputs.agent_backend }}
-        INPUT_AGENT_VERSION: ${{ inputs.agent_version }}
-        INPUT_PATH_TO_AGENT_EXECUTABLE: ${{ inputs.path_to_agent_executable }}
         INPUT_INSTALL_POLICY: ${{ inputs.install_policy }}
         INPUT_AGENT_ARGS: ${{ inputs.agent_args }}
         INPUT_AGENT_CONFIG: ${{ inputs.agent_config }}

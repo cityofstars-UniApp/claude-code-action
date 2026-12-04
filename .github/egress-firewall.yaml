@@ -3,8 +3,7 @@
 # by default. Add a host only when a workflow step needs it, name it in full (no '*'), and say what uses it.
 mode: enforce
 allow:
-  # Claude API: model requests, trading the workflow's GitHub identity token for a
-  # short-lived API token for the legacy Issue path in claude.yml.
+  # Claude API: direct API-key or OAuth model requests on the legacy Issue path.
   - api.anthropic.com
   # GitHub API: Action and workflow calls, including PR context and comments.
   - api.github.com
@@ -17,8 +16,7 @@ allow:
   # CodeBuddy international model requests. The fixed CLI 2.188.1 declares
   # https://www.codebuddy.ai as its default endpoint in product.json.
   - www.codebuddy.ai
-  # Claude Code install script: fetched by the Claude Code action, and by
-  # test-custom-executables.yml ("Install Claude Code manually")
+  # Claude Code install script fetched by the Claude Code action.
   - claude.ai
   # Claude Code binary, downloaded by the install script
   - downloads.claude.ai
@@ -27,8 +25,7 @@ allow:
   # npm packages (bun install in action.yml, base-action/action.yml and
   # test-mcp-servers.yml)
   - registry.npmjs.org
-  # Bun install script (test-custom-executables.yml, "Install Bun manually")
-  - bun.sh
+
   # Ubuntu packages, including bubblewrap for the managed CLI isolation preflight.
   - azure.archive.ubuntu.com
   - archive.ubuntu.com

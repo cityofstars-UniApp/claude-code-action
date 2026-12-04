@@ -14,7 +14,7 @@ The managed host owns the deadline, cancellation, process cleanup, and credentia
 
 ## SDK resolution
 
-Each distribution declares all three SDK pins in its own manifest and lockfile. The registry resolves the selected SDK in `<distribution root>/node_modules/<package>` and validates the version and the resolved entry's containment. The package root is selected by the Action entry point. The SDK candidate requires an explicitly preinstalled, version-matched CLI. The managed host installs its own CLI separately. [Registry](../../base-action/src/backends/registry.ts) · [Package version and layout reference](../../base-action/README.md#version-pins-and-runtime-layout)
+Each distribution declares all three SDK pins in its own manifest and lockfile. The registry resolves the selected SDK in `<distribution root>/node_modules/<package>` and validates the version and the resolved entry's containment. The package root is selected by the Action entry point. The closed SDK candidate requires a host-internal, version-matched executable and exposes no path override. The managed host installs its own CLI separately. [Registry](../../base-action/src/backends/registry.ts) · [Package version and layout reference](../../base-action/README.md#version-pins-and-runtime-layout)
 
 ## Reports
 

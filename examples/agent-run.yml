@@ -13,10 +13,7 @@
 #     CLAUDE_GATEWAY_MAIN_MODEL exact Allin model ID, required for that gateway
 #     CODEX_MODEL          optional, backend-native model ID
 #     CODEBUDDY_MODEL      optional, backend-native model ID
-#     CLAUDE_CLI_PATH      optional legacy Claude executable override
 #     AGENT_INSTALL_POLICY optional managed install policy: auto or managed
-#     Legacy codex/codebuddy path, version, config and args variables are retained
-#     only for compatibility; a non-empty override fails a managed backend run.
 #
 #   Repository secrets
 #     ANTHROPIC_API_KEY         or CLAUDE_CODE_OAUTH_TOKEN, for the Claude backend
@@ -77,12 +74,6 @@ jobs:
       claude_gateway_main_model: ${{ vars.CLAUDE_GATEWAY_MAIN_MODEL }}
       codex_model: ${{ vars.CODEX_MODEL }}
       codebuddy_model: ${{ vars.CODEBUDDY_MODEL }}
-      claude_cli_path: ${{ vars.CLAUDE_CLI_PATH }}
-      codex_cli_path: ${{ vars.CODEX_CLI_PATH }}
-      codebuddy_cli_path: ${{ vars.CODEBUDDY_CLI_PATH }}
-      claude_cli_version: ${{ vars.CLAUDE_CLI_VERSION }}
-      codex_cli_version: ${{ vars.CODEX_CLI_VERSION }}
-      codebuddy_cli_version: ${{ vars.CODEBUDDY_CLI_VERSION }}
       agent_config: ${{ vars.AGENT_CONFIG }}
       install_policy: ${{ vars.AGENT_INSTALL_POLICY || 'auto' }}
       agent_args: ${{ vars.AGENT_ARGS || '[]' }}

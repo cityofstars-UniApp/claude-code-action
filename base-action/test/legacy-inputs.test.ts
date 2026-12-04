@@ -278,7 +278,6 @@ describe("agent contract selection", () => {
     const root = makeRoot();
     const cases: Record<string, string>[] = [
       { model: "claude-sonnet" },
-      { agent_version: "2.1.0" },
       { install_policy: "managed" },
       { capture_native_output: "true" },
       { working_directory: "sub" },
@@ -673,23 +672,6 @@ describe("conflicts", () => {
           agent_config: writeConfig(root),
           agent_args: '["--sandbox","workspace-write"]',
           claude_args: "--model x",
-          prompt: "x",
-        },
-        runOptions(root),
-      ),
-    );
-  });
-
-  test("new and legacy executable paths cannot both be set", async () => {
-    const root = makeRoot();
-    await expectContractError(() =>
-      normalizeAgentInputs(
-        {
-          agent_backend: "claude",
-          model: "claude-sonnet",
-          agent_config: writeConfig(root),
-          path_to_agent_executable: "new-cli.js",
-          path_to_claude_code_executable: "old-cli.js",
           prompt: "x",
         },
         runOptions(root),

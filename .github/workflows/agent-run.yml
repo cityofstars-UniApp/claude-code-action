@@ -77,36 +77,6 @@ on:
         required: false
         type: string
         default: ""
-      claude_cli_path:
-        description: "Absolute path to a Claude Code executable on the runner. Empty uses the action's installer."
-        required: false
-        type: string
-        default: ""
-      codex_cli_path:
-        description: "Legacy compatibility input. Managed Codex uses the engine-pinned CLI, so any non-empty value is rejected."
-        required: false
-        type: string
-        default: ""
-      codebuddy_cli_path:
-        description: "Legacy compatibility input. Managed CodeBuddy uses the engine-pinned CLI, so any non-empty value is rejected."
-        required: false
-        type: string
-        default: ""
-      claude_cli_version:
-        description: "Unsupported for the Claude backend, which pins an executable path instead of a version; a non-empty value fails the run."
-        required: false
-        type: string
-        default: ""
-      codex_cli_version:
-        description: "Legacy compatibility input. Managed Codex uses the engine-pinned version, so any non-empty value is rejected."
-        required: false
-        type: string
-        default: ""
-      codebuddy_cli_version:
-        description: "Legacy compatibility input. Managed CodeBuddy uses the engine-pinned version, so any non-empty value is rejected."
-        required: false
-        type: string
-        default: ""
     secrets:
       anthropic_api_key:
         description: "Anthropic API key for the Claude backend, the same interface as the action's anthropic_api_key input."
@@ -227,12 +197,6 @@ jobs:
           CLAUDE_MODEL: ${{ inputs.claude_model }}
           CODEX_MODEL: ${{ inputs.codex_model }}
           CODEBUDDY_MODEL: ${{ inputs.codebuddy_model }}
-          CLAUDE_CLI_PATH: ${{ inputs.claude_cli_path }}
-          CODEX_CLI_PATH: ${{ inputs.codex_cli_path }}
-          CODEBUDDY_CLI_PATH: ${{ inputs.codebuddy_cli_path }}
-          CLAUDE_CLI_VERSION: ${{ inputs.claude_cli_version }}
-          CODEX_CLI_VERSION: ${{ inputs.codex_cli_version }}
-          CODEBUDDY_CLI_VERSION: ${{ inputs.codebuddy_cli_version }}
           INSTALL_POLICY: ${{ inputs.install_policy }}
           AGENT_CONFIG: ${{ inputs.agent_config }}
           AGENT_ARGS: ${{ inputs.agent_args }}
@@ -240,7 +204,6 @@ jobs:
           python3 - <<'PY'
           import json
           import os
-          import posixpath
           import re
           import sys
 
@@ -317,15 +280,6 @@ jobs:
               )
 
 
-          def runner_path(name, text):
-              # Check the raw value first: a newline in a path would otherwise
-              # become an extra GITHUB_OUTPUT line, such as 'backend=claude'. The
-              # strip happens inside single_line(), before the path check.
-              text = single_line(name, text)
-              if text and not posixpath.isabs(text):
-                  fail(f"{name} must be an absolute path on the runner, not a path from another machine")
-              return text
-
 
           # The prompt is only checked for presence: it is never echoed, split or
           # rewritten, and it reaches the action through its prompt input.
@@ -365,39 +319,15 @@ jobs:
           if install_policy not in ("auto", "managed"):
               fail("install_policy must be 'auto' or 'managed'")
 
-          # Only the selected backend's values are read, so a model, path or
-          # version configured for another backend never reaches this run.
+          # Only the selected backend's model is read, so a value configured for
+          # another backend never reaches this run.
           prefix = backend.upper()
           model = single_line(f"{backend}_model", raw(f"{prefix}_MODEL"))
           if backend == "claude":
               model_problem = claude_model_problem(model)
               if model_problem:
                   fail(model_problem)
-          cli_path = single_line(f"{backend}_cli_path", raw(f"{prefix}_CLI_PATH"))
-          cli_version = single_line(
-              f"{backend}_cli_version", raw(f"{prefix}_CLI_VERSION")
-          )
-
-          if backend == "claude":
-              cli_path = runner_path("claude_cli_path", cli_path)
-              if cli_version:
-                  fail(
-                      "claude_cli_version is not supported: the Claude backend pins an executable, "
-                      "not a version. Set claude_cli_path instead or leave claude_cli_version empty"
-                  )
-          else:
-              # Managed Codex and CodeBuddy use the engine-pinned CLI and fixed
-              # config. Reject legacy overrides instead of silently ignoring them.
-              if cli_path:
-                  fail(
-                      f"{backend}_cli_path is not supported for the managed {backend} backend: "
-                      "it uses the engine-pinned CLI. Leave the override empty"
-                  )
-              if cli_version:
-                  fail(
-                      f"{backend}_cli_version is not supported for the managed {backend} backend: "
-                      "it uses the engine-pinned CLI version. Leave the override empty"
-                  )
+          if backend != "claude":
               agent_config = single_line("agent_config", raw("AGENT_CONFIG"))
               if agent_config:
                   fail(
@@ -422,8 +352,6 @@ jobs:
           outputs = {
               "backend": backend,
               "model": model,
-              "cli_path": "" if backend != "claude" else cli_path,
-              "cli_version": "",
               "install_policy": install_policy,
           }
 
@@ -432,7 +360,7 @@ jobs:
               fail("GITHUB_OUTPUT is not set; this step runs only inside a GitHub Actions job")
 
           with open(destination, "a", encoding="utf-8", newline="\n") as handle:
-              for key in ("backend", "model", "cli_path", "cli_version", "install_policy"):
+              for key in ("backend", "model", "install_policy"):
                   handle.write(f"{key}={outputs[key]}\n")
 
           print(f"Selected backend: {backend}")
@@ -457,7 +385,6 @@ jobs:
           prompt: ${{ inputs.prompt }}
           anthropic_api_key: ${{ !inputs.claude_gateway_enabled && secrets.anthropic_api_key || '' }}
           claude_code_oauth_token: ${{ !inputs.claude_gateway_enabled && secrets.claude_code_oauth_token || '' }}
-          path_to_claude_code_executable: ${{ !inputs.claude_gateway_enabled && steps.select.outputs.cli_path || '' }}
           claude_gateway_enabled: ${{ inputs.claude_gateway_enabled && 'true' || 'false' }}
           claude_gateway_main_model: ${{ inputs.claude_gateway_main_model }}
           claude_main_api_key: ${{ inputs.claude_gateway_enabled && secrets.claude_main_api_key || '' }}

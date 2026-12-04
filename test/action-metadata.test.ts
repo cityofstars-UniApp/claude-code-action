@@ -90,8 +90,6 @@ const LEGACY_INPUTS = [
   "anthropic_api_key",
   "claude_code_oauth_token",
   "show_full_output",
-  "path_to_claude_code_executable",
-  "path_to_bun_executable",
   "plugins",
   "plugin_marketplaces",
 ];
@@ -99,8 +97,6 @@ const LEGACY_INPUTS = [
 /** Backend-neutral inputs declared by the base action (candidate contract). */
 const NEUTRAL_INPUTS = [
   "agent_backend",
-  "agent_version",
-  "path_to_agent_executable",
   "install_policy",
   "agent_args",
   "agent_config",
@@ -232,8 +228,6 @@ describe("action metadata", () => {
       "prompt_file",
       "settings",
       "claude_args",
-      "path_to_claude_code_executable",
-      "path_to_bun_executable",
       "plugins",
       "plugin_marketplaces",
     ]) {
@@ -303,8 +297,6 @@ describe("action metadata", () => {
       "prompt",
       "settings",
       "claude_args",
-      "path_to_claude_code_executable",
-      "path_to_bun_executable",
       "plugins",
       "plugin_marketplaces",
     ]) {
@@ -316,9 +308,6 @@ describe("action metadata", () => {
     );
     expect(metadata).toContain(
       "        INPUT_SHOW_FULL_OUTPUT: ${{ inputs.show_full_output }}",
-    );
-    expect(metadata).toContain(
-      "        INPUT_PATH_TO_CLAUDE_CODE_EXECUTABLE: ${{ inputs.path_to_claude_code_executable }}",
     );
   });
 

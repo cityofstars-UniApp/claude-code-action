@@ -99,7 +99,7 @@ describe("requiresTrustedHostContext", () => {
     [{ INPUT_AGENT_CONFIG: "/tmp/agent.json" }, true],
     [{ INPUT_EXECUTION_FORMAT: "normalized-v1" }, true],
     [{ INPUT_EXECUTION_FORMAT: "legacy-claude" }, false],
-    [{ INPUT_INSTALL_POLICY: "preinstalled" }, true],
+    [{ INPUT_INSTALL_POLICY: "managed" }, true],
     [{ INPUT_INSTALL_POLICY: "auto" }, false],
     [{ INPUT_CAPTURE_NATIVE_OUTPUT: "true" }, true],
     [{ INPUT_CAPTURE_NATIVE_OUTPUT: "false" }, false],
@@ -108,7 +108,6 @@ describe("requiresTrustedHostContext", () => {
     [{ INPUT_WORKING_DIRECTORY: "/tmp/workspace" }, true],
     [{ INPUT_OUTPUT_SCHEMA_FILE: "/tmp/schema.json" }, true],
     [{ INPUT_RESUME_SESSION: '{"backend":"claude","id":"s"}' }, true],
-    [{ INPUT_AGENT_VERSION: "1.0.0" }, true],
     [{ INPUT_MODEL: "claude-model" }, true],
     // `timeout_seconds` is not part of the generic contract selection.
     [{ INPUT_TIMEOUT_SECONDS: "60" }, false],

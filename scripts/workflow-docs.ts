@@ -42,7 +42,7 @@ const workflowGroups: readonly {
     workflows: [
       {
         slug: "ci-all",
-        description: "Orchestrates CI and the five integration workflows",
+        description: "Orchestrates CI and the four integration workflows",
       },
       { slug: "ci", description: "Bun tests, formatting, and TypeScript" },
       {
@@ -52,10 +52,6 @@ const workflowGroups: readonly {
       {
         slug: "test-base-action",
         description: "Standalone Action prompt modes",
-      },
-      {
-        slug: "test-custom-executables",
-        description: "Custom Bun and Claude executables",
       },
       {
         slug: "test-mcp-servers",

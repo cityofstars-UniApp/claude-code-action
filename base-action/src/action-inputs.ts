@@ -18,8 +18,6 @@ export const AGENT_CONTRACT_INPUT_NAMES: readonly string[] = Object.freeze([
   "codex_gateway_enabled",
   "claude_gateway_enabled",
   "claude_gateway_main_model",
-  "agent_version",
-  "path_to_agent_executable",
   "install_policy",
   "agent_args",
   "agent_config",
@@ -48,8 +46,6 @@ export const LEGACY_INPUT_NAMES: readonly string[] = Object.freeze([
   "show_full_output",
   "plugins",
   "plugin_marketplaces",
-  "path_to_claude_code_executable",
-  "path_to_bun_executable",
   "use_node_cache",
   "use_bedrock",
   "use_vertex",
@@ -178,8 +174,6 @@ export function requiresTrustedHostContext(inputs: ActionInputs): boolean {
   }
 
   return [
-    "agent_version",
-    "path_to_agent_executable",
     "agent_config",
     "working_directory",
     "model",

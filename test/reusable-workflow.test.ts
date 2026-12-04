@@ -68,16 +68,10 @@ const SOURCE_INPUTS = [
   "agent_args",
   "agent_backend",
   "agent_config",
-  "claude_cli_path",
-  "claude_cli_version",
   "claude_gateway_enabled",
   "claude_gateway_main_model",
   "claude_model",
-  "codebuddy_cli_path",
-  "codebuddy_cli_version",
   "codebuddy_model",
-  "codex_cli_path",
-  "codex_cli_version",
   "codex_gateway_enabled",
   "codex_model",
   "install_policy",
@@ -290,12 +284,6 @@ const SELECTOR_ENV = [
   "CLAUDE_MODEL",
   "CODEX_MODEL",
   "CODEBUDDY_MODEL",
-  "CLAUDE_CLI_PATH",
-  "CODEX_CLI_PATH",
-  "CODEBUDDY_CLI_PATH",
-  "CLAUDE_CLI_VERSION",
-  "CODEX_CLI_VERSION",
-  "CODEBUDDY_CLI_VERSION",
 ] as const;
 
 type SelectorResult = {
@@ -373,7 +361,7 @@ const SELECTED_CASES: ReadonlyArray<{
   {
     name: "falls back to codex when no choice and no repository default exist",
     env: {},
-    expected: { backend: "codex", model: "", cli_path: "", cli_version: "" },
+    expected: { backend: "codex", model: "" },
   },
   {
     name: "lets the single-run choice win over the repository default",
@@ -386,8 +374,6 @@ const SELECTED_CASES: ReadonlyArray<{
     expected: {
       backend: "codex",
       model: "gpt-5-codex",
-      cli_path: "",
-      cli_version: "",
     },
   },
   {
@@ -401,8 +387,6 @@ const SELECTED_CASES: ReadonlyArray<{
     expected: {
       backend: "codebuddy",
       model: "codebuddy-model",
-      cli_path: "",
-      cli_version: "",
     },
   },
   {
@@ -415,8 +399,6 @@ const SELECTED_CASES: ReadonlyArray<{
     expected: {
       backend: "codex",
       model: "gpt-5-codex",
-      cli_path: "",
-      cli_version: "",
     },
   },
   {
@@ -429,28 +411,19 @@ const SELECTED_CASES: ReadonlyArray<{
     expected: {
       backend: "codex",
       model: "gpt-5-codex",
-      cli_path: "",
-      cli_version: "",
     },
   },
   {
-    name: "publishes only the selected backend's model, path and version",
+    name: "publishes only the selected backend's model",
     env: {
       AGENT_BACKEND_CHOICE: "claude",
       CLAUDE_MODEL: "  claude-opus-4-6  ",
-      CLAUDE_CLI_PATH: "/opt/claude/bin/claude",
       CODEX_MODEL: "gpt-5-codex",
-      CODEX_CLI_PATH: "/opt/codex/bin/codex",
-      CODEX_CLI_VERSION: "0.9.0",
       CODEBUDDY_MODEL: "codebuddy-model",
-      CODEBUDDY_CLI_PATH: "/opt/codebuddy/bin/codebuddy",
-      CODEBUDDY_CLI_VERSION: "0.3.308",
     },
     expected: {
       backend: "claude",
       model: "claude-opus-4-6",
-      cli_path: "/opt/claude/bin/claude",
-      cli_version: "",
     },
   },
   {
@@ -459,8 +432,6 @@ const SELECTED_CASES: ReadonlyArray<{
     expected: {
       backend: "claude",
       model: "claude-opus-4-6",
-      cli_path: "",
-      cli_version: "",
     },
   },
   {
@@ -469,8 +440,6 @@ const SELECTED_CASES: ReadonlyArray<{
     expected: {
       backend: "claude",
       model: "opus",
-      cli_path: "",
-      cli_version: "",
     },
   },
   {
@@ -479,21 +448,6 @@ const SELECTED_CASES: ReadonlyArray<{
     expected: {
       backend: "claude",
       model: "default",
-      cli_path: "",
-      cli_version: "",
-    },
-  },
-  {
-    name: "keeps the legacy Claude executable override",
-    env: {
-      AGENT_BACKEND_CHOICE: "claude",
-      CLAUDE_CLI_PATH: "  /usr/local/bin/claude  ",
-    },
-    expected: {
-      backend: "claude",
-      model: "",
-      cli_path: "/usr/local/bin/claude",
-      cli_version: "",
     },
   },
 ];
@@ -556,8 +510,6 @@ describe("reusable workflow backend selector", () => {
     expect(result.outputs).toEqual({
       backend: "claude",
       model: "",
-      cli_path: "",
-      cli_version: "",
       install_policy: "auto",
     });
   });
@@ -589,45 +541,6 @@ describe("reusable workflow backend selector", () => {
       name: "rejects repository-default written into the repository variable",
       env: { REPOSITORY_DEFAULT_BACKEND: "repository-default" },
       message: /the repository default backend must be empty or one of/,
-    },
-    {
-      name: "rejects a Claude CLI version, which the Claude path cannot pin",
-      env: { AGENT_BACKEND_CHOICE: "claude", CLAUDE_CLI_VERSION: "2.0.0" },
-      message: /claude_cli_version is not supported/,
-    },
-    {
-      name: "rejects a Claude CLI version even when it is only whitespace-padded",
-      env: { AGENT_BACKEND_CHOICE: "claude", CLAUDE_CLI_VERSION: " 2.0.0 " },
-      message: /claude_cli_version is not supported/,
-    },
-    {
-      name: "rejects a Codex executable override instead of silently ignoring it",
-      env: { AGENT_BACKEND_CHOICE: "codex", CODEX_CLI_PATH: "bin/codex" },
-      message: /codex_cli_path is not supported for the managed codex backend/,
-    },
-    {
-      name: "rejects a CodeBuddy executable override",
-      env: {
-        AGENT_BACKEND_CHOICE: "codebuddy",
-        CODEBUDDY_CLI_PATH: "/usr/local/bin/codebuddy",
-      },
-      message:
-        /codebuddy_cli_path is not supported for the managed codebuddy backend/,
-    },
-    {
-      name: "rejects a Codex version override",
-      env: { AGENT_BACKEND_CHOICE: "codex", CODEX_CLI_VERSION: "0.9.0" },
-      message:
-        /codex_cli_version is not supported for the managed codex backend/,
-    },
-    {
-      name: "rejects a CodeBuddy version override",
-      env: {
-        AGENT_BACKEND_CHOICE: "codebuddy",
-        CODEBUDDY_CLI_VERSION: "0.3.308",
-      },
-      message:
-        /codebuddy_cli_version is not supported for the managed codebuddy backend/,
     },
     {
       name: "rejects a caller-supplied managed Codex config",
@@ -662,22 +575,6 @@ describe("reusable workflow backend selector", () => {
       name: "rejects an empty install policy",
       env: { AGENT_BACKEND_CHOICE: "codex", INSTALL_POLICY: " " },
       message: /install_policy must be 'auto' or 'managed'/,
-    },
-    {
-      name: "rejects a newline in a CLI path that would inject another output line",
-      env: {
-        AGENT_BACKEND_CHOICE: "codex",
-        CODEX_CLI_PATH: "/usr/bin/codex\nbackend=claude",
-      },
-      message: /codex_cli_path must not contain NUL, CR or LF/,
-    },
-    {
-      name: "rejects a trailing CRLF on the selected backend's CLI path",
-      env: {
-        AGENT_BACKEND_CHOICE: "claude",
-        CLAUDE_CLI_PATH: "/usr/bin/claude\r\n",
-      },
-      message: /claude_cli_path must not contain NUL, CR or LF/,
     },
     {
       name: "rejects a Claude model older than auto mode",
@@ -729,11 +626,6 @@ describe("reusable workflow backend selector", () => {
       message: /agent_backend must not contain NUL, CR or LF/,
     },
     {
-      name: "rejects a trailing line feed on the selected backend's version",
-      env: { AGENT_BACKEND_CHOICE: "codex", CODEX_CLI_VERSION: "0.9.0\n" },
-      message: /codex_cli_version must not contain NUL, CR or LF/,
-    },
-    {
       name: "rejects a trailing CRLF on the adopted repository default",
       env: { REPOSITORY_DEFAULT_BACKEND: "codex\r\n" },
       message: /repository_default_backend must not contain NUL, CR or LF/,
@@ -774,15 +666,12 @@ describe("reusable workflow backend selector", () => {
     const result = runSelector({
       AGENT_BACKEND_CHOICE: "claude",
       CODEX_MODEL: "bad\nvalue",
-      CODEX_CLI_PATH: "relative/path",
     });
 
     expect(result.status).toBe(0);
     expect(result.outputs).toEqual({
       backend: "claude",
       model: "",
-      cli_path: "",
-      cli_version: "",
       install_policy: "auto",
     });
   });
@@ -799,8 +688,6 @@ describe("reusable workflow backend selector", () => {
       expect(result.outputs).toEqual({
         backend: "codex",
         model: "",
-        cli_path: "",
-        cli_version: "",
         install_policy: installPolicy,
       });
     }
@@ -1007,12 +894,7 @@ describe("comment workflow backend routing", () => {
       );
       expect(stringWith(backendStep, "github_token")).toBeUndefined();
       expect(stringEnv(backendStep, `${prefix}_API_KEY`)).toBeUndefined();
-      for (const unsupported of [
-        "path_to_agent_executable",
-        "agent_version",
-        "agent_config",
-        "agent_args",
-      ]) {
+      for (const unsupported of ["agent_config", "agent_args"]) {
         expect(stringWith(backendStep, unsupported)).toBeUndefined();
       }
     }
@@ -1103,12 +985,6 @@ describe("reusable agent workflow", () => {
       "claude_model",
       "codex_model",
       "codebuddy_model",
-      "claude_cli_path",
-      "codex_cli_path",
-      "codebuddy_cli_path",
-      "claude_cli_version",
-      "codex_cli_version",
-      "codebuddy_cli_version",
     ]) {
       expect(inputs[name]?.default).toBeDefined();
       expect(inputs[name]?.required).not.toBe(true);
@@ -1310,9 +1186,6 @@ describe("reusable agent workflow", () => {
 
     expect(lines).toEqual(["--permission-mode auto"]);
     expect(args).not.toContain("--dangerously-skip-permissions");
-    expect(stringWith(claude, "path_to_claude_code_executable")).toBe(
-      "${{ !inputs.claude_gateway_enabled && steps.select.outputs.cli_path || '' }}",
-    );
     expect(stringEnv(claude, "ANTHROPIC_MODEL")).toBe(
       "${{ !inputs.claude_gateway_enabled && steps.select.outputs.model || '' }}",
     );
@@ -1333,8 +1206,6 @@ describe("reusable agent workflow", () => {
     });
     for (const name of [
       "model",
-      "agent_version",
-      "path_to_agent_executable",
       "agent_config",
       "agent_args",
       "install_policy",
@@ -1366,12 +1237,7 @@ describe("reusable agent workflow", () => {
       expect(stringWith(backendStep, "managed_cli")).toBe("true");
       // Managed backends use engine-pinned CLI packages and fixed config. They
       // must not receive caller overrides that the selector would reject.
-      for (const name of [
-        "path_to_agent_executable",
-        "agent_version",
-        "agent_config",
-        "agent_args",
-      ]) {
+      for (const name of ["agent_config", "agent_args"]) {
         expect(stringWith(backendStep, name)).toBeUndefined();
       }
       expect(stringEnv(backendStep, "CODEX_API_KEY")).toBeUndefined();
@@ -1463,12 +1329,6 @@ describe("caller example workflow", () => {
       claude_gateway_main_model: "${{ vars.CLAUDE_GATEWAY_MAIN_MODEL }}",
       codex_model: "${{ vars.CODEX_MODEL }}",
       codebuddy_model: "${{ vars.CODEBUDDY_MODEL }}",
-      claude_cli_path: "${{ vars.CLAUDE_CLI_PATH }}",
-      codex_cli_path: "${{ vars.CODEX_CLI_PATH }}",
-      codebuddy_cli_path: "${{ vars.CODEBUDDY_CLI_PATH }}",
-      claude_cli_version: "${{ vars.CLAUDE_CLI_VERSION }}",
-      codex_cli_version: "${{ vars.CODEX_CLI_VERSION }}",
-      codebuddy_cli_version: "${{ vars.CODEBUDDY_CLI_VERSION }}",
       agent_config: "${{ vars.AGENT_CONFIG }}",
     };
 
