@@ -117,4 +117,4 @@ The calling repository's enforced allowlist must contain the selected catalog ho
 
 The separate Codex SDK candidate is not used by the root managed path. It keeps its own `CODEX_API_KEY` contract and fixed CLI pin. Do not infer hosted acceptance from SDK unit tests.
 
-Hosted acceptance is pending for Codex package installation, real provider authentication, Bubblewrap connectivity to the loopback gateway, real main-to-subagent delegation, cancellation, and task-branch delivery. [Verification status](../../README.md#verification-status)
+A hosted ordinary Issue `@agent hello` run has verified Codex package installation, real provider authentication, Bubblewrap connectivity to the loopback gateway, diagnostics, and cancellation/timeout handling. The summary reported `Route: gateway` with the configured main and subagent models. Actual main-to-subagent delegation and changed-file task-branch delivery remain pending. [Verification status](../../README.md#verification-status)

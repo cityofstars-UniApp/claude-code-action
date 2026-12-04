@@ -1,6 +1,6 @@
 # Security
 
-This page covers the root Action and the fork's repository workflows. Start with [Usage](guides/usage.md#repository-workflows), map values in [Configuration](guides/configuration.md), and read [Multi-backend architecture](architecture.md) for the implementation boundary. See [Verification status](./README.md#verification-status) for pending hosted acceptance.
+This page covers the root Action and the fork's repository workflows. Start with [Usage](guides/usage.md#repository-workflows), map values in [Configuration](guides/configuration.md), and read [Multi-backend architecture](architecture.md) for the implementation boundary. CodeBuddy and Codex ordinary Issue isolation has passed hosted acceptance; remaining paths are listed in [Verification status](./README.md#verification-status).
 
 ## Backend paths and trust boundaries
 

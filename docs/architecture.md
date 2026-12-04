@@ -17,6 +17,6 @@ The Codex gateway translates model IDs to Responses routes and writes a versione
 
 Managed Issue tasks publish a task branch when a successful run changes files. Reusable managed tasks use a read-only snapshot and return scalar status outputs. Managed PR tasks analyze a host-provided diff in an empty read-only workspace; the host validates the result and current head before publishing a reply or `COMMENT` review. The model cannot push, approve, block, or merge.
 
-Windows local verification covers gateway substitutes, managed CLI fixtures, workflow selection, and workflow hardening. Real provider authentication and GitHub-hosted installation, isolation, cancellation, delegation, and publication remain pending. [Verification status](README.md#verification-status)
+Windows local verification covers gateway substitutes, managed CLI fixtures, workflow selection, and workflow hardening. GitHub-hosted CodeBuddy and Codex ordinary Issue hello runs additionally verified installation, provider authentication, Bubblewrap isolation, cancellation/timeout handling, diagnostics, and the Codex gateway route. Actual subagent delegation, Claude, PR publication, reusable tasks, and changed-file branch delivery remain pending. [Verification status](README.md#verification-status)
 
 [Historical design and validation records](history/MULTI_CLI_ARCHITECTURE.md)

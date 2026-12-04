@@ -77,4 +77,4 @@ For an Issue, the Action reports progress in a tracking comment. On managed succ
 
 For a PR mention, the host publishes the model's validated reply. For automatic review, the host publishes a `COMMENT` review with only changed-line findings. The model process has no GitHub credentials and no writable PR checkout. The host does not approve, block, or merge the PR. Failed, cancelled, invalid, or stale results are not published.
 
-Hosted acceptance remains pending for real provider authentication, model delegation, isolation, and publication. [Verification status](../README.md#verification-status)
+Hosted ordinary Issue acceptance has passed for the CodeBuddy and Codex branches of this workflow. Real Codex subagent delegation and changed-file task-branch delivery remain pending; Claude and PR/review paths have not passed hosted acceptance. [Verification status](../README.md#verification-status)

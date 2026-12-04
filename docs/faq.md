@@ -22,7 +22,7 @@ The reusable managed path uses a read-only snapshot. Its normalized result is in
 
 ### Why is Workflow acceptance still pending?
 
-Local tests cover the workflow selector, hardening checks, managed CLI fixtures, and a substitute upstream gateway. They do not prove GitHub-hosted CLI installation, real provider authentication, isolation, cancellation, Issue delivery, or gateway delegation. See [Verification status](./README.md#verification-status) before treating a managed run as production-ready.
+CodeBuddy and Codex ordinary Issue runs now prove GitHub-hosted CLI installation, real authentication, isolation, cancellation/timeout handling, diagnostics, and the Codex gateway route. This does not prove Claude, PR/review publication, reusable prompt tasks, changed-file branch delivery, or actual subagent delegation. See [Verification status](./README.md#verification-status) before treating those paths as production-ready.
 
 ### How do I configure a reusable task with two providers?
 

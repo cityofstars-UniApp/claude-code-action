@@ -41,4 +41,4 @@ This manual workflow checks that the selected managed backend can install its fi
 - `backend`: `codex`, `codebuddy`, or `claude`.
 - `diagnostic_mode`: `summary` or `full`.
 - Every backend uses the same fixed prompt: return `SMOKE_OK` without tools or file changes.
-- Hosted acceptance remains pending until each selected backend has an actual successful run.
+- A hosted ordinary Issue run has passed for CodeBuddy and Codex. This manual smoke workflow remains the shorter backend-connectivity check for repeat runs; Claude is still pending.
