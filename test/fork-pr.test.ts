@@ -371,7 +371,7 @@ describe("run.ts with allow_fork_prs off, the default", () => {
           GITHUB_ACTOR: login,
           PROMPT: "Review",
           DEFAULT_WORKFLOW_TOKEN: token,
-          ANTHROPIC_API_KEY: key,
+          CODEX_MAIN_API_KEY: key,
         },
       );
       expect(result.exitCode).toBe(exitCode);

@@ -8,7 +8,7 @@ import type {
   PullRequestReviewCommentEvent,
   WorkflowRunEvent,
 } from "@octokit/webhooks-types";
-import { CLAUDE_APP_BOT_ID, CLAUDE_BOT_LOGIN } from "./constants";
+import { GITHUB_ACTIONS_BOT_ID, GITHUB_ACTIONS_BOT_LOGIN } from "./constants";
 // Custom types for GitHub Actions events that aren't webhooks
 export type WorkflowDispatchEvent = {
   action?: never;
@@ -169,19 +169,19 @@ export function parseGitHubContext(
     actor,
     inputs: {
       prompt: env.PROMPT || "",
-      triggerPhrase: env.TRIGGER_PHRASE ?? "@claude",
+      triggerPhrase: env.TRIGGER_PHRASE ?? "@agent",
       assigneeTrigger: env.ASSIGNEE_TRIGGER ?? "",
       labelTrigger: env.LABEL_TRIGGER ?? "",
       baseBranch: env.BASE_BRANCH,
-      branchPrefix: env.BRANCH_PREFIX ?? "claude/",
+      branchPrefix: env.BRANCH_PREFIX ?? "agent/",
       branchNameTemplate: env.BRANCH_NAME_TEMPLATE,
       useStickyComment: env.USE_STICKY_COMMENT === "true",
-      classifyInlineComments: env.CLASSIFY_INLINE_COMMENTS !== "false",
-      useCommitSigning: env.USE_COMMIT_SIGNING === "true",
-      sshSigningKey: env.SSH_SIGNING_KEY || "",
-      botId: env.BOT_ID ?? String(CLAUDE_APP_BOT_ID),
-      botName: env.BOT_NAME ?? CLAUDE_BOT_LOGIN,
-      allowedBots: env.ALLOWED_BOTS ?? "",
+      classifyInlineComments: false,
+      useCommitSigning: false,
+      sshSigningKey: "",
+      botId: String(GITHUB_ACTIONS_BOT_ID),
+      botName: GITHUB_ACTIONS_BOT_LOGIN,
+      allowedBots: "",
       allowedNonWriteUsers: env.ALLOWED_NON_WRITE_USERS ?? "",
       trackProgress: env.TRACK_PROGRESS === "true",
       includeFixLinks: env.INCLUDE_FIX_LINKS === "true",

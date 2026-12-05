@@ -1,5 +1,5 @@
-name: "Claude Code Action v1.0"
-description: "Flexible GitHub automation platform with Claude. Auto-detects mode based on event type: PR reviews, @claude mentions, or custom automation."
+name: "Managed Agent Action"
+description: "Run managed Claude, Codex, or CodeBuddy agents on GitHub-hosted runners."
 branding:
   icon: "at-sign"
   color: "orange"
@@ -8,27 +8,23 @@ inputs:
   trigger_phrase:
     description: "The trigger phrase to look for in comments or issue body"
     required: false
-    default: "@claude"
+    default: "@agent"
   assignee_trigger:
-    description: "The assignee username that triggers the action (e.g. @claude)"
+    description: "The assignee username that triggers the action"
     required: false
   label_trigger:
-    description: "The label that triggers the action (e.g. claude)"
+    description: "The label that triggers the action"
     required: false
-    default: "claude"
+    default: "agent"
   base_branch:
-    description: "The branch to use as the base/source when creating new branches (defaults to repository default branch). On pull requests from authors without write access that don't target the default branch, Claude's config also comes from it, so don't set it to a value from the pull request"
+    description: "The branch to use as the base/source when creating task branches"
     required: false
   branch_prefix:
-    description: "The prefix to use for Claude branches (defaults to 'claude/', use 'claude-' for dash format)"
+    description: "The prefix to use for managed task branches"
     required: false
-    default: "claude/"
+    default: "agent/"
   branch_name_template:
-    description: "Template for branch naming. Available variables: {{prefix}}, {{entityType}}, {{entityNumber}}, {{timestamp}}, {{sha}}, {{label}}, {{description}}. {{label}} will be first label from the issue/PR, or {{entityType}} as a fallback. {{description}} will be the first 5 words of the issue/PR title in kebab-case. Default: '{{prefix}}{{entityType}}-{{entityNumber}}-{{timestamp}}'"
-    required: false
-    default: ""
-  allowed_bots:
-    description: "Comma-separated list of allowed bot usernames, or '*' to allow all bots. Empty string (default) allows no bots. WARNING: On public repos with '*', external Apps may be able to invoke this action with prompts they control. See docs/security.md."
+    description: "Template for branch naming"
     required: false
     default: ""
   allowed_non_write_users:
@@ -36,233 +32,122 @@ inputs:
     required: false
     default: ""
   allow_fork_prs:
-    description: "Set to 'true' to run on pull requests from forks, and on workflow_run events for a fork's run. By default, and with any other value, the action skips them, whoever opened them, before it checks anything out. Where the event has credentials, a run that the actor checks refuse fails instead. See docs/security.md."
+    description: "Set to 'true' to run on pull requests from forks. Defaults to false."
     required: false
     default: "false"
   restrict_untrusted_prs:
-    description: "On pull requests whose author does not have write access, deny commands that commonly run code from the checkout (package managers, test runners, interpreters, shells), even if claude_args allows them. Set to 'false' to turn this off. See docs/security.md."
+    description: "Restrict commands that run checkout code on untrusted pull requests."
     required: false
     default: "true"
   include_comments_by_actor:
-    description: "Comma-separated list of actor usernames to INCLUDE in comments. Supports wildcards: '*[bot]' matches all bots, 'dependabot[bot]' matches specific bot. Empty (default) includes all actors."
+    description: "Comma-separated actor allowlist for comments."
     required: false
     default: ""
   exclude_comments_by_actor:
-    description: "Comma-separated list of actor usernames to EXCLUDE from comments. Supports wildcards: '*[bot]' matches all bots, 'renovate[bot]' matches specific bot. Empty (default) excludes none. If actor is in both lists, exclusion takes priority."
+    description: "Comma-separated actor denylist for comments."
     required: false
     default: ""
-
-  # Claude Code configuration
   prompt:
-    description: "Instructions for Claude. Can be a direct prompt or custom template."
-    required: false
-    default: ""
-  settings:
-    description: "Claude Code settings as JSON string or path to settings JSON file"
-    required: false
-    default: ""
-
-  # Auth configuration
-  anthropic_api_key:
-    description: "Anthropic API key (required for direct API, not needed for Bedrock/Vertex/Foundry)"
-    required: false
-  claude_code_oauth_token:
-    description: "Claude Code OAuth token (alternative to anthropic_api_key)"
-    required: false
-  use_bedrock:
-    description: "Use Amazon Bedrock with OIDC authentication instead of direct Anthropic API"
-    required: false
-    default: "false"
-  use_vertex:
-    description: "Use Google Vertex AI with OIDC authentication instead of direct Anthropic API"
-    required: false
-    default: "false"
-  use_foundry:
-    description: "Use Microsoft Foundry with OIDC authentication instead of direct Anthropic API"
-    required: false
-    default: "false"
-
-  claude_args:
-    description: "Additional arguments to pass directly to Claude CLI"
+    description: "Explicit task prompt for a trusted managed run."
     required: false
     default: ""
   use_sticky_comment:
-    description: "Use just one comment to deliver issue/PR comments"
+    description: "Reuse a single managed tracking comment."
     required: false
     default: "false"
-  classify_inline_comments:
-    description: "Buffer inline comments without confirmed=true and classify them (real review vs test/probe) before posting after the session ends. Set to 'false' to post all inline comments immediately (pre-buffering behavior)."
-    required: false
-    default: "true"
-  use_commit_signing:
-    description: "Enable commit signing using GitHub's commit signature verification. When false, Claude uses standard git commands"
-    required: false
-    default: "false"
-  ssh_signing_key:
-    description: "SSH private key for signing commits. When provided, git will be configured to use SSH signing. Takes precedence over use_commit_signing."
-    required: false
-    default: ""
-  bot_id:
-    description: "GitHub user ID to use for git operations (defaults to Claude's bot ID)"
-    required: false
-    default: "41898282" # Claude's bot ID - see src/github/constants.ts
-  bot_name:
-    description: "GitHub username to use for git operations (defaults to Claude's bot name)"
-    required: false
-    default: "claude[bot]"
   track_progress:
-    description: "Force tag mode with tracking comments for pull_request and issue events. Only applicable to pull_request (opened, synchronize, ready_for_review, reopened, labeled) and issue (opened, edited, labeled, assigned) events."
+    description: "Use a tracking comment for supported entity events."
     required: false
     default: "false"
   include_fix_links:
-    description: "Include 'Fix this' links in PR code review feedback that open Claude Code with context to fix the identified issue"
+    description: "Include fix links in managed PR feedback."
     required: false
     default: "true"
-  display_report:
-    description: "Whether to display the Claude Code Report in GitHub Step Summary. Set to 'false' to disable when using custom formatting solutions. WARNING: This outputs Claude-authored content in the GitHub Step Summary. This should only be used in cases where the action is used solely with trusted input."
-    required: false
-    default: "false"
-  show_full_output:
-    description: "Show full JSON output from Claude Code. WARNING: This outputs ALL Claude messages including tool execution results which may contain secrets, API keys, or other sensitive information. These logs are publicly visible in GitHub Actions. Only enable for debugging in non-sensitive environments."
-    required: false
-    default: "false"
-  plugins:
-    description: "Newline-separated list of Claude Code plugin names to install (e.g., 'code-review@claude-plugins-official\nfeature-dev@claude-plugins-official')"
-    required: false
-    default: ""
-  plugin_marketplaces:
-    description: "Newline-separated list of Claude Code plugin marketplace Git URLs to install from (e.g., 'https://github.com/user/marketplace1.git\nhttps://github.com/user/marketplace2.git')"
-    required: false
-    default: ""
-
-  # Backend-neutral agent contract (candidate). The names and defaults match the
-  # standalone base action so a workflow can move between the two. Nothing here
-  # is qualified yet: a run that selects this contract is refused before a
-  # backend is prepared, installed or asked for a model response.
   agent_backend:
-    description: "Agent backend to run ('claude', 'cc', 'codex' or 'codebuddy'). Choosing a non-Claude backend selects the backend-neutral contract (candidate)."
+    description: "Managed backend to run: codex, claude, or codebuddy."
     required: false
-    default: "claude"
-  managed_cli:
-    description: "Run a fixed backend CLI in an isolated Linux workspace."
-    required: false
-    default: "false"
+    default: "codex"
   managed_pr:
-    description: "Read-only managed PR analysis: 'mention' for PR comments or 'review' for pull_request.opened. Never checks out PR code."
+    description: "Read-only managed PR analysis: mention or review."
     required: false
   diagnostic_mode:
-    description: "Managed diagnostic capture: 'summary' for commands and bounded output tails, or 'full' to also retain native JSONL."
+    description: "Managed diagnostic capture: summary or full."
     required: false
     default: "summary"
   codex_main_model:
-    description: "Provider/model reference for the managed Codex main agent, for example allin-ai/gpt-6.2-sol."
+    description: "Provider/model reference for the managed Codex main agent."
     required: false
     default: ""
   codex_subagent_model:
-    description: "Provider/model reference for managed Codex subagents. Required."
+    description: "Provider/model reference for managed Codex subagents."
     required: false
     default: ""
   codex_main_api_key:
     description: "API key for the managed Codex main model provider."
     required: false
   codex_subagent_api_key:
-    description: "API key for the managed Codex subagent model provider. Empty reuses the main key for the same provider."
+    description: "API key for the managed Codex subagent model provider."
     required: false
   claude_main_model:
     description: "Provider/model reference for the managed Claude main agent."
     required: false
     default: ""
   claude_subagent_model:
-    description: "Provider/model reference for managed Claude subagents. Required."
+    description: "Provider/model reference for managed Claude subagents."
     required: false
     default: ""
   claude_main_api_key:
     description: "API key for the managed Claude main model provider."
     required: false
   claude_subagent_api_key:
-    description: "API key for the managed Claude subagent model provider. Empty reuses the main key for the same provider."
+    description: "API key for the managed Claude subagent model provider."
     required: false
   codebuddy_api_key:
-    description: "API key scoped to the managed CodeBuddy execution step."
+    description: "API key for the managed CodeBuddy execution step."
     required: false
   codebuddy_internet_environment:
     description: "CodeBuddy network environment. Domestic CodeBuddy uses internal."
     required: false
     default: "internal"
-  install_policy:
-    description: "Backend installation policy: 'auto' or 'managed'."
-    required: false
-    default: "auto"
-  agent_args:
-    description: "JSON array of supported argument tokens for the selected backend, not a shell command (candidate). Defaults to no arguments."
-    required: false
-    default: "[]"
-  agent_config:
-    description: "Path to a versioned, non-secret JSON configuration file. Required by the backend-neutral contract, which refuses to run without an explicit policy.profile (candidate)."
-    required: false
-    default: ""
-  working_directory:
-    description: "Explicit working directory for the run (candidate). Legacy Claude runs keep CLAUDE_WORKING_DIR and the workspace fallback."
-    required: false
-    default: ""
   model:
-    description: "Backend-native model ID. No cross-backend model name translation is performed (candidate)."
+    description: "Native model ID for backends that accept one, such as CodeBuddy."
     required: false
     default: ""
   timeout_seconds:
-    description: "Positive integer run deadline for the backend-neutral contract. Empty keeps the job-controlled legacy timing (candidate)."
+    description: "Positive managed run deadline in seconds. Empty uses 1800."
     required: false
     default: ""
-  output_schema_file:
-    description: "Path to a JSON Schema file used for native constrained output and local validation (candidate)."
-    required: false
-    default: ""
-  resume_session:
-    description: "JSON object with 'backend' and 'id' used to resume a prior session of that backend (candidate)."
-    required: false
-    default: ""
-  execution_format:
-    description: "Execution format: 'auto', 'legacy-claude' or 'normalized-v1' (candidate). 'auto' keeps legacy Claude output and selects normalized-v1 for other backends."
-    required: false
-    default: "auto"
-  capture_native_output:
-    description: "Capture a credential-filtered local native record for debugging. The record is never uploaded (candidate)."
-    required: false
-    default: "false"
 
 outputs:
   conclusion:
-    description: "Execution status of Claude Code ('success' or 'failure')"
+    description: "Managed run conclusion."
     value: ${{ steps.run.outputs.conclusion }}
   execution_file:
-    description: "Path to the Claude Code execution output file. On the backend-neutral contract this points at the normalized result manifest; read result_file instead of guessing the format"
+    description: "Path to the normalized result manifest."
     value: ${{ steps.run.outputs.execution_file }}
   branch_name:
-    description: "The branch created by Claude Code for this execution"
+    description: "Task branch published by a managed Issue run."
     value: ${{ steps.run.outputs.branch_name }}
-  structured_output:
-    description: "JSON string containing all structured output fields when --json-schema is provided in claude_args. Use fromJSON() to parse: fromJSON(steps.id.outputs.structured_output).field_name"
-    value: ${{ steps.run.outputs.structured_output }}
   session_id:
-    description: "The Claude Code session ID that can be used with --resume to continue this conversation"
+    description: "Provider session ID when the managed backend reports one."
     value: ${{ steps.run.outputs.session_id }}
   backend:
-    description: "Normalized backend ID that ran ('claude', 'codex' or 'codebuddy') (candidate)"
+    description: "Managed backend that ran."
     value: ${{ steps.run.outputs.backend }}
   run_status:
-    description: "Normalized run status ('success', 'failure', 'cancelled' or 'timed_out') (candidate)"
+    description: "Normalized run status."
     value: ${{ steps.run.outputs.run_status }}
   result_file:
-    description: "Path to the run's normalized result manifest. Read this on the backend-neutral contract instead of guessing a format (candidate)"
+    description: "Path to the normalized result manifest."
     value: ${{ steps.run.outputs.result_file }}
   events_file:
-    description: "Path to the run's normalized events file (candidate)"
+    description: "Path to the normalized events file."
     value: ${{ steps.run.outputs.events_file }}
   native_execution_file:
-    description: "Path to the optional, credential-filtered native execution record (candidate)"
+    description: "Path to the optional credential-filtered native execution record."
     value: ${{ steps.run.outputs.native_execution_file }}
   diagnostic_dir:
-    description: "Directory containing bounded, redacted runner diagnostics for managed execution"
+    description: "Directory containing bounded, redacted runner diagnostics."
     value: ${{ steps.run.outputs.diagnostic_dir }}
 
 runs:
@@ -280,13 +165,6 @@ runs:
       with:
         bun-version: 1.4.4
         token: ${{ github.token }}
-        # Disable setup-bun's cache. The upstream save step uses a deterministic
-        # key (Bun version) and isn't ref-aware: on every second-and-subsequent
-        # run against the same PR ref the GitHub cache API rejects the duplicate
-        # key+ref with a 409 (HTML body), and @actions/cache treats the unparsable
-        # response as transient and burns ~20-30s on 5 retries before warning.
-        # The 35 MB Bun binary downloads in 2-3s, so disabling the cache is a net
-        # wallclock win and removes the noisy warning. See issue #1252.
         no-cache: true
 
     - name: Install Dependencies
@@ -296,7 +174,7 @@ runs:
         bun install --production --frozen-lockfile --ignore-scripts --omit optional
 
     - name: Prepare managed CLI isolation
-      if: ${{ inputs.managed_cli == 'true' && runner.os == 'Linux' }}
+      if: runner.os == 'Linux'
       shell: bash
       run: |
         if [[ ! -x /usr/bin/bwrap ]]; then
@@ -307,34 +185,16 @@ runs:
         if [[ -n "$current_userns" && "$current_userns" != "1" ]]; then
           sudo sysctl -w kernel.unprivileged_userns_clone=1
         fi
-        # Ubuntu 24.04 AppArmor blocks the user/network namespaces bwrap needs.
         current_apparmor="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || true)"
         if [[ -n "$current_apparmor" && "$current_apparmor" != "0" ]]; then
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
         fi
 
-    - name: Run Claude Code Action
+    - name: Run managed Agent
       id: run
       shell: bash
-      run: |
-        # Keep these options wherever the action runs its own scripts, so that Bun
-        # takes its settings from the action's directory. Bun before 1.4.3 logs
-        # "directory mismatch" for --tsconfig-override (oven-sh/bun#25730).
-        #
-        # Bash reads this script as it runs, so exec also keeps it from running what a
-        # session adds. When the run is cancelled, the runner signals only this step's
-        # own process, and Bun has to get that signal to stop the session.
-        exec bun --no-env-file \
-          --config="${GITHUB_ACTION_PATH}/bunfig.toml" \
-          --tsconfig-override="${GITHUB_ACTION_PATH}/tsconfig.json" \
-          run ${GITHUB_ACTION_PATH}/src/entrypoints/run.ts
       env:
-        # Turns off Bun's cache of transpiled files, which is outside the action's
-        # directory. Set it wherever the action runs its own scripts.
         BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
-
-        # Prepare inputs
-        MODE: ${{ inputs.mode }}
         PROMPT: ${{ inputs.prompt }}
         TRIGGER_PHRASE: ${{ inputs.trigger_phrase }}
         ASSIGNEE_TRIGGER: ${{ inputs.assignee_trigger }}
@@ -342,131 +202,33 @@ runs:
         BASE_BRANCH: ${{ inputs.base_branch }}
         BRANCH_PREFIX: ${{ inputs.branch_prefix }}
         BRANCH_NAME_TEMPLATE: ${{ inputs.branch_name_template }}
-        ALLOWED_BOTS: ${{ inputs.allowed_bots }}
         ALLOWED_NON_WRITE_USERS: ${{ inputs.allowed_non_write_users }}
         ALLOW_FORK_PRS: ${{ inputs.allow_fork_prs }}
         RESTRICT_UNTRUSTED_PRS: ${{ inputs.restrict_untrusted_prs }}
-        CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: ${{ env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB || (inputs.allowed_non_write_users != '' && '1') || '' }}
-        CLAUDE_CODE_SCRIPT_CAPS: ${{ env.CLAUDE_CODE_SCRIPT_CAPS || '' }}
         INCLUDE_COMMENTS_BY_ACTOR: ${{ inputs.include_comments_by_actor }}
         EXCLUDE_COMMENTS_BY_ACTOR: ${{ inputs.exclude_comments_by_actor }}
         GITHUB_RUN_ID: ${{ github.run_id }}
         USE_STICKY_COMMENT: ${{ inputs.use_sticky_comment }}
-        CLASSIFY_INLINE_COMMENTS: ${{ inputs.classify_inline_comments }}
         DEFAULT_WORKFLOW_TOKEN: ${{ github.token }}
-        USE_COMMIT_SIGNING: ${{ inputs.use_commit_signing }}
-        SSH_SIGNING_KEY: ${{ inputs.ssh_signing_key }}
-        BOT_ID: ${{ inputs.bot_id }}
-        BOT_NAME: ${{ inputs.bot_name }}
         TRACK_PROGRESS: ${{ inputs.track_progress }}
         INCLUDE_FIX_LINKS: ${{ inputs.include_fix_links }}
-        CLAUDE_ARGS: ${{ inputs.claude_args }}
-        ALL_INPUTS: ${{ toJson(inputs) }}
-
-        # Base-action inputs
-        INPUT_PROMPT_FILE: ${{ runner.temp }}/claude-prompts/claude-prompt.txt
-        INPUT_SETTINGS: ${{ inputs.settings }}
-        INPUT_EXPERIMENTAL_SLASH_COMMANDS_DIR: ${{ github.action_path }}/slash-commands
-        INPUT_SHOW_FULL_OUTPUT: ${{ inputs.show_full_output }}
-        DISPLAY_REPORT: ${{ inputs.display_report }}
-        INPUT_PLUGINS: ${{ inputs.plugins }}
-        INPUT_PLUGIN_MARKETPLACES: ${{ inputs.plugin_marketplaces }}
-
-        # Backend-neutral agent contract inputs (candidate). The same names as
-        # the standalone base action; the entry point refuses the contract until
-        # a host-qualified backend exists.
         INPUT_AGENT_BACKEND: ${{ inputs.agent_backend }}
-        INPUT_MANAGED_CLI: ${{ inputs.managed_cli }}
         INPUT_MANAGED_PR: ${{ inputs.managed_pr }}
         INPUT_DIAGNOSTIC_MODE: ${{ inputs.diagnostic_mode }}
         INPUT_CLAUDE_MAIN_MODEL: ${{ inputs.claude_main_model }}
         INPUT_CLAUDE_SUBAGENT_MODEL: ${{ inputs.claude_subagent_model }}
-        CLAUDE_MAIN_API_KEY: ${{ (inputs.agent_backend == 'claude' || inputs.agent_backend == 'cc') && inputs.managed_cli == 'true' && inputs.claude_main_api_key || '' }}
-        CLAUDE_SUBAGENT_API_KEY: ${{ (inputs.agent_backend == 'claude' || inputs.agent_backend == 'cc') && inputs.managed_cli == 'true' && inputs.claude_subagent_api_key || '' }}
+        CLAUDE_MAIN_API_KEY: ${{ inputs.agent_backend == 'claude' && inputs.claude_main_api_key || '' }}
+        CLAUDE_SUBAGENT_API_KEY: ${{ inputs.agent_backend == 'claude' && inputs.claude_subagent_api_key || '' }}
         INPUT_CODEX_MAIN_MODEL: ${{ inputs.codex_main_model }}
         INPUT_CODEX_SUBAGENT_MODEL: ${{ inputs.codex_subagent_model }}
-        CODEX_MAIN_API_KEY: ${{ inputs.agent_backend == 'codex' && inputs.managed_cli == 'true' && inputs.codex_main_api_key || '' }}
-        CODEX_SUBAGENT_API_KEY: ${{ inputs.agent_backend == 'codex' && inputs.managed_cli == 'true' && inputs.codex_subagent_api_key || '' }}
+        CODEX_MAIN_API_KEY: ${{ inputs.agent_backend == 'codex' && inputs.codex_main_api_key || '' }}
+        CODEX_SUBAGENT_API_KEY: ${{ inputs.agent_backend == 'codex' && inputs.codex_subagent_api_key || '' }}
         INPUT_CODEBUDDY_INTERNET_ENVIRONMENT: ${{ inputs.codebuddy_internet_environment }}
-        CODEBUDDY_API_KEY: ${{ inputs.agent_backend == 'codebuddy' && inputs.managed_cli == 'true' && inputs.codebuddy_api_key || '' }}
-        INPUT_INSTALL_POLICY: ${{ inputs.install_policy }}
-        INPUT_AGENT_ARGS: ${{ inputs.agent_args }}
-        INPUT_AGENT_CONFIG: ${{ inputs.agent_config }}
-        INPUT_WORKING_DIRECTORY: ${{ inputs.working_directory }}
+        CODEBUDDY_API_KEY: ${{ inputs.agent_backend == 'codebuddy' && inputs.codebuddy_api_key || '' }}
         INPUT_MODEL: ${{ inputs.model }}
         INPUT_TIMEOUT_SECONDS: ${{ inputs.timeout_seconds }}
-        INPUT_OUTPUT_SCHEMA_FILE: ${{ inputs.output_schema_file }}
-        INPUT_RESUME_SESSION: ${{ inputs.resume_session }}
-        INPUT_EXECUTION_FORMAT: ${{ inputs.execution_format }}
-        INPUT_CAPTURE_NATIVE_OUTPUT: ${{ inputs.capture_native_output }}
-
-        # Model configuration
-        NODE_VERSION: ${{ env.NODE_VERSION }}
-
-        # Provider configuration
-        ANTHROPIC_API_KEY: ${{ inputs.anthropic_api_key || env.ANTHROPIC_API_KEY }}
-        CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude_code_oauth_token || env.CLAUDE_CODE_OAUTH_TOKEN }}
-        ANTHROPIC_BASE_URL: ${{ env.ANTHROPIC_BASE_URL }}
-        ANTHROPIC_CUSTOM_HEADERS: ${{ env.ANTHROPIC_CUSTOM_HEADERS }}
-        CLAUDE_CODE_USE_BEDROCK: ${{ inputs.use_bedrock == 'true' && '1' || '' }}
-        CLAUDE_CODE_USE_VERTEX: ${{ inputs.use_vertex == 'true' && '1' || '' }}
-        CLAUDE_CODE_USE_FOUNDRY: ${{ inputs.use_foundry == 'true' && '1' || '' }}
-
-        # AWS configuration
-        AWS_REGION: ${{ env.AWS_REGION }}
-        AWS_ACCESS_KEY_ID: ${{ env.AWS_ACCESS_KEY_ID }}
-        AWS_SECRET_ACCESS_KEY: ${{ env.AWS_SECRET_ACCESS_KEY }}
-        AWS_SESSION_TOKEN: ${{ env.AWS_SESSION_TOKEN }}
-        AWS_BEARER_TOKEN_BEDROCK: ${{ env.AWS_BEARER_TOKEN_BEDROCK }}
-        ANTHROPIC_BEDROCK_BASE_URL: ${{ env.ANTHROPIC_BEDROCK_BASE_URL || (env.AWS_REGION && format('https://bedrock-runtime.{0}.amazonaws.com', env.AWS_REGION)) }}
-
-        # GCP configuration
-        ANTHROPIC_VERTEX_PROJECT_ID: ${{ env.ANTHROPIC_VERTEX_PROJECT_ID }}
-        CLOUD_ML_REGION: ${{ env.CLOUD_ML_REGION }}
-        GOOGLE_APPLICATION_CREDENTIALS: ${{ env.GOOGLE_APPLICATION_CREDENTIALS }}
-        ANTHROPIC_VERTEX_BASE_URL: ${{ env.ANTHROPIC_VERTEX_BASE_URL }}
-
-        # Model-specific regions for Vertex
-        VERTEX_REGION_CLAUDE_3_5_HAIKU: ${{ env.VERTEX_REGION_CLAUDE_3_5_HAIKU }}
-        VERTEX_REGION_CLAUDE_3_5_SONNET: ${{ env.VERTEX_REGION_CLAUDE_3_5_SONNET }}
-        VERTEX_REGION_CLAUDE_3_7_SONNET: ${{ env.VERTEX_REGION_CLAUDE_3_7_SONNET }}
-
-        # Microsoft Foundry configuration
-        ANTHROPIC_FOUNDRY_RESOURCE: ${{ env.ANTHROPIC_FOUNDRY_RESOURCE }}
-        ANTHROPIC_FOUNDRY_BASE_URL: ${{ env.ANTHROPIC_FOUNDRY_BASE_URL }}
-        ANTHROPIC_DEFAULT_SONNET_MODEL: ${{ env.ANTHROPIC_DEFAULT_SONNET_MODEL }}
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ env.ANTHROPIC_DEFAULT_HAIKU_MODEL }}
-        ANTHROPIC_DEFAULT_OPUS_MODEL: ${{ env.ANTHROPIC_DEFAULT_OPUS_MODEL }}
-
-        # MCP configuration - these env vars are read directly from process.env by the
-        # Claude CLI subprocess. They must be listed explicitly here because this step's
-        # env: block shadows the calling workflow's job-level env vars (GitHub Actions
-        # composite action behavior). Set these in your workflow's job-level env: or via
-        # a prior step that writes to $GITHUB_ENV.
-        MCP_TIMEOUT: ${{ env.MCP_TIMEOUT }}
-        MCP_TOOL_TIMEOUT: ${{ env.MCP_TOOL_TIMEOUT }}
-        MAX_MCP_OUTPUT_TOKENS: ${{ env.MAX_MCP_OUTPUT_TOKENS }}
-
-        # Telemetry configuration
-        CLAUDE_CODE_ENABLE_TELEMETRY: ${{ env.CLAUDE_CODE_ENABLE_TELEMETRY }}
-        OTEL_METRICS_EXPORTER: ${{ env.OTEL_METRICS_EXPORTER }}
-        OTEL_LOGS_EXPORTER: ${{ env.OTEL_LOGS_EXPORTER }}
-        OTEL_EXPORTER_OTLP_PROTOCOL: ${{ env.OTEL_EXPORTER_OTLP_PROTOCOL }}
-        OTEL_EXPORTER_OTLP_ENDPOINT: ${{ env.OTEL_EXPORTER_OTLP_ENDPOINT }}
-        OTEL_EXPORTER_OTLP_HEADERS: ${{ env.OTEL_EXPORTER_OTLP_HEADERS }}
-        OTEL_METRIC_EXPORT_INTERVAL: ${{ env.OTEL_METRIC_EXPORT_INTERVAL }}
-        OTEL_LOGS_EXPORT_INTERVAL: ${{ env.OTEL_LOGS_EXPORT_INTERVAL }}
-        OTEL_RESOURCE_ATTRIBUTES: ${{ env.OTEL_RESOURCE_ATTRIBUTES }}
-
-    - name: Cleanup SSH signing key
-      if: always() && inputs.ssh_signing_key != ''
-      shell: bash
-      env:
-        BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0"
       run: |
-        BUN_BIN="${GITHUB_ACTION_PATH}/bin/bun"
-        [ -x "$BUN_BIN" ] || BUN_BIN="bun"
-        "$BUN_BIN" --no-env-file \
+        exec bun --no-env-file \
           --config="${GITHUB_ACTION_PATH}/bunfig.toml" \
           --tsconfig-override="${GITHUB_ACTION_PATH}/tsconfig.json" \
-          run ${GITHUB_ACTION_PATH}/src/entrypoints/cleanup-ssh-signing.ts
+          run ${GITHUB_ACTION_PATH}/src/entrypoints/run.ts

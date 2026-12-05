@@ -35,7 +35,10 @@ import {
   isAutomationContext,
   isWorkflowRunEvent,
 } from "../src/github/context";
-import { CLAUDE_APP_BOT_ID, CLAUDE_BOT_LOGIN } from "../src/github/constants";
+import {
+  GITHUB_ACTIONS_BOT_ID,
+  GITHUB_ACTIONS_BOT_LOGIN,
+} from "../src/github/constants";
 import { createMockContext, createMockAutomationContext } from "./mockContext";
 
 const ENV_KEYS = [
@@ -349,8 +352,8 @@ describe("parseGitHubContext", () => {
       expect(inputs.classifyInlineComments).toBe(true);
       expect(inputs.useCommitSigning).toBe(false);
       expect(inputs.sshSigningKey).toBe("");
-      expect(inputs.botId).toBe(String(CLAUDE_APP_BOT_ID));
-      expect(inputs.botName).toBe(CLAUDE_BOT_LOGIN);
+      expect(inputs.botId).toBe(String(GITHUB_ACTIONS_BOT_ID));
+      expect(inputs.botName).toBe(GITHUB_ACTIONS_BOT_LOGIN);
       expect(inputs.allowedBots).toBe("");
       expect(inputs.allowedNonWriteUsers).toBe("");
       expect(inputs.trackProgress).toBe(false);
