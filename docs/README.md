@@ -25,6 +25,14 @@ See the [guide index](guides/README.md) for operator tasks and the [Claude compa
 
 Windows local verification covers model-catalog validation, route selection, managed CLI fixtures, loopback gateway substitutes, workflow selection, generated documentation, and workflow hardening.
 
-CodeBuddy and Codex have passed a GitHub-hosted ordinary Issue `@agent hello` run on `ubuntu-24.04-firewall`. Those runs verified package installation, real model authentication, Bubblewrap isolation, the domestic CodeBuddy endpoint, CodeBuddy tool-control handling, diagnostics upload, cancellation/timeout handling, and the Codex loopback gateway route. Actual Codex main-to-subagent delegation was not exercised because `hello` did not request a subagent. Claude, PR/review publication, reusable prompt tasks, task-branch delivery with file changes, and real subagent delegation remain pending. The catalog contains `allin-ai/gpt-6.2-sol` for Responses and `opencode/deepseek-v4.1-flash` for Responses and Messages. No Allin Claude Messages model is registered because its exact ID is unverified.
+Hosted acceptance has passed on `ubuntu-24.04-firewall` for these paths:
+
+- Codex native delegation run [47477878398](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47477878398): 3 main/Allin requests and 1 subagent/OpenCode request were 2xx; `spawn_agent=1` and one child completed.
+- Claude connectivity run [47478208161](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47478208161): CLI `2.1.332`, OpenCode Messages gateway 2xx, `auto` mode, and `SMOKE_OK`.
+- Codex automatic review run [47478435666](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47478435666): `github-actions[bot]` published one COMMENT review with an inline finding at the opening head.
+- Codex PR mention run [47478745960](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47478745960): `github-actions[bot]` published one conversation reply with the host-generated head marker.
+- Stale-head run [47478977837](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47478977837): publication was rejected after the PR head moved and no review was created.
+
+Claude PR/review publication, reusable prompt tasks, task-branch delivery with file changes, and broader multi-agent topologies remain pending. The catalog contains `allin-ai/gpt-6.2-sol` for Responses and `opencode/deepseek-v4.1-flash` for Responses and Messages. No Allin Claude Messages model is registered because its exact ID is unverified.
 
 The [caller example](../examples/agent-run.yml) pins the reviewed reusable workflow revision whose contract it uses. Upgrade it separately after the workflow and Action revisions have passed local checks.

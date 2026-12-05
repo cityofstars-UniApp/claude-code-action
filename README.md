@@ -7,7 +7,7 @@ Run Claude, Codex, or CodeBuddy on GitHub-hosted runners. This fork's workflows 
 - **Run a reusable task.** Call the pinned workflow with a prompt and an optional backend choice. Managed runs use a read-only snapshot and report results through the job summary and workflow outputs. [Caller example](examples/agent-run.yml) · [Workflow inputs](docs/workflows/agent-run.md#inputs)
 - **Develop locally.** Use one Git worktree and branch per change, then push the branch when it is ready for a PR. [Contributing](CONTRIBUTING.md)
 
-Configure provider/model role variables and the matching model secrets for the workflow you use. GitHub operations use the job's built-in token. CodeBuddy and Codex ordinary Issue runs have passed hosted acceptance; Claude, PR, reusable-task, and actual subagent-delegation acceptance remain pending. [Configuration checklist](docs/guides/configuration.md#what-to-configure) · [Verification status](docs/README.md#verification-status)
+Configure provider/model role variables and the matching model secrets for the workflow you use. GitHub operations use the job's built-in token. Hosted acceptance has passed for CodeBuddy and Codex ordinary Issue runs, Codex native subagent delegation, Claude connectivity, and Codex PR review/mention publication. Claude PR paths, reusable tasks, and changed-file task-branch delivery remain pending. [Configuration checklist](docs/guides/configuration.md#what-to-configure) · [Verification status](docs/README.md#verification-status)
 
 ## Documentation
 

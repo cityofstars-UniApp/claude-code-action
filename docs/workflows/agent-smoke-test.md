@@ -35,11 +35,12 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 <!-- END GENERATED: workflow-jobs -->
 
-This manual workflow checks that the selected managed backend can install its fixed CLI, authenticate, reach the provider, apply the catalog route, and consume a model response. It does not modify files or publish a branch. The workflow always attempts to upload the bounded diagnostic directory, including when the backend step fails.
+This manual workflow checks that the selected managed backend can install its fixed CLI, authenticate, reach the provider, apply the catalog route, and consume a model response. The Codex `subagent` scenario additionally requires a native `spawn_agent` call, a completed child, both configured gateway routes, and the two fixed probe markers. The workflow does not modify files or publish a branch and always attempts to upload diagnostics.
 
 ## Inputs and execution
 
 - `backend`: `codex`, `codebuddy`, or `claude`.
+- `scenario`: `connectivity`, or `subagent` for Codex only.
 - `diagnostic_mode`: `summary` or `full`.
-- Every backend uses the same fixed prompt: return `SMOKE_OK` without tools or file changes.
-- A hosted ordinary Issue run has passed for CodeBuddy and Codex. This manual smoke workflow remains the shorter backend-connectivity check for repeat runs; Claude is still pending.
+- Connectivity uses a fixed `SMOKE_OK` prompt without tools or file edits.
+- Hosted Codex native delegation and Claude connectivity runs have passed. These scenarios remain the repeatable backend-connectivity gates.

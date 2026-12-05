@@ -22,7 +22,7 @@ The reusable managed path uses a read-only snapshot. Its normalized result is in
 
 ### Why is Workflow acceptance still pending?
 
-CodeBuddy and Codex ordinary Issue runs now prove GitHub-hosted CLI installation, real authentication, isolation, cancellation/timeout handling, diagnostics, and the Codex gateway route. This does not prove Claude, PR/review publication, reusable prompt tasks, changed-file branch delivery, or actual subagent delegation. See [Verification status](./README.md#verification-status) before treating those paths as production-ready.
+Hosted runs now prove CodeBuddy/Codex Issue execution, Codex native subagent delegation, Claude Messages connectivity, Codex PR review and mention publication, and stale-head rejection. This does not prove Claude PR publication, reusable prompt tasks, or changed-file task-branch delivery. See [Verification status](./README.md#verification-status) before treating those paths as production-ready.
 
 ### How do I configure a reusable task with two providers?
 

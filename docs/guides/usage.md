@@ -1,6 +1,6 @@
 # Usage
 
-This fork runs repository workflows on GitHub-hosted, egress-firewall runners and can route a task to Claude, Codex, or CodeBuddy. Start with the [configuration checklist](configuration.md#what-to-configure). CodeBuddy and Codex ordinary Issue runs have passed hosted acceptance; see [Verification status](../README.md#verification-status) for remaining paths.
+This fork runs repository workflows on GitHub-hosted, egress-firewall runners and can route a task to Claude, Codex, or CodeBuddy. Start with the [configuration checklist](configuration.md#what-to-configure). CodeBuddy/Codex Issue runs, Codex native delegation, Claude connectivity, and Codex PR review/mention publication have passed hosted acceptance; see [Verification status](../README.md#verification-status) for remaining paths.
 
 The checked-in repository workflows use `@agent`. A direct Action call keeps the Claude-compatible default trigger, `@claude`, unless `trigger_phrase` changes it.
 

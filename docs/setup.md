@@ -1,6 +1,6 @@
 # Setup Guide
 
-This fork can run Claude, Codex, or CodeBuddy through repository workflows. Start with the [documentation index](./README.md), choose a path in [Usage](guides/usage.md#repository-workflows), and map repository variables and secrets in [Configuration](guides/configuration.md#what-to-configure). Hosted ordinary Issue acceptance has passed for CodeBuddy and Codex; other managed paths remain pending.
+This fork can run Claude, Codex, or CodeBuddy through repository workflows. Start with the [documentation index](./README.md), choose a path in [Usage](guides/usage.md#repository-workflows), and map repository variables and secrets in [Configuration](guides/configuration.md#what-to-configure). Hosted Issue, Codex delegation, Claude connectivity, and Codex PR review/mention acceptance have passed; other managed paths remain pending.
 
 ## Hosted workflow setup
 

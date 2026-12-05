@@ -35,4 +35,4 @@ The managed workflow keeps `--permission-mode auto`. The adapter checks the CLI 
 
 A direct Action call can still use the legacy Claude SDK path with `anthropic_api_key`, `claude_code_oauth_token`, or a supported cloud-provider route. It is separate from the managed role-model catalog and gateway. Direct Action callers remain responsible for their trusted working directory, prompt, permissions, and tool policy.
 
-Hosted acceptance is pending for the Claude package install, real Allin/OpenCode authentication, Messages streaming, native subagent delegation, `auto` permission mode, and managed PR publication. [Verification status](../../README.md#verification-status)
+A hosted connectivity run verified Claude CLI `2.1.332` installation, real OpenCode authentication, Messages gateway streaming, `permissionMode=auto`, and `SMOKE_OK`. Native subagent delegation and Claude PR publication remain pending. [Verification status](../../README.md#verification-status)

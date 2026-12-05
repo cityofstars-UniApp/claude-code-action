@@ -40,8 +40,8 @@ The job-level condition restricts automatic review to same-repository pull reque
 
 1. Select the backend with the repository variable `AGENT_BACKEND`. An empty value selects `codex`. The selector accepts `claude`, `codex`, and `codebuddy`.
 2. Check out the default branch at depth 1 with credential persistence disabled.
-3. Call the fork's root Action at `@codex` with the selected literal backend, `managed_pr: review`, and `managed_cli: "true"`. The Action builds the review prompt from the event and PR data. Leave `prompt` empty. [Backend configuration](claude.md#settings-and-action-calls)
+3. Call the fork's root Action at the pinned full commit shown in the generated job table, with the selected literal backend, `managed_pr: review`, and `managed_cli: "true"`. The Action builds the review prompt from the event and PR data. Leave `prompt` empty. [Backend configuration](claude.md#settings-and-action-calls)
 
 ## Results
 
-The CLI starts in an isolated empty workspace. The Action host validates the report and publishes the summary and eligible inline findings with the job token. Comments appear as `github-actions[bot]`. Hosted acceptance is pending. [Managed PR modes](../actions/root-action.md#managed-pr-modes)
+The CLI starts in an isolated empty workspace. The Action host validates the report and publishes the summary and eligible inline findings with the job token. Comments appear as `github-actions[bot]`. A hosted Codex run published one COMMENT review with an inline finding at the opening head, and a stale-head run created no review. Claude PR publication remains pending. [Managed PR modes](../actions/root-action.md#managed-pr-modes)
