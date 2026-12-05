@@ -7,6 +7,7 @@ New sessions and contributors start at [AGENTS.md](../AGENTS.md). The pages belo
 | Task                                                                      | Guide                                                                  |
 | ------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | Run an Issue fix, reusable task, PR review, or local worktree             | [Usage](guides/usage.md)                                               |
+| Prepare Bun, Python, worktrees, and local checks                          | [Development environment](guides/development-environment.md)           |
 | Set credentials and prepare the hosted runner                             | [Setup](setup.md)                                                      |
 | Map GitHub variables to workflow inputs, Action inputs, and CLI arguments | [Configuration](guides/configuration.md)                               |
 | Check supported operations and their limits                               | [Capabilities and limitations](guides/capabilities-and-limitations.md) |

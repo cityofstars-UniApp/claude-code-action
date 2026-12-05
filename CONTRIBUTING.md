@@ -4,7 +4,7 @@ Use `codex` as the development base. The `main` branch is kept as an upstream-al
 
 ## Work locally
 
-Create a separate worktree for each change. Install the root dependencies with Bun before running the checks; the checks themselves do not require Docker, `act`, a model key, or a GitHub runner.
+Create a separate worktree for each change. See [Development environment](docs/guides/development-environment.md) for tool versions and platform boundaries. Install the root dependencies with Bun before running the checks; the checks themselves do not require Docker, `act`, a model key, or a GitHub runner.
 
 ```bash
 git worktree add -b work/my-change ../claude-code-action-my-change codex

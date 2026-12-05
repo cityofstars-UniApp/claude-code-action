@@ -22,7 +22,7 @@ For the variable, input, and CLI-argument mapping, see [Repository variables](co
 
 ## Local development
 
-Use one Git worktree and branch per change. Work in the worktree on your machine, run the repository checks, and push the branch only when it is ready for a pull request. This is local development, not a self-hosted execution path for GitHub jobs.
+Use one Git worktree and branch per change. See the [development environment](development-environment.md) for required tools and platform boundaries. Work in the worktree on your machine, run the repository checks, and push the branch only when it is ready for a pull request. This is local development, not a self-hosted execution path for GitHub jobs.
 
 ```bash
 git worktree add ../claude-code-action-my-change -b work/my-change

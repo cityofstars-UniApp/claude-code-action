@@ -4,7 +4,7 @@ This fork runs managed Claude, Codex, and CodeBuddy on GitHub-hosted runners. De
 
 ## Start here
 
-- [Contribution and verification commands](CONTRIBUTING.md)
+- [Contribution and verification commands](CONTRIBUTING.md) and [development environment](docs/guides/development-environment.md)
 - [Documentation index](docs/README.md), [architecture](docs/architecture.md), [workflow reference](docs/workflows/README.md), and [Action interfaces](docs/actions/README.md)
 - [Backend index](docs/base-action/backend/README.md), [configuration checklist](docs/guides/configuration.md#what-to-configure), [security boundaries](docs/security.md), and [hosted acceptance status](docs/README.md#verification-status)
 - [Shared execution library notes](base-action/CLAUDE.md)
