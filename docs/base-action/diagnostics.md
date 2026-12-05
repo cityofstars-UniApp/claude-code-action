@@ -23,14 +23,16 @@ The directory always contains the summary and normalized command records. Native
 
 <!-- BEGIN GENERATED: diagnostic-artifacts -->
 
-| Artifact         | Produced                                       | Contents                                                                                |
-| ---------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `host.log`       | Always                                         | Bounded host lifecycle messages and diagnostic-session notes.                           |
-| `commands.jsonl` | Always                                         | Normalized command records and bounded output tails.                                    |
-| `summary.md`     | Always                                         | Human-readable status, model route, CLI version, error phase, and recent test commands. |
-| `events.jsonl`   | When the run provides a normalized events file | Credential-redacted copy of the normalized event stream.                                |
-| `result.json`    | When the run provides a normalized result file | Credential-redacted copy of the normalized result manifest.                             |
-| `native.jsonl`   | Only when diagnostic mode is `full`            | Credential-redacted backend-native records observed by the host.                        |
+| Artifact          | Produced                                       | Contents                                                                                                    |
+| ----------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `host.log`        | Always                                         | Bounded host lifecycle messages and diagnostic-session notes.                                               |
+| `commands.jsonl`  | Always                                         | Normalized command records and bounded output tails.                                                        |
+| `gateway.jsonl`   | When a loopback model gateway is used          | Bounded model, role, provider, upstream host, status, and route fields without request or response content. |
+| `delegation.json` | Codex managed runs                             | Bounded native spawn-call, child-completion, and fixed probe-marker evidence.                               |
+| `summary.md`      | Always                                         | Human-readable status, model route, CLI version, error phase, and recent test commands.                     |
+| `events.jsonl`    | When the run provides a normalized events file | Credential-redacted copy of the normalized event stream.                                                    |
+| `result.json`     | When the run provides a normalized result file | Credential-redacted copy of the normalized result manifest.                                                 |
+| `native.jsonl`    | Only when diagnostic mode is `full`            | Credential-redacted backend-native records observed by the host.                                            |
 
 <!-- END GENERATED: diagnostic-artifacts -->
 
@@ -59,6 +61,27 @@ Command extraction normalizes backend-specific command and tool-result events in
 
 <!-- END GENERATED: diagnostic-command-fields -->
 
+## Gateway and delegation evidence
+
+Loopback gateway requests are recorded as bounded structured metadata. Codex runs also write normalized native delegation evidence so the host can prove that a main request and a native child request reached their configured upstream routes. Request bodies, prompts, headers, keys, and responses are never written to these records.
+
+<!-- BEGIN GENERATED: diagnostic-gateway-fields -->
+
+| Field      | Meaning                                          |
+| ---------- | ------------------------------------------------ |
+| `seq`      | Host-owned monotonic gateway request sequence.   |
+| `backend`  | `codex` or `claude`.                             |
+| `role`     | Configured role: `main` or `subagent`.           |
+| `provider` | Catalog provider selected for the route.         |
+| `model`    | Provider model ID selected for the route.        |
+| `host`     | Upstream hostname; never a URL with credentials. |
+| `method`   | HTTP method, currently `POST`.                   |
+| `path`     | Gateway API path.                                |
+| `status`   | Upstream HTTP status.                            |
+| `ok`       | Whether the status is 2xx.                       |
+
+<!-- END GENERATED: diagnostic-gateway-fields -->
+
 ## Limits and redaction
 
 The limits below bound artifact growth. They do not replace workflow artifact retention settings, and the caller remains responsible for choosing a suitable upload destination and retention period.
@@ -71,6 +94,8 @@ The limits below bound artifact growth. They do not replace workflow artifact re
 | Serialized command budget | `5 MiB (5,242,880 bytes)`             | Older command records are dropped when retained JSON would exceed the budget.                                                  |
 | Command records           | `1,000`                               | At most this many command records are retained per run.                                                                        |
 | Host log                  | `1 MiB (1,048,576 bytes)`             | Older `host.log` content is removed when the log exceeds the cap.                                                              |
+| Gateway request records   | `100`                                 | At most this many gateway observations are retained.                                                                           |
+| Gateway request budget    | `256 KiB (262,144 bytes)`             | Gateway observations stop before exceeding the serialized byte budget.                                                         |
 | Redaction                 | Exact secrets plus credential formats | Every persisted artifact receives exact-secret, Authorization, and known credential-format redaction before write.             |
 
 <!-- END GENERATED: diagnostic-limits -->

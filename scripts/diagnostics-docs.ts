@@ -9,6 +9,8 @@ import {
   type CommandDiagnosticLimits,
 } from "../src/diagnostics/command-diagnostics";
 import {
+  GATEWAY_DIAGNOSTIC_RECORD_LIMIT,
+  GATEWAY_DIAGNOSTIC_BUDGET_BYTES,
   HOST_LOG_LIMIT_BYTES,
   type DiagnosticMode,
 } from "../src/diagnostics/session";
@@ -52,6 +54,18 @@ const DIAGNOSTIC_ARTIFACTS = [
     name: "commands.jsonl",
     produced: "Always",
     contents: "Normalized command records and bounded output tails.",
+  },
+  {
+    name: "gateway.jsonl",
+    produced: "When a loopback model gateway is used",
+    contents:
+      "Bounded model, role, provider, upstream host, status, and route fields without request or response content.",
+  },
+  {
+    name: "delegation.json",
+    produced: "Codex managed runs",
+    contents:
+      "Bounded native spawn-call, child-completion, and fixed probe-marker evidence.",
   },
   {
     name: "summary.md",
@@ -220,7 +234,30 @@ export function renderDiagnosticLimits(): string {
     "| Host log | " +
       inlineCode(formatBytes(HOST_LOG_LIMIT_BYTES)) +
       " | Older `host.log` content is removed when the log exceeds the cap. |",
+    "| Gateway request records | " +
+      inlineCode(GATEWAY_DIAGNOSTIC_RECORD_LIMIT.toLocaleString("en-US")) +
+      " | At most this many gateway observations are retained. |",
+    "| Gateway request budget | " +
+      inlineCode(formatBytes(GATEWAY_DIAGNOSTIC_BUDGET_BYTES)) +
+      " | Gateway observations stop before exceeding the serialized byte budget. |",
     "| Redaction | Exact secrets plus credential formats | Every persisted artifact receives exact-secret, Authorization, and known credential-format redaction before write. |",
+  ].join("\n");
+}
+
+export function renderDiagnosticGatewayFields(): string {
+  return [
+    "| Field | Meaning |",
+    "| --- | --- |",
+    "| `seq` | Host-owned monotonic gateway request sequence. |",
+    "| `backend` | `codex` or `claude`. |",
+    "| `role` | Configured role: `main` or `subagent`. |",
+    "| `provider` | Catalog provider selected for the route. |",
+    "| `model` | Provider model ID selected for the route. |",
+    "| `host` | Upstream hostname; never a URL with credentials. |",
+    "| `method` | HTTP method, currently `POST`. |",
+    "| `path` | Gateway API path. |",
+    "| `status` | Upstream HTTP status. |",
+    "| `ok` | Whether the status is 2xx. |",
   ].join("\n");
 }
 
@@ -277,5 +314,6 @@ export const diagnosticsDocsBlocks = {
   "diagnostic-artifacts": renderDiagnosticArtifacts,
   "diagnostic-command-fields": renderDiagnosticCommandFields,
   "diagnostic-limits": renderDiagnosticLimits,
+  "diagnostic-gateway-fields": renderDiagnosticGatewayFields,
   "diagnostic-action-mapping": renderDiagnosticActionMapping,
 };

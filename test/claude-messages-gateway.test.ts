@@ -75,8 +75,22 @@ test("forwards Messages streams to two distinct routes without forwarding caller
       "https://opencode.ai/inference/go/anthropic/v1/messages?beta=true",
     ]);
     expect(observation).toEqual([
-      { model: mainModel, host: "allincode.top", status: 200 },
-      { model: subagentModel, host: "opencode.ai", status: 200 },
+      {
+        model: mainModel,
+        host: "allincode.top",
+        method: "POST",
+        path: "/v1/messages",
+        status: 200,
+        ok: true,
+      },
+      {
+        model: subagentModel,
+        host: "opencode.ai",
+        method: "POST",
+        path: "/v1/messages",
+        status: 200,
+        ok: true,
+      },
     ]);
     for (const [index, call] of calls.entries()) {
       const headers = new Headers(call.init.headers);

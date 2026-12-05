@@ -76,7 +76,14 @@ describe("startResponsesGateway", () => {
       privateHeader: string | null;
       body: string;
     }> = [];
-    const observed: Array<{ model: string; host: string; status: number }> = [];
+    const observed: Array<{
+      model: string;
+      host: string;
+      method: string;
+      path: string;
+      status: number;
+      ok: boolean;
+    }> = [];
     const apiKeyA = "upstream-key-alpha";
     const apiKeyB = "upstream-key-beta";
 
@@ -169,8 +176,22 @@ describe("startResponsesGateway", () => {
       },
     ]);
     expect(observed).toEqual([
-      { model: "route-alpha", host: "alpha.example.test", status: 200 },
-      { model: "route-beta", host: "beta.example.test", status: 200 },
+      {
+        model: "route-alpha",
+        host: "alpha.example.test",
+        method: "POST",
+        path: "/v1/responses",
+        status: 200,
+        ok: true,
+      },
+      {
+        model: "route-beta",
+        host: "beta.example.test",
+        method: "POST",
+        path: "/v1/responses",
+        status: 200,
+        ok: true,
+      },
     ]);
 
     const secondGateway = startGateway({
@@ -559,7 +580,14 @@ describe("startResponsesGateway", () => {
   test("uses manual redirects and never forwards an upstream 3xx", async () => {
     const redirectStatuses = [301, 302, 303, 307, 308];
     const redirectModes: Array<RequestInit["redirect"]> = [];
-    const observed: Array<{ model: string; host: string; status: number }> = [];
+    const observed: Array<{
+      model: string;
+      host: string;
+      method: string;
+      path: string;
+      status: number;
+      ok: boolean;
+    }> = [];
     let callIndex = 0;
 
     const gateway = startGateway({
@@ -615,7 +643,10 @@ describe("startResponsesGateway", () => {
       redirectStatuses.map((status) => ({
         model: "redirect-model",
         host: "redirect.example.test",
+        method: "POST",
+        path: "/v1/responses",
         status,
+        ok: false,
       })),
     );
   });

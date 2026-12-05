@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  GATEWAY_DIAGNOSTIC_RECORD_LIMIT,
   HOST_LOG_LIMIT_BYTES,
   createBestEffortDiagnosticSession,
   createDiagnosticSession,
@@ -71,6 +72,7 @@ test("writes summary artifacts without native.jsonl in summary mode", () => {
   expect(result.artifacts).toEqual([
     "host.log",
     "commands.jsonl",
+    "delegation.json",
     "summary.md",
   ]);
   expect(existsSync(join(result.diagnosticDir, "host.log"))).toBe(true);
@@ -87,6 +89,9 @@ test("writes summary artifacts without native.jsonl in summary mode", () => {
   expect(summary).toContain("- Route: direct-dual");
   expect(summary).toContain("- CLI version: 0.173.0");
   expect(summary).toContain("- Model (main): allin-ai/gpt-6.2-sol");
+  expect(summary).toContain(
+    "- Delegation: spawn_agent=0, completed_children=0",
+  );
   expect(summary).toContain("\x60bun test\x60");
   expect(session.finish({ backend: "codex", status: "failure" })).toBe(result);
 });
@@ -289,4 +294,162 @@ test("redacts generic authorization values and known credential formats", () => 
   expect(redacted).toContain("Authorization: Bearer [REDACTED]");
   expect(redacted).toContain("Authorization=Basic [REDACTED]");
   expect(redacted).toContain("[REDACTED_GITHUB_TOKEN]");
+});
+
+test("writes structured gateway observations and bounded summary counts", () => {
+  const root = tempRoot();
+  const session = createDiagnosticSession({
+    runnerTempRoot: root,
+    backend: "codex",
+    redact: identity,
+  });
+
+  session.recordGatewayRequest({
+    role: "main",
+    provider: "allin-ai",
+    model: "gpt-6.2-sol",
+    host: "allincode.top",
+    method: "POST",
+    path: "/v1/responses",
+    status: 200,
+  });
+  session.recordGatewayRequest({
+    role: "subagent",
+    provider: "opencode",
+    model: "deepseek-v4.1-flash",
+    host: "opencode.ai",
+    method: "POST",
+    path: "/v1/responses",
+    status: 502,
+  });
+
+  const result = session.finish({ backend: "codex", status: "success" });
+  expect(result.artifacts).toContain("gateway.jsonl");
+  const records = readFileSync(
+    join(result.diagnosticDir, "gateway.jsonl"),
+    "utf8",
+  )
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(records).toEqual([
+    {
+      seq: 1,
+      backend: "codex",
+      role: "main",
+      provider: "allin-ai",
+      model: "gpt-6.2-sol",
+      host: "allincode.top",
+      method: "POST",
+      path: "/v1/responses",
+      status: 200,
+      ok: true,
+    },
+    {
+      seq: 2,
+      backend: "codex",
+      role: "subagent",
+      provider: "opencode",
+      model: "deepseek-v4.1-flash",
+      host: "opencode.ai",
+      method: "POST",
+      path: "/v1/responses",
+      status: 502,
+      ok: false,
+    },
+  ]);
+  const summary = readFileSync(
+    join(result.diagnosticDir, "summary.md"),
+    "utf8",
+  );
+  expect(summary).toContain("- Gateway requests: main=1/1, subagent=1/0");
+});
+
+test("caps gateway observations without affecting the Agent result", () => {
+  const root = tempRoot();
+  const session = createDiagnosticSession({
+    runnerTempRoot: root,
+    backend: "codex",
+    redact: identity,
+  });
+  for (let index = 0; index <= GATEWAY_DIAGNOSTIC_RECORD_LIMIT; index += 1) {
+    session.recordGatewayRequest({
+      role: index % 2 === 0 ? "main" : "subagent",
+      provider: index % 2 === 0 ? "allin-ai" : "opencode",
+      model: index % 2 === 0 ? "main-model" : "sub-model",
+      host: index % 2 === 0 ? "allincode.top" : "opencode.ai",
+      method: "POST",
+      path: "/v1/responses",
+      status: 200,
+    });
+  }
+  const result = session.finish({ backend: "codex", status: "success" });
+  const lines = readFileSync(
+    join(result.diagnosticDir, "gateway.jsonl"),
+    "utf8",
+  )
+    .trim()
+    .split("\n");
+  expect(lines).toHaveLength(GATEWAY_DIAGNOSTIC_RECORD_LIMIT);
+  expect(
+    readFileSync(join(result.diagnosticDir, "summary.md"), "utf8"),
+  ).toContain("- Dropped gateway requests: 1");
+});
+
+test("writes Codex delegation evidence and summary counts", () => {
+  const root = tempRoot();
+  const session = createDiagnosticSession({
+    runnerTempRoot: root,
+    backend: "codex",
+    redact: identity,
+  });
+  session.observeNativeRecord({
+    type: "item.started",
+    item: {
+      call_id: "call-1",
+      type: "collab_tool_call",
+      tool: "spawn_agent",
+      sender_thread_id: "thread-main",
+      receiver_thread_ids: ["thread-child"],
+      status: "in_progress",
+    },
+  });
+  session.observeNativeRecord({
+    type: "item.completed",
+    item: {
+      type: "collab_tool_call",
+      tool: "wait_agent",
+      receiver_thread_ids: ["thread-child"],
+      agents_states: [{ thread_id: "thread-child", status: "completed" }],
+    },
+  });
+  session.observeNativeRecord({
+    type: "item.completed",
+    item: {
+      type: "agent_message",
+      text: "CODEX_MAIN_PROBE_A CODEX_SUBAGENT_PROBE_B",
+    },
+  });
+
+  const result = session.finish({ backend: "codex", status: "success" });
+  expect(result.artifacts).toContain("delegation.json");
+  expect(
+    JSON.parse(
+      readFileSync(join(result.diagnosticDir, "delegation.json"), "utf8"),
+    ),
+  ).toMatchObject({
+    schemaVersion: 1,
+    spawnCalls: [
+      {
+        callId: "call-1",
+        senderThreadId: "thread-main",
+        receiverThreadIds: ["thread-child"],
+      },
+    ],
+    childCompletions: [{ threadId: "thread-child", status: "completed" }],
+    markers: { parentMain: true, parentSubagent: true },
+  });
+  expect(
+    readFileSync(join(result.diagnosticDir, "summary.md"), "utf8"),
+  ).toContain("- Delegation: spawn_agent=1, completed_children=1");
 });

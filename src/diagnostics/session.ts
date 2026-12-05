@@ -10,6 +10,11 @@ import { isAbsolute, join, resolve } from "node:path";
 
 import { redactSecrets } from "../github/utils/sanitizer";
 import {
+  createDelegationCollector,
+  type DelegationCollector,
+  type DelegationEvidence,
+} from "./delegation";
+import {
   createCommandDiagnostics,
   type CommandDiagnostic,
   type CommandDiagnosticBackend,
@@ -24,6 +29,24 @@ export type DiagnosticStatus =
   | "cancelled"
   | "timed_out"
   | "unknown";
+
+export type DiagnosticGatewayRole = "main" | "subagent";
+
+export interface GatewayRequestDiagnostic {
+  readonly role: DiagnosticGatewayRole;
+  readonly provider: string;
+  readonly model: string;
+  readonly host: string;
+  readonly method: "POST";
+  readonly path: string;
+  readonly status: number;
+}
+
+interface GatewayRequestDiagnosticRecord extends GatewayRequestDiagnostic {
+  readonly seq: number;
+  readonly backend: DiagnosticBackend;
+  readonly ok: boolean;
+}
 
 export interface DiagnosticModels {
   readonly main?: string;
@@ -70,11 +93,15 @@ export interface DiagnosticSession {
   host(message: string): void;
   /** Feed one already-parsed backend-native event into the command collector. */
   observeNativeRecord(record: unknown): void;
+  /** Record one upstream gateway request without request/response content. */
+  recordGatewayRequest(request: GatewayRequestDiagnostic): void;
   /** Finalize the session and write summary, commands, and copied artifacts. */
   finish(input: DiagnosticFinishInput): DiagnosticFinishResult;
 }
 
 export const HOST_LOG_LIMIT_BYTES = 1024 * 1024;
+export const GATEWAY_DIAGNOSTIC_RECORD_LIMIT = 100;
+export const GATEWAY_DIAGNOSTIC_BUDGET_BYTES = 256 * 1024;
 const MAX_SUMMARY_TEST_COMMANDS = 5;
 const REDACTED = "[REDACTED]";
 const TICK = String.fromCharCode(96);
@@ -116,11 +143,17 @@ class Session implements DiagnosticSession {
   readonly #backend: DiagnosticBackend;
   readonly #redactCallback: (value: string) => string;
   readonly #collector: CommandDiagnosticsCollector;
+  readonly #delegationCollector: DelegationCollector;
   readonly #secrets = new Set<string>();
   readonly #hostPath: string;
   readonly #commandsPath: string;
   readonly #summaryPath: string;
   readonly #nativePath: string;
+  readonly #gatewayPath: string;
+  readonly #delegationPath: string;
+  readonly #gatewayRecords: GatewayRequestDiagnosticRecord[] = [];
+  #gatewayDropped = 0;
+  #gatewayBytes = 0;
   #finished?: DiagnosticFinishResult;
 
   constructor(options: DiagnosticSessionOptions) {
@@ -146,6 +179,8 @@ class Session implements DiagnosticSession {
     this.#commandsPath = join(this.#directory, "commands.jsonl");
     this.#summaryPath = join(this.#directory, "summary.md");
     this.#nativePath = join(this.#directory, "native.jsonl");
+    this.#gatewayPath = join(this.#directory, "gateway.jsonl");
+    this.#delegationPath = join(this.#directory, "delegation.json");
 
     writeFileSync(this.#hostPath, "");
     writeFileSync(this.#commandsPath, "");
@@ -155,6 +190,7 @@ class Session implements DiagnosticSession {
       backend: options.backend,
       redact: (value) => this.#redact(value),
     });
+    this.#delegationCollector = createDelegationCollector();
   }
 
   get directory(): string {
@@ -174,9 +210,36 @@ class Session implements DiagnosticSession {
     this.#trimHostLog();
   }
 
+  recordGatewayRequest(request: GatewayRequestDiagnostic): void {
+    this.#assertOpen();
+    const record: GatewayRequestDiagnosticRecord = {
+      seq: this.#gatewayRecords.length + this.#gatewayDropped + 1,
+      backend: this.#backend,
+      role: request.role,
+      provider: request.provider,
+      model: request.model,
+      host: request.host,
+      method: request.method,
+      path: request.path,
+      status: request.status,
+      ok: request.status >= 200 && request.status < 300,
+    };
+    const bytes = Buffer.byteLength(JSON.stringify(record), "utf8") + 1;
+    if (
+      this.#gatewayRecords.length >= GATEWAY_DIAGNOSTIC_RECORD_LIMIT ||
+      this.#gatewayBytes + bytes > GATEWAY_DIAGNOSTIC_BUDGET_BYTES
+    ) {
+      this.#gatewayDropped += 1;
+      return;
+    }
+    this.#gatewayRecords.push(record);
+    this.#gatewayBytes += bytes;
+  }
+
   observeNativeRecord(record: unknown): void {
     this.#assertOpen();
     this.#collector.observeRecord(record);
+    this.#delegationCollector.observe(record);
     if (this.#mode !== "full") return;
 
     const serialized = serializeNativeRecord(record);
@@ -195,6 +258,7 @@ class Session implements DiagnosticSession {
     }
 
     const snapshot = this.#collector.finish();
+    const delegation = this.#delegationCollector.finish();
     const eventsCopied = this.#copyReferenceFile(
       input.eventsFile,
       "events.jsonl",
@@ -215,9 +279,29 @@ class Session implements DiagnosticSession {
       "utf8",
     );
 
+    if (this.#gatewayRecords.length > 0) {
+      writeFileSync(
+        this.#gatewayPath,
+        this.#gatewayRecords
+          .map((record) => this.#redact(JSON.stringify(record)))
+          .join("\n") + "\n",
+        "utf8",
+      );
+    }
+
+    if (this.#backend === "codex") {
+      writeFileSync(
+        this.#delegationPath,
+        this.#redact(JSON.stringify(delegation, null, 2)),
+        "utf8",
+      );
+    }
+
     const artifacts = [
       "host.log",
       "commands.jsonl",
+      ...(this.#gatewayRecords.length > 0 ? ["gateway.jsonl"] : []),
+      ...(this.#backend === "codex" ? ["delegation.json"] : []),
       ...(this.#mode === "full" ? ["native.jsonl"] : []),
       ...(eventsCopied ? ["events.jsonl"] : []),
       ...(resultCopied ? ["result.json"] : []),
@@ -229,6 +313,9 @@ class Session implements DiagnosticSession {
       artifacts,
       snapshot.droppedRecords,
       snapshot.malformedLines,
+      this.#gatewayRecords,
+      this.#gatewayDropped,
+      delegation,
     );
     writeFileSync(this.#summaryPath, this.#redact(summary), "utf8");
 
@@ -328,6 +415,10 @@ class BestEffortSession implements DiagnosticSession {
     this.#call((session) => session.observeNativeRecord(record));
   }
 
+  recordGatewayRequest(request: GatewayRequestDiagnostic): void {
+    this.#call((session) => session.recordGatewayRequest(request));
+  }
+
   finish(input: DiagnosticFinishInput): DiagnosticFinishResult {
     const delegate = this.#delegate;
     if (delegate === undefined) {
@@ -367,6 +458,9 @@ function renderSummary(
   artifacts: readonly string[],
   droppedRecords: number,
   malformedLines: number,
+  gatewayRecords: readonly GatewayRequestDiagnosticRecord[],
+  gatewayDropped: number,
+  delegation: DelegationEvidence,
 ): string {
   const lines = [
     "# Agent diagnostics",
@@ -381,6 +475,15 @@ function renderSummary(
     ...(input.route ? ["- Route: " + input.route] : []),
     ...(input.cliVersion ? ["- CLI version: " + input.cliVersion] : []),
     ...modelLines(input.models),
+    ...gatewayLines(gatewayRecords, gatewayDropped),
+    ...(input.backend === "codex"
+      ? [
+          "- Delegation: spawn_agent=" +
+            delegation.spawnCalls.length +
+            ", completed_children=" +
+            delegation.childCompletions.length,
+        ]
+      : []),
     "- Command records: " + commands.length,
     "- Dropped command records: " + droppedRecords,
     "- Malformed native lines: " + malformedLines,
@@ -414,6 +517,26 @@ function renderSummary(
     "",
   );
   return lines.join("\n");
+}
+
+function gatewayLines(
+  records: readonly GatewayRequestDiagnosticRecord[],
+  dropped: number,
+): string[] {
+  if (records.length === 0 && dropped === 0) return [];
+  const count = (role: DiagnosticGatewayRole) => {
+    const matching = records.filter((record) => record.role === role);
+    return (
+      matching.length + "/" + matching.filter((record) => record.ok).length
+    );
+  };
+  return [
+    "- Gateway requests: main=" +
+      count("main") +
+      ", subagent=" +
+      count("subagent"),
+    ...(dropped > 0 ? ["- Dropped gateway requests: " + dropped] : []),
+  ];
 }
 
 function modelLines(models: DiagnosticModels | undefined): string[] {

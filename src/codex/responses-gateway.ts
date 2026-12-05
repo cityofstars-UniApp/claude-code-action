@@ -14,7 +14,10 @@ interface GatewayOptions {
   readonly onRequest?: (info: {
     model: string;
     host: string;
+    method: "POST";
+    path: "/v1/responses";
     status: number;
+    ok: boolean;
   }) => void;
 }
 
@@ -132,7 +135,14 @@ export function startResponsesGateway({
 
       const upstreamSignal = AbortSignal.any([request.signal, shutdown.signal]);
       const observe = (status: number) => {
-        onRequest?.({ model, host: route.endpoint.hostname, status });
+        onRequest?.({
+          model,
+          host: route.endpoint.hostname,
+          method: "POST",
+          path: RESPONSES_PATH,
+          status,
+          ok: status >= 200 && status < 300,
+        });
       };
       server.timeout(request, 0);
       let upstream: Response;

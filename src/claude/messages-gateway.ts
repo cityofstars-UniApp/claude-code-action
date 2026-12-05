@@ -16,7 +16,14 @@ export interface ClaudeGatewayOptions {
   routes: readonly ClaudeGatewayRoute[];
   signal: AbortSignal;
   fetchUpstream?: (url: URL, init: RequestInit) => Promise<Response>;
-  onRequest?: (info: { model: string; host: string; status: number }) => void;
+  onRequest?: (info: {
+    model: string;
+    host: string;
+    method: "POST";
+    path: string;
+    status: number;
+    ok: boolean;
+  }) => void;
 }
 
 function validateRoute(route: ClaudeGatewayRoute): URL {
@@ -131,7 +138,14 @@ export function startClaudeMessagesGateway({
       server.timeout(request, 0);
       let response: Response;
       const observe = (status: number) =>
-        onRequest?.({ model, host: target.hostname, status });
+        onRequest?.({
+          model,
+          host: target.hostname,
+          method: "POST",
+          path: pathname,
+          status,
+          ok: status >= 200 && status < 300,
+        });
       try {
         response = await fetchUpstream(target, {
           method: "POST",

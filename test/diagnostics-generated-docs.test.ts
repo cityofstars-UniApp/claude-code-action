@@ -7,6 +7,7 @@ import {
   renderDiagnosticActionMapping,
   renderDiagnosticArtifacts,
   renderDiagnosticCommandFields,
+  renderDiagnosticGatewayFields,
   renderDiagnosticLimits,
   renderDiagnosticModes,
 } from "../scripts/diagnostics-docs";
@@ -59,6 +60,8 @@ test("generated diagnostic mode and artifact contracts include conditional nativ
   const artifacts = renderDiagnosticArtifacts();
   expect(artifacts).toContain("| `summary.md` | Always |");
   expect(artifacts).toContain("| `commands.jsonl` | Always |");
+  expect(artifacts).toContain("| `gateway.jsonl` |");
+  expect(artifacts).toContain("| `delegation.json` | Codex managed runs |");
   expect(artifacts).toContain("| `host.log` | Always |");
   expect(artifacts).toContain(
     "| `native.jsonl` | Only when diagnostic mode is `full` |",
@@ -71,6 +74,8 @@ test("generated diagnostic limits use the canonical bounds", () => {
   expect(limits).toContain("5 MiB (5,242,880 bytes)");
   expect(limits).toContain("1,000");
   expect(limits).toContain("1 MiB (1,048,576 bytes)");
+  expect(limits).toContain("100");
+  expect(limits).toContain("256 KiB (262,144 bytes)");
 });
 
 test("generated command fields include the normalized command essentials", () => {
@@ -95,4 +100,23 @@ test("the diagnostics page declares every generated block", async () => {
     expect(page).toContain("BEGIN GENERATED: " + name);
     expect(page).toContain("END GENERATED: " + name);
   }
+});
+
+test("generated gateway fields stay metadata-only", () => {
+  const fields = renderDiagnosticGatewayFields();
+  for (const name of [
+    "seq",
+    "backend",
+    "role",
+    "provider",
+    "model",
+    "host",
+    "method",
+    "path",
+    "status",
+    "ok",
+  ]) {
+    expect(fields).toContain("| `" + name + "` |");
+  }
+  expect(fields).not.toMatch(/request body|response body|authorization/i);
 });

@@ -1246,7 +1246,21 @@ function createManagedBackend(
                 gateway = startClaudeMessagesGateway({
                   routes,
                   signal: context.signal,
-                  onRequest: ({ model, host, status }) => {
+                  onRequest: ({ model, host, method, path, status }) => {
+                    const route =
+                      model === modelPair.main.model
+                        ? modelPair.main
+                        : modelPair.sub;
+                    diagnosticContext.session.recordGatewayRequest({
+                      role:
+                        model === modelPair.main.model ? "main" : "subagent",
+                      provider: route.provider,
+                      model,
+                      host,
+                      method,
+                      path,
+                      status,
+                    });
                     console.log(
                       `Claude gateway routed ${model} to ${host} (${status})`,
                     );
@@ -1307,7 +1321,21 @@ function createManagedBackend(
                   gateway = startResponsesGateway({
                     routes,
                     signal: context.signal,
-                    onRequest: ({ model, host, status }) => {
+                    onRequest: ({ model, host, method, path, status }) => {
+                      const route =
+                        model === modelPair.main.model
+                          ? modelPair.main
+                          : modelPair.sub;
+                      diagnosticContext.session.recordGatewayRequest({
+                        role:
+                          model === modelPair.main.model ? "main" : "subagent",
+                        provider: route.provider,
+                        model,
+                        host,
+                        method,
+                        path,
+                        status,
+                      });
                       console.log(
                         `Codex gateway routed ${model} to ${host} (${status})`,
                       );
