@@ -75,6 +75,6 @@ See the [root Action reference](../actions/root-action.md#inputs-and-runtime-map
 
 For an Issue, the Action reports progress in a tracking comment. On managed success with changes, it commits and pushes a task branch and reports the branch in the comment and run summary. The maintainer opens the PR from that branch.
 
-For a PR mention, the host publishes the model's validated reply. For automatic review, the host publishes a `COMMENT` review with only changed-line findings. The model process has no GitHub credentials and no writable PR checkout. The host does not approve, block, or merge the PR. Failed, cancelled, invalid, or stale results are not published.
+For a PR mention, the host publishes the model's validated reply. For automatic review, the host publishes a `COMMENT` review with only changed-line findings. The model process has no GitHub credentials and no writable PR checkout. The host does not approve, block, or merge the PR. Failed, cancelled, invalid, or stale results are not published. The host rechecks the PR head immediately before its single write; GitHub lacks an atomic compare-and-write operation, so a narrow check-to-write race remains best-effort.
 
 Hosted acceptance has passed for the CodeBuddy and Codex ordinary Issue branches, Codex native subagent delegation, and the Codex PR mention conversation reply. Claude PR paths and changed-file task-branch delivery remain pending. [Verification status](../README.md#verification-status)
