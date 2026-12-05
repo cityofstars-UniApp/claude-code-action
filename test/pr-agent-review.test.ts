@@ -5,6 +5,7 @@ import {
   MAX_PR_AGENT_REVIEW_PROMPT_CHARS,
   preparePrAgentReview,
   publishPrAgentReview,
+  renderPrAgentDiffHeader,
   type PrAgentReviewSnapshot,
 } from "../src/github/pr-agent-review";
 
@@ -260,6 +261,51 @@ describe("preparePrAgentReview", () => {
     expect(snapshot.lineRanges["src/example.ts"]).toEqual([
       { start: 1, end: 3 },
     ]);
+  });
+
+  test("repository mode fails when changed_files exceeds the returned file pages", async () => {
+    const fake = fakeOctokit({
+      pulls: () => ({ ...pullRequest(), changed_files: 2 }),
+      files: [
+        {
+          filename: "src/example.ts",
+          patch: PATCH,
+          status: "modified",
+        },
+      ],
+    });
+
+    await expect(
+      preparePrAgentReview(
+        fake.octokit,
+        context(),
+        "review",
+        "Review the changed code and report concrete findings.",
+        undefined,
+        { contextMode: "repository" },
+      ),
+    ).rejects.toThrow(/incomplete changed-file list/i);
+  });
+
+  test("renders rename and deletion headers with the correct old-side path", () => {
+    expect(
+      renderPrAgentDiffHeader({
+        path: "src/new.ts",
+        previousPath: "src/old.ts",
+        status: "renamed",
+      }),
+    ).toBe(
+      "diff --git a/src/old.ts b/src/new.ts\n--- a/src/old.ts\n+++ b/src/new.ts",
+    );
+    expect(
+      renderPrAgentDiffHeader({
+        path: "src/deleted.ts",
+        previousPath: null,
+        status: "removed",
+      }),
+    ).toBe(
+      "diff --git a/src/deleted.ts b/src/deleted.ts\n--- a/src/deleted.ts\n+++ /dev/null",
+    );
   });
 
   test("rejects an event repository mismatch before reading the diff", async () => {

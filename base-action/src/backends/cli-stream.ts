@@ -134,6 +134,20 @@ export function agentCliArguments(
         : []),
       ...(model ? ["--model", model] : []),
       ...codexConfigOverrides,
+      ...(repositoryContext
+        ? [
+            "-c",
+            "features.shell_tool=false",
+            "-c",
+            "features.unified_exec=false",
+            "-c",
+            "features.collab=false",
+            "-c",
+            "features.multi_agent_v2=false",
+            "-c",
+            "agents.enabled=false",
+          ]
+        : []),
       "-",
     ];
   }

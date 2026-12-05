@@ -19,6 +19,7 @@ export const REPOSITORY_TOTAL_SEARCH_BYTES = 1024 * 1024;
 export const REPOSITORY_LIST_CALLS = 100;
 export const REPOSITORY_LIST_ENTRIES = 250;
 export const REPOSITORY_MAX_FILE_BYTES = 8 * 1024 * 1024;
+export const REPOSITORY_MAX_REVIEW_FILE_BYTES = 24 * 1024 * 1024;
 export const REPOSITORY_MAX_SEARCH_SCAN_BYTES = 16 * 1024 * 1024;
 
 type Revision = "head" | "base";
@@ -484,7 +485,7 @@ export class RepositoryContextTools {
     const path = await resolveWithoutSymlinks(this.#roots.review, input.path);
     const stat = await lstat(path);
     if (!stat.isFile()) fail("review path is not a file");
-    if (stat.size > REPOSITORY_MAX_FILE_BYTES)
+    if (stat.size > REPOSITORY_MAX_REVIEW_FILE_BYTES)
       fail("review file exceeds the readable file limit");
     const content = await readFile(path);
     if (isBinary(content)) fail("binary review files cannot be read");

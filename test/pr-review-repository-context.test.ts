@@ -64,6 +64,7 @@ function snapshot(baseSha: string, headSha: string): PrAgentReviewSnapshot {
     number: 8,
     baseSha,
     headSha,
+    expectedChangedFiles: 1,
     prompt: "repository prompt",
     diff: `diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n${patch}`,
     diffBytes: 120,
@@ -139,4 +140,42 @@ describe("materializePrReviewRepositoryContext", () => {
     ).rejects.toThrow(/symbolic link/i);
     expect(existsSync(join(workspaceRoot, "head", "link.md"))).toBe(false);
   });
+});
+
+test("rejects fork pull requests before materializing repository context", async () => {
+  const fixture = repository();
+  const workspaceRoot = mkdtempSync(join(tmpdir(), "pr-review-workspace-"));
+  roots.push(workspaceRoot);
+  const forkSnapshot = {
+    ...snapshot(fixture.baseSha, fixture.headSha),
+    headRepository: { id: 2, fullName: "fork/repository" },
+  };
+
+  await expect(
+    materializePrReviewRepositoryContext({
+      snapshot: forkSnapshot,
+      repositoryCwd: fixture.repo,
+      workspaceRoot,
+      githubToken: "host-token",
+    }),
+  ).rejects.toThrow(/fork pull requests/i);
+});
+
+test("stops before materializing when the lifecycle signal is already aborted", async () => {
+  const fixture = repository();
+  const workspaceRoot = mkdtempSync(join(tmpdir(), "pr-review-workspace-"));
+  roots.push(workspaceRoot);
+  const controller = new AbortController();
+  controller.abort();
+
+  await expect(
+    materializePrReviewRepositoryContext({
+      snapshot: snapshot(fixture.baseSha, fixture.headSha),
+      repositoryCwd: fixture.repo,
+      workspaceRoot,
+      githubToken: "host-token",
+      signal: controller.signal,
+    }),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  expect(existsSync(join(workspaceRoot, "workspace"))).toBe(false);
 });

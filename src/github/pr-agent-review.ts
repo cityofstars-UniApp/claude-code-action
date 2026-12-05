@@ -48,6 +48,15 @@ type LineRange = {
   readonly end: number;
 };
 
+export function renderPrAgentDiffHeader(
+  file: Pick<PrAgentReviewDiffFile, "path" | "previousPath" | "status">,
+): string {
+  const oldPath = file.previousPath ?? file.path;
+  const added = file.status === "added";
+  const deleted = file.status === "removed";
+  return `diff --git a/${oldPath} b/${file.path}\n${added ? "--- /dev/null" : `--- a/${oldPath}`}\n${deleted ? "+++ /dev/null" : `+++ b/${file.path}`}`;
+}
+
 /**
  * The prompt is bounded and built only from read-only PR data. The line index
  * lets publication accept only right-side lines that were present in the diff.
@@ -61,6 +70,7 @@ export type PrAgentReviewSnapshot = {
   readonly number: number;
   readonly baseSha: string;
   readonly headSha: string;
+  readonly expectedChangedFiles: number | null;
   readonly prompt: string;
   readonly diff: string;
   readonly diffBytes: number;
@@ -82,6 +92,7 @@ type ParsedPullRequest = {
   body: string;
   baseSha: string;
   headSha: string;
+  changedFiles: number | null;
   baseRepository: ParsedRepository;
   headRepository: PrAgentReviewRepository | null;
 };
@@ -196,6 +207,12 @@ function parsePullRequest(value: unknown): ParsedPullRequest {
   ) {
     fail("GitHub returned incomplete pull request data.");
   }
+  const changedFiles =
+    typeof value.changed_files === "number" &&
+    Number.isSafeInteger(value.changed_files) &&
+    value.changed_files >= 0
+      ? value.changed_files
+      : null;
   return {
     number: value.number,
     state: typeof value.state === "string" ? value.state.toLowerCase() : "",
@@ -204,6 +221,7 @@ function parsePullRequest(value: unknown): ParsedPullRequest {
     body: typeof value.body === "string" ? value.body : "",
     baseSha: requireSha(base.sha, "base SHA"),
     headSha: requireSha(head?.sha, "head SHA"),
+    changedFiles,
     baseRepository,
     headRepository: headRepository
       ? { id: headRepository.id, fullName: headRepository.fullName }
@@ -358,11 +376,19 @@ async function fetchDiff(
           : validatePath(file.previous_filename);
       const patch = typeof file.patch === "string" ? file.patch : null;
       const ranges = patch === null ? [] : parseLineRanges(patch);
+      const entry: PrAgentReviewDiffFile = {
+        path,
+        previousPath,
+        status,
+        patch,
+        lineRanges: ranges,
+      };
       lineRanges[path] = ranges;
+      const header = renderPrAgentDiffHeader(entry);
       const chunk =
         patch === null
-          ? `diff --git a/${path} b/${path}\n[No textual patch is available.]`
-          : `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n${patch}`;
+          ? `${header}\n[No textual patch is available.]`
+          : `${header}\n${patch}`;
       diffBytes +=
         Buffer.byteLength(chunk, "utf8") + (chunks.length > 0 ? 2 : 0);
       if (repositoryMode && diffBytes > MAX_REPOSITORY_PR_DIFF_BYTES) {
@@ -371,13 +397,7 @@ async function fetchDiff(
         );
       }
       chunks.push(chunk);
-      files.push({
-        path,
-        previousPath,
-        status,
-        patch,
-        lineRanges: ranges,
-      });
+      files.push(entry);
     }
 
     const link = response.headers?.link;
@@ -577,6 +597,7 @@ function samePullRequest(
     left.number === right.number &&
     left.baseSha === right.baseSha &&
     left.headSha === right.headSha &&
+    left.changedFiles === right.changedFiles &&
     sameRepository(left.baseRepository, right.baseRepository) &&
     left.headRepository !== null &&
     right.headRepository !== null &&
@@ -634,6 +655,15 @@ export async function preparePrAgentReview(
   }
   assertPreparedPullRequest(initial, repository, context.entityNumber);
   assertEmbeddedEventMatches(context, initial);
+  if (
+    contextMode === "repository" &&
+    initial.changedFiles !== null &&
+    initial.changedFiles > MAX_REPOSITORY_PR_FILES
+  ) {
+    fail(
+      `The pull request exceeds the ${MAX_REPOSITORY_PR_FILES} changed-file repository-context limit.`,
+    );
+  }
 
   const diff = await fetchDiff(octokit, initial, signal, { contextMode });
   let fresh: ParsedPullRequest;
@@ -653,6 +683,15 @@ export async function preparePrAgentReview(
   if (!samePullRequest(initial, fresh)) {
     fail(
       "The pull request changed while its diff was being read; prepare it again.",
+    );
+  }
+  if (
+    contextMode === "repository" &&
+    initial.changedFiles !== null &&
+    diff.files.length !== initial.changedFiles
+  ) {
+    fail(
+      "GitHub returned an incomplete changed-file list for the repository-context snapshot.",
     );
   }
 
@@ -682,6 +721,7 @@ export async function preparePrAgentReview(
     number: initial.number,
     baseSha: initial.baseSha,
     headSha: initial.headSha,
+    expectedChangedFiles: initial.changedFiles,
     prompt,
     diff:
       contextMode === "repository"
