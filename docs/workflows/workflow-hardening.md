@@ -33,9 +33,10 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 **Action calls**
 
-| Job / step                                 | Action reference                                            | Declared condition |
-| ------------------------------------------ | ----------------------------------------------------------- | ------------------ |
-| `workflow-hardening` / Checkout repository | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd` | —                  |
+| Job / step                                 | Action reference                                             | Declared condition |
+| ------------------------------------------ | ------------------------------------------------------------ | ------------------ |
+| `workflow-hardening` / Checkout repository | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`  | —                  |
+| `workflow-hardening` / Install Bun         | `oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6` | —                  |
 
 <!-- END GENERATED: workflow-jobs -->
 

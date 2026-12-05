@@ -7,7 +7,7 @@ const root = join(import.meta.dir, "..");
 test("managed isolation prepares bwrap and Ubuntu user namespaces before execution", () => {
   const action = readFileSync(join(root, "action.yml"), "utf8");
   const prepare = action.indexOf("Prepare managed CLI isolation");
-  const run = action.indexOf("Run Claude Code Action", prepare);
+  const run = action.indexOf("Run managed Agent", prepare);
   expect(prepare).toBeGreaterThan(-1);
   expect(run).toBeGreaterThan(prepare);
 

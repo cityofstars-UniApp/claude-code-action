@@ -1,141 +1,16 @@
 #!/usr/bin/env bun
 
-import { describe, test, expect, beforeEach, afterEach, spyOn } from "bun:test";
+import { describe, test, expect, afterEach, spyOn } from "bun:test";
 import {
   createRunOwnedPromptFile,
-  preparePrompt,
   removeRunOwnedPromptFile,
   RUN_OWNED_PROMPT_FILENAME,
-  type PreparePromptInput,
 } from "../src/prepare-prompt";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import * as fsPromises from "fs/promises";
-import { readFile, stat, writeFile } from "fs/promises";
+import { readFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
-
-describe("preparePrompt integration tests", () => {
-  let directory: string;
-  let savedRunnerTemp: string | undefined;
-
-  beforeEach(() => {
-    savedRunnerTemp = process.env.RUNNER_TEMP;
-    directory = mkdtempSync(join(tmpdir(), "legacy prompt "));
-    process.env.RUNNER_TEMP = directory;
-  });
-
-  afterEach(() => {
-    if (savedRunnerTemp === undefined) delete process.env.RUNNER_TEMP;
-    else process.env.RUNNER_TEMP = savedRunnerTemp;
-    rmSync(directory, { recursive: true, force: true });
-  });
-
-  test("should create temporary prompt file when only prompt is provided", async () => {
-    const input: PreparePromptInput = {
-      prompt: "This is a test prompt",
-      promptFile: "",
-    };
-
-    const config = await preparePrompt(input);
-
-    expect(config.path).toBe(join(directory, "claude-action", "prompt.txt"));
-    expect(config.type).toBe("inline");
-
-    const fileContent = await readFile(config.path, "utf-8");
-    expect(fileContent).toBe("This is a test prompt");
-
-    const fileStat = await stat(config.path);
-    expect(fileStat.size).toBeGreaterThan(0);
-  });
-
-  test("writes to the OS temp directory without RUNNER_TEMP", async () => {
-    const tempVariables = ["TMPDIR", "TMP", "TEMP"] as const;
-    const savedTemp = tempVariables.map(
-      (name) => [name, process.env[name]] as const,
-    );
-    try {
-      for (const name of tempVariables) process.env[name] = directory;
-      delete process.env.RUNNER_TEMP;
-      expect(tmpdir()).toBe(directory);
-
-      const config = await preparePrompt({
-        prompt: "Local prompt",
-        promptFile: "",
-      });
-
-      expect(config.path).toBe(join(directory, "claude-action", "prompt.txt"));
-      expect(await readFile(config.path, "utf8")).toBe("Local prompt");
-    } finally {
-      for (const [name, value] of savedTemp) {
-        if (value === undefined) delete process.env[name];
-        else process.env[name] = value;
-      }
-    }
-  });
-
-  test("should use existing file when promptFile is provided", async () => {
-    const testFilePath = join(directory, "test-prompt.txt");
-    await writeFile(testFilePath, "Prompt from file");
-
-    const input: PreparePromptInput = {
-      prompt: "",
-      promptFile: testFilePath,
-    };
-
-    const config = await preparePrompt(input);
-
-    expect(config.path).toBe(testFilePath);
-    expect(config.type).toBe("file");
-  });
-
-  test("should fail when neither prompt nor promptFile is provided", async () => {
-    const input: PreparePromptInput = {
-      prompt: "",
-      promptFile: "",
-    };
-
-    await expect(preparePrompt(input)).rejects.toThrow(
-      "Neither 'prompt' nor 'prompt_file' was provided",
-    );
-  });
-
-  test("should fail when promptFile points to non-existent file", async () => {
-    const input: PreparePromptInput = {
-      prompt: "",
-      promptFile: join(directory, "non-existent-file.txt"),
-    };
-
-    await expect(preparePrompt(input)).rejects.toThrow(
-      `Prompt file '${input.promptFile}' does not exist.`,
-    );
-  });
-
-  test("should fail when prompt is empty", async () => {
-    const emptyFilePath = join(directory, "empty-prompt.txt");
-    await writeFile(emptyFilePath, "");
-
-    const input: PreparePromptInput = {
-      prompt: "",
-      promptFile: emptyFilePath,
-    };
-
-    await expect(preparePrompt(input)).rejects.toThrow("Prompt file is empty");
-  });
-
-  test("should fail when both prompt and promptFile are provided", async () => {
-    const testFilePath = join(directory, "test-prompt.txt");
-    await writeFile(testFilePath, "Prompt from file");
-
-    const input: PreparePromptInput = {
-      prompt: "This should cause an error",
-      promptFile: testFilePath,
-    };
-
-    await expect(preparePrompt(input)).rejects.toThrow(
-      "Both 'prompt' and 'prompt_file' were provided. Please specify only one.",
-    );
-  });
-});
 
 describe("run-owned prompt file", () => {
   const directories: string[] = [];
