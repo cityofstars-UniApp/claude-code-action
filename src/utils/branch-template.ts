@@ -91,6 +91,7 @@ function collapseEmptyPathSegments(branchName: string): string {
  * Generates a branch name from the provided `template` and set of `variables`. Uses a default format if the template is empty or produces an empty result.
  */
 export function generateBranchName(
+  repository: string,
   template: string | undefined,
   branchPrefix: string,
   entityType: string,
@@ -124,7 +125,7 @@ export function generateBranchName(
     );
   }
 
-  const branchName = `${branchPrefix}${entityType}-${entityNumber}-${variables.timestamp}`;
+  const branchName = `${repository}:${branchPrefix}${entityType}-${entityNumber}-${variables.timestamp}`;
   // Kubernetes compatible: lowercase, max 50 chars, alphanumeric and hyphens only
   return branchName.toLowerCase().substring(0, 50);
 }

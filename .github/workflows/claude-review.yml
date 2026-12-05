@@ -39,10 +39,11 @@ jobs:
       - name: Run Claude Code
         id: claude
         if: steps.select.outputs.backend == 'claude'
-        uses: cityofstars-UniApp/claude-code-action@8e643f5e3673fb5d37d79da5b09d7ed178eab97e
+        uses: cityofstars-UniApp/claude-code-action@be5cdd5b81d4e7e3c34873f1d0f32ebdcfa20ec4
         with:
           agent_backend: claude
           managed_pr: review
+          managed_pr_context: ${{ vars.AGENT_PR_REVIEW_CONTEXT || 'diff' }}
           claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
           claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
@@ -53,10 +54,11 @@ jobs:
       - name: Run Codex
         id: codex
         if: steps.select.outputs.backend == 'codex'
-        uses: cityofstars-UniApp/claude-code-action@8e643f5e3673fb5d37d79da5b09d7ed178eab97e
+        uses: cityofstars-UniApp/claude-code-action@be5cdd5b81d4e7e3c34873f1d0f32ebdcfa20ec4
         with:
           agent_backend: codex
           managed_pr: review
+          managed_pr_context: ${{ vars.AGENT_PR_REVIEW_CONTEXT || 'diff' }}
           codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
           codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
@@ -67,10 +69,11 @@ jobs:
       - name: Run CodeBuddy
         id: codebuddy
         if: steps.select.outputs.backend == 'codebuddy'
-        uses: cityofstars-UniApp/claude-code-action@8e643f5e3673fb5d37d79da5b09d7ed178eab97e
+        uses: cityofstars-UniApp/claude-code-action@be5cdd5b81d4e7e3c34873f1d0f32ebdcfa20ec4
         with:
           agent_backend: codebuddy
           managed_pr: review
+          managed_pr_context: ${{ vars.AGENT_PR_REVIEW_CONTEXT || 'diff' }}
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
           model: ${{ vars.CODEBUDDY_MODEL }}
