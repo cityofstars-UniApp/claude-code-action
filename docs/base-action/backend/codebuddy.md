@@ -28,3 +28,15 @@ codebuddy --print --verbose --output-format stream-json --input-format stream-js
 ```
 
 The host sends a JSON user message on stdin and reduces the streamed responses. A managed Issue uses `acceptEdits` with `Read,Glob,Grep,Edit,Write,Bash`. An explicit task uses `default` with `Read,Glob,Grep` and a read-only snapshot. CodeBuddy may still emit `control_request(can_use_tool)` in headless stream mode; the host answers each request and allows only a tool named in that fixed list. The outer Bubblewrap policy remains the write and filesystem boundary. The input `model` adds `--model` when supplied. The host handles process cleanup and terminal status. [CLI argument builder](../../../base-action/src/backends/cli-stream.ts) · [Verification status](../../README.md#verification-status)
+
+## Repository review context
+
+Repository-mode PR review uses `dontAsk`, an empty built-in tool set, strict inline MCP configuration, and only these approved tools:
+
+- `mcp__review_context__list_files`
+- `mcp__review_context__search_text`
+- `mcp__review_context__read_file`
+- `mcp__review_context__list_review_files`
+- `mcp__review_context__read_review_file`
+
+The host disallows `Agent`, `Task`, and `ToolSearch`, disables CodeBuddy auto-memory, and rejects any `control_request(can_use_tool)` outside the five-tool allowlist. The server receives no GitHub or model credentials and fails closed on inherited sensitive variables. If the pinned CLI cannot preserve this policy, repository mode fails before the model request rather than falling back to the normal read/write tool set.

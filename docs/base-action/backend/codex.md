@@ -68,6 +68,20 @@ codex --ask-for-approval never exec --json --ephemeral --ignore-user-config --ig
 
 <!-- END GENERATED: codex-cli-examples -->
 
+## Repository review context
+
+Repository mode adds a required `review_context` MCP server to the fixed Codex configuration. The server is limited to the host-owned head, base, and review paths, and its enabled tool list is exactly:
+
+- `list_files`
+- `search_text`
+- `read_file`
+- `list_review_files`
+- `read_review_file`
+
+For this profile, the host disables shell and unified execution, apply-patch, web search, hooks, apps, plugins, and native subagents. The repository model catalog removes apply-patch metadata and marks shell and multi-agent support disabled. Codex may retain its core tool-discovery meta-tool, but the server allowlist prevents it from calling any repository tool outside the five names above.
+
+The CLI starts in `/agent/workspace` and Bubblewrap mounts `/agent/workspace`, `/agent/base`, and `/agent/review` read-only. The MCP server receives no GitHub or model credentials, and fails closed if it inherits sensitive environment variables. A pinned-version capability mismatch fails in the tool-policy stage before the model request.
+
 ## Managed Codex Responses gateway
 
 The Action derives the route automatically:

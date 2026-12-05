@@ -10,6 +10,10 @@ import {
   renderDiagnosticGatewayFields,
   renderDiagnosticLimits,
   renderDiagnosticModes,
+  renderRepositoryContextBudgets,
+  renderRepositoryContextDiagnostics,
+  renderRepositoryContextFields,
+  renderRepositoryContextPhases,
 } from "../scripts/diagnostics-docs";
 import { repositoryRoot } from "../scripts/generate-docs";
 
@@ -65,10 +69,59 @@ test("generated diagnostic mode and artifact contracts include conditional nativ
   expect(artifacts).toContain(
     "| `publication.json` | When host publication fails |",
   );
+  expect(artifacts).toContain(
+    "| `repository-context.json` | When repository review context is enabled |",
+  );
   expect(artifacts).toContain("| `host.log` | Always |");
   expect(artifacts).toContain(
     "| `native.jsonl` | Only when diagnostic mode is `full` |",
   );
+});
+
+test("generated repository-context diagnostics include metadata, budgets, and phases", () => {
+  const fields = renderRepositoryContextFields();
+  for (const name of [
+    "contextMode",
+    "headSha",
+    "baseSha",
+    "snapshotEntries",
+    "snapshotBytes",
+    "diffBytes",
+    "allowedTools",
+    "readCalls",
+    "searchHits",
+    "truncated",
+    "errors",
+  ]) {
+    expect(fields).toContain("| `" + name + "` |");
+  }
+  expect(fields).not.toMatch(/repository content|diff content/i);
+
+  const budgets = renderRepositoryContextBudgets();
+  expect(budgets).toContain("5,000");
+  expect(budgets).toContain("20 MiB (20,971,520 bytes)");
+  expect(budgets).toContain("100,000");
+  expect(budgets).toContain("1 GiB (1,073,741,824 bytes)");
+  expect(budgets).toContain("64 KiB (65,536 bytes)");
+  expect(budgets).toContain("4 MiB (4,194,304 bytes)");
+  expect(budgets).toContain("100");
+  expect(budgets).toContain("50");
+  expect(budgets).toContain("32 KiB (32,768 bytes)");
+  expect(budgets).toContain("1 MiB (1,048,576 bytes)");
+
+  const phases = renderRepositoryContextPhases();
+  for (const phase of [
+    "snapshot",
+    "repository-materialization",
+    "repository-mount",
+    "tool-policy",
+    "model-request",
+    "result-validation",
+    "publication",
+  ]) {
+    expect(phases).toContain("| `" + phase + "` |");
+  }
+  expect(renderRepositoryContextDiagnostics()).toContain("### Recorded fields");
 });
 
 test("generated diagnostic limits use the canonical bounds", () => {

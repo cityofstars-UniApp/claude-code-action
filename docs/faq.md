@@ -8,7 +8,7 @@
 
 ### Which backend handles PR comments and automatic reviews?
 
-`AGENT_BACKEND` selects `claude`, `codex`, or `codebuddy`. Empty defaults to `codex`. PR analysis is always read-only.
+`AGENT_BACKEND` selects `claude`, `codex`, or `codebuddy`. Empty defaults to `codex`. PR analysis is always read-only. `AGENT_PR_REVIEW_CONTEXT` defaults to `diff`; set it to `repository` to opt in to read-only head/base snapshots and the fixed context tools.
 
 ### Where do managed Issue changes go?
 
@@ -36,7 +36,11 @@ Use repository secrets: `CODEX_MAIN_API_KEY`, `CODEX_SUBAGENT_API_KEY`, `CLAUDE_
 
 ### Can managed agents use custom settings, MCP servers, output schemas, or arbitrary CLI arguments?
 
-Not yet. The managed interface rejects those capabilities. Future support is tracked separately so it can be designed with the same isolation and credential boundaries.
+Not yet. The managed interface rejects user-provided settings, MCP servers, output schemas, and arbitrary CLI arguments. Repository review mode is not an exception: it uses one host-owned, fixed internal context server with list/search/read tools and no user configuration. Public MCP/settings support remains tracked in Issue #10.
+
+### What can a repository-mode PR review read?
+
+Only the captured head and base snapshots and the host-written review artifacts. `/agent/workspace` is the head tree and cwd, `/agent/base` is auxiliary evidence, and `/agent/review` contains `changes.diff`, metadata, changed-file details, and per-file patches. The model cannot access `.git`, submodules, symlinks, paths outside those roots, shell commands, tests, builds, or network tools. Budget exhaustion fails the run rather than truncating the review context silently.
 
 ### Can the model publish PR reviews directly?
 

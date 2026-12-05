@@ -8,6 +8,7 @@ import {
   syncGeneratedDocs,
   type GeneratedPage,
 } from "../scripts/generate-docs";
+import { renderManagedPrContextActionMapping } from "../scripts/action-docs";
 import { collectWorkflowVariables } from "../scripts/workflow-variables";
 
 test("checked-in generated documentation is current", async () => {
@@ -42,6 +43,39 @@ test("the variable table combines references into one numbered row per variable"
   expect(codexModel).toContain("1, 2: [`.github/workflows/claude.yml`]");
   expect(codexModel).toContain("3: [`.github/workflows/claude-review.yml`]");
   expect(codexModel).toContain("4: [`examples/agent-run.yml`]");
+
+  const reviewContext = rows.find(
+    ([, variable]) => variable === "AGENT_PR_REVIEW_CONTEXT",
+  )?.[0];
+  expect(reviewContext).toContain("1, 2, 3: [`.github/workflows/claude.yml`]");
+  expect(reviewContext).toContain(
+    "4, 5, 6: [`.github/workflows/claude-review.yml`]",
+  );
+  expect(reviewContext).toContain("with.managed_pr_context");
+});
+
+test("managed PR context documentation is generated from action.yml", async () => {
+  const action = Bun.YAML.parse(
+    await readFile(join(repositoryRoot, "action.yml"), "utf8"),
+  ) as {
+    inputs?: Record<string, { description?: string; default?: unknown }>;
+  };
+  const input = action.inputs?.managed_pr_context;
+  expect(input?.default).toBe("diff");
+
+  const mapping = await renderManagedPrContextActionMapping(repositoryRoot);
+  expect(mapping).toContain("`diff`, `repository`");
+  expect(mapping).toContain("`diff`");
+  expect(mapping).toContain("Managed PR `mention` and `review` only");
+  expect(mapping).toContain(input?.description ?? "");
+
+  const page = await readFile(
+    join(repositoryRoot, "docs/actions/root-action.md"),
+    "utf8",
+  );
+  expect(page).toContain("BEGIN GENERATED: managed-pr-context-action-mapping");
+  expect(page).toContain("## Managed PR modes");
+  expect(page).toContain("`AGENT_PR_REVIEW_CONTEXT`");
 });
 
 async function variablesIn(file: string) {
