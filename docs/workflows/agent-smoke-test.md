@@ -18,19 +18,20 @@
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
-| Job                                    | Runner                  | Needs | Declared permissions | Condition / reusable call |
-| -------------------------------------- | ----------------------- | ----- | -------------------- | ------------------------- |
-| `smoke`<br>Smoke ${{ inputs.backend }} | `ubuntu-24.04-firewall` | —     | Not declared         | —                         |
+| Job                                                           | Runner                  | Needs | Declared permissions | Condition / reusable call |
+| ------------------------------------------------------------- | ----------------------- | ----- | -------------------- | ------------------------- |
+| `smoke`<br>Smoke ${{ inputs.backend }} ${{ inputs.scenario }} | `ubuntu-24.04-firewall` | —     | Not declared         | —                         |
 
 **Action calls**
 
-| Job / step                                   | Action reference                                                   | Declared condition              |
-| -------------------------------------------- | ------------------------------------------------------------------ | ------------------------------- |
-| `smoke` / Checkout repository                | `actions/checkout@v6`                                              | —                               |
-| `smoke` / `codex`<br>Run Codex smoke         | `./`                                                               | `inputs.backend == 'codex'`     |
-| `smoke` / `codebuddy`<br>Run CodeBuddy smoke | `./`                                                               | `inputs.backend == 'codebuddy'` |
-| `smoke` / `claude`<br>Run Claude smoke       | `./`                                                               | `inputs.backend == 'claude'`    |
-| `smoke` / Upload smoke diagnostics           | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02` | `always()`                      |
+| Job / step                                                     | Action reference                                                   | Declared condition                                                |
+| -------------------------------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------- |
+| `smoke` / Checkout repository                                  | `actions/checkout@v6`                                              | —                                                                 |
+| `smoke` / `codex-connectivity`<br>Run Codex connectivity smoke | `./`                                                               | `inputs.backend == 'codex' && inputs.scenario == 'connectivity'`  |
+| `smoke` / `codex-subagent`<br>Run Codex native-subagent smoke  | `./`                                                               | `inputs.backend == 'codex' && inputs.scenario == 'subagent'`      |
+| `smoke` / `codebuddy`<br>Run CodeBuddy smoke                   | `./`                                                               | `inputs.backend == 'codebuddy'`                                   |
+| `smoke` / `claude`<br>Run Claude smoke                         | `./`                                                               | `inputs.backend == 'claude' && inputs.scenario == 'connectivity'` |
+| `smoke` / Upload smoke diagnostics                             | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02` | `always()`                                                        |
 
 <!-- END GENERATED: workflow-jobs -->
 

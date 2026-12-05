@@ -13,6 +13,14 @@ on:
           - codebuddy
           - claude
         default: codex
+      scenario:
+        description: Connectivity or Codex native-subagent delegation
+        required: true
+        type: choice
+        options:
+          - connectivity
+          - subagent
+        default: connectivity
       diagnostic_mode:
         description: Diagnostic capture mode
         required: true
@@ -27,27 +35,75 @@ permissions:
 
 jobs:
   smoke:
-    name: Smoke ${{ inputs.backend }}
+    name: Smoke ${{ inputs.backend }} ${{ inputs.scenario }}
     runs-on: ubuntu-24.04-firewall
     steps:
+      - name: Validate scenario
+        if: inputs.scenario == 'subagent' && inputs.backend != 'codex'
+        shell: bash
+        run: |
+          echo "::error::The subagent scenario is supported only for Codex." >&2
+          exit 1
+
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
           fetch-depth: 1
+          persist-credentials: false
 
-      - name: Run Codex smoke
-        id: codex
-        if: inputs.backend == 'codex'
+      - name: Run Codex connectivity smoke
+        id: codex-connectivity
+        if: inputs.backend == 'codex' && inputs.scenario == 'connectivity'
         uses: ./
         with:
           agent_backend: codex
           managed_cli: "true"
           prompt: "Return exactly SMOKE_OK. Do not use tools and do not edit files."
           diagnostic_mode: ${{ inputs.diagnostic_mode }}
+          timeout_seconds: "600"
           codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
           codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
           codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
           codex_subagent_api_key: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
+
+      - name: Run Codex native-subagent smoke
+        id: codex-subagent
+        if: inputs.backend == 'codex' && inputs.scenario == 'subagent'
+        uses: ./
+        with:
+          agent_backend: codex
+          managed_cli: "true"
+          prompt: |
+            Delegation smoke test. You MUST use the native spawn_agent tool exactly once.
+            Do not perform the delegated task yourself. The spawned child must return
+            exactly CODEX_SUBAGENT_PROBE_B and must not use tools. Wait for the child with
+            wait_agent until its status is completed. Then return exactly these two lines:
+
+            CODEX_MAIN_PROBE_A
+            CODEX_SUBAGENT_PROBE_B
+
+            Do not use shell, files, network, MCP, send_message, followup_task, or
+            additional agents.
+          diagnostic_mode: ${{ inputs.diagnostic_mode }}
+          timeout_seconds: "600"
+          codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
+          codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
+          codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
+          codex_subagent_api_key: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
+
+      - name: Check Codex delegation evidence
+        if: inputs.backend == 'codex' && inputs.scenario == 'subagent'
+        shell: bash
+        env:
+          DIAGNOSTIC_DIR: ${{ steps.codex-subagent.outputs.diagnostic_dir }}
+          CODEX_MAIN_MODEL: ${{ vars.CODEX_MAIN_MODEL }}
+          CODEX_SUBAGENT_MODEL: ${{ vars.CODEX_SUBAGENT_MODEL }}
+        run: |
+          set -euo pipefail
+          bun scripts/check-codex-delegation.ts \
+            "$DIAGNOSTIC_DIR" \
+            "$CODEX_MAIN_MODEL" \
+            "$CODEX_SUBAGENT_MODEL"
 
       - name: Run CodeBuddy smoke
         id: codebuddy
@@ -58,19 +114,21 @@ jobs:
           managed_cli: "true"
           prompt: "Return exactly SMOKE_OK. Do not use tools and do not edit files."
           diagnostic_mode: ${{ inputs.diagnostic_mode }}
+          timeout_seconds: "600"
           model: ${{ vars.CODEBUDDY_MODEL }}
           codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
           codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
 
       - name: Run Claude smoke
         id: claude
-        if: inputs.backend == 'claude'
+        if: inputs.backend == 'claude' && inputs.scenario == 'connectivity'
         uses: ./
         with:
           agent_backend: claude
           managed_cli: "true"
           prompt: "Return exactly SMOKE_OK. Do not use tools and do not edit files."
           diagnostic_mode: ${{ inputs.diagnostic_mode }}
+          timeout_seconds: "600"
           claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
           claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
           claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
