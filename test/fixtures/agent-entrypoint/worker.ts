@@ -250,7 +250,7 @@ async function runInjectedManagedAgent(request: {
     const summaryFile = join(directory, "summary.md");
     writeFileSync(
       summaryFile,
-      "# Agent diagnostics\n\n- Status: failure\n- Phase: install\n",
+      "# Agent diagnostics\n\n- Status: failure\n- Phase: install\n- Error: `managed install failed before an outcome`\n",
     );
     throw attachManagedAgentDiagnostics(
       new Error("managed install failed before an outcome"),

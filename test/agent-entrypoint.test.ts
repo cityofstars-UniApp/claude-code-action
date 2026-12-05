@@ -908,6 +908,12 @@ describe("managed pull request delivery", () => {
     expect(requests.filter(({ method }) => method === "POST")).toEqual([
       { method: "POST", path: "/repos/o/r/issues/7/comments" },
     ]);
+    const reply = [...issueComments.values()].find(
+      (comment) => comment.user.login === "codex-bot",
+    );
+    expect(reply?.body).toContain(
+      "<!-- agent-pr-review kind=mention head_sha=" + prHead + " -->",
+    );
   });
 
   test("does not publish an invalid result or one for a changed head", async () => {

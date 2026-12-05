@@ -712,15 +712,17 @@ function inlineComments(report: Report) {
   }));
 }
 
-function replyBody(report: Report): string {
-  if (report.findings.length === 0) return report.summary;
-  const findings = report.findings
-    .map(
-      (finding) =>
-        `- \`${finding.path.replaceAll("`", "\\`")}:${finding.line}\` ${finding.body}`,
-    )
-    .join("\n");
-  return `${report.summary}\n\n### Findings\n\n${findings}`;
+function replyBody(report: Report, headSha: string): string {
+  const content =
+    report.findings.length === 0
+      ? report.summary
+      : `${report.summary}\n\n### Findings\n\n${report.findings
+          .map(
+            (finding) =>
+              `- \`${finding.path.replaceAll("`", "\\`")}:${finding.line}\` ${finding.body}`,
+          )
+          .join("\n")}`;
+  return `${content}\n\n<!-- agent-pr-review kind=mention head_sha=${headSha} -->`;
 }
 
 /**
@@ -800,7 +802,7 @@ export async function publishPrAgentReview(
         repo,
         pull_number: snapshot.number,
         comment_id: snapshot.mentionThreadCommentId,
-        body: replyBody(report),
+        body: replyBody(report, snapshot.headSha),
         ...requestOptions(signal),
       });
       return {
@@ -813,7 +815,7 @@ export async function publishPrAgentReview(
       owner,
       repo,
       issue_number: snapshot.number,
-      body: replyBody(report),
+      body: replyBody(report, snapshot.headSha),
       ...requestOptions(signal),
     });
     return {
