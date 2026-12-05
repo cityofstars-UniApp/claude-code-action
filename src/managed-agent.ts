@@ -1603,7 +1603,10 @@ function createManagedBackend(
                 ? profile === "read-only"
                   ? ["Read", "Glob", "Grep"]
                   : ["Read", "Glob", "Grep", "Edit", "Write", "Bash"]
-                : repositoryContext.allowedTools
+                : repositoryContext.allowedTools.flatMap((tool) => [
+                    tool,
+                    tool.replace("mcp__review_context__", ""),
+                  ])
               : undefined,
             (record) => diagnosticContext.session.observeNativeRecord(record),
             pin.backend === "claude"
