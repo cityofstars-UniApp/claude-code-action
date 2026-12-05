@@ -18,9 +18,9 @@
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
-| Job      | Runner                  | Needs | Declared permissions                           | Condition / reusable call                                                |
-| -------- | ----------------------- | ----- | ---------------------------------------------- | ------------------------------------------------------------------------ |
-| `review` | `ubuntu-24.04-firewall` | —     | `contents`: `read`<br>`pull-requests`: `write` | if: `github.event.pull_request.head.repo.full_name == github.repository` |
+| Job      | Runner                  | Needs | Declared permissions                           | Condition / reusable call                                                                                  |
+| -------- | ----------------------- | ----- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `review` | `ubuntu-24.04-firewall` | —     | `contents`: `read`<br>`pull-requests`: `write` | if: `github.actor_id == '147187107' && github.event.pull_request.head.repo.full_name == github.repository` |
 
 **Action calls**
 
@@ -34,7 +34,7 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 <!-- END GENERATED: workflow-jobs -->
 
-The job-level condition restricts automatic review to same-repository pull requests. The runner uses the enforced egress policy in [`.github/egress-firewall.yaml`](../../.github/egress-firewall.yaml).
+The job-level condition restricts automatic review to GitHub actor ID `147187107` (`Cityofstarso-O`) and same-repository pull requests. Other actors and fork PRs stop before runner allocation. The runner uses the enforced egress policy in [`.github/egress-firewall.yaml`](../../.github/egress-firewall.yaml).
 
 ## Configuration and execution
 

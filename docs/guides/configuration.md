@@ -2,6 +2,12 @@
 
 GitHub repository variables and secrets supply values to a workflow. The workflow selects a backend and passes named inputs to the root Action. The Action validates them against its checked-in model catalog and constructs the CLI invocation.
 
+## Repository access and pull requests
+
+Agent execution is restricted to `Cityofstarso-O`, GitHub actor ID `147187107`. Every Agent job checks this ID before runner allocation, and the root Action repeats the check before installing Bun or Bubblewrap. Other users, collaborators, bots, GitHub Apps, and fork pull requests do not reach model credentials or publication.
+
+Keep pull requests enabled for the Issue and PR Agent paths, but use **Settings > General > Features > Pull requests > Collaborators only** so external users cannot propose pull requests to this public repository. This repository currently uses `pull_request_creation_policy: collaborators_only`; `Cityofstarso-O` is its only collaborator. A public repository can still be forked, and GitHub can create a skipped workflow-run record for a matching external event. That run record does not allocate an Agent runner when the owner gate fails.
+
 ## Model selection
 
 Codex and Claude use two role values, `<BACKEND>_MAIN_MODEL` and `<BACKEND>_SUBAGENT_MODEL`. A value is a strict `provider/model` reference from [`src/providers/model-catalog.json`](../../src/providers/model-catalog.json). The catalog owns provider endpoints, wire protocols, model IDs, and Codex model metadata. A provider or model that is not in the catalog fails before a model request is made.

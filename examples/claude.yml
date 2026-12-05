@@ -16,6 +16,7 @@ permissions:
 
 jobs:
   agent:
+    if: github.actor_id == '147187107'
     runs-on: ubuntu-24.04-firewall
     steps:
       - uses: actions/checkout@v6

@@ -58,8 +58,9 @@ permissions:
 jobs:
   agent:
     name: Agent
+    if: github.actor_id == '147187107'
     # Read-only: this example does not push. The called workflow keeps its own
-    # firewall runner and checks the actor and fork status again.
+    # firewall runner and checks the trusted owner and fork status again.
     permissions:
       contents: read
       pull-requests: read
