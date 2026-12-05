@@ -210,6 +210,36 @@ const REPOSITORY_CONTEXT_LAUNCHER_SOURCE = fileURLToPath(
 );
 const REPOSITORY_CONTEXT_SERVER_ID = "review_context";
 const REPOSITORY_CONTEXT_STATE_FILE = "repository-context-state.json";
+const REPOSITORY_CONTEXT_BUNFIG_FILE = "repository-context-bunfig.toml";
+const REPOSITORY_CONTEXT_TSCONFIG_FILE = "repository-context-tsconfig.json";
+const REPOSITORY_CONTEXT_BUNFIG =
+  "# Host-owned Bun config.\n[install]\noptional = false\n";
+const REPOSITORY_CONTEXT_TSCONFIG = "{}\n";
+
+export function repositoryContextMcpArguments(input: {
+  readonly launcherPath: string;
+  readonly serverPath: string;
+  readonly bunfigPath: string;
+  readonly tsconfigPath: string;
+  readonly workspacePath?: string;
+  readonly basePath?: string;
+  readonly reviewPath?: string;
+  readonly statePath: string;
+}): string[] {
+  return [
+    "--no-env-file",
+    `--config=${input.bunfigPath}`,
+    `--tsconfig-override=${input.tsconfigPath}`,
+    input.launcherPath,
+    input.serverPath,
+    input.bunfigPath,
+    input.tsconfigPath,
+    input.workspacePath ?? "/agent/workspace",
+    input.basePath ?? "/agent/base",
+    input.reviewPath ?? "/agent/review",
+    input.statePath,
+  ];
+}
 
 interface ParsedManagedOptions {
   readonly backend: ManagedAgentBackend;
@@ -1391,6 +1421,14 @@ function createManagedBackend(
           layout.runtimeDir,
           "repository-context-launcher.ts",
         );
+        const bunfigPath = join(
+          layout.runtimeDir,
+          REPOSITORY_CONTEXT_BUNFIG_FILE,
+        );
+        const tsconfigPath = join(
+          layout.runtimeDir,
+          REPOSITORY_CONTEXT_TSCONFIG_FILE,
+        );
         const statePath = join(layout.home, REPOSITORY_CONTEXT_STATE_FILE);
         repositoryStateSource = statePath;
         repositoryStateCopy = join(
@@ -1400,14 +1438,13 @@ function createManagedBackend(
         diagnosticContext.repositoryContextStateFile = repositoryStateCopy;
         diagnosticContext.repositoryContext = repositoryContext;
         const mcpCommand = join(layout.runtimeDir, "bin", "bun");
-        const mcpArgs = [
+        const mcpArgs = repositoryContextMcpArguments({
           launcherPath,
           serverPath,
-          "/agent/workspace",
-          "/agent/base",
-          "/agent/review",
+          bunfigPath,
+          tsconfigPath,
           statePath,
-        ];
+        });
         const mcpConfig = JSON.stringify({
           mcpServers: {
             [REPOSITORY_CONTEXT_SERVER_ID]: {
@@ -1422,6 +1459,14 @@ function createManagedBackend(
           await Promise.all([
             copyFile(REPOSITORY_CONTEXT_SERVER_SOURCE, serverPath),
             copyFile(REPOSITORY_CONTEXT_LAUNCHER_SOURCE, launcherPath),
+            writeFile(bunfigPath, REPOSITORY_CONTEXT_BUNFIG, {
+              flag: "wx",
+              mode: 0o600,
+            }),
+            writeFile(tsconfigPath, REPOSITORY_CONTEXT_TSCONFIG, {
+              flag: "wx",
+              mode: 0o600,
+            }),
           ]);
         } catch {
           throw installError("repository-context tools could not be staged");

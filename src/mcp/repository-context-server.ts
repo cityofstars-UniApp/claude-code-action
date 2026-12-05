@@ -129,7 +129,7 @@ function globExpression(pattern: string): RegExp {
 }
 
 function isBinary(value: Buffer): boolean {
-  return value.subarray(0, Math.min(value.length, 8_192)).includes(0);
+  return value.includes(0);
 }
 
 function bounded(
@@ -322,6 +322,10 @@ export class RepositoryContextTools {
   async searchText(input: Record<string, unknown>): Promise<string> {
     if (++this.#searchCalls > REPOSITORY_SEARCH_CALLS)
       fail("search budget exceeded");
+    if (this.#searchBytes >= REPOSITORY_TOTAL_SEARCH_BYTES) {
+      this.#truncated = true;
+      fail("total search budget exceeded");
+    }
     const revision = input.revision ?? "head";
     const root = this.root(revision);
     const query = input.query;
@@ -339,13 +343,19 @@ export class RepositoryContextTools {
     const hits: Array<{ path: string; line: number; text: string }> = [];
     let scannedBytes = 0;
     let responseBytes = 0;
+    let responseTruncated = false;
     await this.walk(root, start, async (path, absolute) => {
       if (glob && !glob.test(path)) return true;
       const stat = await lstat(absolute);
-      if (stat.size > REPOSITORY_MAX_FILE_BYTES) return true;
+      if (stat.size > REPOSITORY_MAX_FILE_BYTES) {
+        this.#truncated = true;
+        responseTruncated = true;
+        return true;
+      }
       scannedBytes += stat.size;
       if (scannedBytes > REPOSITORY_MAX_SEARCH_SCAN_BYTES) {
         this.#truncated = true;
+        responseTruncated = true;
         return false;
       }
       const content = await readFile(absolute);
@@ -357,23 +367,26 @@ export class RepositoryContextTools {
         const bytes = Buffer.byteLength(jsonText(hit), "utf8");
         if (responseBytes + bytes > REPOSITORY_SEARCH_RESPONSE_BYTES) {
           this.#truncated = true;
+          responseTruncated = true;
           return false;
+        }
+        if (this.#searchBytes + bytes > REPOSITORY_TOTAL_SEARCH_BYTES) {
+          this.#truncated = true;
+          fail("total search budget exceeded");
         }
         hits.push(hit);
         responseBytes += bytes;
         this.#searchHits += 1;
         this.#searchBytes += bytes;
-        if (
-          hits.length >= REPOSITORY_SEARCH_HITS ||
-          this.#searchBytes > REPOSITORY_TOTAL_SEARCH_BYTES
-        ) {
+        if (hits.length >= REPOSITORY_SEARCH_HITS) {
           this.#truncated = true;
+          responseTruncated = true;
           return false;
         }
       }
       return true;
     });
-    return jsonText({ revision, query, hits, truncated: this.#truncated });
+    return jsonText({ revision, query, hits, truncated: responseTruncated });
   }
 
   async readFile(input: Record<string, unknown>): Promise<string> {
@@ -606,7 +619,10 @@ const TOOLS = [
     description: "List the aggregate diff and review metadata files.",
     inputSchema: {
       type: "object",
-      properties: { path: { type: "string" } },
+      properties: {
+        path: { type: "string" },
+        depth: { type: "integer", minimum: 0, maximum: 3 },
+      },
       additionalProperties: false,
     },
   },

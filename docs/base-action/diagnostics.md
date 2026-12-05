@@ -46,26 +46,26 @@ Repository mode writes `repository-context.json` after the run. It records exact
 
 ### Recorded fields
 
-| Field             | Meaning                                                 |
-| ----------------- | ------------------------------------------------------- |
-| `contextMode`     | The enabled review context mode: `repository`.          |
-| `repository`      | Reviewed repository in `owner/name` form.               |
-| `headSha`         | Exact reviewed head commit captured by the host.        |
-| `baseSha`         | Exact pull request base commit captured by the host.    |
-| `changedFiles`    | Changed files included in the aggregate diff.           |
-| `snapshotEntries` | Files counted across the head and base snapshots.       |
-| `snapshotBytes`   | Bytes counted across the head and base snapshots.       |
-| `diffBytes`       | Bytes in the complete aggregate base-to-head diff.      |
-| `allowedTools`    | Fixed context-tool names exposed to the backend.        |
-| `listCalls`       | Context list-tool calls observed by the host.           |
-| `readCalls`       | Context read-tool calls observed by the host.           |
-| `searchCalls`     | Context search-tool calls observed by the host.         |
-| `filesRead`       | Distinct successful file-read operations.               |
-| `bytesRead`       | Bytes returned by file-read operations.                 |
-| `searchHits`      | Search matches returned within the search budget.       |
-| `searchBytes`     | Bytes returned by search operations.                    |
-| `truncated`       | Whether any tool response hit a response or result cap. |
-| `errors`          | Rejected or failed context-tool calls.                  |
+| Field             | Meaning                                                            |
+| ----------------- | ------------------------------------------------------------------ |
+| `contextMode`     | The enabled review context mode: `repository`.                     |
+| `repository`      | Reviewed repository in `owner/name` form.                          |
+| `headSha`         | Exact reviewed head commit captured by the host.                   |
+| `baseSha`         | Exact pull request base commit captured by the host.               |
+| `changedFiles`    | Changed files included in the aggregate diff.                      |
+| `snapshotEntries` | Files counted across the head and base snapshots.                  |
+| `snapshotBytes`   | Bytes counted across the head and base snapshots.                  |
+| `diffBytes`       | Bytes in the complete aggregate base-to-head diff.                 |
+| `allowedTools`    | Fixed context-tool names exposed to the backend.                   |
+| `listCalls`       | Context list-tool calls observed by the host.                      |
+| `readCalls`       | Context read-tool calls observed by the host.                      |
+| `searchCalls`     | Context search-tool calls observed by the host.                    |
+| `filesRead`       | Successful file-read operations; repeated reads are counted again. |
+| `bytesRead`       | Bytes returned by file-read operations.                            |
+| `searchHits`      | Search matches returned within the search budget.                  |
+| `searchBytes`     | Bytes returned by search operations.                               |
+| `truncated`       | Whether any tool response hit a response or result cap.            |
+| `errors`          | Rejected or failed context-tool calls.                             |
 
 ### Fixed budgets
 
@@ -80,7 +80,8 @@ Repository mode writes `repository-context.json` after the run. It records exact
 | Total file reads        | `4 MiB (4,194,304 bytes)` across `100` calls | Further reads fail without partial success.                              |
 | Search calls            | `50`                                         | Each response is capped at `32 KiB (32,768 bytes)` and `50` hits.        |
 | Total search results    | `1 MiB (1,048,576 bytes)`                    | Further searches fail without partial success.                           |
-| Largest readable file   | `8 MiB (8,388,608 bytes)`                    | Files above this size are not exposed to the read tool.                  |
+| Largest readable file   | `8 MiB (8,388,608 bytes)`                    | Head/base files above this size are not exposed to the read tool.        |
+| Largest review artifact | `24 MiB (25,165,824 bytes)`                  | Aggregated diff and patch files above this size are rejected.            |
 | Search scan per request | `16 MiB (16,777,216 bytes)`                  | Search stops within the fixed scan budget.                               |
 
 ### Failure stages
@@ -95,7 +96,7 @@ Repository-context failures are attributed to the host stage below. The normaliz
 | `tool-policy`                | Verify the backend and internal context server enforce the read-only tool surface. |
 | `model-request`              | Start the model request only after context and policy checks pass.                 |
 | `result-validation`          | Validate the strict JSON report, paths, and right-side diff lines.                 |
-| `publication`                | Recheck PR freshness and make at most one host-owned GitHub write.                 |
+| `publish`                    | Recheck PR freshness and make at most one host-owned GitHub write.                 |
 
 <!-- END GENERATED: repository-context-diagnostics -->
 

@@ -405,7 +405,7 @@ function filteredEnv(options: InspectedOptions): Record<string, string> {
   env.TMPDIR = "/tmp";
   env.TMP = "/tmp";
   env.TEMP = "/tmp";
-  env.PWD = options.workspace;
+  env.PWD = options.cwdTarget;
   env.PATH = [
     join(options.runtimeDir, "bin"),
     "/usr/local/sbin",

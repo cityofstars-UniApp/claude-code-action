@@ -13,6 +13,7 @@ import {
   MANAGED_AGENT_PINS,
   attachManagedAgentDiagnostics,
   readManagedAgentDiagnostics,
+  repositoryContextMcpArguments,
   runManagedAgent,
 } from "../src/managed-agent";
 
@@ -361,6 +362,26 @@ describe("managed agent", () => {
       cliVersion: "2.188.1",
       credentialNames: ["CODEBUDDY_API_KEY"],
     });
+  });
+
+  test("uses trusted Bun config and tsconfig for repository MCP", () => {
+    const args = repositoryContextMcpArguments({
+      launcherPath: "/runtime/repository-context-launcher.ts",
+      serverPath: "/runtime/repository-context-server.ts",
+      bunfigPath: "/runtime/repository-context-bunfig.toml",
+      tsconfigPath: "/runtime/repository-context-tsconfig.json",
+      statePath: "/runtime/home/repository-context-state.json",
+    });
+    expect(args.slice(0, 3)).toEqual([
+      "--no-env-file",
+      "--config=/runtime/repository-context-bunfig.toml",
+      "--tsconfig-override=/runtime/repository-context-tsconfig.json",
+    ]);
+    expect(args.slice(3, 6)).toEqual([
+      "/runtime/repository-context-launcher.ts",
+      "/runtime/repository-context-server.ts",
+      "/runtime/repository-context-bunfig.toml",
+    ]);
   });
 
   test("rejects custom config and agent args from INPUT_* inputs", async () => {

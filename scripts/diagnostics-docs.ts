@@ -26,6 +26,7 @@ import {
   REPOSITORY_LIST_CALLS,
   REPOSITORY_LIST_ENTRIES,
   REPOSITORY_MAX_FILE_BYTES,
+  REPOSITORY_MAX_REVIEW_FILE_BYTES,
   REPOSITORY_MAX_SEARCH_SCAN_BYTES,
   REPOSITORY_READ_CALLS,
   REPOSITORY_READ_FILE_BYTES,
@@ -187,7 +188,10 @@ const REPOSITORY_CONTEXT_FIELDS = [
   ["listCalls", "Context list-tool calls observed by the host."],
   ["readCalls", "Context read-tool calls observed by the host."],
   ["searchCalls", "Context search-tool calls observed by the host."],
-  ["filesRead", "Distinct successful file-read operations."],
+  [
+    "filesRead",
+    "Successful file-read operations; repeated reads are counted again.",
+  ],
   ["bytesRead", "Bytes returned by file-read operations."],
   ["searchHits", "Search matches returned within the search budget."],
   ["searchBytes", "Bytes returned by search operations."],
@@ -221,7 +225,7 @@ const REPOSITORY_CONTEXT_PHASES = [
     "Validate the strict JSON report, paths, and right-side diff lines.",
   ],
   [
-    "publication",
+    "publish",
     "Recheck PR freshness and make at most one host-owned GitHub write.",
   ],
 ] as const;
@@ -374,7 +378,8 @@ export function renderRepositoryContextBudgets(): string {
     `| Total file reads | ${inlineCode(formatBytes(REPOSITORY_TOTAL_READ_BYTES))} across ${inlineCode(REPOSITORY_READ_CALLS.toLocaleString("en-US"))} calls | Further reads fail without partial success. |`,
     `| Search calls | ${inlineCode(REPOSITORY_SEARCH_CALLS.toLocaleString("en-US"))} | Each response is capped at ${inlineCode(formatBytes(REPOSITORY_SEARCH_RESPONSE_BYTES))} and ${inlineCode(REPOSITORY_SEARCH_HITS.toLocaleString("en-US"))} hits. |`,
     `| Total search results | ${inlineCode(formatBytes(REPOSITORY_TOTAL_SEARCH_BYTES))} | Further searches fail without partial success. |`,
-    `| Largest readable file | ${inlineCode(formatBytes(REPOSITORY_MAX_FILE_BYTES))} | Files above this size are not exposed to the read tool. |`,
+    `| Largest readable file | ${inlineCode(formatBytes(REPOSITORY_MAX_FILE_BYTES))} | Head/base files above this size are not exposed to the read tool. |`,
+    `| Largest review artifact | ${inlineCode(formatBytes(REPOSITORY_MAX_REVIEW_FILE_BYTES))} | Aggregated diff and patch files above this size are rejected. |`,
     `| Search scan per request | ${inlineCode(formatBytes(REPOSITORY_MAX_SEARCH_SCAN_BYTES))} | Search stops within the fixed scan budget. |`,
   ].join("\n");
 }

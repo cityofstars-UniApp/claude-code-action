@@ -25,24 +25,40 @@ function launcherEnvironment(): NodeJS.ProcessEnv {
   return env;
 }
 
-const [server, ...args] = process.argv.slice(2);
+const [server, bunfigPath, tsconfigPath, ...args] = process.argv.slice(2);
 if (
   !server ||
+  !bunfigPath ||
+  !tsconfigPath ||
   !isAbsolute(server) ||
+  !isAbsolute(bunfigPath) ||
+  !isAbsolute(tsconfigPath) ||
   server.includes("\0") ||
+  bunfigPath.includes("\0") ||
+  tsconfigPath.includes("\0") ||
   args.some((arg) => arg.includes("\0"))
 ) {
   process.stderr.write(
-    "repository context launcher requires an absolute server path\n",
+    "repository context launcher requires absolute server and trusted config paths\n",
   );
   process.exit(1);
 }
 
-const child = spawn(process.execPath, [server, ...args], {
-  env: launcherEnvironment(),
-  stdio: "inherit",
-  windowsHide: true,
-});
+const child = spawn(
+  process.execPath,
+  [
+    "--no-env-file",
+    `--config=${bunfigPath}`,
+    `--tsconfig-override=${tsconfigPath}`,
+    server,
+    ...args,
+  ],
+  {
+    env: launcherEnvironment(),
+    stdio: "inherit",
+    windowsHide: true,
+  },
+);
 child.on("error", () => {
   process.stderr.write("repository context server could not be started\n");
   process.exitCode = 1;
