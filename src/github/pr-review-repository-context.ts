@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { lstat, mkdir, readdir, realpath, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
@@ -194,8 +195,11 @@ async function inspectSnapshot(
 }
 
 function patchFileName(index: number, path: string): string {
-  const safe = path.replace(/[^A-Za-z0-9._/-]+/g, "_").replaceAll("/", "__");
-  return `${String(index + 1).padStart(4, "0")}-${safe}.patch`;
+  const base = (path.split("/").at(-1) ?? "patch")
+    .replace(/[^A-Za-z0-9._-]+/g, "_")
+    .slice(0, 80);
+  const digest = createHash("sha256").update(path).digest("hex").slice(0, 12);
+  return `${String(index + 1).padStart(4, "0")}-${base}-${digest}.patch`;
 }
 
 async function writeReviewArtifacts(

@@ -272,7 +272,7 @@ export interface AgentDiagnostics {
 
 export interface DiagnosticFailure {
   readonly status: "stale" | "failure";
-  readonly phase: "publish";
+  readonly phase: "result-validation" | "publish";
   readonly errorCode: string;
   readonly errorMessage: string;
 }
