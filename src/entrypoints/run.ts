@@ -579,14 +579,20 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     if (agentDiagnostics && agentOutcome?.status === "success") {
+      const resultValidation =
+        /final review report|finding .*right-side|report must|report summary|report exceeds|invalid file path/i.test(
+          errorMessage,
+        );
       annotateAgentDiagnostics(agentDiagnostics, {
         status: /changed after the review context was prepared/i.test(
           errorMessage,
         )
           ? "stale"
           : "failure",
-        phase: "publish",
-        errorCode: "PUBLICATION_ERROR",
+        phase: resultValidation ? "result-validation" : "publish",
+        errorCode: resultValidation
+          ? "RESULT_VALIDATION_ERROR"
+          : "PUBLICATION_ERROR",
         errorMessage,
       });
     }

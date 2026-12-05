@@ -1249,6 +1249,7 @@ function createManagedBackend(
       const entry = await resolvePackageEntry(pin, layout.runtimeDir);
       let cliRepositoryContext: AgentRepositoryContextCliOptions | undefined;
       if (repositoryContext !== undefined) {
+        diagnosticContext.phase = "repository-mount";
         const serverPath = join(
           layout.runtimeDir,
           "repository-context-server.ts",
@@ -1308,6 +1309,7 @@ function createManagedBackend(
           mcpArgs,
           approvedTools: repositoryContext.allowedTools,
         };
+        diagnosticContext.phase = "tool-policy";
       }
       await probeExecutableVersion(
         entry.executablePath,
@@ -1335,7 +1337,8 @@ function createManagedBackend(
       return {
         descriptor,
         execute: async (emit) => {
-          diagnosticContext.phase = "execute";
+          diagnosticContext.phase =
+            repositoryContext === undefined ? "execute" : "model-request";
           assertActive(context.signal);
           let promptText: string;
           try {
