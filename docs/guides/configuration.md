@@ -37,7 +37,7 @@ For ordinary Issue `@agent` comments, PR `@agent` mentions, automatic PR reviews
 | Claude, two providers | Two Messages-capable catalog models from different providers                                 | `CLAUDE_MAIN_API_KEY`, `CLAUDE_SUBAGENT_API_KEY` |
 | CodeBuddy, native     | `AGENT_BACKEND=codebuddy`; optionally `CODEBUDDY_MODEL`                                      | `CODEBUDDY_API_KEY`                              |
 
-Same-provider dual-model runs can use either one shared role key or two separate role keys. Different role keys select the gateway. Different providers always need both keys.
+Same-provider dual-model runs can use either one shared role key or two separate role keys. Different role keys select the gateway. Different providers always need both keys. If both roles use the exact same model reference, the two supplied role keys must match because the gateway cannot distinguish main and subagent requests by model alone.
 
 Set these in **Settings > Secrets and variables > Actions**. The built-in GitHub job token requires no repository secret. Direct Action calls can still use the legacy Claude compatibility path with `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, or cloud-provider inputs. The bundled `issues.opened` and `issues.assigned` compatibility path uses those direct Claude credentials; managed Issue comments and PR paths use role model credentials.
 
@@ -107,7 +107,7 @@ All managed roots use the built-in job `GITHUB_TOKEN`. The gateway host keeps pr
 
 1. Set `AGENT_BACKEND=codex`, `CODEX_MAIN_MODEL=allin-ai/gpt-6.2-sol`, and secret `CODEX_MAIN_API_KEY`.
 2. The Issue workflow selects the literal Codex step and passes `vars.CODEX_MAIN_MODEL` to Action input `codex_main_model`. [Issue workflow settings](../workflows/claude.md#settings-and-action-calls)
-3. The host resolves the catalog entry, copies the main choice to the subagent role because that role is empty, selects single-model mode, and passes the native model ID `gpt-6.2-sol` to `codex exec`. The CLI connects directly to Allin AI with `CODEX_GATEWAY_TOKEN` populated from the main role key. [Codex arguments](../base-action/backend/codex.md#managed-cli-arguments)
+3. The host resolves both catalog values. If they are equal and their keys match, it selects single-model mode and passes the native model ID `gpt-6.2-sol` to `codex exec`. The CLI connects directly to Allin AI with `CODEX_GATEWAY_TOKEN` populated from the shared role key. [Codex arguments](../base-action/backend/codex.md#managed-cli-arguments)
 
 ### Trace a reusable two-provider gateway task
 

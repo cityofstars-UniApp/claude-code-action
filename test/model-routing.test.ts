@@ -181,6 +181,9 @@ describe("routing decisions", () => {
       subKey: "sub-key",
     });
     expect(() => decideModelRouting(model, "", " ")).toThrow("API key");
+    expect(() =>
+      decideModelRouting(model, "main-key", "different-sub-key"),
+    ).toThrow("keys to match");
   });
 
   test("reuses one key across two models on the same provider", () => {

@@ -3,7 +3,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { publishAgentDiagnostics } from "../src/agent-execution";
+import {
+  annotateAgentDiagnostics,
+  publishAgentDiagnostics,
+} from "../src/agent-execution";
 
 const roots: string[] = [];
 const previousOutput = process.env.GITHUB_OUTPUT;
@@ -43,4 +46,42 @@ test("publishes a diagnostic directory and appends a separated Step Summary", ()
   expect(readFileSync(stepSummary, "utf8")).toBe(
     "existing summary\n# Agent diagnostics\n\n- Status: failure\n",
   );
+});
+
+test("annotates a successful backend result with host publication failure", () => {
+  const root = mkdtempSync(join(tmpdir(), "agent-publication-failure-"));
+  roots.push(root);
+  const summary = join(root, "summary.md");
+  const result = join(root, "result.json");
+  writeFileSync(summary, "# Agent diagnostics\n\n- Status: success\n");
+  writeFileSync(result, JSON.stringify({ status: "success", finalText: "ok" }));
+
+  annotateAgentDiagnostics(
+    { directory: root, summaryFile: summary },
+    {
+      status: "stale",
+      phase: "publish",
+      errorCode: "PUBLICATION_ERROR",
+      errorMessage:
+        "The pull request head changed after the review context was prepared. token ghp_" +
+        "a".repeat(36),
+    },
+  );
+
+  expect(readFileSync(summary, "utf8")).toContain(
+    "## Host publication\n\n- Status: stale",
+  );
+  expect(readFileSync(summary, "utf8")).not.toContain("ghp_");
+  const annotated = JSON.parse(readFileSync(result, "utf8"));
+  expect(annotated.status).toBe("success");
+  expect(annotated.publication).toEqual({
+    status: "stale",
+    phase: "publish",
+    errorCode: "PUBLICATION_ERROR",
+    errorMessage:
+      "The pull request head changed after the review context was prepared. token [REDACTED_GITHUB_TOKEN]",
+  });
+  expect(
+    JSON.parse(readFileSync(join(root, "publication.json"), "utf8")),
+  ).toEqual(annotated.publication);
 });

@@ -66,7 +66,16 @@ export function normalizeHtmlEntities(content: string): string {
 }
 
 export function sanitizeContent(content: string): string {
-  content = stripHtmlComments(content);
+  // Decode numeric entities before looking for hidden comments. Repeat a few
+  // times so multiply encoded delimiters cannot materialize after the comment
+  // pass. The bound keeps malformed input from causing unbounded work.
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const decoded = normalizeHtmlEntities(content);
+    const stripped = stripHtmlComments(decoded);
+    if (stripped === content) break;
+    content = stripped;
+  }
+  content = stripHtmlComments(normalizeHtmlEntities(content));
   content = stripInvisibleCharacters(content);
   content = stripMarkdownImageAltText(content);
   content = stripMarkdownLinkTitles(content);

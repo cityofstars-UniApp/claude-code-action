@@ -190,6 +190,17 @@ describe("normalizeHtmlEntities", () => {
   });
 });
 
+it("strips numeric-entity encoded HTML comments", () => {
+  const encoded = [
+    "&#60;!-- attacker --&#62;",
+    "&#x3c;!-- attacker --&#x3e;",
+    "&#38;#60;!-- attacker --&#38;#62;",
+  ];
+  for (const value of encoded) {
+    expect(sanitizeContent(value)).not.toContain("attacker");
+  }
+});
+
 describe("sanitizeContent", () => {
   it("should apply all sanitization measures", () => {
     const testContent = `

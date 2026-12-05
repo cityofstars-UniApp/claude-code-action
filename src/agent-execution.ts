@@ -15,7 +15,8 @@
  */
 import * as core from "@actions/core";
 import { randomUUID } from "crypto";
-import { appendFileSync, readFileSync } from "fs";
+import { redactSecrets as redactDiagnosticFailure } from "./github/utils/sanitizer";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "fs";
 import { dirname, isAbsolute, join, resolve } from "path";
 import { fileURLToPath } from "url";
 
@@ -269,6 +270,78 @@ export interface AgentDiagnostics {
   readonly directory: string;
   readonly summaryFile: string;
   readonly nativeFile?: string;
+}
+
+export interface DiagnosticFailure {
+  readonly status: "stale" | "failure";
+  readonly phase: "publish";
+  readonly errorCode: string;
+  readonly errorMessage: string;
+}
+
+/** Add host publication failure state to an already finalized run artifact. */
+export function annotateAgentDiagnostics(
+  diagnostics: AgentDiagnostics | undefined,
+  failure: DiagnosticFailure,
+): void {
+  if (diagnostics === undefined || diagnostics.directory.trim() === "") return;
+  const message = redactDiagnosticFailure(failure.errorMessage)
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 2_048);
+  const publication = {
+    status: failure.status,
+    phase: failure.phase,
+    errorCode: failure.errorCode,
+    errorMessage: message,
+  };
+  try {
+    writeFileSync(
+      join(diagnostics.directory, "publication.json"),
+      JSON.stringify(publication, null, 2),
+      "utf8",
+    );
+  } catch {
+    console.error("Failed to write host publication diagnostics");
+  }
+  const resultPath = join(diagnostics.directory, "result.json");
+  if (existsSync(resultPath)) {
+    try {
+      const result = JSON.parse(readFileSync(resultPath, "utf8"));
+      if (
+        typeof result === "object" &&
+        result !== null &&
+        !Array.isArray(result)
+      ) {
+        writeFileSync(
+          resultPath,
+          JSON.stringify({ ...result, publication }, null, 2),
+          "utf8",
+        );
+      }
+    } catch {
+      console.error("Failed to annotate result diagnostics");
+    }
+  }
+  if (diagnostics.summaryFile.trim() === "") return;
+  try {
+    appendFileSync(
+      diagnostics.summaryFile,
+      "\n## Host publication\n\n" +
+        "- Status: " +
+        failure.status +
+        "\n- Phase: " +
+        failure.phase +
+        "\n- Error code: " +
+        failure.errorCode +
+        "\n- Error: " +
+        message +
+        "\n",
+      "utf8",
+    );
+  } catch {
+    console.error("Failed to annotate diagnostic summary");
+  }
 }
 
 /** Publish diagnostics without requiring a complete AgentRunOutcome. */

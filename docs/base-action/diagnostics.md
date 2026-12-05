@@ -23,16 +23,17 @@ The directory always contains the summary and normalized command records. Native
 
 <!-- BEGIN GENERATED: diagnostic-artifacts -->
 
-| Artifact          | Produced                                       | Contents                                                                                                    |
-| ----------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `host.log`        | Always                                         | Bounded host lifecycle messages and diagnostic-session notes.                                               |
-| `commands.jsonl`  | Always                                         | Normalized command records and bounded output tails.                                                        |
-| `gateway.jsonl`   | When a loopback model gateway is used          | Bounded model, role, provider, upstream host, status, and route fields without request or response content. |
-| `delegation.json` | Codex managed runs                             | Bounded native spawn-call, child-completion, and fixed probe-marker evidence.                               |
-| `summary.md`      | Always                                         | Human-readable status, model route, CLI version, error phase, and recent test commands.                     |
-| `events.jsonl`    | When the run provides a normalized events file | Credential-redacted copy of the normalized event stream.                                                    |
-| `result.json`     | When the run provides a normalized result file | Credential-redacted copy of the normalized result manifest.                                                 |
-| `native.jsonl`    | Only when diagnostic mode is `full`            | Credential-redacted backend-native records observed by the host.                                            |
+| Artifact           | Produced                                       | Contents                                                                                                    |
+| ------------------ | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `host.log`         | Always                                         | Bounded host lifecycle messages and diagnostic-session notes.                                               |
+| `commands.jsonl`   | Always                                         | Normalized command records and bounded output tails.                                                        |
+| `gateway.jsonl`    | When a loopback model gateway is used          | Bounded model, role, provider, upstream host, status, and route fields without request or response content. |
+| `delegation.json`  | Codex managed runs                             | Bounded native spawn-call, child-completion, and fixed probe-marker evidence.                               |
+| `publication.json` | When host publication fails                    | Redacted publication status, phase, error code, and bounded error message.                                  |
+| `summary.md`       | Always                                         | Human-readable status, model route, CLI version, error phase, and recent test commands.                     |
+| `events.jsonl`     | When the run provides a normalized events file | Credential-redacted copy of the normalized event stream.                                                    |
+| `result.json`      | When the run provides a normalized result file | Credential-redacted copy of the normalized result manifest.                                                 |
+| `native.jsonl`     | Only when diagnostic mode is `full`            | Credential-redacted backend-native records observed by the host.                                            |
 
 <!-- END GENERATED: diagnostic-artifacts -->
 

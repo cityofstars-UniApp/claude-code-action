@@ -926,6 +926,19 @@ describe("managed pull request delivery", () => {
     const stale = await review();
     expect(stale.errors).toHaveLength(1);
     expect(reviews).toHaveLength(0);
+    expect(stale.summary).toContain("## Host publication");
+    expect(stale.summary).toContain("- Status: stale");
+    const staged = JSON.parse(
+      readFileSync(
+        join(stale.outputs.diagnostic_dir!, "publication.json"),
+        "utf8",
+      ),
+    );
+    expect(staged).toMatchObject({
+      status: "stale",
+      phase: "publish",
+      errorCode: "PUBLICATION_ERROR",
+    });
   });
 
   test("does not publish failed or cancelled model runs", async () => {

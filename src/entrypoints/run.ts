@@ -109,6 +109,7 @@ import {
   AgentRunCancelledError,
   agentContractErrorText,
   DISTRIBUTION_PACKAGE_ROOT,
+  annotateAgentDiagnostics,
   executeAgentContract,
   publishAgentDiagnostics,
   publishAgentOutcome,
@@ -1105,7 +1106,21 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     }
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
-    publishAgentDiagnostics(readManagedAgentDiagnostics(error));
+    if (agentDiagnostics && agentOutcome?.status === "success") {
+      annotateAgentDiagnostics(agentDiagnostics, {
+        status: /changed after the review context was prepared/i.test(
+          errorMessage,
+        )
+          ? "stale"
+          : "failure",
+        phase: "publish",
+        errorCode: "PUBLICATION_ERROR",
+        errorMessage,
+      });
+    }
+    publishAgentDiagnostics(
+      readManagedAgentDiagnostics(error) ?? agentDiagnostics,
+    );
     // The agent contract never reads the legacy fixed execution file: it has its
     // own run-owned artifacts, and nothing is exposed when no outcome exists.
     if (!agentContractRequested) {

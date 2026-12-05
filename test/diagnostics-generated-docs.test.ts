@@ -62,6 +62,9 @@ test("generated diagnostic mode and artifact contracts include conditional nativ
   expect(artifacts).toContain("| `commands.jsonl` | Always |");
   expect(artifacts).toContain("| `gateway.jsonl` |");
   expect(artifacts).toContain("| `delegation.json` | Codex managed runs |");
+  expect(artifacts).toContain(
+    "| `publication.json` | When host publication fails |",
+  );
   expect(artifacts).toContain("| `host.log` | Always |");
   expect(artifacts).toContain(
     "| `native.jsonl` | Only when diagnostic mode is `full` |",

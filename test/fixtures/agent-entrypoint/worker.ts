@@ -20,14 +20,16 @@ import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, relative } from "node:path";
 
 import { createArtifactWriter } from "../../../base-action/src/artifacts/writer";
-import { attachManagedAgentDiagnostics } from "../../../src/managed-agent";
+import {
+  attachManagedAgentDiagnostics,
+  type ManagedAgentOutcome,
+} from "../../../src/managed-agent";
 import {
   createTrustedHostContext,
   parseTrustedHostPolicy,
 } from "../../../base-action/src/contracts";
 import type {
   AgentBackend,
-  AgentRunOutcome,
   BackendEvent,
   BackendExecutionResult,
   TrustedHostContext,
@@ -239,7 +241,7 @@ async function runInjectedManagedAgent(request: {
   prompt: string;
   signal: AbortSignal;
   profile: "read-only" | "workspace-write";
-}): Promise<AgentRunOutcome> {
+}): Promise<ManagedAgentOutcome> {
   if (scenario.managed?.throwManagedError) {
     const directory = join(
       request.tempRoot,
@@ -311,7 +313,18 @@ async function runInjectedManagedAgent(request: {
     : request.signal.aborted || scenario.behaviour === "cancel"
       ? "cancelled"
       : "failure";
-  return writer.finalize({
+  const diagnosticDir = join(
+    request.tempRoot,
+    "agent-diagnostics",
+    "agent-diagnostics-test",
+  );
+  mkdirSync(diagnosticDir, { recursive: true });
+  const summaryFile = join(diagnosticDir, "summary.md");
+  writeFileSync(
+    summaryFile,
+    "# Agent diagnostics\n\n- Status: " + status + "\n- Phase: execute\n",
+  );
+  const outcome = await writer.finalize({
     schemaVersion: 1,
     runId: writer.runId,
     backend: request.backend,
@@ -334,6 +347,10 @@ async function runInjectedManagedAgent(request: {
       eventsFile: writer.eventsFile,
     },
   });
+  return {
+    ...outcome,
+    diagnostics: { directory: diagnosticDir, summaryFile },
+  };
 }
 
 const backend: AgentBackend = {

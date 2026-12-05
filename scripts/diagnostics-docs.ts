@@ -68,6 +68,12 @@ const DIAGNOSTIC_ARTIFACTS = [
       "Bounded native spawn-call, child-completion, and fixed probe-marker evidence.",
   },
   {
+    name: "publication.json",
+    produced: "When host publication fails",
+    contents:
+      "Redacted publication status, phase, error code, and bounded error message.",
+  },
+  {
     name: "summary.md",
     produced: "Always",
     contents:

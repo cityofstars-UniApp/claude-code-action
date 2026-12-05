@@ -326,6 +326,11 @@ export function decideModelRouting(
   const mainInput = normalizeKey(mainKeyInput);
   const subInput = normalizeKey(subKeyInput);
   if (pair.single) {
+    if (mainInput && subInput && mainInput !== subInput) {
+      throw new Error(
+        "A single-model route requires the main and subagent keys to match",
+      );
+    }
     const key = mainInput || subInput;
     if (!key) throw new Error("At least one API key is required");
     if (pair.main.sessionHeader !== undefined) {
