@@ -14,7 +14,6 @@
 #     CODEX_SUBAGENT_MODEL       required provider/model reference for Codex subagents
 #     CODEBUDDY_MODEL            native CodeBuddy model ID
 #     CODEBUDDY_INTERNET_ENVIRONMENT  CodeBuddy network environment (default: internal)
-#     AGENT_INSTALL_POLICY       optional managed install policy: auto or managed
 #     AGENT_TIMEOUT_SECONDS      optional managed task timeout
 #     AGENT_DIAGNOSTIC_MODE      managed diagnostics: summary or full (default: summary)
 #
@@ -65,7 +64,7 @@ jobs:
       contents: read
       pull-requests: read
     # Pin a real workflow revision separately from its internal action revision.
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@25bdf67f5953063b890aeebe0d8c8054ccc79013
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@15c0e95db9c6ca3536c78072ee93b6b1a48a2e00
     # Variables are passed explicitly so it is clear that these are this
     # repository's values, not the engine repository's defaults.
     with:
@@ -79,9 +78,6 @@ jobs:
       codebuddy_model: ${{ vars.CODEBUDDY_MODEL }}
       diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
       codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
-      agent_config: ${{ vars.AGENT_CONFIG }}
-      install_policy: ${{ vars.AGENT_INSTALL_POLICY || 'auto' }}
-      agent_args: ${{ vars.AGENT_ARGS || '[]' }}
       timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
     # Map each provider secret explicitly.
     secrets:
