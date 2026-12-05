@@ -155,3 +155,57 @@ isolatedTest("termination is bounded and idempotent", async () => {
   const result = await child.exited;
   expect(result.code !== null || result.signal !== null).toBe(true);
 });
+
+isolatedTest(
+  "mounts repository review roots at stable read-only paths",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "isolated-cli-context-"));
+    roots.push(root);
+    const workspace = join(root, "workspace");
+    const home = join(root, "home");
+    const runtimeDir = join(root, "runtime");
+    mkdirSync(join(workspace, "head"), { recursive: true });
+    mkdirSync(join(workspace, "base"), { recursive: true });
+    mkdirSync(join(workspace, "review"), { recursive: true });
+    mkdirSync(home);
+    mkdirSync(runtimeDir);
+    writeFileSync(join(workspace, "head", "file.txt"), "head\n");
+    writeFileSync(join(workspace, "base", "file.txt"), "base\n");
+    writeFileSync(join(workspace, "review", "changes.diff"), "+head\n");
+    const command = join(runtimeDir, "context-check.sh");
+    writeFileSync(
+      command,
+      `#!/bin/sh
+set -eu
+[ "$PWD" = "/agent/workspace" ]
+[ "$(cat /agent/workspace/file.txt)" = "head" ]
+[ "$(cat /agent/base/file.txt)" = "base" ]
+grep -q '^+head$' /agent/review/changes.diff
+if (printf no > /agent/base/write-fail) 2>/dev/null; then exit 41; fi
+if (printf no > /agent/review/write-fail) 2>/dev/null; then exit 42; fi
+printf context-ok
+`,
+      { mode: 0o755 },
+    );
+    chmodSync(command, 0o755);
+
+    const child = spawnIsolatedCli({
+      workspace,
+      workspaceTarget: "/agent",
+      cwdTarget: "/agent/workspace",
+      home,
+      runtimeDir,
+      command,
+      args: [],
+      env: {},
+      readOnly: true,
+    });
+    const stdout = text(child.process.stdout);
+    const stderr = text(child.process.stderr);
+    expect(await child.exited).toEqual({ code: 0, signal: null });
+    expect(await stdout).toBe("context-ok");
+    expect(await stderr).toBe("");
+    expect(existsSync(join(workspace, "base", "write-fail"))).toBe(false);
+    expect(existsSync(join(workspace, "review", "write-fail"))).toBe(false);
+  },
+);
