@@ -19,7 +19,7 @@ import {
   loadCcSwitchModelChoices,
   parseCcSwitchModelChoices,
   renderInteractivePage,
-  resolveInteractiveDecisions,
+  resolveInteractiveValues,
   resolveInteractiveSecrets,
   resolveSelectedRepositories,
 } from "../scripts/interactive-variable-config";
@@ -237,7 +237,7 @@ test("CC Switch catalog parsing is optional and local-only", async () => {
   }
 });
 
-test("interactive decisions reuse existing values and accept explicit changes", () => {
+test("interactive values apply only submitted variables and trim whitespace", () => {
   const definitions = buildInteractiveDefinitions(
     [
       {
@@ -251,25 +251,52 @@ test("interactive decisions reuse existing values and accept explicit changes", 
         suggestedValue: "allin-ai/gpt-6.2-sol",
       },
       { name: "AGENT_ARGS", description: "args" },
-      { name: "AGENT_CONFIG", description: "config" },
+      {
+        name: "AGENT_CONFIG",
+        description: "config",
+        suggestedValue: "must-not-be-applied",
+      },
     ],
     new Map([["AGENT_BACKEND", "codex"]]),
   );
   expect(
-    resolveInteractiveDecisions(definitions, [
-      { name: "AGENT_BACKEND", mode: "default" },
+    resolveInteractiveValues(definitions, [
+      { name: "AGENT_BACKEND", value: " codex " },
       {
         name: "CODEX_MAIN_MODEL",
-        mode: "set",
         value: " opencode/deepseek-v4.1-flash ",
       },
-      { name: "AGENT_ARGS", mode: "empty" },
-      { name: "AGENT_CONFIG", mode: "skip" },
+      { name: "AGENT_ARGS", value: "   " },
     ]),
   ).toEqual([
+    { name: "AGENT_BACKEND", value: "codex" },
     { name: "CODEX_MAIN_MODEL", value: "opencode/deepseek-v4.1-flash" },
     { name: "AGENT_ARGS", value: "" },
   ]);
+});
+
+test("interactive values reject invalid request shapes", () => {
+  const definitions = buildInteractiveDefinitions(
+    [{ name: "AGENT_ARGS", description: "args" }],
+    new Map(),
+  );
+  expect(() => resolveInteractiveValues(definitions, null)).toThrow(
+    "values must be an array",
+  );
+  expect(() =>
+    resolveInteractiveValues(definitions, [
+      { name: "UNKNOWN", value: "value" },
+    ]),
+  ).toThrow("Unknown interactive variable: UNKNOWN");
+  expect(() =>
+    resolveInteractiveValues(definitions, [
+      { name: "AGENT_ARGS", value: "first" },
+      { name: "AGENT_ARGS", value: "second" },
+    ]),
+  ).toThrow("Duplicate interactive variable: AGENT_ARGS");
+  expect(() =>
+    resolveInteractiveValues(definitions, [{ name: "AGENT_ARGS", value: 42 }]),
+  ).toThrow("Interactive variable value must be a string: AGENT_ARGS");
 });
 
 test("interactive page injects state safely", () => {
@@ -334,8 +361,10 @@ test("interactive page wires repository selection and backend-dependent variable
   expect(html).toContain(
     "!definition.backend || definition.backend === backend",
   );
+  expect(html).toContain("const values = fields");
   expect(html).toContain("selectedRepositories()");
   expect(html).toContain('call("/api/apply", {');
+  expect(html).toContain("values,");
   expect(html).toContain("repositories,");
   expect(html).toContain("secrets,");
   expect(html).toContain("Close session");
@@ -343,7 +372,8 @@ test("interactive page wires repository selection and backend-dependent variable
   expect(html).toContain("applyButton.disabled = false;");
   expect(html).toContain('secretControl.type = "password"');
   expect(html).toContain("name: definition.secretName");
-  expect(html).not.toContain('definition.name + ".mode"');
+  expect(html).not.toContain("decisions");
+  expect(html).not.toContain('mode: "set"');
   expect(html).toContain("valueControl.name = definition.name;");
   expect(html).toContain("grid-template-columns: 20px minmax(0, 1fr)");
 });
@@ -371,7 +401,7 @@ test("backend-specific interactive variables carry backend ownership", () => {
   ]);
 });
 
-test("interactive decisions ignore variables owned by inactive backends", () => {
+test("interactive values ignore variables owned by inactive backends", () => {
   const variableDefinitions = [
     { name: "AGENT_BACKEND", description: "backend" },
     {
@@ -381,37 +411,73 @@ test("interactive decisions ignore variables owned by inactive backends", () => 
       currentValue: "existing",
     },
   ];
-  for (const backend of [undefined, "codex", "claude"] as const) {
+  const defaultDefinitions = buildInteractiveDefinitions(
+    variableDefinitions,
+    new Map(),
+  );
+  expect(
+    resolveInteractiveValues(defaultDefinitions, [
+      { name: "AGENT_BACKEND", value: "" },
+      {
+        name: "CODEBUDDY_INTERNET_ENVIRONMENT",
+        value: "internal",
+      },
+    ]),
+  ).toEqual([{ name: "AGENT_BACKEND", value: "" }]);
+  expect(
+    resolveInteractiveValues(defaultDefinitions, [
+      {
+        name: "CODEBUDDY_INTERNET_ENVIRONMENT",
+        value: "internal",
+      },
+    ]),
+  ).toEqual([]);
+
+  for (const backend of ["codex", "claude"] as const) {
     const definitions = buildInteractiveDefinitions(
       variableDefinitions,
-      backend === undefined ? new Map() : new Map([["AGENT_BACKEND", backend]]),
+      new Map([["AGENT_BACKEND", backend]]),
     );
     expect(
-      resolveInteractiveDecisions(definitions, [
-        { name: "AGENT_BACKEND", mode: "default" },
+      resolveInteractiveValues(definitions, [
+        { name: "AGENT_BACKEND", value: backend },
         {
           name: "CODEBUDDY_INTERNET_ENVIRONMENT",
-          mode: "set",
           value: "internal",
         },
       ]),
-    ).toEqual([]);
+    ).toEqual([{ name: "AGENT_BACKEND", value: backend }]);
   }
+
+  const currentClaude = buildInteractiveDefinitions(
+    variableDefinitions,
+    new Map([["AGENT_BACKEND", "claude"]]),
+  );
+  expect(
+    resolveInteractiveValues(currentClaude, [
+      {
+        name: "CODEBUDDY_INTERNET_ENVIRONMENT",
+        value: "internal",
+      },
+    ]),
+  ).toEqual([]);
 
   const codebuddyBackend = buildInteractiveDefinitions(
     variableDefinitions,
     new Map([["AGENT_BACKEND", "codebuddy"]]),
   );
   expect(
-    resolveInteractiveDecisions(codebuddyBackend, [
-      { name: "AGENT_BACKEND", mode: "default" },
+    resolveInteractiveValues(codebuddyBackend, [
+      { name: "AGENT_BACKEND", value: "codebuddy" },
       {
         name: "CODEBUDDY_INTERNET_ENVIRONMENT",
-        mode: "set",
         value: "internal",
       },
     ]),
-  ).toEqual([{ name: "CODEBUDDY_INTERNET_ENVIRONMENT", value: "internal" }]);
+  ).toEqual([
+    { name: "AGENT_BACKEND", value: "codebuddy" },
+    { name: "CODEBUDDY_INTERNET_ENVIRONMENT", value: "internal" },
+  ]);
 });
 
 test("CodeBuddy CN choices include the current domestic CLI catalog", () => {
