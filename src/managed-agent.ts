@@ -1437,7 +1437,12 @@ function createManagedBackend(
             command: mcpCommand,
             args: mcpArgs,
           });
-        } catch {
+        } catch (error) {
+          diagnosticContext.session.host(
+            `repository-context probe failure: ${
+              error instanceof Error ? error.message : "unknown error"
+            }`,
+          );
           throw unsupportedPolicy(
             "repository-context tool policy could not be verified",
           );
