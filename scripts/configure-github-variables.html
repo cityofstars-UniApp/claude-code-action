@@ -451,12 +451,6 @@
       const backendField = fields.find(
         ({ definition }) => definition.name === "AGENT_BACKEND",
       );
-      const modelFieldNames = new Map([
-        ["codex", ["CODEX_MAIN_MODEL", "CODEX_SUBAGENT_MODEL"]],
-        ["claude", ["CLAUDE_MAIN_MODEL", "CLAUDE_SUBAGENT_MODEL"]],
-        ["codebuddy", ["CODEBUDDY_MODEL"]],
-      ]);
-      const allModelNames = new Set([...modelFieldNames.values()].flat());
 
       function effectiveBackend() {
         if (!backendField) return "codex";
@@ -465,10 +459,9 @@
 
       function updateBackendFields() {
         const backend = effectiveBackend();
-        const visible = new Set(modelFieldNames.get(backend) || []);
         fields.forEach(({ definition, secretControl, card }) => {
-          if (!allModelNames.has(definition.name)) return;
-          const isVisible = visible.has(definition.name);
+          if (!definition.backend) return;
+          const isVisible = definition.backend === backend;
           card.classList.toggle("hidden", !isVisible);
           if (!isVisible && secretControl) secretControl.value = "";
         });
@@ -556,22 +549,21 @@
             throw new Error("Select at least one target repository.");
           }
           const backend = effectiveBackend();
-          const visibleModels = new Set(modelFieldNames.get(backend) || []);
-          const decisions = fields.map(({ definition, valueControl }) => ({
-            name: definition.name,
-            mode:
-              allModelNames.has(definition.name) &&
-              !visibleModels.has(definition.name)
-                ? "skip"
-                : "set",
-            value: valueControl.value,
-          }));
+          const decisions = fields
+            .filter(
+              ({ definition }) =>
+                !definition.backend || definition.backend === backend,
+            )
+            .map(({ definition, valueControl }) => ({
+              name: definition.name,
+              mode: "set",
+              value: valueControl.value,
+            }));
           const secrets = fields
             .filter(
               ({ definition, secretControl }) =>
                 secretControl &&
-                (!allModelNames.has(definition.name) ||
-                  visibleModels.has(definition.name)),
+                (!definition.backend || definition.backend === backend),
             )
             .map(({ definition, secretControl }) => ({
               name: definition.secretName,

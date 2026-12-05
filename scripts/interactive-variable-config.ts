@@ -13,6 +13,8 @@ export type ManagedSecretName =
   | "CLAUDE_SUBAGENT_API_KEY"
   | "CODEBUDDY_API_KEY";
 
+export type AgentBackend = "codex" | "claude" | "codebuddy";
+
 export interface InteractiveVariableDefinition {
   name: string;
   description: string;
@@ -23,6 +25,7 @@ export interface InteractiveVariableDefinition {
   options: readonly { value: string; label: string; source: string }[];
   placeholder?: string;
   source?: string;
+  backend?: AgentBackend;
   secretName?: ManagedSecretName;
 }
 
@@ -232,6 +235,13 @@ function modelOptionsFor(
   return mergeOptions(action, localChoices);
 }
 
+function backendForVariable(name: string): AgentBackend | undefined {
+  if (name.startsWith("CODEX_")) return "codex";
+  if (name.startsWith("CLAUDE_")) return "claude";
+  if (name.startsWith("CODEBUDDY_")) return "codebuddy";
+  return undefined;
+}
+
 export function buildInteractiveDefinitions(
   definitions: readonly {
     name: string;
@@ -244,8 +254,10 @@ export function buildInteractiveDefinitions(
 ): InteractiveVariableDefinition[] {
   return definitions.map((definition) => {
     const currentValue = current.get(definition.name);
+    const backend = backendForVariable(definition.name);
     const base = {
       ...definition,
+      ...(backend === undefined ? {} : { backend }),
       ...(currentValue === undefined ? {} : { currentValue }),
     };
     if (definition.name === "AGENT_BACKEND") {
@@ -412,8 +424,27 @@ export function resolveInteractiveDecisions(
     }
     byName.set(decision.name, decision);
   }
+  const backendDefinition = definitions.find(
+    ({ name }) => name === "AGENT_BACKEND",
+  );
+  const backendDecision = byName.get("AGENT_BACKEND");
+  const configuredBackend =
+    backendDecision?.mode === "set" || backendDecision?.mode === "empty"
+      ? (backendDecision.value ?? "").trim()
+      : (
+          backendDefinition?.currentValue ??
+          backendDefinition?.suggestedValue ??
+          ""
+        ).trim();
+  const selectedBackend = configuredBackend || "codex";
   const updates: InteractiveUpdate[] = [];
   for (const definition of definitions) {
+    if (
+      definition.backend !== undefined &&
+      definition.backend !== selectedBackend
+    ) {
+      continue;
+    }
     const decision = byName.get(definition.name);
     const mode = decision?.mode ?? "default";
     if (mode === "skip") continue;

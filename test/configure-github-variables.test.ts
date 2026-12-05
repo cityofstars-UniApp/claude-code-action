@@ -253,7 +253,7 @@ test("interactive decisions reuse existing values and accept explicit changes", 
       { name: "AGENT_ARGS", description: "args" },
       { name: "AGENT_CONFIG", description: "config" },
     ],
-    new Map([["AGENT_BACKEND", "claude"]]),
+    new Map([["AGENT_BACKEND", "codex"]]),
   );
   expect(
     resolveInteractiveDecisions(definitions, [
@@ -323,16 +323,17 @@ test("organization repository selection is required and restricted to known repo
   ).toThrow("Unknown organization repository");
 });
 
-test("interactive page wires repository selection and backend-dependent models", () => {
+test("interactive page wires repository selection and backend-dependent variables", () => {
   const html = readFileSync(
     join(repositoryRoot, "scripts", "configure-github-variables.html"),
     "utf8",
   );
   expect(html).toContain("form.requestSubmit()");
   expect(html).toContain("function updateBackendFields()");
-  expect(html).toContain("CODEX_MAIN_MODEL");
-  expect(html).toContain("CLAUDE_MAIN_MODEL");
-  expect(html).toContain("CODEBUDDY_MODEL");
+  expect(html).toContain("definition.backend");
+  expect(html).toContain(
+    "!definition.backend || definition.backend === backend",
+  );
   expect(html).toContain("selectedRepositories()");
   expect(html).toContain('call("/api/apply", {');
   expect(html).toContain("repositories,");
@@ -345,6 +346,65 @@ test("interactive page wires repository selection and backend-dependent models",
   expect(html).not.toContain('definition.name + ".mode"');
   expect(html).toContain("valueControl.name = definition.name;");
   expect(html).toContain("grid-template-columns: 20px minmax(0, 1fr)");
+});
+
+test("backend-specific interactive variables carry backend ownership", () => {
+  const definitions = buildInteractiveDefinitions(
+    [
+      { name: "AGENT_BACKEND", description: "backend" },
+      { name: "CODEX_MAIN_MODEL", description: "codex model" },
+      {
+        name: "CODEBUDDY_INTERNET_ENVIRONMENT",
+        description: "codebuddy network environment",
+      },
+    ],
+    new Map(),
+  );
+  expect(definitions.map(({ name, backend }) => ({ name, backend }))).toEqual([
+    { name: "AGENT_BACKEND", backend: undefined },
+    { name: "CODEX_MAIN_MODEL", backend: "codex" },
+    { name: "CODEBUDDY_INTERNET_ENVIRONMENT", backend: "codebuddy" },
+  ]);
+});
+
+test("interactive decisions ignore variables owned by inactive backends", () => {
+  const variableDefinitions = [
+    { name: "AGENT_BACKEND", description: "backend" },
+    {
+      name: "CODEBUDDY_INTERNET_ENVIRONMENT",
+      description: "codebuddy network environment",
+      suggestedValue: "internal",
+    },
+  ];
+  const defaultBackend = buildInteractiveDefinitions(
+    variableDefinitions,
+    new Map(),
+  );
+  expect(
+    resolveInteractiveDecisions(defaultBackend, [
+      { name: "AGENT_BACKEND", mode: "default" },
+      {
+        name: "CODEBUDDY_INTERNET_ENVIRONMENT",
+        mode: "set",
+        value: "internal",
+      },
+    ]),
+  ).toEqual([]);
+
+  const codebuddyBackend = buildInteractiveDefinitions(
+    variableDefinitions,
+    new Map([["AGENT_BACKEND", "codebuddy"]]),
+  );
+  expect(
+    resolveInteractiveDecisions(codebuddyBackend, [
+      { name: "AGENT_BACKEND", mode: "default" },
+      {
+        name: "CODEBUDDY_INTERNET_ENVIRONMENT",
+        mode: "set",
+        value: "internal",
+      },
+    ]),
+  ).toEqual([{ name: "CODEBUDDY_INTERNET_ENVIRONMENT", value: "internal" }]);
 });
 
 test("CodeBuddy CN choices include the current domestic CLI catalog", () => {
