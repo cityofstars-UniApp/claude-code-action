@@ -103,7 +103,7 @@ There is no write, delete, shell, test, build, install, network, or Git-mutation
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Codex     | Read-only sandbox; shell, unified execution, apply-patch, web search, hooks, apps, plugins, and native subagents are disabled; only the five context tools are approved. |
 | Claude    | `dontAsk`, empty built-in tool set, strict MCP config, only the five context tools, and no `Agent`, `Task`, `ToolSearch`, or conversation tool.                          |
-| CodeBuddy | `dontAsk`, empty built-in tool set, strict MCP config, only the five context tools, and no `Agent`, `Task`, or `ToolSearch`.                                             |
+| CodeBuddy | `dontAsk`, strict MCP config, only the five context tools through fixed `ToolSearch`/`DeferExecuteTool` wrappers, and no `Agent` or `Task`.                              |
 
 If a pinned backend cannot enforce the required tool surface, repository mode fails in the `tool-policy` stage before credentials are used for a model request.
 
