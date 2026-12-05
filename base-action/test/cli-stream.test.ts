@@ -182,6 +182,9 @@ test("repository context restricts every backend to the fixed MCP tools", () => 
   expect(codex).toContain(
     'mcp_servers.review_context.enabled_tools=["list_files","search_text","read_file","list_review_files","read_review_file"]',
   );
+  expect(codex).toContain(
+    'mcp_servers.review_context.default_tools_approval_mode="approve"',
+  );
   expect(codex).not.toContain("danger-full-access");
   const finalAgentsEnabled = codex
     .map((value, index) => ({ value, index }))
