@@ -300,6 +300,29 @@ describe("gateway catalog builders", () => {
     ]);
   });
 
+  test("repository review disables Codex shell, apply-patch and multi-agent metadata", () => {
+    const single = resolveModelPair("codex", allin, allin);
+    const [metadata] = buildCodexModelCatalog(single, {
+      repositoryContext: true,
+    });
+    expect(metadata).toMatchObject({
+      slug: "gpt-6.2-sol",
+      shell_type: "disabled",
+      multi_agent_version: "disabled",
+      supports_search_tool: false,
+    });
+    expect(
+      Object.prototype.hasOwnProperty.call(
+        metadata as unknown as Record<string, unknown>,
+        "apply_patch_tool_type",
+      ),
+    ).toBe(false);
+    expect(
+      (single.main.metadata as unknown as Record<string, unknown>)
+        .apply_patch_tool_type,
+    ).toBe("freeform");
+  });
+
   test("rejects protocol mismatches", () => {
     const responses = resolveModelPair("codex", allin, allin);
     const messages = resolveModelPair("claude", deepseek, deepseek);
