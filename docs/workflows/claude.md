@@ -14,9 +14,9 @@
 
 <!-- END GENERATED: workflow-triggers -->
 
-Every Agent job first requires GitHub actor ID `147187107` (`Cityofstarso-O`) and requires the triggering actor to match the initial actor. Other users, collaborators, bots, GitHub Apps, fork PRs, and reruns by another actor stop before runner allocation. The workflow-level condition then requires `@agent` in an Issue comment or PR review body. Ordinary Issue comments, PR mentions, and submitted PR reviews select `AGENT_BACKEND`; an empty value means `codex`. There is no legacy Issue-event or direct-provider path.
+Every sensitive Agent job first requires GitHub actor ID `147187107` (`Cityofstarso-O`) and requires the triggering actor to match the initial actor. Other users, collaborators, bots, GitHub Apps, and reruns by another actor stop before runner allocation. The workflow-level condition then requires `@agent` in an Issue comment or PR review body. Ordinary Issue comments, PR mentions, and submitted PR reviews select `AGENT_BACKEND`; an empty value means `codex`. There is no legacy Issue-event or direct-provider path.
 
-The `fork-check` job resolves PR identity before any agent job starts. Same-repository PRs continue and fork PRs stop. The Action independently rechecks the owner ID, event, trigger phrase, fork state, and repository restrictions.
+The read-only `fork-check` job runs on `ubuntu-latest` to resolve PR identity. An owner-triggered mention on a fork PR may start this preflight, but the job has only `pull-requests: read` and never checks out code. Same-repository PRs continue; fork PRs stop before any sensitive Agent job, model execution, or publication. The Action independently rechecks the owner ID, event, trigger phrase, fork state, and repository restrictions.
 
 ## Jobs and permissions
 
