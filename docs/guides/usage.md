@@ -22,19 +22,7 @@ For the variable, input, and CLI-argument mapping, see [Repository variables](co
 
 ## Local development
 
-Use one Git worktree and branch per change. See the [development environment](development-environment.md) for required tools and platform boundaries. Work in the worktree on your machine, run the repository checks, and push the branch only when it is ready for a pull request. This is local development, not a self-hosted execution path for GitHub jobs.
-
-```bash
-git worktree add ../claude-code-action-my-change -b work/my-change
-cd ../claude-code-action-my-change
-bun test
-bun run typecheck
-bun run format:check
-bun run docs:check
-python .github/scripts/check_workflow_hardening.py
-# After committing the change:
-git push -u origin work/my-change
-```
+Use one local worktree and branch per change, then run the checks before opening a PR. Worktree location and the complete toolchain/check reference are owned by the [Development environment](development-environment.md) guide. This is local development, not a self-hosted execution path for GitHub jobs.
 
 ## Direct root Action usage
 

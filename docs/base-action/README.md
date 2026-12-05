@@ -9,3 +9,7 @@ The shared runner owns normalized artifacts, lifecycle, cancellation, cleanup, a
 ## Backends
 
 See the [backend index](backend/README.md) for provider-specific model and CLI configuration.
+
+## References
+
+- [Diagnostics and artifacts](diagnostics.md)

@@ -23,7 +23,7 @@ All Agent entry points use the managed runner. `agent_backend` defaults to `code
 | Root Action contract and lifecycle                     | `action.yml`, `src/entrypoints/run.ts`                                                                                   |
 | Managed installation, isolation, timeout, cancellation | `src/managed-agent.ts`, `base-action/src/run-agent.ts`, `base-action/src/runtime/`                                       |
 | Model catalog, role routing, gateways                  | `src/providers/model-routing.ts`, `src/providers/model-catalog.json`, `src/codex/`, `src/claude/`                        |
-| Diagnostics                                            | `src/diagnostics/`, `docs/base-action/diagnostics.md`                                                                    |
+| Diagnostics                                            | `src/diagnostics/`, [diagnostics reference](docs/base-action/diagnostics.md)                                             |
 | PR review, comments, tracking, task branches           | `src/github/pr-agent-review.ts`, `src/entrypoints/update-comment-link.ts`, `src/github/operations/agent-task-changes.ts` |
 | Deterministic tests and CI                             | `test/`, `base-action/test/`, `.github/workflows/managed-agent-tests.yml`, `.github/workflows/ci.yml`                    |
 | Operator configuration                                 | `docs/guides/configuration.md`, `docs/setup.md`, `docs/security.md`                                                      |
@@ -49,7 +49,6 @@ All Agent entry points use the managed runner. `agent_backend` defaults to `code
 
 ## Verification
 
-- Local fixtures cover GitHub operations, gateways, managed CLI lifecycle, diagnostics, generated documentation, and workflow hardening.
-- Run `bun test`, `bun run typecheck`, `bun run format:check`, and `bun run docs:check`; run `bun run docs:generate` after changing generated documentation sources.
-- Run `python .github/scripts/check_workflow_hardening.py` after workflow or Action changes.
+- Use the [development environment](docs/guides/development-environment.md#local-checks) as the single source for tool versions and local check commands.
+- Run the relevant focused tests first, then the complete repository checks before committing.
 - Report exactly what ran. Local fixtures and skipped jobs are not hosted acceptance. Current pending acceptance is tracked in Issue #6; future managed structured output, settings, and MCP support is tracked in Issue #10.

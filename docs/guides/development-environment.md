@@ -18,12 +18,15 @@ Docker, `act`, a GitHub runner, provider API keys, and a live model account are 
 - Develop on `codex`; `main` is the upstream-aligned reference.
 - Use one local worktree per change.
 - Create the worktree from `codex` and keep the main checkout clean.
+- Any path outside the main checkout is acceptable; a sibling directory is only one example.
+- Codex-managed sessions may use their own worktree root instead of placing the worktree next to the repository.
 - Push the worktree branch for a PR against `codex`.
 
 ```bash
 git switch codex
-git worktree add -b work/my-change ../claude-code-action-my-change codex
-cd ../claude-code-action-my-change
+WORKTREE_PATH="/absolute/path/to/claude-code-action-my-change"
+git worktree add -b work/my-change "$WORKTREE_PATH" codex
+cd "$WORKTREE_PATH"
 ```
 
 ## Install dependencies

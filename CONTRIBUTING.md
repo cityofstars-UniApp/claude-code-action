@@ -4,22 +4,9 @@ Use `codex` as the development base. The `main` branch is kept as an upstream-al
 
 ## Work locally
 
-Create a separate worktree for each change. See [Development environment](docs/guides/development-environment.md) for tool versions and platform boundaries. Install the root dependencies with Bun before running the checks; the checks themselves do not require Docker, `act`, a model key, or a GitHub runner.
+Use `codex` as the base and create one local worktree per change. The path can be anywhere outside the main checkout, including a Codex-managed worktree root. Follow the [Development environment](docs/guides/development-environment.md) for tool versions, dependency installation, local checks, documentation generation, and platform boundaries.
 
-```bash
-git worktree add -b work/my-change ../claude-code-action-my-change codex
-cd ../claude-code-action-my-change
-bun install --frozen-lockfile
-bun test
-bun run typecheck
-bun run format:check
-bun run docs:check
-python .github/scripts/check_workflow_hardening.py
-```
-
-If a documentation source changes, run `bun run docs:generate` and review the generated diff. For workflow changes, also run the [workflow hardening check](docs/workflows/workflow-hardening.md). If a change touches the shared runtime, follow the [shared library checks](base-action/CONTRIBUTING.md#local-checks) as well.
-
-Review the diff, commit the intended files, and push the worktree branch when it is ready for a PR against `codex`. Do not include local discussion drafts, credentials, or temporary test output.
+Review the diff, commit only intended files, and push the worktree branch when it is ready for a PR against `codex`. Do not include local discussion drafts, credentials, or temporary test output.
 
 ## Verification scope
 

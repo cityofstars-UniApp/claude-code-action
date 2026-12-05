@@ -105,8 +105,6 @@ const HOST_REQUIRED =
 /**
  * Candidate registry check. The registry is authoritative: no entry is
  * qualified, so the production path stays closed until evidence exists.
- * Deliberately duplicated from `base-action/src/index.ts` rather than sharing a
- * mutable qualification flag.
  */
 export function isRegistryBackendQualified(
   backend: BackendId,
