@@ -5,7 +5,10 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 import { createAgentTaskWorkspace } from "./operations/agent-task-changes";
-import type { PrAgentReviewSnapshot } from "./pr-agent-review";
+import {
+  renderPrAgentDiffHeader,
+  type PrAgentReviewSnapshot,
+} from "./pr-agent-review";
 
 const execFileAsync = promisify(execFile);
 
@@ -83,16 +86,22 @@ async function canonicalDirectory(
   }
 }
 
-async function hasCommit(repositoryCwd: string, sha: string): Promise<boolean> {
+async function hasCommit(
+  repositoryCwd: string,
+  sha: string,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
   try {
     await execFileAsync("git", ["cat-file", "-e", `${sha}^{commit}`], {
       cwd: repositoryCwd,
       encoding: "utf8",
       maxBuffer: 64 * 1024,
       timeout: 30_000,
+      signal,
     });
     return true;
   } catch {
+    throwIfAborted(signal);
     return false;
   }
 }
@@ -116,8 +125,9 @@ async function fetchCommit(
   fullName: string,
   sha: string,
   githubToken: string,
+  signal: AbortSignal | undefined,
 ): Promise<void> {
-  if (await hasCommit(repositoryCwd, sha)) return;
+  if (await hasCommit(repositoryCwd, sha, signal)) return;
   const authorization = Buffer.from(
     `x-access-token:${githubToken}`,
     "utf8",
@@ -139,12 +149,14 @@ async function fetchCommit(
         encoding: "utf8",
         maxBuffer: 1024 * 1024,
         timeout: 120_000,
+        signal,
       },
     );
   } catch {
+    throwIfAborted(signal);
     fail("an exact pull request review commit could not be fetched");
   }
-  if (!(await hasCommit(repositoryCwd, sha))) {
+  if (!(await hasCommit(repositoryCwd, sha, signal))) {
     fail("the fetched pull request review commit did not match the locked SHA");
   }
 }
@@ -153,6 +165,51 @@ type SnapshotUsage = {
   entries: number;
   bytes: number;
 };
+
+async function preflightCommitUsage(
+  repositoryCwd: string,
+  sha: string,
+  usage: SnapshotUsage,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  let output: string;
+  try {
+    ({ stdout: output } = await execFileAsync(
+      "git",
+      ["ls-tree", "-l", "-r", "-z", sha],
+      {
+        cwd: repositoryCwd,
+        encoding: "utf8",
+        maxBuffer: 128 * 1024 * 1024,
+        timeout: 60_000,
+        signal,
+      },
+    ));
+  } catch {
+    throwIfAborted(signal);
+    fail("a repository snapshot tree could not be inspected");
+  }
+  for (const record of output.split("\0")) {
+    if (!record) continue;
+    const tab = record.indexOf("\t");
+    if (tab < 0) fail("Git returned an invalid repository tree");
+    const fields = record.slice(0, tab).trim().split(/\s+/);
+    if (fields.length !== 4) fail("Git returned an invalid repository tree");
+    const [, type, , sizeText] = fields;
+    if (type === "commit") continue;
+    if (type !== "blob" || !sizeText || !/^[0-9]+$/.test(sizeText)) {
+      fail("Git returned an unsupported repository tree entry");
+    }
+    usage.entries += 1;
+    usage.bytes += Number(sizeText);
+    if (usage.entries > MAX_REPOSITORY_CONTEXT_ENTRIES) {
+      fail("the repository snapshot exceeds its entry budget");
+    }
+    if (usage.bytes > MAX_REPOSITORY_CONTEXT_BYTES) {
+      fail("the repository snapshot exceeds its byte budget");
+    }
+  }
+}
 
 async function inspectSnapshot(
   root: string,
@@ -243,7 +300,7 @@ async function writeReviewArtifacts(
     if (file.patch === null) continue;
     await writeFile(
       join(patchesPath, patchFileName(index, file.path)),
-      `diff --git a/${file.path} b/${file.path}\n--- a/${file.path}\n+++ b/${file.path}\n${file.patch}\n`,
+      `${renderPrAgentDiffHeader(file)}\n${file.patch}\n`,
       { flag: "wx", mode: 0o600 },
     );
   }
@@ -255,6 +312,13 @@ export async function materializePrReviewRepositoryContext(
   throwIfAborted(options.signal);
   if (options.snapshot.contextMode !== "repository") {
     fail("repository context requires repository mode");
+  }
+  if (
+    options.snapshot.headRepository.id !== options.snapshot.repository.id ||
+    options.snapshot.headRepository.fullName.toLowerCase() !==
+      options.snapshot.repository.fullName.toLowerCase()
+  ) {
+    fail("repository context does not support fork pull requests");
   }
   if (!options.githubToken) fail("the host GitHub token is unavailable");
   const repositoryCwd = await canonicalDirectory(
@@ -278,6 +342,7 @@ export async function materializePrReviewRepositoryContext(
     options.snapshot.repository.fullName,
     options.snapshot.headSha,
     options.githubToken,
+    options.signal,
   );
   throwIfAborted(options.signal);
   await fetchCommit(
@@ -285,19 +350,36 @@ export async function materializePrReviewRepositoryContext(
     options.snapshot.repository.fullName,
     options.snapshot.baseSha,
     options.githubToken,
+    options.signal,
   );
   throwIfAborted(options.signal);
+
+  const preflightUsage: SnapshotUsage = { entries: 0, bytes: 0 };
+  await preflightCommitUsage(
+    repositoryCwd,
+    options.snapshot.headSha,
+    preflightUsage,
+    options.signal,
+  );
+  await preflightCommitUsage(
+    repositoryCwd,
+    options.snapshot.baseSha,
+    preflightUsage,
+    options.signal,
+  );
 
   await createAgentTaskWorkspace(
     repositoryCwd,
     headPath,
     options.snapshot.headSha,
+    options.signal,
   );
   throwIfAborted(options.signal);
   await createAgentTaskWorkspace(
     repositoryCwd,
     basePath,
     options.snapshot.baseSha,
+    options.signal,
   );
   throwIfAborted(options.signal);
   await mkdir(reviewPath, { recursive: false, mode: 0o700 });

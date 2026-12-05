@@ -1117,6 +1117,125 @@ async function createRuntimeLayout(
   return { root, runtimeDir, home, installDir };
 }
 
+async function probeRepositoryContextServer(input: {
+  readonly sandboxRoot: string;
+  readonly home: string;
+  readonly runtimeDir: string;
+  readonly command: string;
+  readonly args: readonly string[];
+}): Promise<void> {
+  const child = spawnIsolatedCli({
+    workspace: input.sandboxRoot,
+    workspaceTarget: "/agent",
+    cwdTarget: "/agent/workspace",
+    home: input.home,
+    runtimeDir: input.runtimeDir,
+    command: input.command,
+    args: input.args,
+    env: {},
+    readOnly: true,
+  });
+  const expectedIds = new Set([1, 2, 3, 4]);
+  const responses = new Map<number, Record<string, unknown>>();
+  let pending = "";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const completed = new Promise<void>((resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error("timed out"));
+    }, 10_000);
+    child.process.stderr.resume();
+    child.process.stdout.setEncoding("utf8");
+    child.process.stdout.on("data", (chunk: string) => {
+      pending += chunk;
+      const lines = pending.split("\n");
+      pending = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          const value = JSON.parse(line) as unknown;
+          if (typeof value !== "object" || value === null) continue;
+          const record = value as Record<string, unknown>;
+          if (
+            typeof record.id === "number" &&
+            expectedIds.has(record.id) &&
+            !responses.has(record.id)
+          ) {
+            responses.set(record.id, record);
+            if (responses.size === expectedIds.size) resolve();
+          }
+        } catch {
+          reject(new Error("invalid protocol output"));
+        }
+      }
+    });
+    child.process.once("error", () => reject(new Error("process error")));
+    child.exited.then(({ code }) => {
+      if (responses.size !== expectedIds.size) {
+        reject(new Error(`server exited ${code ?? "without code"}`));
+      }
+    });
+  });
+  const messages = [
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2024-11-05",
+        capabilities: {},
+        clientInfo: { name: "managed-host-probe", version: "1.0.0" },
+      },
+    },
+    { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
+    {
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: {
+        name: "list_files",
+        arguments: { revision: "head", path: "", depth: 0 },
+      },
+    },
+    {
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: {
+        name: "read_review_file",
+        arguments: { path: "changes.diff", start_line: 1, end_line: 5 },
+      },
+    },
+  ];
+  child.process.stdin.end(
+    messages.map((message) => JSON.stringify(message)).join("\n") + "\n",
+  );
+  try {
+    await completed;
+    const list = responses.get(2)?.result as
+      | { tools?: Array<{ name?: unknown }> }
+      | undefined;
+    const names = (list?.tools ?? [])
+      .map((tool) => tool.name)
+      .filter((name): name is string => typeof name === "string")
+      .sort();
+    if (
+      names.join(",") !==
+      "list_files,list_review_files,read_file,read_review_file,search_text"
+    ) {
+      throw new Error("unexpected tool list");
+    }
+    for (const id of [3, 4]) {
+      const result = responses.get(id)?.result as
+        | { isError?: unknown }
+        | undefined;
+      if (result?.isError === true) throw new Error("tool probe failed");
+    }
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    await child.terminate().catch(() => {});
+  }
+}
+
 function createManagedBackend(
   pin: ManagedAgentPin,
   profile: ManagedAgentProfile,
@@ -1310,6 +1429,19 @@ function createManagedBackend(
           approvedTools: repositoryContext.allowedTools,
         };
         diagnosticContext.phase = "tool-policy";
+        try {
+          await probeRepositoryContextServer({
+            sandboxRoot: sandboxRoot!,
+            home: layout.home,
+            runtimeDir: layout.runtimeDir,
+            command: mcpCommand,
+            args: mcpArgs,
+          });
+        } catch {
+          throw unsupportedPolicy(
+            "repository-context tool policy could not be verified",
+          );
+        }
       }
       await probeExecutableVersion(
         entry.executablePath,

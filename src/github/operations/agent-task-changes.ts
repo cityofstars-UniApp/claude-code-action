@@ -165,7 +165,10 @@ function runGit(args: string[], options: GitOptions): Promise<Buffer> {
   });
 }
 
-async function resolveRepository(cwd: string): Promise<string> {
+async function resolveRepository(
+  cwd: string,
+  signal?: AbortSignal,
+): Promise<string> {
   let repository: string;
   try {
     repository = await fs.realpath(resolve(cwd));
@@ -177,7 +180,7 @@ async function resolveRepository(cwd: string): Promise<string> {
   if (!stat.isDirectory()) fail("cwd is not a directory");
 
   try {
-    await runGit(["rev-parse", "--git-dir"], { cwd: repository });
+    await runGit(["rev-parse", "--git-dir"], { cwd: repository, signal });
   } catch {
     fail("cwd is not a Git checkout");
   }
@@ -191,6 +194,7 @@ function validObjectId(value: string): boolean {
 async function resolveBaseCommit(
   cwd: string,
   baseSha: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   if (!validObjectId(baseSha)) fail("baseSha must be a full Git object ID");
 
@@ -199,7 +203,7 @@ async function resolveBaseCommit(
     commit = (
       await runGit(
         ["rev-parse", "--verify", "--end-of-options", `${baseSha}^{commit}`],
-        { cwd },
+        { cwd, signal },
       )
     )
       .toString("ascii")
@@ -280,12 +284,14 @@ function parseTree(output: Buffer): TreeEntry[] {
 async function readBlobs(
   cwd: string,
   entries: TreeEntry[],
+  signal?: AbortSignal,
 ): Promise<Map<string, Buffer>> {
   const oids = [...new Set(entries.map(({ oid }) => oid))];
   if (oids.length === 0) return new Map();
 
   const output = await runGit(["cat-file", "--batch"], {
     cwd,
+    signal,
     input: `${oids.join("\n")}\n`,
   });
   const blobs = new Map<string, Buffer>();
@@ -472,21 +478,28 @@ export async function createAgentTaskWorkspace(
   cwd: string,
   workspace: string,
   baseSha: string,
+  signal?: AbortSignal,
 ): Promise<void> {
-  const repository = await resolveRepository(cwd);
-  const commit = await resolveBaseCommit(repository, baseSha);
+  throwIfAborted(signal);
+  const repository = await resolveRepository(cwd, signal);
+  const commit = await resolveBaseCommit(repository, baseSha, signal);
   const tree = parseTree(
-    await runGit(["ls-tree", "-r", "-z", commit], { cwd: repository }),
+    await runGit(["ls-tree", "-r", "-z", commit], {
+      cwd: repository,
+      signal,
+    }),
   );
 
   if (tree.some(({ mode }) => mode === "120000")) {
     fail("committed tree contains a symbolic link");
   }
   const files = tree.filter(({ mode }) => mode !== "160000");
-  const blobs = await readBlobs(repository, files);
+  const blobs = await readBlobs(repository, files, signal);
+  throwIfAborted(signal);
   const destination = await prepareEmptyWorkspace(workspace);
 
   for (const entry of files) {
+    throwIfAborted(signal);
     const blob = blobs.get(entry.oid)!;
     const target = join(destination, ...entry.path.split("/"));
     await fs.mkdir(dirname(target), { recursive: true });
@@ -530,8 +543,8 @@ export async function publishAgentTaskChanges({
     fail("branch is not a valid branch name");
   }
 
-  const repository = await resolveRepository(cwd);
-  const commit = await resolveBaseCommit(repository, baseSha);
+  const repository = await resolveRepository(cwd, signal);
+  const commit = await resolveBaseCommit(repository, baseSha, signal);
   const workspaceRoot = resolve(workspace);
   throwIfAborted(signal);
 

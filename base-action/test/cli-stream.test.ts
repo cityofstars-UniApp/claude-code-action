@@ -174,6 +174,7 @@ test("repository context restricts every backend to the fixed MCP tools", () => 
     model: "gpt-6.2-sol",
     readOnly: true,
     repositoryContext: context,
+    codexConfigOverrides: ["-c", "agents.enabled=true"],
   });
   expect(codex).toContain("features.shell_tool=false");
   expect(codex).toContain("features.unified_exec=false");
@@ -182,6 +183,11 @@ test("repository context restricts every backend to the fixed MCP tools", () => 
     'mcp_servers.review_context.enabled_tools=["list_files","search_text","read_file","list_review_files","read_review_file"]',
   );
   expect(codex).not.toContain("danger-full-access");
+  const finalAgentsEnabled = codex
+    .map((value, index) => ({ value, index }))
+    .filter(({ value }) => value.startsWith("agents.enabled="))
+    .at(-1)?.value;
+  expect(finalAgentsEnabled).toBe("agents.enabled=false");
 
   const claude = agentCliArguments("claude", {
     model: "claude-test",
