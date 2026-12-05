@@ -24,13 +24,13 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 **Action calls**
 
-| Job / step                              | Action reference                                                   | Declared condition                                     |
-| --------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------ |
-| `review` / Checkout the default branch  | `actions/checkout@v6`                                              | —                                                      |
-| `review` / `claude`<br>Run Claude Code  | `cityofstars-UniApp/claude-code-action@codex`                      | `steps.select.outputs.backend == 'claude'`             |
-| `review` / `codex`<br>Run Codex         | `cityofstars-UniApp/claude-code-action@codex`                      | `steps.select.outputs.backend == 'codex'`              |
-| `review` / `codebuddy`<br>Run CodeBuddy | `cityofstars-UniApp/claude-code-action@codex`                      | `steps.select.outputs.backend == 'codebuddy'`          |
-| `review` / Upload agent diagnostics     | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02` | `${{ always() && steps.select.outcome == 'success' }}` |
+| Job / step                              | Action reference                                                                 | Declared condition                                     |
+| --------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `review` / Checkout the default branch  | `actions/checkout@v6`                                                            | —                                                      |
+| `review` / `claude`<br>Run Claude Code  | `cityofstars-UniApp/claude-code-action@51ff16b9f84ec01b8000bcf08e4a3e9957ec830d` | `steps.select.outputs.backend == 'claude'`             |
+| `review` / `codex`<br>Run Codex         | `cityofstars-UniApp/claude-code-action@51ff16b9f84ec01b8000bcf08e4a3e9957ec830d` | `steps.select.outputs.backend == 'codex'`              |
+| `review` / `codebuddy`<br>Run CodeBuddy | `cityofstars-UniApp/claude-code-action@51ff16b9f84ec01b8000bcf08e4a3e9957ec830d` | `steps.select.outputs.backend == 'codebuddy'`          |
+| `review` / Upload agent diagnostics     | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}` |
 
 <!-- END GENERATED: workflow-jobs -->
 

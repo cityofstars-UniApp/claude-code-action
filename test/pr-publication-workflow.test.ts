@@ -78,3 +78,19 @@ test("PR mention publishes diagnostics on failure", () => {
     );
   }
 });
+
+test("pins every repository Action call to one full commit", () => {
+  for (const filename of ["claude.yml", "claude-review.yml"]) {
+    const workflow = read(filename);
+    const refs = Object.values(workflow.jobs ?? {})
+      .flatMap((job) => job.steps ?? [])
+      .map((step) => step.uses ?? "")
+      .filter((value) =>
+        value.startsWith("cityofstars-UniApp/claude-code-action@"),
+      );
+    expect(refs.length).toBeGreaterThan(0);
+    const revisions = refs.map((value) => value.split("@").at(-1));
+    expect(new Set(revisions).size).toBe(1);
+    expect(revisions[0]).toMatch(/^[0-9a-f]{40}$/);
+  }
+});
