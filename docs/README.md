@@ -1,5 +1,7 @@
 # Documentation
 
+New sessions and contributors start at [AGENTS.md](../AGENTS.md). The pages below are the deeper reference for the managed-only execution path.
+
 ## Run the Action
 
 | Task                                                                      | Guide                                                                  |
@@ -15,7 +17,7 @@
 - Browse the [workflow reference](workflows/README.md) for triggers, permissions, and execution steps.
 - Look up the [Action interfaces](actions/README.md) for public inputs, outputs, and runtime mappings.
 - See the [shared execution library](base-action/README.md) and [backend index](base-action/backend/README.md) for managed CLI details.
-- Follow the workflow, root Action, managed CLI, and SDK paths in the [multi-backend architecture](architecture.md).
+- Follow the workflow, root Action, managed CLI, and shared runtime paths in the [multi-backend architecture](architecture.md).
 - Check trust boundaries, credential handling, and publication rules in [Security](security.md).
 - Check the [managed execution contract](base-action/README.md).
 
@@ -33,6 +35,6 @@ Hosted acceptance has passed on `ubuntu-24.04-firewall` for these paths:
 - Codex PR mention run [47480908818](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47480908818): `github-actions[bot]` published one conversation reply with one host-generated head marker; encoded model content could not forge an additional marker.
 - Stale-head run [47481098111](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47481098111): publication was rejected after the PR head moved, no review was created, and `publication.json` recorded `status: stale` with phase `publish`.
 
-Claude PR/review publication, reusable prompt tasks, task-branch delivery with file changes, and broader multi-agent topologies remain pending. The catalog contains `allin-ai/gpt-6.2-sol` for Responses and `opencode/deepseek-v4.1-flash` for Responses and Messages. No Allin Claude Messages model is registered because its exact ID is unverified.
+Claude PR/review publication, reusable prompt tasks, and changed-file task-branch delivery remain pending and are tracked in Issue #6. Managed structured output, custom settings, and MCP support are not implemented yet; they are tracked in Issue #10. The catalog contains `allin-ai/gpt-6.2-sol` for Responses and `opencode/deepseek-v4.1-flash` for Responses and Messages. No Allin Claude Messages model is registered because its exact ID is unverified.
 
 The [caller example](../examples/agent-run.yml) pins the reviewed reusable workflow revision whose contract it uses. Upgrade it separately after the workflow and Action revisions have passed local checks.

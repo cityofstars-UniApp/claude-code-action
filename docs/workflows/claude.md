@@ -14,7 +14,7 @@
 
 <!-- END GENERATED: workflow-triggers -->
 
-The workflow-level condition requires `@agent` in the comment or review body, or in an Issue title or body. Ordinary Issue comments, PR mentions, and submitted PR reviews select `AGENT_BACKEND`; an empty value means `codex`. The legacy `issues.opened` and `issues.assigned` events continue through the direct Claude compatibility path.
+The workflow-level condition requires `@agent` in an Issue comment or PR review body. Ordinary Issue comments, PR mentions, and submitted PR reviews select `AGENT_BACKEND`; an empty value means `codex`. There is no legacy Issue-event or direct-provider path.
 
 The `fork-check` job resolves PR identity before any agent job starts. Same-repository PRs continue. Fork PRs stop. The Action separately validates the event, trigger phrase, actor permissions, and repository restrictions.
 
@@ -67,7 +67,7 @@ Codex and Claude accept provider/model role references. Both main and subagent r
 
 The catalog currently has no verified Allin Claude main-model ID. Claude custom runs fail until a reviewed Messages-capable catalog entry is added. `opencode/deepseek-v4.1-flash` is the current Messages-capable entry.
 
-See the [root Action reference](../actions/root-action.md#inputs-and-runtime-mapping) for input defaults and environment mappings. See [Configuration](../guides/configuration.md#model-selection) for the full routing table.
+See the [root Action reference](../actions/root-action.md#inputs) for input defaults and environment mappings. See [Configuration](../guides/configuration.md#model-selection) for the full routing table.
 
 ## Results
 

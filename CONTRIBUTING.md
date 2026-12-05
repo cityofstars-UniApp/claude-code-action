@@ -14,9 +14,10 @@ bun test
 bun run typecheck
 bun run format:check
 bun run docs:check
+python .github/scripts/check_workflow_hardening.py
 ```
 
-If a documentation source changes, run `bun run docs:generate` and review the generated diff. For workflow changes, also run the [workflow hardening check](docs/workflows/workflow-hardening.md). If a change touches the standalone package or shared runtime, follow the [Base Action checks](base-action/CONTRIBUTING.md#local-checks) as well.
+If a documentation source changes, run `bun run docs:generate` and review the generated diff. For workflow changes, also run the [workflow hardening check](docs/workflows/workflow-hardening.md). If a change touches the shared runtime, follow the [shared library checks](base-action/CONTRIBUTING.md#local-checks) as well.
 
 Review the diff, commit the intended files, and push the worktree branch when it is ready for a PR against `codex`. Do not include local discussion drafts, credentials, or temporary test output.
 

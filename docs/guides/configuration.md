@@ -95,7 +95,7 @@ All managed roots use the built-in job `GITHUB_TOKEN`. The gateway host keeps pr
 
 - [Issue and PR workflow settings](../workflows/claude.md#settings-and-action-calls)
 - [Reusable workflow inputs](../workflows/agent-run.md#workflow-call-contract) and [credentials](../workflows/agent-run.md#credential-routing)
-- [Root Action inputs and runtime mapping](../actions/root-action.md#inputs-and-runtime-mapping)
+- [Root Action inputs and runtime mapping](../actions/root-action.md#inputs)
 - [Backend CLI arguments and credentials](../base-action/backend/README.md)
 
 ## Configuration traces
@@ -113,4 +113,6 @@ All managed roots use the built-in job `GITHUB_TOKEN`. The gateway host keeps pr
 3. Because the providers differ, the host starts the loopback Responses gateway. Codex receives the main native model, the local gateway URL, the generated catalog, and the OpenCode metadata as its default subagent model.
 4. The gateway routes main-model requests with `CODEX_MAIN_API_KEY` to Allin AI and subagent requests with `CODEX_SUBAGENT_API_KEY` to OpenCode Go. [Gateway routes and overrides](../base-action/backend/codex.md#managed-codex-responses-gateway)
 
-## Managed-only rule\n\nAll Agent workflows use the managed runner. Legacy direct-provider inputs are not part of the public interface.\n
+## Managed-only rule
+
+All Agent workflows use the managed runner. Legacy direct-provider inputs are not part of the public interface.

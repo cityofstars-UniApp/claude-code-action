@@ -1,20 +1,18 @@
-# Contributing to the standalone Base Action
+# Contributing to the shared execution library
 
-Develop this package inside the same repository and `codex` worktree as the root Action. It has its own manifest, lockfile, and installed dependencies. The root Action also imports shared TypeScript from this directory, so changes to that code can affect both entry points.
+`base-action/` is the internal TypeScript runtime imported directly by the root Action. It is not a standalone GitHub Action and has no separate composite entry point. Changes here can affect all managed backends.
 
 ## Local checks
 
 From the repository root:
 
 ```bash
-bun install --frozen-lockfile
-bun install --cwd base-action --frozen-lockfile --ignore-scripts --omit optional
-bun test --cwd base-action
-bun run --cwd base-action typecheck
-bun run --cwd base-action format:check
-bun test base-action/test/readme.test.ts
+bun test base-action/test
+bun run typecheck
+bun run format:check
+bun run docs:check
 ```
 
-For changes visible to the root Action, also run the relevant [root checks](../CONTRIBUTING.md#work-locally). Keep the standalone [input and output reference](README.md#inputs) aligned with this package's [Action metadata](action.yml).
+For changes visible to the root Action, also run the relevant [root checks](../CONTRIBUTING.md#work-locally) and workflow hardening.
 
-The explicit [SDK qualification harness](README.md#local-offline-verification) is separate from tests that mock modules. It uses real SDKs with fake CLIs and is not hosted acceptance. The old `test-local.sh` and `test-mcp-local.sh` scripts run live Claude compatibility checks; they are not prerequisites for local development. See [package implementation notes](CLAUDE.md) for the contract and SDK constraints.
+The shared runtime owns contracts, artifact writing, CLI stream reduction, managed lifecycle, cleanup, and diagnostics. Provider-specific managed behavior lives in `src/managed-agent.ts` and `src/providers/`; do not add a standalone Action or a direct-provider compatibility path here.
