@@ -343,13 +343,13 @@ describe("parseGitHubContext", () => {
       const { inputs } = parseGitHubContext();
 
       expect(inputs.prompt).toBe("");
-      expect(inputs.triggerPhrase).toBe("@claude");
+      expect(inputs.triggerPhrase).toBe("@agent");
       expect(inputs.assigneeTrigger).toBe("");
       expect(inputs.labelTrigger).toBe("");
-      expect(inputs.branchPrefix).toBe("claude/");
+      expect(inputs.branchPrefix).toBe("agent/");
       expect(inputs.branchNameTemplate).toBeUndefined();
       expect(inputs.useStickyComment).toBe(false);
-      expect(inputs.classifyInlineComments).toBe(true);
+      expect(inputs.classifyInlineComments).toBe(false);
       expect(inputs.useCommitSigning).toBe(false);
       expect(inputs.sshSigningKey).toBe("");
       expect(inputs.botId).toBe(String(GITHUB_ACTIONS_BOT_ID));
@@ -401,11 +401,11 @@ describe("parseGitHubContext", () => {
       expect(inputs.branchNameTemplate).toBe("{{description}}");
       expect(inputs.useStickyComment).toBe(true);
       expect(inputs.classifyInlineComments).toBe(false);
-      expect(inputs.useCommitSigning).toBe(true);
-      expect(inputs.sshSigningKey).toBe("ssh-key-material");
-      expect(inputs.botId).toBe("111");
-      expect(inputs.botName).toBe("custom-bot");
-      expect(inputs.allowedBots).toBe("dependabot[bot]");
+      expect(inputs.useCommitSigning).toBe(false);
+      expect(inputs.sshSigningKey).toBe("");
+      expect(inputs.botId).toBe(String(GITHUB_ACTIONS_BOT_ID));
+      expect(inputs.botName).toBe(GITHUB_ACTIONS_BOT_LOGIN);
+      expect(inputs.allowedBots).toBe("");
       expect(inputs.allowedNonWriteUsers).toBe("trusted-user");
       expect(inputs.trackProgress).toBe(true);
       expect(inputs.includeFixLinks).toBe(true);

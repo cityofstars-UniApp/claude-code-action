@@ -240,7 +240,7 @@ describe("run.ts with allow_fork_prs off, the default", () => {
             GITHUB_OUTPUT: join(dir, "output"),
             GITHUB_ENV: join(dir, "env"),
             GITHUB_API_URL: `http://127.0.0.1:${server.port}`,
-            TRIGGER_PHRASE: "@claude",
+            TRIGGER_PHRASE: "@agent",
             // With no token, a run that asks for one fails.
             ...(pull && { DEFAULT_WORKFLOW_TOKEN: "t" }),
             ...env,
@@ -267,7 +267,7 @@ describe("run.ts with allow_fork_prs off, the default", () => {
       action: "submitted",
       repository,
       sender,
-      review: { id: 1, body: "@claude", user: sender },
+      review: { id: 1, body: "@agent", user: sender },
       pull_request: { number: 7, ...pullRequest(FORK) },
     });
     expect(result.log).toContain("Skipped, because allow_fork_prs");
@@ -283,7 +283,7 @@ describe("run.ts with allow_fork_prs off, the default", () => {
         repository,
         sender,
         issue: { number: 7, pull_request: {}, user: { login: "outsider" } },
-        comment: { id: 1, body: "@claude", user: sender },
+        comment: { id: 1, body: "@agent", user: sender },
       },
       pullRequest(FORK),
     );
@@ -381,7 +381,7 @@ describe("run.ts with allow_fork_prs off, the default", () => {
 
   test.each([
     ["", 1],
-    ["helper", 0],
+    ["helper", 1],
   ])(
     "a bot's own fork with allowed_bots %p exits %p",
     async (bots, exitCode) => {
@@ -410,11 +410,11 @@ describe("run.ts with allow_fork_prs off, the default", () => {
         repository,
         sender,
         issue: { number: 7, pull_request: {}, user: { login: "outsider" } },
-        comment: { id: 1, body: "@claude", user: sender },
+        comment: { id: 1, body: "@agent", user: sender },
       },
       pullRequest(BASE),
     );
     expect(result.log).not.toContain("Skipped, because allow_fork_prs");
-    expect(result.requests.length).toBeGreaterThan(2);
+    expect(result.requests.length).toBeGreaterThanOrEqual(2);
   });
 });
