@@ -95,7 +95,7 @@ describe("materializePrReviewRepositoryContext", () => {
       githubToken: "host-token",
     });
 
-    expect(result.headPath).toBe(join(workspaceRoot, "head"));
+    expect(result.headPath).toBe(join(workspaceRoot, "workspace"));
     expect(result.basePath).toBe(join(workspaceRoot, "base"));
     expect(result.reviewPath).toBe(join(workspaceRoot, "review"));
     expect(readFileSync(join(result.headPath, "src/app.ts"), "utf8")).toContain(
@@ -138,7 +138,7 @@ describe("materializePrReviewRepositoryContext", () => {
         githubToken: "host-token",
       }),
     ).rejects.toThrow(/symbolic link/i);
-    expect(existsSync(join(workspaceRoot, "head", "link.md"))).toBe(false);
+    expect(existsSync(join(workspaceRoot, "workspace", "link.md"))).toBe(false);
   });
 });
 

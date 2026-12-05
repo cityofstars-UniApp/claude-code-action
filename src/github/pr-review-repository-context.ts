@@ -329,7 +329,7 @@ export async function materializePrReviewRepositoryContext(
     options.workspaceRoot,
     "workspace root",
   );
-  const headPath = join(root, "head");
+  const headPath = join(root, "workspace");
   const basePath = join(root, "base");
   const reviewPath = join(root, "review");
   for (const path of [headPath, basePath, reviewPath]) {
