@@ -78,6 +78,21 @@ import {
 } from "../agent-execution";
 import { escapeConsoleOutput } from "../../base-action/src/log";
 
+export function selectedManagedPrContext(
+  inputs: Readonly<Record<string, string | undefined>>,
+  managedPr: string | undefined,
+): PrAgentReviewContextMode {
+  const value = (readActionInput(inputs, "managed_pr_context").value ??
+    "diff") as PrAgentReviewContextMode;
+  if (value !== "diff" && value !== "repository") {
+    throw new Error("managed_pr_context must be diff or repository");
+  }
+  if (managedPr === undefined && value !== "diff") {
+    throw new Error("managed_pr_context requires a managed PR mode");
+  }
+  return value;
+}
+
 export interface RunDependencies {
   readonly inputs?: Readonly<Record<string, string | undefined>>;
   readonly cwd?: string;
@@ -217,8 +232,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
   const actionInputs = dependencies.inputs ?? collectActionInputs(process.env);
   const cwd = dependencies.cwd ?? process.cwd();
   const managedPr = readActionInput(actionInputs, "managed_pr").value;
-  const managedPrContext = (readActionInput(actionInputs, "managed_pr_context")
-    .value ?? "diff") as PrAgentReviewContextMode;
+  const managedPrContext = selectedManagedPrContext(actionInputs, managedPr);
   assertRoutableAgentBackend(actionInputs);
   if (
     managedPr !== undefined &&
@@ -226,12 +240,6 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     managedPr !== "review"
   ) {
     throw new Error("managed_pr must be mention or review");
-  }
-  if (managedPrContext !== "diff" && managedPrContext !== "repository") {
-    throw new Error("managed_pr_context must be diff or repository");
-  }
-  if (managedPr === undefined && managedPrContext !== "diff") {
-    throw new Error("managed_pr_context requires a managed PR mode");
   }
   const managedBackend = selectedManagedBackend(actionInputs);
 

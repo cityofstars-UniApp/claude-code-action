@@ -381,6 +381,48 @@ describe("managed agent", () => {
     ).rejects.toMatchObject({ code: "INVALID_INPUT" });
   });
 
+  test("requires repository context to be read-only and sandbox-rooted", async () => {
+    const context = {
+      repository: "owner/repository",
+      number: 8,
+      headSha: "a".repeat(40),
+      baseSha: "b".repeat(40),
+      headPath: tmpdir(),
+      basePath: tmpdir(),
+      reviewPath: tmpdir(),
+      changedFiles: 1,
+      snapshotEntries: 1,
+      snapshotBytes: 1,
+      diffBytes: 1,
+      allowedTools: ["mcp__review_context__read_file"],
+    };
+    const base = {
+      backend: "codex" as const,
+      cwd: tmpdir(),
+      tempRoot: tmpdir(),
+      prompt: "task",
+      signal: new AbortController().signal,
+    };
+
+    await expect(
+      runManagedAgent({
+        ...base,
+        profile: "workspace-write",
+        sandboxRoot: tmpdir(),
+        repositoryContext: context,
+        inputs: {},
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    await expect(
+      runManagedAgent({
+        ...base,
+        profile: "read-only",
+        repositoryContext: context,
+        inputs: {},
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+  });
+
   test.each([
     "codex",
     "codebuddy",

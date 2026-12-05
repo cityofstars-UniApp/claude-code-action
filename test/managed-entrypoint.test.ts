@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   hasRepositoryCredentials,
   selectedManagedBackend,
+  selectedManagedPrContext,
 } from "../src/entrypoints/run";
 import { createMockContext } from "./mockContext";
 
@@ -39,4 +40,26 @@ describe("managed-only entrypoint defaults", () => {
       hasRepositoryCredentials(context, { OTHER_KEY: "placeholder" }),
     ).toBe(false);
   });
+});
+
+test("parses managed PR context without allowing it on ordinary tasks", () => {
+  expect(selectedManagedPrContext({}, "review")).toBe("diff");
+  expect(
+    selectedManagedPrContext(
+      { INPUT_MANAGED_PR_CONTEXT: "repository" },
+      "mention",
+    ),
+  ).toBe("repository");
+  expect(() =>
+    selectedManagedPrContext(
+      { INPUT_MANAGED_PR_CONTEXT: "repository" },
+      undefined,
+    ),
+  ).toThrow("requires a managed PR mode");
+  expect(() =>
+    selectedManagedPrContext(
+      { INPUT_MANAGED_PR_CONTEXT: "unsupported" },
+      "review",
+    ),
+  ).toThrow("diff or repository");
 });
