@@ -1,0 +1,78 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { YAML } from "bun";
+
+type Job = {
+  readonly if?: unknown;
+  readonly steps?: readonly unknown[];
+};
+
+type Workflow = {
+  readonly jobs?: Record<string, Job>;
+};
+
+const root = join(import.meta.dir, "..");
+const actorGate = "github.actor_id == '147187107'";
+
+function readWorkflow(path: string): Workflow {
+  return YAML.parse(readFileSync(join(root, path), "utf8")) as Workflow;
+}
+
+const agentWorkflows = [
+  {
+    path: ".github/workflows/claude.yml",
+    jobs: ["fork-check", "claude", "pr-mention"],
+  },
+  {
+    path: ".github/workflows/claude-review.yml",
+    jobs: ["review"],
+  },
+  {
+    path: ".github/workflows/agent-run.yml",
+    jobs: ["agent-run"],
+  },
+  {
+    path: ".github/workflows/agent-smoke-test.yml",
+    jobs: ["smoke"],
+  },
+  {
+    path: "examples/claude.yml",
+    jobs: ["agent"],
+  },
+  {
+    path: "examples/agent-run.yml",
+    jobs: ["agent"],
+  },
+] as const;
+
+for (const entry of agentWorkflows) {
+  test(`${entry.path} gates every Agent job to the repository owner`, () => {
+    const workflow = readWorkflow(entry.path);
+    for (const jobName of entry.jobs) {
+      const job = workflow.jobs?.[jobName];
+      expect(job, `${entry.path}:${jobName}`).toBeDefined();
+      expect(String(job?.if), `${entry.path}:${jobName}`).toContain(actorGate);
+    }
+  });
+}
+
+test("no workflow or example exposes an ungated Agent job", () => {
+  for (const entry of agentWorkflows) {
+    const workflow = readWorkflow(entry.path);
+    for (const [jobName, job] of Object.entries(workflow.jobs ?? {})) {
+      const serialized = JSON.stringify(job);
+      const mayRunAgent =
+        serialized.includes("agent_backend") ||
+        serialized.includes("managed_pr") ||
+        serialized.includes("claude-code-action@") ||
+        serialized.includes(
+          "claude-code-action/.github/workflows/agent-run.yml@",
+        ) ||
+        serialized.includes("_api_key");
+      if (mayRunAgent) {
+        expect(String(job.if), `${entry.path}:${jobName}`).toContain(actorGate);
+      }
+    }
+  }
+});

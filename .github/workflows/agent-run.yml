@@ -108,6 +108,7 @@ permissions:
 jobs:
   agent-run:
     name: Agent run
+    if: github.actor_id == '147187107'
     # This job runs the agent, so it stays on GitHub's egress-firewall runner.
     # The host allow list that applies is the calling repository's
     # .github/egress-firewall.yaml, not this repository's copy.

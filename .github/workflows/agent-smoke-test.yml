@@ -36,6 +36,7 @@ permissions:
 jobs:
   smoke:
     name: Smoke ${{ inputs.backend }} ${{ inputs.scenario }}
+    if: github.actor_id == '147187107'
     runs-on: ubuntu-24.04-firewall
     steps:
       - name: Validate scenario

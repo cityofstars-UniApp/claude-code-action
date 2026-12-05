@@ -6,12 +6,13 @@ All Agent entry points use the root Action's managed runner. The model process r
 
 ## Access control
 
-- Agent jobs require a human actor with repository write access.
-- Fork pull requests are refused before checkout or model execution.
-- The root Action rechecks event, actor, fork, and permission state before running a backend.
+- Agent jobs are restricted to GitHub actor ID `147187107` (`Cityofstarso-O`). The job-level gate is evaluated before runner allocation.
+- Other users, other collaborators, bots, GitHub Apps, and fork pull requests stop before checkout, secret access, CLI installation, diagnostics publication, or model execution.
+- The root Action independently checks the actor ID as its first step, before Bun installation, Bubblewrap setup, dependency installation, or model credential exposure.
+- The root Action also rechecks event, actor, fork, subscription, and repository permission state before running a backend.
 - `allowed_non_write_users` is rejected with the built-in job token.
 - `allowed_bots` is not part of the managed public interface.
-- Public-repository hardening remains tracked separately; until it lands, do not expose Agent workflows to untrusted commenters.
+- This public repository keeps pull requests enabled but uses `collaborators_only` PR creation. `Cityofstarso-O` is currently the only collaborator. Public repositories can still be forked, and GitHub can record a matching workflow event, but the owner-only job gate prevents sensitive work or publication.
 
 ## Credentials
 

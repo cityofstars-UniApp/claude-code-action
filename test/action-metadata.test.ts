@@ -8,7 +8,12 @@ const action = YAML.parse(readFileSync(join(root, "action.yml"), "utf8")) as {
   inputs: Record<string, { default?: string }>;
   outputs: Record<string, unknown>;
   runs: {
-    steps: Array<{ id?: string; name?: string; env?: Record<string, string> }>;
+    steps: Array<{
+      id?: string;
+      name?: string;
+      env?: Record<string, string>;
+      run?: string;
+    }>;
   };
 };
 
@@ -54,6 +59,22 @@ describe("managed-only root Action metadata", () => {
     expect(action.outputs.backend).toBeDefined();
     expect(action.outputs.result_file).toBeDefined();
     expect(action.outputs.diagnostic_dir).toBeDefined();
+  });
+
+  test("requires the trusted repository owner before sensitive setup", () => {
+    const firstStep = action.runs.steps[0];
+    expect(firstStep?.name).toBe("Require trusted repository owner");
+    expect(firstStep?.env?.ACTOR_ID).toBe("${{ github.actor_id }}");
+    expect(firstStep?.run).toContain("147187107");
+
+    const setupBunIndex = action.runs.steps.findIndex(
+      (step) => step.name === "Install Bun",
+    );
+    const isolationIndex = action.runs.steps.findIndex(
+      (step) => step.name === "Prepare managed CLI isolation",
+    );
+    expect(setupBunIndex).toBeGreaterThan(0);
+    expect(isolationIndex).toBeGreaterThan(setupBunIndex);
   });
 
   test("has one managed entrypoint and no legacy cleanup step", () => {

@@ -153,6 +153,18 @@ outputs:
 runs:
   using: "composite"
   steps:
+    - name: Require trusted repository owner
+      shell: bash
+      env:
+        ACTOR_ID: ${{ github.actor_id }}
+      run: |
+        set -euo pipefail
+        trusted_actor_id='147187107'
+        if [[ "${ACTOR_ID:-}" != "${trusted_actor_id}" ]]; then
+          echo "::error::Only the trusted repository owner (actor ID ${trusted_actor_id}) may run this Action." >&2
+          exit 1
+        fi
+
     - name: Reject unsupported non-write-user configuration
       if: inputs.allowed_non_write_users != ''
       shell: bash

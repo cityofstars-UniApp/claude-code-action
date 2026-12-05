@@ -14,9 +14,12 @@ jobs:
   # tell, Claude doesn't run.
   fork-check:
     if: |
-      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@agent')) ||
-      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@agent')) ||
-      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@agent'))
+      github.actor_id == '147187107' &&
+      (
+        (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@agent')) ||
+        (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@agent')) ||
+        (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@agent'))
+      )
     runs-on: ubuntu-latest
     permissions:
       pull-requests: read
@@ -48,6 +51,7 @@ jobs:
   claude:
     needs: fork-check
     if: |
+      github.actor_id == '147187107' &&
       needs.fork-check.outputs.run-claude == 'true' &&
       github.event.pull_request == null &&
       github.event.issue.pull_request == null
@@ -136,6 +140,7 @@ jobs:
   pr-mention:
     needs: fork-check
     if: |
+      github.actor_id == '147187107' &&
       needs.fork-check.outputs.run-claude == 'true' &&
       (github.event.pull_request != null || github.event.issue.pull_request != null)
     runs-on: ubuntu-24.04-firewall
