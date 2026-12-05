@@ -262,18 +262,6 @@ export function buildInteractiveDefinitions(
         source: "Supported backend selector",
       };
     }
-    if (definition.name === "AGENT_INSTALL_POLICY") {
-      return {
-        ...base,
-        input: "select" as const,
-        allowCustom: false,
-        options: [
-          { value: "auto", label: "auto", source: "workflow" },
-          { value: "managed", label: "managed", source: "workflow" },
-        ],
-        source: "Managed install policy",
-      };
-    }
     if (definition.name === "CODEBUDDY_MODEL") {
       const codebuddyChoices = buildCodeBuddyCnModelChoices();
       const options = mergeOptions(codebuddyChoices, localChoices);

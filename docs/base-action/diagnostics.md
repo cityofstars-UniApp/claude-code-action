@@ -107,9 +107,9 @@ The following table is generated from the actual `action.yml` contract. Workflow
 
 <!-- BEGIN GENERATED: diagnostic-action-mapping -->
 
-| Direction | Name              | Default   | Runtime metadata                                | Description                                                                                                         |
-| --------- | ----------------- | --------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Input     | `diagnostic_mode` | `summary` | Workflow value mapped to the root Action input. | Managed diagnostic capture: 'summary' for commands and bounded output tails, or 'full' to also retain native JSONL. |
-| Output    | `diagnostic_dir`  | -         | `${{ steps.run.outputs.diagnostic_dir }}`       | Directory containing bounded, redacted runner diagnostics for managed execution                                     |
+| Direction | Name              | Default   | Runtime metadata                                | Description                                                |
+| --------- | ----------------- | --------- | ----------------------------------------------- | ---------------------------------------------------------- |
+| Input     | `diagnostic_mode` | `summary` | Workflow value mapped to the root Action input. | Managed diagnostic capture: summary or full.               |
+| Output    | `diagnostic_dir`  | -         | `${{ steps.run.outputs.diagnostic_dir }}`       | Directory containing bounded, redacted runner diagnostics. |
 
 <!-- END GENERATED: diagnostic-action-mapping -->

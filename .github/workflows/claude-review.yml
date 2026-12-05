@@ -30,7 +30,7 @@ jobs:
           echo "backend=${backend}" >> "$GITHUB_OUTPUT"
 
       - name: Checkout the default branch
-        uses: actions/checkout@v6
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 1
@@ -39,29 +39,26 @@ jobs:
       - name: Run Claude Code
         id: claude
         if: steps.select.outputs.backend == 'claude'
-        uses: cityofstars-UniApp/claude-code-action@d3198dd13c92199165fd55b01be79868d38d241d
+        uses: cityofstars-UniApp/claude-code-action@04c3ec00d4f1982e90ecb0dcf600c1407101f837
         with:
           agent_backend: claude
           managed_pr: review
           claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
           claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
-          managed_cli: "true"
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
-          claude_args: --permission-mode auto
           claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
           claude_subagent_api_key: ${{ secrets.CLAUDE_SUBAGENT_API_KEY }}
 
       - name: Run Codex
         id: codex
         if: steps.select.outputs.backend == 'codex'
-        uses: cityofstars-UniApp/claude-code-action@d3198dd13c92199165fd55b01be79868d38d241d
+        uses: cityofstars-UniApp/claude-code-action@04c3ec00d4f1982e90ecb0dcf600c1407101f837
         with:
           agent_backend: codex
           managed_pr: review
           codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
           codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
-          managed_cli: "true"
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
           codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
@@ -70,11 +67,10 @@ jobs:
       - name: Run CodeBuddy
         id: codebuddy
         if: steps.select.outputs.backend == 'codebuddy'
-        uses: cityofstars-UniApp/claude-code-action@d3198dd13c92199165fd55b01be79868d38d241d
+        uses: cityofstars-UniApp/claude-code-action@04c3ec00d4f1982e90ecb0dcf600c1407101f837
         with:
           agent_backend: codebuddy
           managed_pr: review
-          managed_cli: "true"
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
           model: ${{ vars.CODEBUDDY_MODEL }}

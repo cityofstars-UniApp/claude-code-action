@@ -73,11 +73,6 @@ const variableHelp: Record<string, Omit<VariableDefinition, "name">> = {
       "Codex subagent model as provider/model. Required; defaults to the OpenCode DeepSeek model.",
     suggestedValue: "opencode/deepseek-v4.1-flash",
   },
-  AGENT_INSTALL_POLICY: {
-    description:
-      "Optional managed install policy. Accepted values are auto or managed.",
-    suggestedValue: "auto",
-  },
   AGENT_TIMEOUT_SECONDS: {
     description:
       "Optional positive task timeout in seconds. Empty uses the default deadline.",
@@ -86,15 +81,6 @@ const variableHelp: Record<string, Omit<VariableDefinition, "name">> = {
     description:
       "Managed runner diagnostics: summary records commands and bounded output tails; full also keeps native JSONL.",
     suggestedValue: "summary",
-  },
-  AGENT_CONFIG: {
-    description:
-      "Legacy compatibility config path. Leave empty for every managed backend.",
-  },
-  AGENT_ARGS: {
-    description:
-      "Legacy compatibility argument array. Leave empty or use [] for every managed backend.",
-    suggestedValue: "[]",
   },
 };
 

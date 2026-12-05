@@ -26,7 +26,7 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 | Job / step                                                     | Action reference                                                   | Declared condition                                                |
 | -------------------------------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------- |
-| `smoke` / Checkout repository                                  | `actions/checkout@v6`                                              | —                                                                 |
+| `smoke` / Checkout repository                                  | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`        | —                                                                 |
 | `smoke` / `codex-connectivity`<br>Run Codex connectivity smoke | `./`                                                               | `inputs.backend == 'codex' && inputs.scenario == 'connectivity'`  |
 | `smoke` / `codex-subagent`<br>Run Codex native-subagent smoke  | `./`                                                               | `inputs.backend == 'codex' && inputs.scenario == 'subagent'`      |
 | `smoke` / `codebuddy`<br>Run CodeBuddy smoke                   | `./`                                                               | `inputs.backend == 'codebuddy'`                                   |

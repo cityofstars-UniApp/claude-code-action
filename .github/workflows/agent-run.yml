@@ -27,21 +27,6 @@ on:
         required: false
         type: string
         default: ""
-      agent_config:
-        description: "Legacy compatibility input. Managed runs use the engine-pinned fixed config, so any non-empty value is rejected."
-        required: false
-        type: string
-        default: ""
-      install_policy:
-        description: "Managed backend installation policy: 'auto' or 'managed'. Other values are rejected."
-        required: false
-        type: string
-        default: "auto"
-      agent_args:
-        description: "Legacy compatibility input. Managed runs accept only an empty array; arbitrary arguments are rejected."
-        required: false
-        type: string
-        default: "[]"
       timeout_seconds:
         description: "Run deadline in seconds for the backend contract. Empty keeps the action's timing."
         required: false
@@ -196,9 +181,6 @@ jobs:
           CODEX_SUBAGENT_MODEL: ${{ inputs.codex_subagent_model }}
           CODEBUDDY_MODEL: ${{ inputs.codebuddy_model }}
           CODEBUDDY_INTERNET_ENVIRONMENT: ${{ inputs.codebuddy_internet_environment }}
-          INSTALL_POLICY: ${{ inputs.install_policy }}
-          AGENT_CONFIG: ${{ inputs.agent_config }}
-          AGENT_ARGS: ${{ inputs.agent_args }}
         run: |
           python3 - <<'PY'
           import json
@@ -260,10 +242,6 @@ jobs:
               else:
                   backend = "codex"
 
-          install_policy = single_line("install_policy", raw("INSTALL_POLICY"))
-          if install_policy not in ("auto", "managed"):
-              fail("install_policy must be 'auto' or 'managed'")
-
           # Only the selected backend's model roles are read, so values for
           # another backend never reach this run. Both roles are required;
           # strict provider/model catalog validation is performed by the Action.
@@ -294,33 +272,11 @@ jobs:
               if not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", codebuddy_internet_environment):
                   fail("codebuddy_internet_environment contains unsupported characters")
 
-          agent_config = single_line("agent_config", raw("AGENT_CONFIG"))
-          if agent_config:
-              fail(
-                  "agent_config is not supported for managed runs: "
-                  "the engine supplies a fixed config. Leave it empty"
-              )
-          agent_args = single_line("agent_args", raw("AGENT_ARGS"))
-          if agent_args:
-              try:
-                  parsed_args = json.loads(agent_args)
-              except ValueError:
-                  fail(
-                      "agent_args is not supported for managed runs: "
-                      "leave it empty or set it to []"
-                  )
-              if parsed_args != []:
-                  fail(
-                      "agent_args is not supported for managed runs: "
-                      "leave it empty or set it to []"
-                  )
-
           outputs = {
               "backend": backend,
               "model": model,
               "main_model": main_model,
               "subagent_model": subagent_model,
-              "install_policy": install_policy,
           }
           if backend == "codebuddy":
               outputs["codebuddy_internet_environment"] = codebuddy_internet_environment
@@ -330,7 +286,7 @@ jobs:
               fail("GITHUB_OUTPUT is not set; this step runs only inside a GitHub Actions job")
 
           with open(destination, "a", encoding="utf-8", newline="\n") as handle:
-              for key in ("backend", "model", "main_model", "subagent_model", "codebuddy_internet_environment", "install_policy"):
+              for key in ("backend", "model", "main_model", "subagent_model", "codebuddy_internet_environment"):
                   if key in outputs:
                       handle.write(f"{key}={outputs[key]}\n")
 
@@ -340,7 +296,7 @@ jobs:
       # The action runs against the caller's checkout, so its workspace, prompt
       # files and git state are the caller's, never this repository's.
       - name: Checkout the calling repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           fetch-depth: 1
           persist-credentials: false
@@ -350,48 +306,41 @@ jobs:
       - name: Run the Claude backend
         id: claude
         if: steps.select.outputs.backend == 'claude'
-        uses: cityofstars-UniApp/claude-code-action@4d5815b9137047ee2dbca0453c56daa320cdb563
+        uses: cityofstars-UniApp/claude-code-action@04c3ec00d4f1982e90ecb0dcf600c1407101f837
         with:
           agent_backend: claude
-          managed_cli: "true"
           diagnostic_mode: ${{ inputs.diagnostic_mode }}
           prompt: ${{ inputs.prompt }}
           claude_main_model: ${{ steps.select.outputs.main_model }}
           claude_subagent_model: ${{ steps.select.outputs.subagent_model }}
           claude_main_api_key: ${{ secrets.claude_main_api_key }}
           claude_subagent_api_key: ${{ secrets.claude_subagent_api_key }}
-          install_policy: ${{ steps.select.outputs.install_policy }}
           timeout_seconds: ${{ inputs.timeout_seconds }}
-          claude_args: --permission-mode auto
 
       - name: Run the Codex backend
         id: codex
         if: steps.select.outputs.backend == 'codex'
-        uses: cityofstars-UniApp/claude-code-action@4d5815b9137047ee2dbca0453c56daa320cdb563
+        uses: cityofstars-UniApp/claude-code-action@04c3ec00d4f1982e90ecb0dcf600c1407101f837
         with:
           agent_backend: codex
-          managed_cli: "true"
           diagnostic_mode: ${{ inputs.diagnostic_mode }}
           prompt: ${{ inputs.prompt }}
           codex_main_model: ${{ steps.select.outputs.main_model }}
           codex_subagent_model: ${{ steps.select.outputs.subagent_model }}
           codex_main_api_key: ${{ secrets.codex_main_api_key }}
           codex_subagent_api_key: ${{ secrets.codex_subagent_api_key }}
-          install_policy: ${{ steps.select.outputs.install_policy }}
           timeout_seconds: ${{ inputs.timeout_seconds }}
 
       - name: Run the CodeBuddy backend
         id: codebuddy
         if: steps.select.outputs.backend == 'codebuddy'
-        uses: cityofstars-UniApp/claude-code-action@4d5815b9137047ee2dbca0453c56daa320cdb563
+        uses: cityofstars-UniApp/claude-code-action@04c3ec00d4f1982e90ecb0dcf600c1407101f837
         with:
           agent_backend: codebuddy
-          managed_cli: "true"
           diagnostic_mode: ${{ inputs.diagnostic_mode }}
           codebuddy_api_key: ${{ secrets.codebuddy_api_key }}
           codebuddy_internet_environment: ${{ steps.select.outputs.codebuddy_internet_environment }}
           prompt: ${{ inputs.prompt }}
-          install_policy: ${{ steps.select.outputs.install_policy }}
           timeout_seconds: ${{ inputs.timeout_seconds }}
           model: ${{ steps.select.outputs.model }}
 

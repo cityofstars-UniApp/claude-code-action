@@ -46,7 +46,7 @@ jobs:
           exit 1
 
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           fetch-depth: 1
           persist-credentials: false
@@ -57,7 +57,6 @@ jobs:
         uses: ./
         with:
           agent_backend: codex
-          managed_cli: "true"
           prompt: "Return exactly SMOKE_OK. Do not use tools and do not edit files."
           diagnostic_mode: ${{ inputs.diagnostic_mode }}
           timeout_seconds: "600"
@@ -72,7 +71,6 @@ jobs:
         uses: ./
         with:
           agent_backend: codex
-          managed_cli: "true"
           prompt: |
             Delegation smoke test. You MUST use the native spawn_agent tool exactly once.
             Do not perform the delegated task yourself. The spawned child must return
@@ -111,7 +109,6 @@ jobs:
         uses: ./
         with:
           agent_backend: codebuddy
-          managed_cli: "true"
           prompt: "Return exactly SMOKE_OK. Do not use tools and do not edit files."
           diagnostic_mode: ${{ inputs.diagnostic_mode }}
           timeout_seconds: "600"
@@ -125,7 +122,6 @@ jobs:
         uses: ./
         with:
           agent_backend: claude
-          managed_cli: "true"
           prompt: "Return exactly SMOKE_OK. Do not use tools and do not edit files."
           diagnostic_mode: ${{ inputs.diagnostic_mode }}
           timeout_seconds: "600"
@@ -133,7 +129,6 @@ jobs:
           claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
           claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
           claude_subagent_api_key: ${{ secrets.CLAUDE_SUBAGENT_API_KEY }}
-          claude_args: --permission-mode auto
 
       - name: Upload smoke diagnostics
         if: always()
