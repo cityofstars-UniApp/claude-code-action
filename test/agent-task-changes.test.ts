@@ -112,8 +112,26 @@ beforeEach(() => {
   git(repository, ["push", "-q", "-u", "origin", "main"]);
 });
 
+function removeFixtureRoot(path: string): void {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      rmSync(path, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (
+        attempt >= 4 ||
+        (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY")
+      ) {
+        throw error;
+      }
+      Bun.sleepSync(25 * (attempt + 1));
+    }
+  }
+}
+
 afterEach(() => {
-  rmSync(root, { recursive: true, force: true });
+  removeFixtureRoot(root);
 });
 
 describe("createAgentTaskWorkspace", () => {
