@@ -26,10 +26,10 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 | Job / step                              | Action reference                                                                 | Declared condition                                     |
 | --------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `review` / Checkout the default branch  | `actions/checkout@v6`                                                            | —                                                      |
-| `review` / `claude`<br>Run Claude Code  | `cityofstars-UniApp/claude-code-action@d3198dd13c92199165fd55b01be79868d38d241d` | `steps.select.outputs.backend == 'claude'`             |
-| `review` / `codex`<br>Run Codex         | `cityofstars-UniApp/claude-code-action@d3198dd13c92199165fd55b01be79868d38d241d` | `steps.select.outputs.backend == 'codex'`              |
-| `review` / `codebuddy`<br>Run CodeBuddy | `cityofstars-UniApp/claude-code-action@d3198dd13c92199165fd55b01be79868d38d241d` | `steps.select.outputs.backend == 'codebuddy'`          |
+| `review` / Checkout the default branch  | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                      |
+| `review` / `claude`<br>Run Claude Code  | `cityofstars-UniApp/claude-code-action@04c3ec00d4f1982e90ecb0dcf600c1407101f837` | `steps.select.outputs.backend == 'claude'`             |
+| `review` / `codex`<br>Run Codex         | `cityofstars-UniApp/claude-code-action@04c3ec00d4f1982e90ecb0dcf600c1407101f837` | `steps.select.outputs.backend == 'codex'`              |
+| `review` / `codebuddy`<br>Run CodeBuddy | `cityofstars-UniApp/claude-code-action@04c3ec00d4f1982e90ecb0dcf600c1407101f837` | `steps.select.outputs.backend == 'codebuddy'`          |
 | `review` / Upload agent diagnostics     | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}` |
 
 <!-- END GENERATED: workflow-jobs -->
@@ -40,7 +40,7 @@ The job-level condition restricts automatic review to same-repository pull reque
 
 1. Select the backend with the repository variable `AGENT_BACKEND`. An empty value selects `codex`. The selector accepts `claude`, `codex`, and `codebuddy`.
 2. Check out the default branch at depth 1 with credential persistence disabled.
-3. Call the fork's root Action at the pinned full commit shown in the generated job table, with the selected literal backend, `managed_pr: review`, and `managed_cli: "true"`. The Action builds the review prompt from the event and PR data. Leave `prompt` empty. [Backend configuration](claude.md#settings-and-action-calls)
+3. Call the fork's root Action at the pinned full commit shown in the generated job table, with the selected literal backend and `managed_pr: review`. The Action builds the review prompt from the event and PR data. Leave `prompt` empty. [Backend configuration](claude.md#settings-and-action-calls)
 
 ## Results
 

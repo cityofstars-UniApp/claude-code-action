@@ -28,13 +28,10 @@ The push filter is branch-only. Pull requests have no path filter, so every revi
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
-| Job                      | Runner                       | Needs | Declared permissions | Condition / reusable call                                  |
-| ------------------------ | ---------------------------- | ----- | -------------------- | ---------------------------------------------------------- |
-| `ci`                     | Delegated to called workflow | —     | Not declared         | Reusable: `./.github/workflows/ci.yml`                     |
-| `test-base-action`       | Delegated to called workflow | —     | Not declared         | Reusable: `./.github/workflows/test-base-action.yml`       |
-| `test-mcp-servers`       | Delegated to called workflow | —     | Not declared         | Reusable: `./.github/workflows/test-mcp-servers.yml`       |
-| `test-settings`          | Delegated to called workflow | —     | Not declared         | Reusable: `./.github/workflows/test-settings.yml`          |
-| `test-structured-output` | Delegated to called workflow | —     | Not declared         | Reusable: `./.github/workflows/test-structured-output.yml` |
+| Job                   | Runner                       | Needs | Declared permissions | Condition / reusable call                               |
+| --------------------- | ---------------------------- | ----- | -------------------- | ------------------------------------------------------- |
+| `ci`                  | Delegated to called workflow | —     | Not declared         | Reusable: `./.github/workflows/ci.yml`                  |
+| `managed-agent-tests` | Delegated to called workflow | —     | Not declared         | Reusable: `./.github/workflows/managed-agent-tests.yml` |
 
 **Action calls**
 

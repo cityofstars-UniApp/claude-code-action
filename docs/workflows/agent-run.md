@@ -26,10 +26,10 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 | Job / step                                             | Action reference                                                                 | Declared condition                                     |
 | ------------------------------------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `agent-run` / Checkout the calling repository          | `actions/checkout@v6`                                                            | —                                                      |
-| `agent-run` / `claude`<br>Run the Claude backend       | `cityofstars-UniApp/claude-code-action@4d5815b9137047ee2dbca0453c56daa320cdb563` | `steps.select.outputs.backend == 'claude'`             |
-| `agent-run` / `codex`<br>Run the Codex backend         | `cityofstars-UniApp/claude-code-action@4d5815b9137047ee2dbca0453c56daa320cdb563` | `steps.select.outputs.backend == 'codex'`              |
-| `agent-run` / `codebuddy`<br>Run the CodeBuddy backend | `cityofstars-UniApp/claude-code-action@4d5815b9137047ee2dbca0453c56daa320cdb563` | `steps.select.outputs.backend == 'codebuddy'`          |
+| `agent-run` / Checkout the calling repository          | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                      |
+| `agent-run` / `claude`<br>Run the Claude backend       | `cityofstars-UniApp/claude-code-action@04c3ec00d4f1982e90ecb0dcf600c1407101f837` | `steps.select.outputs.backend == 'claude'`             |
+| `agent-run` / `codex`<br>Run the Codex backend         | `cityofstars-UniApp/claude-code-action@04c3ec00d4f1982e90ecb0dcf600c1407101f837` | `steps.select.outputs.backend == 'codex'`              |
+| `agent-run` / `codebuddy`<br>Run the CodeBuddy backend | `cityofstars-UniApp/claude-code-action@04c3ec00d4f1982e90ecb0dcf600c1407101f837` | `steps.select.outputs.backend == 'codebuddy'`          |
 | `agent-run` / Upload agent diagnostics                 | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}` |
 
 <!-- END GENERATED: workflow-jobs -->
@@ -54,22 +54,19 @@ Generated from `on.workflow_call`.
 
 ### Inputs
 
-| Input                            | Type     | Required | Default                | Description                                                                                                      |
-| -------------------------------- | -------- | -------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `agent_backend`                  | `string` | No       | `"repository-default"` | Backend for this run: 'repository-default', 'claude', 'codex' or 'codebuddy'. Empty means 'repository-default'.  |
-| `prompt`                         | `string` | Yes      | —                      | Task text for the agent. It travels as an input, never as shell text.                                            |
-| `repository_default_backend`     | `string` | No       | `""`                   | The calling repository's default backend, normally its AGENT_BACKEND variable. Empty means 'codex'.              |
-| `agent_config`                   | `string` | No       | `""`                   | Legacy compatibility input. Managed runs use the engine-pinned fixed config, so any non-empty value is rejected. |
-| `install_policy`                 | `string` | No       | `"auto"`               | Managed backend installation policy: 'auto' or 'managed'. Other values are rejected.                             |
-| `agent_args`                     | `string` | No       | `"[]"`                 | Legacy compatibility input. Managed runs accept only an empty array; arbitrary arguments are rejected.           |
-| `timeout_seconds`                | `string` | No       | `""`                   | Run deadline in seconds for the backend contract. Empty keeps the action's timing.                               |
-| `claude_main_model`              | `string` | No       | `""`                   | Provider/model reference for the Claude main agent, for example allin-ai/model-id.                               |
-| `claude_subagent_model`          | `string` | No       | `""`                   | Provider/model reference for Claude subagents. Required.                                                         |
-| `codex_main_model`               | `string` | No       | `""`                   | Provider/model reference for the Codex main agent, for example allin-ai/gpt-6.2-sol.                             |
-| `codex_subagent_model`           | `string` | No       | `""`                   | Provider/model reference for Codex subagents. Required.                                                          |
-| `codebuddy_model`                | `string` | No       | `""`                   | Native CodeBuddy model ID. Empty keeps the action's default.                                                     |
-| `codebuddy_internet_environment` | `string` | No       | `"internal"`           | CodeBuddy network environment. Domestic CodeBuddy uses internal.                                                 |
-| `diagnostic_mode`                | `string` | No       | `"summary"`            | Managed diagnostic capture: summary or full.                                                                     |
+| Input                            | Type     | Required | Default                | Description                                                                                                     |
+| -------------------------------- | -------- | -------- | ---------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `agent_backend`                  | `string` | No       | `"repository-default"` | Backend for this run: 'repository-default', 'claude', 'codex' or 'codebuddy'. Empty means 'repository-default'. |
+| `prompt`                         | `string` | Yes      | —                      | Task text for the agent. It travels as an input, never as shell text.                                           |
+| `repository_default_backend`     | `string` | No       | `""`                   | The calling repository's default backend, normally its AGENT_BACKEND variable. Empty means 'codex'.             |
+| `timeout_seconds`                | `string` | No       | `""`                   | Run deadline in seconds for the backend contract. Empty keeps the action's timing.                              |
+| `claude_main_model`              | `string` | No       | `""`                   | Provider/model reference for the Claude main agent, for example allin-ai/model-id.                              |
+| `claude_subagent_model`          | `string` | No       | `""`                   | Provider/model reference for Claude subagents. Required.                                                        |
+| `codex_main_model`               | `string` | No       | `""`                   | Provider/model reference for the Codex main agent, for example allin-ai/gpt-6.2-sol.                            |
+| `codex_subagent_model`           | `string` | No       | `""`                   | Provider/model reference for Codex subagents. Required.                                                         |
+| `codebuddy_model`                | `string` | No       | `""`                   | Native CodeBuddy model ID. Empty keeps the action's default.                                                    |
+| `codebuddy_internet_environment` | `string` | No       | `"internal"`           | CodeBuddy network environment. Domestic CodeBuddy uses internal.                                                |
+| `diagnostic_mode`                | `string` | No       | `"summary"`            | Managed diagnostic capture: summary or full.                                                                    |
 
 ### Secrets
 

@@ -1,6 +1,6 @@
 # Claude Code Action fork
 
-Run Claude, Codex, or CodeBuddy on GitHub-hosted runners. This fork's workflows default to Codex for ordinary Issue comments, PR mentions, automatic PR review, and reusable prompt tasks. Legacy Issue event handling and direct Action calls retain their Claude compatibility defaults.
+Run managed Claude, Codex, or CodeBuddy on GitHub-hosted runners. The repository defaults to Codex for ordinary Issue comments, PR mentions, automatic PR review, and reusable prompt tasks; there is no direct-provider Action path.
 
 - **Fix a focused Issue.** Describe the expected change and tests, then comment with `@agent`. A successful managed run with changes publishes a task branch for you to review and open as a PR. Claude uses the same managed role-model path and an automatic Messages gateway when the selected providers require it. [Usage](docs/guides/usage.md#repository-workflows)
 - **Review a PR.** Mention `@agent` on a same-repository PR or use automatic review. The analysis is read-only; the Action host validates and posts the reply or review. No branch is pushed. [PR modes](docs/actions/root-action.md#managed-pr-modes)
@@ -11,7 +11,7 @@ Configure provider/model role variables and the matching model secrets for the w
 
 ## Documentation
 
-Start at the [documentation index](docs/README.md) for workflow routing, variable and CLI argument mappings, security, and Claude compatibility. See the [multi-backend architecture](docs/architecture.md) for the execution paths or the [standalone Base Action README](base-action/README.md) for that package's contract. The same repository's `main` branch is the upstream-aligned reference.
+Start at the [documentation index](docs/README.md) for workflow routing, configuration, security, and managed backend details. See the [multi-backend architecture](docs/architecture.md) for execution paths or the [shared execution library](base-action/README.md). The same repository's `main` branch is the upstream-aligned reference.
 
 ## License
 

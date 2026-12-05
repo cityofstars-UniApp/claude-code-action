@@ -1,5 +1,4 @@
-# Orchestrates all CI workflows - runs on PRs, pushes to main, and manual dispatch
-# Individual test workflows are called as reusable workflows
+# Orchestrates managed-only CI. Provider-backed smoke tests are manual.
 name: CI All
 
 on:
@@ -16,14 +15,5 @@ jobs:
   ci:
     uses: ./.github/workflows/ci.yml
 
-  test-base-action:
-    uses: ./.github/workflows/test-base-action.yml
-
-  test-mcp-servers:
-    uses: ./.github/workflows/test-mcp-servers.yml
-
-  test-settings:
-    uses: ./.github/workflows/test-settings.yml
-
-  test-structured-output:
-    uses: ./.github/workflows/test-structured-output.yml
+  managed-agent-tests:
+    uses: ./.github/workflows/managed-agent-tests.yml

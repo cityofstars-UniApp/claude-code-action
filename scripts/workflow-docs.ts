@@ -46,7 +46,7 @@ const workflowGroups: readonly {
     workflows: [
       {
         slug: "ci-all",
-        description: "Orchestrates CI and the four integration workflows",
+        description: "Orchestrates the deterministic CI workflows",
       },
       { slug: "ci", description: "Bun tests, formatting, and TypeScript" },
       {
@@ -54,20 +54,8 @@ const workflowGroups: readonly {
         description: "Warns on changes to `allowed_non_write_users`",
       },
       {
-        slug: "test-base-action",
-        description: "Standalone Action prompt modes",
-      },
-      {
-        slug: "test-mcp-servers",
-        description: "MCP configuration and tool calls",
-      },
-      {
-        slug: "test-settings",
-        description: "Inline and file-backed Claude settings",
-      },
-      {
-        slug: "test-structured-output",
-        description: "Structured outputs and execution files",
+        slug: "managed-agent-tests",
+        description: "Deterministic managed Agent contracts and gateway tests",
       },
       {
         slug: "workflow-hardening",
