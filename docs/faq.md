@@ -34,7 +34,7 @@ Use repository secrets: `CODEX_MAIN_API_KEY`, `CODEX_SUBAGENT_API_KEY`, `CLAUDE_
 
 ## Capabilities
 
-### Can managed agents use custom settings, MCP servers, output schemas, or arbitrary CLI arguments?
+### Can managed agents use user-configured settings, MCP servers, output schemas, or arbitrary CLI arguments?
 
 Not yet. The managed interface rejects those capabilities. Future support is tracked separately so it can be designed with the same isolation and credential boundaries.
 
