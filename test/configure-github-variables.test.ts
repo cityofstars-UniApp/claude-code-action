@@ -353,6 +353,8 @@ test("backend-specific interactive variables carry backend ownership", () => {
     [
       { name: "AGENT_BACKEND", description: "backend" },
       { name: "CODEX_MAIN_MODEL", description: "codex model" },
+      { name: "CLAUDE_MAIN_MODEL", description: "claude model" },
+      { name: "CODEBUDDY_MODEL", description: "codebuddy model" },
       {
         name: "CODEBUDDY_INTERNET_ENVIRONMENT",
         description: "codebuddy network environment",
@@ -363,6 +365,8 @@ test("backend-specific interactive variables carry backend ownership", () => {
   expect(definitions.map(({ name, backend }) => ({ name, backend }))).toEqual([
     { name: "AGENT_BACKEND", backend: undefined },
     { name: "CODEX_MAIN_MODEL", backend: "codex" },
+    { name: "CLAUDE_MAIN_MODEL", backend: "claude" },
+    { name: "CODEBUDDY_MODEL", backend: "codebuddy" },
     { name: "CODEBUDDY_INTERNET_ENVIRONMENT", backend: "codebuddy" },
   ]);
 });
@@ -374,22 +378,25 @@ test("interactive decisions ignore variables owned by inactive backends", () => 
       name: "CODEBUDDY_INTERNET_ENVIRONMENT",
       description: "codebuddy network environment",
       suggestedValue: "internal",
+      currentValue: "existing",
     },
   ];
-  const defaultBackend = buildInteractiveDefinitions(
-    variableDefinitions,
-    new Map(),
-  );
-  expect(
-    resolveInteractiveDecisions(defaultBackend, [
-      { name: "AGENT_BACKEND", mode: "default" },
-      {
-        name: "CODEBUDDY_INTERNET_ENVIRONMENT",
-        mode: "set",
-        value: "internal",
-      },
-    ]),
-  ).toEqual([]);
+  for (const backend of [undefined, "codex", "claude"] as const) {
+    const definitions = buildInteractiveDefinitions(
+      variableDefinitions,
+      backend === undefined ? new Map() : new Map([["AGENT_BACKEND", backend]]),
+    );
+    expect(
+      resolveInteractiveDecisions(definitions, [
+        { name: "AGENT_BACKEND", mode: "default" },
+        {
+          name: "CODEBUDDY_INTERNET_ENVIRONMENT",
+          mode: "set",
+          value: "internal",
+        },
+      ]),
+    ).toEqual([]);
+  }
 
   const codebuddyBackend = buildInteractiveDefinitions(
     variableDefinitions,
