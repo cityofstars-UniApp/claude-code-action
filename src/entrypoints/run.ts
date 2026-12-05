@@ -40,7 +40,10 @@ import {
   revalidatePrAgentReview,
   type PrAgentReviewContextMode,
 } from "../github/pr-agent-review";
-import { materializePrReviewRepositoryContext } from "../github/pr-review-repository-context";
+import {
+  materializePrReviewRepositoryContext,
+  REPOSITORY_CONTEXT_ALLOWED_TOOLS,
+} from "../github/pr-review-repository-context";
 import { detectMode } from "../modes/detector";
 import { prepareManagedIssueTask } from "../modes/tag";
 import {
@@ -77,6 +80,10 @@ import {
   publishAgentOutcome,
 } from "../agent-execution";
 import { escapeConsoleOutput } from "../../base-action/src/log";
+import {
+  createBestEffortDiagnosticSession,
+  type DiagnosticRepositoryContext,
+} from "../diagnostics/session";
 
 export function selectedManagedPrContext(
   inputs: Readonly<Record<string, string | undefined>>,
@@ -91,6 +98,46 @@ export function selectedManagedPrContext(
     throw new Error("managed_pr_context requires a managed PR mode");
   }
   return value;
+}
+
+async function publishRepositoryPreparationFailure(input: {
+  readonly runnerTempRoot: string;
+  readonly backend: "claude" | "codex" | "codebuddy";
+  readonly mode: "summary" | "full";
+  readonly token: string;
+  readonly phase: "snapshot" | "repository-materialization";
+  readonly errorMessage: string;
+  readonly repositoryContext?: DiagnosticRepositoryContext;
+}): Promise<void> {
+  try {
+    const session = createBestEffortDiagnosticSession({
+      runnerTempRoot: join(input.runnerTempRoot, "agent-diagnostics"),
+      backend: input.backend,
+      mode: input.mode,
+    });
+    session.addSecret(input.token);
+    session.host(
+      `repository context phase=${input.phase} failure=${redactSecrets(input.errorMessage)}`,
+    );
+    const finished = session.finish({
+      backend: input.backend,
+      status: "failure",
+      errorCode: "REPOSITORY_CONTEXT_ERROR",
+      errorMessage: input.errorMessage,
+      phase: input.phase,
+      ...(input.repositoryContext === undefined
+        ? {}
+        : { repositoryContext: input.repositoryContext }),
+    });
+    if (finished.diagnosticDir) {
+      publishAgentDiagnostics({
+        directory: finished.diagnosticDir,
+        summaryFile: finished.summaryPath,
+      });
+    }
+  } catch {
+    console.error("Failed to publish repository-context diagnostics");
+  }
 }
 
 export interface RunDependencies {
@@ -259,6 +306,11 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
   let managedIssue = false;
   let taskPublished = false;
   let taskDirectory: string | undefined;
+  let repositoryPreparationPhase:
+    | "snapshot"
+    | "repository-materialization"
+    | undefined;
+  let repositoryPreparationContext: DiagnosticRepositoryContext | undefined;
 
   const agentController = new AbortController();
   const agentLifecycle = deferred<void>();
@@ -426,6 +478,9 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     if (managedPr !== undefined && isEntityContext(context)) {
       await checkHumanActor(octokit.rest, context);
       assertAgentNotCancelled();
+      if (managedPrContext === "repository") {
+        repositoryPreparationPhase = "snapshot";
+      }
       const snapshot = await preparePrAgentReview(
         octokit.rest,
         context,
@@ -435,6 +490,29 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
         { contextMode: managedPrContext },
       );
       assertAgentNotCancelled();
+      if (managedPrContext === "repository") {
+        repositoryPreparationContext = {
+          contextMode: "repository",
+          repository: snapshot.repository.fullName,
+          headSha: snapshot.headSha,
+          baseSha: snapshot.baseSha,
+          changedFiles: snapshot.files.length,
+          snapshotEntries: 0,
+          snapshotBytes: 0,
+          diffBytes: snapshot.diffBytes,
+          allowedTools: REPOSITORY_CONTEXT_ALLOWED_TOOLS,
+          listCalls: 0,
+          readCalls: 0,
+          searchCalls: 0,
+          filesRead: 0,
+          bytesRead: 0,
+          searchHits: 0,
+          searchBytes: 0,
+          truncated: false,
+          errors: 0,
+        };
+        repositoryPreparationPhase = "repository-materialization";
+      }
       taskDirectory = await mkdtemp(join(tempRoot, "managed-pr-"));
       let workspace: string;
       let repositoryContext:
@@ -596,9 +674,32 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
         errorMessage,
       });
     }
-    publishAgentDiagnostics(
-      readManagedAgentDiagnostics(error) ?? agentDiagnostics,
-    );
+    const attachedDiagnostics =
+      readManagedAgentDiagnostics(error) ?? agentDiagnostics;
+    if (attachedDiagnostics !== undefined) {
+      publishAgentDiagnostics(attachedDiagnostics);
+    } else if (
+      !prepareCompleted &&
+      managedPrContext === "repository" &&
+      repositoryPreparationPhase !== undefined &&
+      actionInputs.RUNNER_TEMP &&
+      githubToken
+    ) {
+      await publishRepositoryPreparationFailure({
+        runnerTempRoot: actionInputs.RUNNER_TEMP,
+        backend: managedBackend,
+        mode:
+          readActionInput(actionInputs, "diagnostic_mode").value === "full"
+            ? "full"
+            : "summary",
+        token: githubToken,
+        phase: repositoryPreparationPhase,
+        errorMessage,
+        ...(repositoryPreparationContext === undefined
+          ? {}
+          : { repositoryContext: repositoryPreparationContext }),
+      });
+    }
     if (!prepareCompleted) {
       prepareSuccess = false;
       prepareError = redactSecrets(errorMessage);
