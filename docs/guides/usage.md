@@ -1,6 +1,6 @@
 # Usage
 
-This fork runs managed Claude, Codex, and CodeBuddy on GitHub-hosted, egress-firewall runners. Start with the [configuration checklist](configuration.md#what-to-configure). Hosted acceptance for CodeBuddy/Codex Issue runs, Codex native delegation, Claude connectivity, and Codex PR diff-mode review/mention publication has passed; repository-context acceptance and other remaining paths are tracked in [Verification status](../README.md#verification-status).
+This fork runs managed Claude, Codex, and CodeBuddy on GitHub-hosted, egress-firewall runners. Start with the [configuration checklist](configuration.md#what-to-configure). Hosted acceptance for CodeBuddy/Codex Issue runs, Codex native delegation, Claude connectivity, and Codex PR diff-mode review/mention publication has passed; Codex repository-context automatic review has passed hosted cross-file and small-PR acceptance; Claude/CodeBuddy context acceptance and other remaining paths are tracked in [Verification status](../README.md#verification-status).
 
 The repository trigger is `@agent`. `agent_backend` defaults to `codex`. The root Action, repository workflows, PR mentions, automatic reviews, and reusable tasks all use the managed runner; there is no direct-provider fallback.
 
