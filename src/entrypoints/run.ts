@@ -39,6 +39,7 @@ import {
   publishPrAgentReview,
   revalidatePrAgentReview,
   type PrAgentReviewContextMode,
+  type PrAgentReviewPublicationResult,
 } from "../github/pr-agent-review";
 import {
   materializePrReviewRepositoryContext,
@@ -78,12 +79,37 @@ import {
   annotateAgentDiagnostics,
   publishAgentDiagnostics,
   publishAgentOutcome,
+  type DiagnosticFailure,
 } from "../agent-execution";
 import { escapeConsoleOutput } from "../../base-action/src/log";
 import {
   createBestEffortDiagnosticSession,
   type DiagnosticRepositoryContext,
 } from "../diagnostics/session";
+
+export function classifyPrAgentReviewPublicationFailure(
+  result: Exclude<PrAgentReviewPublicationResult, { status: "published" }>,
+): DiagnosticFailure {
+  const resultValidation = result.status === "invalid";
+  return {
+    status: result.status === "stale" ? "stale" : "failure",
+    phase: resultValidation ? "result-validation" : "publish",
+    errorCode: resultValidation
+      ? "RESULT_VALIDATION_ERROR"
+      : "PUBLICATION_ERROR",
+    errorMessage: result.message,
+  };
+}
+
+class PrAgentReviewPublicationError extends Error {
+  constructor(
+    message: string,
+    readonly diagnostic: DiagnosticFailure,
+  ) {
+    super(message);
+    this.name = "PrAgentReviewPublicationError";
+  }
+}
 
 export function selectedManagedPrContext(
   inputs: Readonly<Record<string, string | undefined>>,
@@ -571,6 +597,20 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
         profile: "read-only",
         prompt: snapshot.prompt,
         signal: agentController.signal,
+        ...(managedPrContext === "repository"
+          ? {
+              beforeModelRequest: async () => {
+                if (octokit === undefined) {
+                  throw new Error("GitHub client is unavailable");
+                }
+                await revalidatePrAgentReview(
+                  octokit.rest,
+                  snapshot,
+                  agentController.signal,
+                );
+              },
+            }
+          : {}),
       });
       agentDiagnostics = managedOutcome.diagnostics;
       agentOutcome = withoutManagedDiagnostics(managedOutcome);
@@ -584,7 +624,10 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
         );
         assertAgentNotCancelled();
         if (publication.status !== "published") {
-          throw new Error(publication.message);
+          throw new PrAgentReviewPublicationError(
+            publication.message,
+            classifyPrAgentReviewPublicationFailure(publication),
+          );
         }
       }
       publishAgentOutcome(agentOutcome, agentDiagnostics);
@@ -657,22 +700,30 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     if (agentDiagnostics && agentOutcome?.status === "success") {
-      const resultValidation =
-        /final review report|finding .*right-side|report must|report summary|report exceeds|invalid file path/i.test(
-          errorMessage,
-        );
-      annotateAgentDiagnostics(agentDiagnostics, {
-        status: /changed after the review context was prepared/i.test(
-          errorMessage,
-        )
-          ? "stale"
-          : "failure",
-        phase: resultValidation ? "result-validation" : "publish",
-        errorCode: resultValidation
-          ? "RESULT_VALIDATION_ERROR"
-          : "PUBLICATION_ERROR",
-        errorMessage,
-      });
+      const diagnostic =
+        error instanceof PrAgentReviewPublicationError
+          ? error.diagnostic
+          : (() => {
+              const resultValidation =
+                /final review report|finding .*right-side|report must|report summary|report exceeds|invalid file path/i.test(
+                  errorMessage,
+                );
+              return {
+                status: /changed after the review context was prepared/i.test(
+                  errorMessage,
+                )
+                  ? ("stale" as const)
+                  : ("failure" as const),
+                phase: resultValidation
+                  ? ("result-validation" as const)
+                  : ("publish" as const),
+                errorCode: resultValidation
+                  ? "RESULT_VALIDATION_ERROR"
+                  : "PUBLICATION_ERROR",
+                errorMessage,
+              };
+            })();
+      annotateAgentDiagnostics(agentDiagnostics, diagnostic);
     }
     const attachedDiagnostics =
       readManagedAgentDiagnostics(error) ?? agentDiagnostics;

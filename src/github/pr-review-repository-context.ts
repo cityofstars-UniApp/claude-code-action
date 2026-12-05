@@ -106,6 +106,47 @@ async function hasCommit(
   }
 }
 
+const GIT_FETCH_ENVIRONMENT_NAMES = new Set([
+  "PATH",
+  "SystemRoot",
+  "WINDIR",
+  "ComSpec",
+  "PATHEXT",
+  "HOME",
+  "USERPROFILE",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "TEMP",
+  "TMP",
+  "TMPDIR",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "ALL_PROXY",
+  "NO_PROXY",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "NODE_EXTRA_CA_CERTS",
+]);
+
+export function repositoryFetchEnvironment(
+  source: NodeJS.ProcessEnv,
+  authorization: string,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(source)) {
+    if (value !== undefined && GIT_FETCH_ENVIRONMENT_NAMES.has(name)) {
+      env[name] = value;
+    }
+  }
+  return {
+    ...env,
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "http.extraHeader",
+    GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${authorization}`,
+  };
+}
+
 function repositoryUrl(fullName: string): string {
   const server = process.env.GITHUB_SERVER_URL ?? "https://github.com";
   let url: URL;
@@ -132,13 +173,7 @@ async function fetchCommit(
     `x-access-token:${githubToken}`,
     "utf8",
   ).toString("base64");
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    GIT_TERMINAL_PROMPT: "0",
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: "http.extraHeader",
-    GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${authorization}`,
-  };
+  const env = repositoryFetchEnvironment(process.env, authorization);
   try {
     await execFileAsync(
       "git",

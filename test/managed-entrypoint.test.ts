@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  classifyPrAgentReviewPublicationFailure,
   hasRepositoryCredentials,
   selectedManagedBackend,
   selectedManagedPrContext,
@@ -39,6 +40,39 @@ describe("managed-only entrypoint defaults", () => {
     expect(
       hasRepositoryCredentials(context, { OTHER_KEY: "placeholder" }),
     ).toBe(false);
+  });
+});
+
+test("classifies publication failures by typed status, not message text", () => {
+  expect(
+    classifyPrAgentReviewPublicationFailure({
+      status: "invalid",
+      message: 'Each finding must contain exactly "path", "line", and "body".',
+    }),
+  ).toMatchObject({
+    status: "failure",
+    phase: "result-validation",
+    errorCode: "RESULT_VALIDATION_ERROR",
+  });
+  expect(
+    classifyPrAgentReviewPublicationFailure({
+      status: "stale",
+      message: "The pull request changed.",
+    }),
+  ).toMatchObject({
+    status: "stale",
+    phase: "publish",
+    errorCode: "PUBLICATION_ERROR",
+  });
+  expect(
+    classifyPrAgentReviewPublicationFailure({
+      status: "error",
+      message: "The GitHub write failed.",
+    }),
+  ).toMatchObject({
+    status: "failure",
+    phase: "publish",
+    errorCode: "PUBLICATION_ERROR",
   });
 });
 

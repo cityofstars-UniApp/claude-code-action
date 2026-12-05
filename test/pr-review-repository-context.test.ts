@@ -6,13 +6,15 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { materializePrReviewRepositoryContext } from "../src/github/pr-review-repository-context";
+import {
+  materializePrReviewRepositoryContext,
+  repositoryFetchEnvironment,
+} from "../src/github/pr-review-repository-context";
 import type { PrAgentReviewSnapshot } from "../src/github/pr-agent-review";
 
 const roots: string[] = [];
@@ -117,14 +119,41 @@ describe("materializePrReviewRepositoryContext", () => {
     expect(result.snapshotEntries).toBeGreaterThan(0);
   });
 
+  test("repository fetch strips model and host secrets from Git", () => {
+    const env = repositoryFetchEnvironment(
+      {
+        PATH: "/usr/bin:/bin",
+        GITHUB_TOKEN: "host-token",
+        CODEX_MAIN_API_KEY: "model-key",
+        CODEBUDDY_API_KEY: "other-key",
+        GIT_SSH_COMMAND: "unsafe",
+      },
+      "cached-authorization",
+    );
+    expect(env.PATH).toBe("/usr/bin:/bin");
+    expect(env.GITHUB_TOKEN).toBeUndefined();
+    expect(env.CODEX_MAIN_API_KEY).toBeUndefined();
+    expect(env.CODEBUDDY_API_KEY).toBeUndefined();
+    expect(env.GIT_SSH_COMMAND).toBeUndefined();
+    expect(env.GIT_CONFIG_VALUE_0).toBe(
+      "AUTHORIZATION: basic cached-authorization",
+    );
+  });
+
   test("rejects a committed symlink before exposing a snapshot", async () => {
     const fixture = repository();
-    try {
-      symlinkSync("AGENTS.md", join(fixture.repo, "link.md"));
-    } catch {
-      return;
-    }
-    git(fixture.repo, ["add", "link.md"]);
+    const symlinkTarget = join(fixture.repo, ".symlink-target");
+    writeFileSync(symlinkTarget, "AGENTS.md");
+    const blob = git(fixture.repo, ["hash-object", "-w", symlinkTarget]);
+    rmSync(symlinkTarget);
+    git(fixture.repo, [
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      "120000",
+      blob,
+      "link.md",
+    ]);
     git(fixture.repo, ["commit", "-qm", "symlink"]);
     const headSha = git(fixture.repo, ["rev-parse", "HEAD"]);
     const workspaceRoot = mkdtempSync(join(tmpdir(), "pr-review-workspace-"));
