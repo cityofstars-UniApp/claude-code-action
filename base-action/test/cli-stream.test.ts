@@ -245,26 +245,35 @@ test("repository context restricts every backend to the fixed MCP tools", () => 
   expect(codebuddy[codebuddy.indexOf("--mcp-config") + 1]).toBe(
     context.mcpConfig,
   );
-  expect(codebuddy[codebuddy.indexOf("--allowedTools") + 1]).toContain(
-    "mcp__review_context__read_file",
-  );
-  expect(codebuddy[codebuddy.indexOf("--allowedTools") + 1]).toContain(
+  const expectedCodeBuddyTools = [
+    ...context.approvedTools,
     "ToolSearch",
-  );
-  expect(codebuddy[codebuddy.indexOf("--allowedTools") + 1]).toContain(
     "DeferExecuteTool",
+  ];
+  expect(codebuddy[codebuddy.indexOf("--allowedTools") + 1]).toBe(
+    expectedCodeBuddyTools.join(","),
+  );
+  expect(codebuddy[codebuddy.indexOf("--disallowedTools") + 1]).toBe(
+    "Agent,Task",
   );
   const settings = JSON.parse(
     codebuddy[codebuddy.indexOf("--settings") + 1]!,
   ) as { permissions: { allow: string[] } };
-  expect(settings.permissions.allow).toEqual(
-    expect.arrayContaining([
-      "mcp__review_context__read_file",
-      "ToolSearch",
-      "DeferExecuteTool",
-    ]),
-  );
-  expect(codebuddy).not.toContain("Bash");
+  expect(settings.permissions.allow).toEqual(expectedCodeBuddyTools);
+  for (const tool of [
+    "Agent",
+    "Task",
+    "Read",
+    "Glob",
+    "Grep",
+    "Edit",
+    "Write",
+    "Bash",
+    "WebFetch",
+    "WebSearch",
+  ]) {
+    expect(settings.permissions.allow).not.toContain(tool);
+  }
 });
 
 test("CodeBuddy uses the host isolation instead of a nested sandbox", () => {

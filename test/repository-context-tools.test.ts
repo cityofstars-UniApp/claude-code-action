@@ -169,4 +169,51 @@ describe("RepositoryContextTools", () => {
     expect(result.stdout).toContain('"name":"repository-context"');
     expect(result.stdout).toContain('"name":"read_review_file"');
   });
+
+  test("launcher passes only its minimal environment to the child", () => {
+    const root = mkdtempSync(join(tmpdir(), "repository-context-launcher-"));
+    roots.push(root);
+    const launcher = resolve(
+      import.meta.dir,
+      "../src/mcp/repository-context-launcher.ts",
+    );
+    const probe = join(root, "environment-probe.ts");
+    const output = join(root, "environment.json");
+    writeFileSync(
+      probe,
+      [
+        'import { writeFileSync } from "node:fs";',
+        "writeFileSync(process.argv[2]!, JSON.stringify(process.env));",
+      ].join("\n"),
+    );
+    const result = spawnSync(process.execPath, [launcher, probe, output], {
+      env: {
+        ...process.env,
+        GITHUB_TOKEN: "must-not-reach-tools",
+        CODEBUDDY_API_KEY: "must-not-reach-tools",
+        CODEX_GATEWAY_TOKEN: "must-not-reach-tools",
+        ANTHROPIC_AUTH_TOKEN: "must-not-reach-tools",
+        CLAUDE_MAIN_API_KEY: "must-not-reach-tools",
+        MCP_ENV_SENTINEL: "must-not-reach-tools",
+      },
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+    expect(result.status).toBe(0);
+    const childEnvironment = JSON.parse(readFileSync(output, "utf8")) as Record<
+      string,
+      string
+    >;
+    for (const name of [
+      "GITHUB_TOKEN",
+      "CODEBUDDY_API_KEY",
+      "CODEX_GATEWAY_TOKEN",
+      "ANTHROPIC_AUTH_TOKEN",
+      "CLAUDE_MAIN_API_KEY",
+      "MCP_ENV_SENTINEL",
+    ]) {
+      expect(childEnvironment[name]).toBeUndefined();
+    }
+    expect(childEnvironment.PATH).toBeDefined();
+  });
 });
