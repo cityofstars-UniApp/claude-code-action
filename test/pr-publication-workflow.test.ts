@@ -52,6 +52,9 @@ test("PR automatic review is opened-only and publishes diagnostics on failure", 
       (step) => step.id === backend,
     );
     expect(action?.with?.managed_pr).toBe("review");
+    expect(action?.with?.managed_pr_context).toBe(
+      "${{ vars.AGENT_PR_REVIEW_CONTEXT || 'diff' }}",
+    );
     expect(action?.with?.diagnostic_mode).toBe(
       "${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}",
     );
@@ -69,6 +72,9 @@ test("PR mention publishes diagnostics on failure", () => {
       (step) => step.id === backend,
     );
     expect(action?.with?.managed_pr).toBe("mention");
+    expect(action?.with?.managed_pr_context).toBe(
+      "${{ vars.AGENT_PR_REVIEW_CONTEXT || 'diff' }}",
+    );
     expect(action?.with?.trigger_phrase).toBe("@agent");
     expect(action?.with?.diagnostic_mode).toBe(
       "${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}",

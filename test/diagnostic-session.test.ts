@@ -453,3 +453,58 @@ test("writes Codex delegation evidence and summary counts", () => {
     readFileSync(join(result.diagnosticDir, "summary.md"), "utf8"),
   ).toContain("- Delegation: spawn_agent=1, completed_children=1");
 });
+
+test("writes bounded repository-context statistics without repository content", () => {
+  const root = tempRoot();
+  const session = createDiagnosticSession({
+    runnerTempRoot: root,
+    backend: "codex",
+    redact: identity,
+  });
+
+  const result = session.finish({
+    backend: "codex",
+    status: "success",
+    phase: "execute",
+    repositoryContext: {
+      contextMode: "repository",
+      repository: "owner/repository",
+      headSha: "a".repeat(40),
+      baseSha: "b".repeat(40),
+      changedFiles: 12,
+      snapshotEntries: 120,
+      snapshotBytes: 4096,
+      diffBytes: 1024,
+      allowedTools: ["mcp__review_context__read_file"],
+      listCalls: 1,
+      readCalls: 2,
+      searchCalls: 3,
+      filesRead: 2,
+      bytesRead: 128,
+      searchHits: 4,
+      searchBytes: 256,
+      truncated: true,
+      errors: 1,
+    },
+  });
+
+  expect(result.artifacts).toContain("repository-context.json");
+  const data = JSON.parse(
+    readFileSync(join(result.diagnosticDir, "repository-context.json"), "utf8"),
+  );
+  expect(data).toMatchObject({
+    contextMode: "repository",
+    repository: "owner/repository",
+    changedFiles: 12,
+    readCalls: 2,
+    searchHits: 4,
+    truncated: true,
+  });
+  const summary = readFileSync(
+    join(result.diagnosticDir, "summary.md"),
+    "utf8",
+  );
+  expect(summary).toContain("- PR context: repository");
+  expect(summary).toContain("- Head SHA: " + "a".repeat(40));
+  expect(summary).not.toContain("export const");
+});

@@ -37,7 +37,10 @@ import type { GitHubContext, GitHubContextSource } from "../github/context";
 import {
   preparePrAgentReview,
   publishPrAgentReview,
+  revalidatePrAgentReview,
+  type PrAgentReviewContextMode,
 } from "../github/pr-agent-review";
+import { materializePrReviewRepositoryContext } from "../github/pr-review-repository-context";
 import { detectMode } from "../modes/detector";
 import { prepareManagedIssueTask } from "../modes/tag";
 import {
@@ -214,6 +217,8 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
   const actionInputs = dependencies.inputs ?? collectActionInputs(process.env);
   const cwd = dependencies.cwd ?? process.cwd();
   const managedPr = readActionInput(actionInputs, "managed_pr").value;
+  const managedPrContext = (readActionInput(actionInputs, "managed_pr_context")
+    .value ?? "diff") as PrAgentReviewContextMode;
   assertRoutableAgentBackend(actionInputs);
   if (
     managedPr !== undefined &&
@@ -221,6 +226,12 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     managedPr !== "review"
   ) {
     throw new Error("managed_pr must be mention or review");
+  }
+  if (managedPrContext !== "diff" && managedPrContext !== "repository") {
+    throw new Error("managed_pr_context must be diff or repository");
+  }
+  if (managedPr === undefined && managedPrContext !== "diff") {
+    throw new Error("managed_pr_context requires a managed PR mode");
   }
   const managedBackend = selectedManagedBackend(actionInputs);
 
@@ -413,11 +424,33 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
         managedPr,
         prRequest,
         agentController.signal,
+        { contextMode: managedPrContext },
       );
       assertAgentNotCancelled();
       taskDirectory = await mkdtemp(join(tempRoot, "managed-pr-"));
-      const workspace = join(taskDirectory, "workspace");
-      await mkdir(workspace);
+      let workspace: string;
+      let repositoryContext:
+        | Awaited<ReturnType<typeof materializePrReviewRepositoryContext>>
+        | undefined;
+      if (managedPrContext === "repository") {
+        repositoryContext = await materializePrReviewRepositoryContext({
+          snapshot,
+          repositoryCwd: cwd,
+          workspaceRoot: taskDirectory,
+          githubToken,
+          signal: agentController.signal,
+        });
+        workspace = repositoryContext.headPath;
+        await revalidatePrAgentReview(
+          octokit.rest,
+          snapshot,
+          agentController.signal,
+        );
+      } else {
+        workspace = join(taskDirectory, "workspace");
+        await mkdir(workspace);
+      }
+      assertAgentNotCancelled();
       const runTempRoot = await mkdtemp(
         join(tempRoot, "managed-agent-result-"),
       );
@@ -429,6 +462,25 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
         backend: managedBackend,
         inputs: actionInputs,
         cwd: workspace,
+        ...(repositoryContext === undefined
+          ? {}
+          : {
+              sandboxRoot: repositoryContext.root,
+              repositoryContext: {
+                repository: repositoryContext.repository,
+                number: repositoryContext.number,
+                headSha: repositoryContext.headSha,
+                baseSha: repositoryContext.baseSha,
+                headPath: repositoryContext.headPath,
+                basePath: repositoryContext.basePath,
+                reviewPath: repositoryContext.reviewPath,
+                changedFiles: repositoryContext.changedFiles,
+                snapshotEntries: repositoryContext.snapshotEntries,
+                snapshotBytes: repositoryContext.snapshotBytes,
+                diffBytes: repositoryContext.diffBytes,
+                allowedTools: repositoryContext.allowedTools,
+              },
+            }),
         tempRoot: runTempRoot,
         profile: "read-only",
         prompt: snapshot.prompt,

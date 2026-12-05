@@ -372,6 +372,7 @@ export function decideModelRouting(
 
 export function buildCodexModelCatalog(
   pair: ResolvedModelPair,
+  options: { readonly repositoryContext?: boolean } = {},
 ): readonly CodexModelMetadata[] {
   if (pair.protocol !== "responses") {
     throw new Error("Codex model catalogs require the responses protocol");
@@ -384,7 +385,20 @@ export function buildCodexModelCatalog(
     }
     if (seen.has(route.metadata.slug)) continue;
     seen.add(route.metadata.slug);
-    models.push(route.metadata);
+    if (options.repositoryContext) {
+      const metadata = {
+        ...route.metadata,
+        shell_type: "disabled",
+        multi_agent_version: "disabled",
+        supports_search_tool: false,
+        experimental_supported_tools: [],
+      } as unknown as CodexModelMetadata;
+      delete (metadata as unknown as Record<string, unknown>)
+        .apply_patch_tool_type;
+      models.push(metadata);
+    } else {
+      models.push(route.metadata);
+    }
   }
   return models;
 }

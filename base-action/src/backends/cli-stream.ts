@@ -18,6 +18,18 @@ import {
 
 export type CliBackendId = "codex" | "codebuddy" | "claude";
 
+export interface AgentRepositoryContextCliOptions {
+  readonly mcpConfig: string;
+  readonly mcpServerId: string;
+  readonly mcpCommand: string;
+  readonly mcpArgs: readonly string[];
+  readonly approvedTools: readonly string[];
+}
+
+function tomlString(value: string): string {
+  return JSON.stringify(value);
+}
+
 export interface AgentCliProcess {
   process: ChildProcessWithoutNullStreams;
   exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
@@ -30,10 +42,12 @@ export function agentCliArguments(
     model,
     readOnly,
     codexConfigOverrides = [],
+    repositoryContext,
   }: {
     model?: string;
     readOnly: boolean;
     codexConfigOverrides?: readonly string[];
+    repositoryContext?: AgentRepositoryContextCliOptions;
   },
 ): string[] {
   if (backend === "codex") {
@@ -48,15 +62,88 @@ export function agentCliArguments(
       "--skip-git-repo-check",
       "--sandbox",
       readOnly ? "read-only" : "workspace-write",
+      ...(repositoryContext
+        ? [
+            ...(
+              [
+                ["features.shell_tool", "false"],
+                ["features.unified_exec", "false"],
+                ["features.collab", "false"],
+                ["features.multi_agent_v2", "false"],
+                ["agents.enabled", "false"],
+                ["web_search", '"disabled"'],
+                ["tools.web_search", "false"],
+                ["tools.update_plan.enabled", "false"],
+                ["tools.experimental_request_user_input.enabled", "false"],
+                ["project_doc_max_bytes", "0"],
+                ["features.view_image", "false"],
+                ["features.sleep_tool", "false"],
+                ["features.codex_hooks", "false"],
+                ["features.apps", "false"],
+                ["features.plugins", "false"],
+                ["features.memory_tool", "false"],
+                ["features.standalone_web_search", "false"],
+                [
+                  `mcp_servers.${repositoryContext.mcpServerId}.command`,
+                  tomlString(repositoryContext.mcpCommand),
+                ],
+                [
+                  `mcp_servers.${repositoryContext.mcpServerId}.args`,
+                  `[${repositoryContext.mcpArgs.map(tomlString).join(",")}]`,
+                ],
+                [
+                  `mcp_servers.${repositoryContext.mcpServerId}.cwd`,
+                  '"/agent/workspace"',
+                ],
+                [
+                  `mcp_servers.${repositoryContext.mcpServerId}.enabled`,
+                  "true",
+                ],
+                [
+                  `mcp_servers.${repositoryContext.mcpServerId}.required`,
+                  "true",
+                ],
+                [
+                  `mcp_servers.${repositoryContext.mcpServerId}.startup_readiness`,
+                  '"connection"',
+                ],
+                [
+                  `mcp_servers.${repositoryContext.mcpServerId}.startup_timeout_sec`,
+                  "10",
+                ],
+                [
+                  `mcp_servers.${repositoryContext.mcpServerId}.tool_timeout_sec`,
+                  "20",
+                ],
+                [
+                  `mcp_servers.${repositoryContext.mcpServerId}.default_tools_approval_mode`,
+                  '"auto"',
+                ],
+                [
+                  `mcp_servers.${repositoryContext.mcpServerId}.enabled_tools`,
+                  JSON.stringify(
+                    repositoryContext.approvedTools.map((tool) =>
+                      tool.replace("mcp__review_context__", ""),
+                    ),
+                  ),
+                ],
+                [`mcp_servers.${repositoryContext.mcpServerId}.env_vars`, "[]"],
+              ] as const
+            ).flatMap(([key, value]) => ["-c", `${key}=${value}`]),
+          ]
+        : []),
       ...(model ? ["--model", model] : []),
       ...codexConfigOverrides,
       "-",
     ];
   }
   if (backend === "claude") {
-    const tools = readOnly
-      ? "Read,Glob,Grep,Agent"
-      : "Read,Glob,Grep,Edit,Write,Bash,Agent";
+    const tools = repositoryContext
+      ? ""
+      : readOnly
+        ? "Read,Glob,Grep,Agent"
+        : "Read,Glob,Grep,Edit,Write,Bash,Agent";
+    const allowedTools = repositoryContext?.approvedTools.join(",");
     if (!model) throw new Error("Managed Claude requires an explicit model");
     return [
       "--print",
@@ -68,18 +155,27 @@ export function agentCliArguments(
       "--no-session-persistence",
       "--strict-mcp-config",
       "--mcp-config",
-      '{"mcpServers":{}}',
+      repositoryContext?.mcpConfig ?? '{"mcpServers":{}}',
       "--setting-sources",
       "user",
       "--permission-mode",
-      "auto",
+      repositoryContext ? "dontAsk" : "auto",
       "--tools",
       tools,
+      ...(allowedTools ? ["--allowedTools", allowedTools] : []),
+      ...(repositoryContext
+        ? ["--disallowedTools", "Agent,Task,EndConversation,ToolSearch"]
+        : []),
       "--model",
       model,
     ];
   }
-  const tools = readOnly ? "Read,Glob,Grep" : "Read,Glob,Grep,Edit,Write,Bash";
+  const tools = repositoryContext
+    ? ""
+    : readOnly
+      ? "Read,Glob,Grep"
+      : "Read,Glob,Grep,Edit,Write,Bash";
+  const allowedTools = repositoryContext?.approvedTools.join(",") ?? tools;
   return [
     "--print",
     "--verbose",
@@ -89,16 +185,20 @@ export function agentCliArguments(
     "stream-json",
     "--no-session-persistence",
     "--strict-mcp-config",
+    ...(repositoryContext ? ["--mcp-config", repositoryContext.mcpConfig] : []),
     "--setting-sources",
     "user",
     "--settings",
     '{"sandbox":{"enabled":false}}',
     "--permission-mode",
-    readOnly ? "default" : "acceptEdits",
+    repositoryContext ? "dontAsk" : readOnly ? "default" : "acceptEdits",
     "--tools",
     tools,
     "--allowedTools",
-    tools,
+    allowedTools,
+    ...(repositoryContext
+      ? ["--disallowedTools", "Agent,Task,ToolSearch"]
+      : []),
     ...(model ? ["--model", model] : []),
   ];
 }
@@ -175,6 +275,10 @@ export function codeBuddyControlResponse(
   };
 }
 
+export interface ClaudeCliPolicy {
+  readonly permissionMode: "auto" | "dontAsk";
+}
+
 export async function executeAgentCli(
   backend: CliBackendId,
   cli: AgentCliProcess,
@@ -185,6 +289,7 @@ export async function executeAgentCli(
   expectedClaudeModel?: string,
   approvedTools?: readonly string[],
   diagnosticRecord?: (record: unknown) => void,
+  claudePolicy?: ClaudeCliPolicy,
 ): Promise<BackendExecutionResult> {
   let codex = createCodexReduction();
   let codebuddy = createCodeBuddyReduction();
@@ -259,14 +364,15 @@ export async function executeAgentCli(
       }
     } else {
       if (scrubbed?.type === "system" && scrubbed.subtype === "init") {
+        const expectedPermissionMode = claudePolicy?.permissionMode ?? "auto";
         if (
           claudeInitialized ||
-          scrubbed.permissionMode !== "auto" ||
+          scrubbed.permissionMode !== expectedPermissionMode ||
           !expectedClaudeModel ||
           scrubbed.model !== expectedClaudeModel
         ) {
           throw new Error(
-            "Managed Claude did not initialize with the required model and auto mode",
+            "Managed Claude did not initialize with the required model and permission mode",
           );
         }
         claudeInitialized = true;
@@ -275,7 +381,8 @@ export async function executeAgentCli(
       }
       if (
         (scrubbed?.permissionMode !== undefined &&
-          scrubbed.permissionMode !== "auto") ||
+          scrubbed.permissionMode !==
+            (claudePolicy?.permissionMode ?? "auto")) ||
         scrubbed?.type === "model_refusal_fallback"
       ) {
         throw new Error("Managed Claude changed its model or permission mode");

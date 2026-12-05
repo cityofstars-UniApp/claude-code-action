@@ -22,11 +22,13 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { readActionInput } from "../base-action/src/action-inputs";
 import {
   agentCliArguments,
   executeAgentCli,
+  type AgentRepositoryContextCliOptions,
 } from "../base-action/src/backends/cli-stream";
 import {
   ContractValidationError,
@@ -59,6 +61,7 @@ import {
   createBestEffortDiagnosticSession,
   type DiagnosticModels,
   type DiagnosticMode,
+  type DiagnosticRepositoryContext,
   type DiagnosticSession,
 } from "./diagnostics/session";
 import {
@@ -70,6 +73,21 @@ import {
 
 export type ManagedAgentBackend = "claude" | "codex" | "codebuddy";
 export type ManagedAgentProfile = "read-only" | "workspace-write";
+
+export interface ManagedRepositoryContext {
+  readonly repository: string;
+  readonly number: number;
+  readonly headSha: string;
+  readonly baseSha: string;
+  readonly headPath: string;
+  readonly basePath: string;
+  readonly reviewPath: string;
+  readonly changedFiles: number;
+  readonly snapshotEntries: number;
+  readonly snapshotBytes: number;
+  readonly diffBytes: number;
+  readonly allowedTools: readonly string[];
+}
 
 export interface ManagedAgentDiagnostics {
   readonly directory: string;
@@ -123,6 +141,9 @@ export interface RunManagedAgentOptions {
   readonly backend: ManagedAgentBackend;
   readonly inputs: Readonly<Record<string, string | undefined>>;
   readonly cwd: string;
+  /** Host-owned sandbox root containing head, base and review when repository context is enabled. */
+  readonly sandboxRoot?: string;
+  readonly repositoryContext?: ManagedRepositoryContext;
   readonly tempRoot: string;
   readonly prompt: string;
   readonly signal: AbortSignal;
@@ -181,6 +202,11 @@ const MAX_VERSION_OUTPUT_BYTES = 64 * 1024;
 const MANAGED_DIRECTORY = "managed-cli";
 const MANAGED_CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
 const INSTALL_POLICIES = new Set(["auto", "managed"]);
+const REPOSITORY_CONTEXT_SERVER_SOURCE = fileURLToPath(
+  new URL("./mcp/repository-context-server.ts", import.meta.url),
+);
+const REPOSITORY_CONTEXT_SERVER_ID = "review_context";
+const REPOSITORY_CONTEXT_STATE_FILE = "repository-context-state.json";
 
 interface ParsedManagedOptions {
   readonly backend: ManagedAgentBackend;
@@ -191,6 +217,8 @@ interface ParsedManagedOptions {
   readonly codebuddyInternetEnvironment: string;
   readonly diagnosticMode: DiagnosticMode;
   readonly timeoutSeconds: number;
+  readonly sandboxRoot?: string;
+  readonly repositoryContext?: ManagedRepositoryContext;
 }
 
 interface ManagedDiagnosticContext {
@@ -198,6 +226,8 @@ interface ManagedDiagnosticContext {
   phase?: string;
   route?: string;
   models?: DiagnosticModels;
+  repositoryContext?: ManagedRepositoryContext;
+  repositoryContextStateFile?: string;
 }
 
 interface ChildResult {
@@ -303,6 +333,53 @@ function parseManagedOptions(
     options.profile !== "read-only"
   ) {
     throw invalid("profile must be workspace-write or read-only");
+  }
+  if (options.sandboxRoot !== undefined) {
+    if (
+      typeof options.sandboxRoot !== "string" ||
+      !isAbsolute(options.sandboxRoot) ||
+      options.sandboxRoot.includes("\0")
+    ) {
+      throw invalid("sandboxRoot must be an absolute directory");
+    }
+  }
+  if (options.repositoryContext !== undefined) {
+    const context = options.repositoryContext;
+    if (options.profile !== "read-only") {
+      throw invalid("repositoryContext requires the read-only profile");
+    }
+    if (options.sandboxRoot === undefined) {
+      throw invalid("repositoryContext requires a sandboxRoot");
+    }
+    if (
+      typeof context !== "object" ||
+      context === null ||
+      typeof context.repository !== "string" ||
+      !context.repository.includes("/") ||
+      !Number.isSafeInteger(context.number) ||
+      context.number <= 0 ||
+      !/^[0-9a-f]{40,64}$/i.test(context.headSha) ||
+      !/^[0-9a-f]{40,64}$/i.test(context.baseSha) ||
+      !isAbsolute(context.headPath) ||
+      !isAbsolute(context.basePath) ||
+      !isAbsolute(context.reviewPath) ||
+      !Number.isSafeInteger(context.changedFiles) ||
+      context.changedFiles < 0 ||
+      !Number.isSafeInteger(context.snapshotEntries) ||
+      context.snapshotEntries < 0 ||
+      !Number.isSafeInteger(context.snapshotBytes) ||
+      context.snapshotBytes < 0 ||
+      !Number.isSafeInteger(context.diffBytes) ||
+      context.diffBytes < 0 ||
+      !Array.isArray(context.allowedTools) ||
+      context.allowedTools.length === 0 ||
+      context.allowedTools.some(
+        (tool: unknown) =>
+          typeof tool !== "string" || !tool.startsWith("mcp__review_context__"),
+      )
+    ) {
+      throw invalid("repositoryContext is invalid");
+    }
   }
   if (
     typeof options.inputs !== "object" ||
@@ -465,6 +542,12 @@ function parseManagedOptions(
     codebuddyInternetEnvironment,
     diagnosticMode,
     timeoutSeconds,
+    ...(options.sandboxRoot === undefined
+      ? {}
+      : { sandboxRoot: options.sandboxRoot }),
+    ...(options.repositoryContext === undefined
+      ? {}
+      : { repositoryContext: options.repositoryContext }),
   };
 }
 
@@ -1040,6 +1123,8 @@ function createManagedBackend(
   modelPair: ResolvedModelPair | undefined,
   codebuddyInternetEnvironment: string,
   diagnosticContext: ManagedDiagnosticContext,
+  sandboxRoot: string | undefined,
+  repositoryContext: ManagedRepositoryContext | undefined,
 ): AgentBackend {
   return {
     id: pin.backend,
@@ -1067,6 +1152,8 @@ function createManagedBackend(
       diagnosticContext.phase = "install";
       const layout = await createRuntimeLayout(context.runDir, context.signal);
       let activeCli: IsolatedCliProcess | undefined;
+      let repositoryStateSource: string | undefined;
+      let repositoryStateCopy: string | undefined;
       let gateway:
         | { stop(): Promise<void>; token: string; baseUrl: string }
         | undefined;
@@ -1082,6 +1169,11 @@ function createManagedBackend(
             await gateway?.stop();
           } catch (error) {
             cleanupError ??= error;
+          }
+          if (repositoryStateSource && repositoryStateCopy) {
+            await copyFile(repositoryStateSource, repositoryStateCopy).catch(
+              () => {},
+            );
           }
           try {
             await rm(layout.root, { recursive: true, force: true });
@@ -1155,6 +1247,68 @@ function createManagedBackend(
       }
 
       const entry = await resolvePackageEntry(pin, layout.runtimeDir);
+      let cliRepositoryContext: AgentRepositoryContextCliOptions | undefined;
+      if (repositoryContext !== undefined) {
+        const serverPath = join(
+          layout.runtimeDir,
+          "repository-context-server.ts",
+        );
+        const statePath = join(layout.home, REPOSITORY_CONTEXT_STATE_FILE);
+        repositoryStateSource = statePath;
+        repositoryStateCopy = join(
+          context.runDir,
+          REPOSITORY_CONTEXT_STATE_FILE,
+        );
+        diagnosticContext.repositoryContextStateFile = repositoryStateCopy;
+        diagnosticContext.repositoryContext = repositoryContext;
+        const mcpCommand = join(layout.runtimeDir, "bin", "bun");
+        const mcpArgs = [
+          serverPath,
+          "/agent/workspace",
+          "/agent/base",
+          "/agent/review",
+          statePath,
+        ];
+        const sensitiveEnvironmentNames = [
+          "GITHUB_TOKEN",
+          "GH_TOKEN",
+          "DEFAULT_WORKFLOW_TOKEN",
+          "CODEX_MAIN_API_KEY",
+          "CODEX_SUBAGENT_API_KEY",
+          "CLAUDE_MAIN_API_KEY",
+          "CLAUDE_SUBAGENT_API_KEY",
+          "CODEBUDDY_API_KEY",
+          "CODEX_GATEWAY_TOKEN",
+          "ANTHROPIC_API_KEY",
+          "ANTHROPIC_AUTH_TOKEN",
+          "CLAUDE_CODE_OAUTH_TOKEN",
+          "CODEBUDDY_AUTH_TOKEN",
+        ];
+        const mcpConfig = JSON.stringify({
+          mcpServers: {
+            [REPOSITORY_CONTEXT_SERVER_ID]: {
+              type: "stdio",
+              command: mcpCommand,
+              args: mcpArgs,
+              env: Object.fromEntries(
+                sensitiveEnvironmentNames.map((name) => [name, ""]),
+              ),
+            },
+          },
+        });
+        try {
+          await copyFile(REPOSITORY_CONTEXT_SERVER_SOURCE, serverPath);
+        } catch {
+          throw installError("repository-context tools could not be staged");
+        }
+        cliRepositoryContext = {
+          mcpConfig,
+          mcpServerId: REPOSITORY_CONTEXT_SERVER_ID,
+          mcpCommand,
+          mcpArgs,
+          approvedTools: repositoryContext.allowedTools,
+        };
+      }
       await probeExecutableVersion(
         entry.executablePath,
         entry.nodeEntry,
@@ -1267,18 +1421,28 @@ function createManagedBackend(
                   },
                 });
                 credentialValue = gateway.token;
-                env = claudeGatewayEnvironment(
-                  gateway.baseUrl,
-                  gateway.token,
-                  modelPair.single ? undefined : modelPair.sub.model,
-                );
+                env = {
+                  ...claudeGatewayEnvironment(
+                    gateway.baseUrl,
+                    gateway.token,
+                    modelPair.single ? undefined : modelPair.sub.model,
+                  ),
+                  ...(repositoryContext === undefined
+                    ? {}
+                    : { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" }),
+                };
               } else {
                 credentialValue = decision.mainKey;
-                env = claudeGatewayEnvironment(
-                  modelPair.main.endpoint,
-                  decision.mainKey,
-                  modelPair.single ? undefined : modelPair.sub.model,
-                );
+                env = {
+                  ...claudeGatewayEnvironment(
+                    modelPair.main.endpoint,
+                    decision.mainKey,
+                    modelPair.single ? undefined : modelPair.sub.model,
+                  ),
+                  ...(repositoryContext === undefined
+                    ? {}
+                    : { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" }),
+                };
               }
             } else {
               const catalogPath = join(
@@ -1288,7 +1452,11 @@ function createManagedBackend(
               try {
                 await writeFile(
                   catalogPath,
-                  JSON.stringify({ models: buildCodexModelCatalog(modelPair) }),
+                  JSON.stringify({
+                    models: buildCodexModelCatalog(modelPair, {
+                      repositoryContext: repositoryContext !== undefined,
+                    }),
+                  }),
                   {
                     flag: "wx",
                     mode: 0o600,
@@ -1372,6 +1540,12 @@ function createManagedBackend(
                       codebuddyInternetEnvironment,
                     NODE_USE_SYSTEM_CA: "1",
                     NODE_EXTRA_CA_CERTS: MANAGED_CA_BUNDLE,
+                    ...(repositoryContext === undefined
+                      ? {}
+                      : {
+                          CODEBUDDY_DISABLE_AUTO_MEMORY: "1",
+                          CODEBUDDY_CODE_DISABLE_AUTO_MEMORY: "1",
+                        }),
                   }
                 : {}),
             };
@@ -1388,13 +1562,22 @@ function createManagedBackend(
             ...(request.model !== undefined ? { model: request.model } : {}),
             readOnly: profile === "read-only",
             codexConfigOverrides,
+            ...(cliRepositoryContext === undefined
+              ? {}
+              : { repositoryContext: cliRepositoryContext }),
           });
           diagnosticContext.session.host(
             `launch args=${JSON.stringify(cliArgs)}`,
           );
           try {
             cli = spawnIsolatedCli({
-              workspace: request.cwd,
+              workspace: sandboxRoot ?? request.cwd,
+              ...(repositoryContext === undefined
+                ? {}
+                : {
+                    workspaceTarget: "/agent",
+                    cwdTarget: "/agent/workspace",
+                  }),
               home: layout.home,
               runtimeDir: layout.runtimeDir,
               command: entry.executablePath,
@@ -1416,15 +1599,79 @@ function createManagedBackend(
             credentialValue,
             pin.backend === "claude" ? request.model : undefined,
             pin.backend === "codebuddy"
-              ? profile === "read-only"
-                ? ["Read", "Glob", "Grep"]
-                : ["Read", "Glob", "Grep", "Edit", "Write", "Bash"]
+              ? repositoryContext === undefined
+                ? profile === "read-only"
+                  ? ["Read", "Glob", "Grep"]
+                  : ["Read", "Glob", "Grep", "Edit", "Write", "Bash"]
+                : repositoryContext.allowedTools
               : undefined,
             (record) => diagnosticContext.session.observeNativeRecord(record),
+            pin.backend === "claude"
+              ? {
+                  permissionMode:
+                    repositoryContext === undefined ? "auto" : "dontAsk",
+                }
+              : undefined,
           );
         },
       };
     },
+  };
+}
+
+async function readRepositoryContextDiagnostic(
+  context: ManagedDiagnosticContext,
+): Promise<DiagnosticRepositoryContext | undefined> {
+  const metadata = context.repositoryContext;
+  if (metadata === undefined) return undefined;
+  let counts = {
+    listCalls: 0,
+    readCalls: 0,
+    searchCalls: 0,
+    filesRead: 0,
+    bytesRead: 0,
+    searchHits: 0,
+    searchBytes: 0,
+    truncated: false,
+    errors: 0,
+  };
+  if (context.repositoryContextStateFile !== undefined) {
+    try {
+      const parsed = JSON.parse(
+        await readFile(context.repositoryContextStateFile, "utf8"),
+      ) as Record<string, unknown>;
+      const number = (name: string): number =>
+        typeof parsed[name] === "number" &&
+        Number.isSafeInteger(parsed[name]) &&
+        parsed[name] >= 0
+          ? parsed[name]
+          : 0;
+      counts = {
+        listCalls: number("listCalls"),
+        readCalls: number("readCalls"),
+        searchCalls: number("searchCalls"),
+        filesRead: number("filesRead"),
+        bytesRead: number("bytesRead"),
+        searchHits: number("searchHits"),
+        searchBytes: number("searchBytes"),
+        truncated: parsed.truncated === true,
+        errors: number("errors"),
+      };
+    } catch {
+      context.session.host("repository-context state was unavailable");
+    }
+  }
+  return {
+    contextMode: "repository",
+    repository: metadata.repository,
+    headSha: metadata.headSha,
+    baseSha: metadata.baseSha,
+    changedFiles: metadata.changedFiles,
+    snapshotEntries: metadata.snapshotEntries,
+    snapshotBytes: metadata.snapshotBytes,
+    diffBytes: metadata.diffBytes,
+    allowedTools: metadata.allowedTools,
+    ...counts,
   };
 }
 
@@ -1444,10 +1691,40 @@ export async function runManagedAgent(
 
   const cwd = await canonicalDirectory(options.cwd, "cwd");
   const tempRoot = await canonicalDirectory(options.tempRoot, "tempRoot");
-  if (overlaps(cwd, tempRoot)) {
+  const sandboxRoot =
+    options.sandboxRoot === undefined
+      ? undefined
+      : await canonicalDirectory(options.sandboxRoot, "sandboxRoot");
+  if (
+    overlaps(cwd, tempRoot) ||
+    (sandboxRoot && overlaps(sandboxRoot, tempRoot))
+  ) {
     throw unsupportedPolicy(
       "Managed workspace and temp roots must not overlap",
     );
+  }
+  if (sandboxRoot !== undefined && !isWithin(sandboxRoot, cwd)) {
+    throw unsupportedPolicy("Managed cwd must be inside sandboxRoot");
+  }
+  if (options.repositoryContext !== undefined) {
+    if (sandboxRoot === undefined) {
+      throw unsupportedPolicy("Repository context requires sandboxRoot");
+    }
+    for (const path of [
+      options.repositoryContext.headPath,
+      options.repositoryContext.basePath,
+      options.repositoryContext.reviewPath,
+    ]) {
+      const canonical = await canonicalDirectory(
+        path,
+        "repository context path",
+      );
+      if (!isWithin(sandboxRoot, canonical)) {
+        throw unsupportedPolicy(
+          "Repository context paths must remain inside sandboxRoot",
+        );
+      }
+    }
   }
 
   const runnerTempRoot = process.env.RUNNER_TEMP ?? tempRoot;
@@ -1478,6 +1755,8 @@ export async function runManagedAgent(
     parsed.modelPair,
     parsed.codebuddyInternetEnvironment,
     diagnosticContext,
+    sandboxRoot,
+    options.repositoryContext,
   );
   const runner = createAgentRunner({ backend, platform: "linux" });
   try {
@@ -1486,6 +1765,8 @@ export async function runManagedAgent(
       signal: options.signal,
       inlinePrompt: options.prompt,
     });
+    const repositoryContextDiagnostic =
+      await readRepositoryContextDiagnostic(diagnosticContext);
     const finished = diagnostics.finish({
       backend: parsed.backend,
       status: outcome.status,
@@ -1493,6 +1774,9 @@ export async function runManagedAgent(
       ...(outcome.error?.message
         ? { errorMessage: outcome.error.message }
         : {}),
+      ...(repositoryContextDiagnostic === undefined
+        ? {}
+        : { repositoryContext: repositoryContextDiagnostic }),
       phase: outcome.phase,
       ...(diagnosticContext.models ? { models: diagnosticContext.models } : {}),
       ...(diagnosticContext.route ? { route: diagnosticContext.route } : {}),
@@ -1518,11 +1802,16 @@ export async function runManagedAgent(
     diagnostics.host(
       `failure phase=${phase} code=${runErrorCode(error)} message=${message}`,
     );
+    const repositoryContextDiagnostic =
+      await readRepositoryContextDiagnostic(diagnosticContext);
     const finished = diagnostics.finish({
       backend: parsed.backend,
       status: options.signal.aborted ? "cancelled" : "failure",
       errorCode: runErrorCode(error),
       errorMessage: message,
+      ...(repositoryContextDiagnostic === undefined
+        ? {}
+        : { repositoryContext: repositoryContextDiagnostic }),
       phase,
       ...(diagnosticContext.models ? { models: diagnosticContext.models } : {}),
       ...(diagnosticContext.route ? { route: diagnosticContext.route } : {}),

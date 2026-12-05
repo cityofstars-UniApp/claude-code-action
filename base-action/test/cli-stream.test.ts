@@ -146,6 +146,69 @@ test("allows only host-approved CodeBuddy tool requests", () => {
   });
 });
 
+test("repository context restricts every backend to the fixed MCP tools", () => {
+  const context = {
+    mcpConfig: JSON.stringify({
+      mcpServers: {
+        review_context: {
+          type: "stdio",
+          command: "/runtime/bin/bun",
+          args: ["/runtime/server.ts"],
+          env: {},
+        },
+      },
+    }),
+    mcpServerId: "review_context",
+    mcpCommand: "/runtime/bin/bun",
+    mcpArgs: ["/runtime/server.ts"],
+    approvedTools: [
+      "mcp__review_context__list_files",
+      "mcp__review_context__search_text",
+      "mcp__review_context__read_file",
+      "mcp__review_context__list_review_files",
+      "mcp__review_context__read_review_file",
+    ],
+  } as const;
+
+  const codex = agentCliArguments("codex", {
+    model: "gpt-6.2-sol",
+    readOnly: true,
+    repositoryContext: context,
+  });
+  expect(codex).toContain("features.shell_tool=false");
+  expect(codex).toContain("features.unified_exec=false");
+  expect(codex).toContain("features.multi_agent_v2=false");
+  expect(codex).toContain(
+    'mcp_servers.review_context.enabled_tools=["list_files","search_text","read_file","list_review_files","read_review_file"]',
+  );
+  expect(codex).not.toContain("danger-full-access");
+
+  const claude = agentCliArguments("claude", {
+    model: "claude-test",
+    readOnly: true,
+    repositoryContext: context,
+  });
+  expect(claude[claude.indexOf("--permission-mode") + 1]).toBe("dontAsk");
+  expect(claude[claude.indexOf("--tools") + 1]).toBe("");
+  expect(claude[claude.indexOf("--mcp-config") + 1]).toBe(context.mcpConfig);
+  expect(claude[claude.indexOf("--allowedTools") + 1]).toContain(
+    "mcp__review_context__read_file",
+  );
+  expect(claude).toContain("Agent,Task,EndConversation,ToolSearch");
+
+  const codebuddy = agentCliArguments("codebuddy", {
+    model: "deepseek-v4.1-flash",
+    readOnly: true,
+    repositoryContext: context,
+  });
+  expect(codebuddy[codebuddy.indexOf("--permission-mode") + 1]).toBe("dontAsk");
+  expect(codebuddy[codebuddy.indexOf("--tools") + 1]).toBe("");
+  expect(codebuddy[codebuddy.indexOf("--mcp-config") + 1]).toBe(
+    context.mcpConfig,
+  );
+  expect(codebuddy).not.toContain("Bash");
+});
+
 test("CodeBuddy uses the host isolation instead of a nested sandbox", () => {
   const args = agentCliArguments("codebuddy", {
     model: "deepseek-v4.1-flash",

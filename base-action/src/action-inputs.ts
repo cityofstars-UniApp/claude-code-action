@@ -5,6 +5,7 @@ export type InputSource = "default" | "env" | "config" | "explicit";
 export const MANAGED_INPUT_NAMES: readonly string[] = Object.freeze([
   "agent_backend",
   "managed_pr",
+  "managed_pr_context",
   "diagnostic_mode",
   "codex_main_model",
   "codex_subagent_model",

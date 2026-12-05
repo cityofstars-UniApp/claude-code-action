@@ -64,6 +64,27 @@ export interface DiagnosticSessionOptions {
   readonly redact?: (value: string) => string;
 }
 
+export interface DiagnosticRepositoryContext {
+  readonly contextMode: "repository";
+  readonly repository: string;
+  readonly headSha: string;
+  readonly baseSha: string;
+  readonly changedFiles: number;
+  readonly snapshotEntries: number;
+  readonly snapshotBytes: number;
+  readonly diffBytes: number;
+  readonly allowedTools: readonly string[];
+  readonly listCalls: number;
+  readonly readCalls: number;
+  readonly searchCalls: number;
+  readonly filesRead: number;
+  readonly bytesRead: number;
+  readonly searchHits: number;
+  readonly searchBytes: number;
+  readonly truncated: boolean;
+  readonly errors: number;
+}
+
 export interface DiagnosticFinishInput {
   readonly backend: DiagnosticBackend;
   readonly status: DiagnosticStatus;
@@ -75,6 +96,7 @@ export interface DiagnosticFinishInput {
   readonly cliVersion?: string;
   readonly eventsFile?: string;
   readonly resultFile?: string;
+  readonly repositoryContext?: DiagnosticRepositoryContext;
 }
 
 export interface DiagnosticFinishResult {
@@ -151,6 +173,7 @@ class Session implements DiagnosticSession {
   readonly #nativePath: string;
   readonly #gatewayPath: string;
   readonly #delegationPath: string;
+  readonly #repositoryContextPath: string;
   readonly #gatewayRecords: GatewayRequestDiagnosticRecord[] = [];
   #gatewayDropped = 0;
   #gatewayBytes = 0;
@@ -181,6 +204,10 @@ class Session implements DiagnosticSession {
     this.#nativePath = join(this.#directory, "native.jsonl");
     this.#gatewayPath = join(this.#directory, "gateway.jsonl");
     this.#delegationPath = join(this.#directory, "delegation.json");
+    this.#repositoryContextPath = join(
+      this.#directory,
+      "repository-context.json",
+    );
 
     writeFileSync(this.#hostPath, "");
     writeFileSync(this.#commandsPath, "");
@@ -296,6 +323,13 @@ class Session implements DiagnosticSession {
         "utf8",
       );
     }
+    if (input.repositoryContext !== undefined) {
+      writeFileSync(
+        this.#repositoryContextPath,
+        this.#redact(JSON.stringify(input.repositoryContext, null, 2)),
+        "utf8",
+      );
+    }
 
     const artifacts = [
       "host.log",
@@ -303,6 +337,9 @@ class Session implements DiagnosticSession {
       ...(this.#gatewayRecords.length > 0 ? ["gateway.jsonl"] : []),
       ...(this.#backend === "codex" ? ["delegation.json"] : []),
       ...(this.#mode === "full" ? ["native.jsonl"] : []),
+      ...(input.repositoryContext === undefined
+        ? []
+        : ["repository-context.json"]),
       ...(eventsCopied ? ["events.jsonl"] : []),
       ...(resultCopied ? ["result.json"] : []),
       "summary.md",
@@ -475,6 +512,34 @@ function renderSummary(
     ...(input.route ? ["- Route: " + input.route] : []),
     ...(input.cliVersion ? ["- CLI version: " + input.cliVersion] : []),
     ...modelLines(input.models),
+    ...(input.repositoryContext === undefined
+      ? []
+      : [
+          "- PR context: repository",
+          "- Repository: " + input.repositoryContext.repository,
+          "- Base SHA: " + input.repositoryContext.baseSha,
+          "- Head SHA: " + input.repositoryContext.headSha,
+          "- Snapshot entries: " + input.repositoryContext.snapshotEntries,
+          "- Snapshot bytes: " + input.repositoryContext.snapshotBytes,
+          "- Diff bytes: " + input.repositoryContext.diffBytes,
+          "- Tool calls: list=" +
+            input.repositoryContext.listCalls +
+            ", read=" +
+            input.repositoryContext.readCalls +
+            ", search=" +
+            input.repositoryContext.searchCalls,
+          "- Read budget: files=" +
+            input.repositoryContext.filesRead +
+            ", bytes=" +
+            input.repositoryContext.bytesRead,
+          "- Search budget: hits=" +
+            input.repositoryContext.searchHits +
+            ", bytes=" +
+            input.repositoryContext.searchBytes,
+          "- Context truncated: " +
+            (input.repositoryContext.truncated ? "yes" : "no"),
+          "- Tool errors: " + input.repositoryContext.errors,
+        ]),
     ...gatewayLines(gatewayRecords, gatewayDropped),
     ...(input.backend === "codex"
       ? [
