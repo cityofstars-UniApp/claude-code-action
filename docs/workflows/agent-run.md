@@ -44,6 +44,8 @@ The caller owns the event that reaches `workflow_call`, but the job only continu
 4. Check out the calling repository at depth 1 with credential persistence disabled.
 5. Run the selected literal backend step from a read-only snapshot. All three Action steps pin the same full commit.
 
+This reusable task contract is not a PR review entry point. It does not expose `managed_pr`, `managed_pr_context`, the repository-context server, or snapshot budget controls; those remain private to the Issue/PR and automatic-review paths.
+
 The host derives direct or gateway routing from the model catalog and role credentials. A same-provider pair with a shared effective key uses the provider directly when the provider requires no custom per-request header. Different providers, different same-provider keys, or session-header providers use the loopback gateway. CodeBuddy remains native and single-model.
 
 ## Workflow call contract
@@ -90,7 +92,7 @@ Generated from `on.workflow_call`.
 
 <!-- END GENERATED: workflow-call-contract -->
 
-The generated input descriptions and defaults are normative. Codex and Claude model inputs are `provider/model` references, not arbitrary CLI model strings. The managed selector rejects arbitrary `agent_config` and `agent_args`.
+The generated input descriptions and defaults are normative. Codex and Claude model inputs are `provider/model` references, not arbitrary CLI model strings. The managed selector rejects arbitrary `agent_config` and `agent_args`. PR-only repository context does not add a reusable workflow input or public MCP/settings surface.
 
 ## Credential routing
 

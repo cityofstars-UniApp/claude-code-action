@@ -82,6 +82,11 @@ const variableHelp: Record<string, Omit<VariableDefinition, "name">> = {
       "Managed runner diagnostics: summary records commands and bounded output tails; full also keeps native JSONL.",
     suggestedValue: "summary",
   },
+  AGENT_PR_REVIEW_CONTEXT: {
+    description:
+      "Managed PR review context: diff keeps the existing prompt-only review; repository adds read-only head/base snapshots and fixed context tools.",
+    suggestedValue: "diff",
+  },
 };
 
 export async function discoverWorkflowVariables(

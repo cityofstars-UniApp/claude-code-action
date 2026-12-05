@@ -29,14 +29,19 @@ A direct route gives the CLI only the selected provider key. A gateway route kee
 
 - Agent jobs run on `ubuntu-24.04-firewall` with `.github/egress-firewall.yaml` in `mode: enforce`.
 - Managed execution requires Linux x64, Bubblewrap, and the fixed CLI package pin.
-- Issue tasks run in a writable snapshot; PR review and reusable prompt tasks run in read-only workspaces.
+- Issue tasks run in a writable snapshot. PR review and reusable prompt tasks run in read-only workspaces. Repository-mode PR review mounts distinct head, base, and review snapshots at fixed `/agent/*` paths; no `.git` directory is exposed.
 - The host owns timeout, cancellation, process-tree termination, cleanup, and normalized artifacts.
-- Custom MCP configuration, output schemas, session resume, custom working directories, and arbitrary CLI arguments are not accepted by the managed interface.
+- The internal repository-context server is host-owned and fixed. It exposes only list/search/read tools over the allowed snapshots, receives no GitHub or model credentials, and rejects path, symlink, binary, and budget violations.
+- Custom MCP configuration, output schemas, session resume, custom working directories, and arbitrary CLI arguments are not accepted by the managed interface. The internal context server is not a user-configurable MCP surface.
 
 ## PR publication
 
-Managed PR analysis never checks out the PR branch. The host captures the diff and metadata, gives the model an empty read-only workspace, validates the returned findings against the captured diff, and rechecks the PR head before publication. The model cannot approve, request changes, merge, commit, or push. Stale or invalid results are not published.
+Managed PR analysis never checks out a writable branch. In the default `diff` mode, the host captures the diff and metadata and gives the model an empty read-only workspace. In opt-in `repository` mode, it uses a host-owned Git object store to fetch the exact base and head commits, exports `.git`-free snapshots, and runs the model with the head snapshot as cwd. The complete aggregate diff and per-file patches are written under `/agent/review`; the prompt contains no diff body.
+
+Repository mode disables shell, writes, apply-patch, web, tests, builds, installs, network access, and Git mutations in the pinned backend configuration. Child agents are disabled and Codex, Claude, and CodeBuddy are limited to the fixed `review_context` tools. Unsupported repository-context configuration fails before the model request. Tool calls are bounded and counted; snapshot, diff, read, search, and file-size budget violations fail closed.
+
+In both modes, the host validates the returned JSON, relative paths, and right-side changed lines against the captured diff, then rechecks the repository, base, head, and open state before publication. The model cannot approve, request changes, merge, commit, or push. Stale, invalid, cancelled, or timed-out results are not published.
 
 ## Diagnostics
 
-Diagnostics are bounded and redacted. The default `summary` mode records commands and output tails. `full` additionally retains credential-filtered native JSONL. Secrets, GitHub tokens, and Authorization headers are replaced before persistence. Artifact retention is seven days in repository workflows.
+Diagnostics are bounded and redacted. The default `summary` mode records commands and output tails. `full` additionally retains credential-filtered native JSONL. Repository mode writes a separate `repository-context.json` with SHAs, snapshot and diff sizes, tool names and counters, truncation, and errors; repository contents and diff bodies are excluded. Secrets, GitHub tokens, and Authorization headers are replaced before persistence. Artifact retention is seven days in repository workflows.

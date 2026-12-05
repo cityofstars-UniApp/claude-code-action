@@ -14,6 +14,27 @@ import {
   HOST_LOG_LIMIT_BYTES,
   type DiagnosticMode,
 } from "../src/diagnostics/session";
+import {
+  MAX_REPOSITORY_CONTEXT_BYTES,
+  MAX_REPOSITORY_CONTEXT_ENTRIES,
+} from "../src/github/pr-review-repository-context";
+import {
+  MAX_REPOSITORY_PR_DIFF_BYTES,
+  MAX_REPOSITORY_PR_FILES,
+} from "../src/github/pr-agent-review";
+import {
+  REPOSITORY_LIST_CALLS,
+  REPOSITORY_LIST_ENTRIES,
+  REPOSITORY_MAX_FILE_BYTES,
+  REPOSITORY_MAX_SEARCH_SCAN_BYTES,
+  REPOSITORY_READ_CALLS,
+  REPOSITORY_READ_FILE_BYTES,
+  REPOSITORY_SEARCH_CALLS,
+  REPOSITORY_SEARCH_HITS,
+  REPOSITORY_SEARCH_RESPONSE_BYTES,
+  REPOSITORY_TOTAL_READ_BYTES,
+  REPOSITORY_TOTAL_SEARCH_BYTES,
+} from "../src/mcp/repository-context-server";
 
 type ActionEntry = {
   readonly description?: string;
@@ -72,6 +93,12 @@ const DIAGNOSTIC_ARTIFACTS = [
     produced: "When host publication fails",
     contents:
       "Redacted publication status, phase, error code, and bounded error message.",
+  },
+  {
+    name: "repository-context.json",
+    produced: "When repository review context is enabled",
+    contents:
+      "Bounded context mode, exact SHAs, snapshot and diff sizes, allowed tools, read/search counters, truncation, and tool errors; never repository or diff content.",
   },
   {
     name: "summary.md",
@@ -147,6 +174,58 @@ const LIMIT_VALUES: Readonly<CommandDiagnosticLimits> = {
   maxRecords: MAX_COMMAND_DIAGNOSTIC_RECORDS,
 };
 
+const REPOSITORY_CONTEXT_FIELDS = [
+  ["contextMode", "The enabled review context mode: `repository`."],
+  ["repository", "Reviewed repository in `owner/name` form."],
+  ["headSha", "Exact reviewed head commit captured by the host."],
+  ["baseSha", "Exact pull request base commit captured by the host."],
+  ["changedFiles", "Changed files included in the aggregate diff."],
+  ["snapshotEntries", "Files counted across the head and base snapshots."],
+  ["snapshotBytes", "Bytes counted across the head and base snapshots."],
+  ["diffBytes", "Bytes in the complete aggregate base-to-head diff."],
+  ["allowedTools", "Fixed context-tool names exposed to the backend."],
+  ["listCalls", "Context list-tool calls observed by the host."],
+  ["readCalls", "Context read-tool calls observed by the host."],
+  ["searchCalls", "Context search-tool calls observed by the host."],
+  ["filesRead", "Distinct successful file-read operations."],
+  ["bytesRead", "Bytes returned by file-read operations."],
+  ["searchHits", "Search matches returned within the search budget."],
+  ["searchBytes", "Bytes returned by search operations."],
+  ["truncated", "Whether any tool response hit a response or result cap."],
+  ["errors", "Rejected or failed context-tool calls."],
+] as const;
+
+const REPOSITORY_CONTEXT_PHASES = [
+  [
+    "snapshot",
+    "Read PR metadata, every changed-file page, and the aggregate diff.",
+  ],
+  [
+    "repository-materialization",
+    "Fetch exact commits and write the head, base, and review snapshots.",
+  ],
+  [
+    "repository-mount",
+    "Prepare the fixed read-only sandbox paths and working directory.",
+  ],
+  [
+    "tool-policy",
+    "Verify the backend and internal context server enforce the read-only tool surface.",
+  ],
+  [
+    "model-request",
+    "Start the model request only after context and policy checks pass.",
+  ],
+  [
+    "result-validation",
+    "Validate the strict JSON report, paths, and right-side diff lines.",
+  ],
+  [
+    "publication",
+    "Recheck PR freshness and make at most one host-owned GitHub write.",
+  ],
+] as const;
+
 const TICK = String.fromCharCode(96);
 
 function formatBytes(bytes: number): string {
@@ -155,7 +234,11 @@ function formatBytes(bytes: number): string {
     return String(kib) + " KiB (" + bytes.toLocaleString("en-US") + " bytes)";
   }
   const mib = bytes / (1024 * 1024);
-  return String(mib) + " MiB (" + bytes.toLocaleString("en-US") + " bytes)";
+  if (mib < 1024) {
+    return String(mib) + " MiB (" + bytes.toLocaleString("en-US") + " bytes)";
+  }
+  const gib = mib / 1024;
+  return String(gib) + " GiB (" + bytes.toLocaleString("en-US") + " bytes)";
 }
 
 function inlineCode(value: string): string {
@@ -267,6 +350,64 @@ export function renderDiagnosticGatewayFields(): string {
   ].join("\n");
 }
 
+export function renderRepositoryContextFields(): string {
+  return [
+    "| Field | Meaning |",
+    "| --- | --- |",
+    ...REPOSITORY_CONTEXT_FIELDS.map(
+      ([name, description]) =>
+        `| ${inlineCode(name)} | ${escapeTableCell(description)} |`,
+    ),
+  ].join("\n");
+}
+
+export function renderRepositoryContextBudgets(): string {
+  return [
+    "| Budget | Fixed value | Behavior |",
+    "| --- | --- | --- |",
+    `| Changed files | ${inlineCode(MAX_REPOSITORY_PR_FILES.toLocaleString("en-US"))} | Repository mode fails instead of truncating a larger changed-file set. |`,
+    `| Aggregate diff | ${inlineCode(formatBytes(MAX_REPOSITORY_PR_DIFF_BYTES))} | The complete base-to-head diff fails the run when it exceeds this limit. |`,
+    `| Snapshot files | ${inlineCode(MAX_REPOSITORY_CONTEXT_ENTRIES.toLocaleString("en-US"))} | Head and base regular-file counts are combined. |`,
+    `| Snapshot bytes | ${inlineCode(formatBytes(MAX_REPOSITORY_CONTEXT_BYTES))} | Head and base file sizes are combined. |`,
+    `| List calls | ${inlineCode(REPOSITORY_LIST_CALLS.toLocaleString("en-US"))} | Each response returns at most ${inlineCode(REPOSITORY_LIST_ENTRIES.toLocaleString("en-US"))} entries. |`,
+    `| Single file read | ${inlineCode(formatBytes(REPOSITORY_READ_FILE_BYTES))} | Larger reads are rejected or bounded according to the tool contract. |`,
+    `| Total file reads | ${inlineCode(formatBytes(REPOSITORY_TOTAL_READ_BYTES))} across ${inlineCode(REPOSITORY_READ_CALLS.toLocaleString("en-US"))} calls | Further reads fail without partial success. |`,
+    `| Search calls | ${inlineCode(REPOSITORY_SEARCH_CALLS.toLocaleString("en-US"))} | Each response is capped at ${inlineCode(formatBytes(REPOSITORY_SEARCH_RESPONSE_BYTES))} and ${inlineCode(REPOSITORY_SEARCH_HITS.toLocaleString("en-US"))} hits. |`,
+    `| Total search results | ${inlineCode(formatBytes(REPOSITORY_TOTAL_SEARCH_BYTES))} | Further searches fail without partial success. |`,
+    `| Largest readable file | ${inlineCode(formatBytes(REPOSITORY_MAX_FILE_BYTES))} | Files above this size are not exposed to the read tool. |`,
+    `| Search scan per request | ${inlineCode(formatBytes(REPOSITORY_MAX_SEARCH_SCAN_BYTES))} | Search stops within the fixed scan budget. |`,
+  ].join("\n");
+}
+
+export function renderRepositoryContextPhases(): string {
+  return [
+    "| Host stage | Responsibility |",
+    "| --- | --- |",
+    ...REPOSITORY_CONTEXT_PHASES.map(
+      ([phase, responsibility]) =>
+        `| ${inlineCode(phase)} | ${escapeTableCell(responsibility)} |`,
+    ),
+  ].join("\n");
+}
+
+export function renderRepositoryContextDiagnostics(): string {
+  return [
+    "### Recorded fields",
+    "",
+    renderRepositoryContextFields(),
+    "",
+    "### Fixed budgets",
+    "",
+    renderRepositoryContextBudgets(),
+    "",
+    "### Failure stages",
+    "",
+    "Repository-context failures are attributed to the host stage below. The normalized runner outcome still uses the shared contract phases.",
+    "",
+    renderRepositoryContextPhases(),
+  ].join("\n");
+}
+
 export async function renderDiagnosticActionMapping(
   root: string,
 ): Promise<string> {
@@ -321,5 +462,6 @@ export const diagnosticsDocsBlocks = {
   "diagnostic-command-fields": renderDiagnosticCommandFields,
   "diagnostic-limits": renderDiagnosticLimits,
   "diagnostic-gateway-fields": renderDiagnosticGatewayFields,
+  "repository-context-diagnostics": renderRepositoryContextDiagnostics,
   "diagnostic-action-mapping": renderDiagnosticActionMapping,
 };

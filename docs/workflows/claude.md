@@ -49,7 +49,7 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 <!-- END GENERATED: workflow-jobs -->
 
-The `claude` job handles ordinary Issue comments with `contents: write`, `pull-requests: write`, `issues: write`, and `actions: read`. Managed Issue comments can publish a tracking comment and a task branch after a successful change. The `pr-mention` job uses `contents: read` and `pull-requests: write`; it analyzes a host-provided diff without checking out the PR branch and publishes a reply or `COMMENT` review.
+The `claude` job handles ordinary Issue comments with `contents: write`, `pull-requests: write`, `issues: write`, and `actions: read`. Managed Issue comments can publish a tracking comment and a task branch after a successful change. The `pr-mention` job uses `contents: read` and `pull-requests: write`; it analyzes a host-provided diff by default, or read-only head/base snapshots when `AGENT_PR_REVIEW_CONTEXT=repository`, without checking out a writable PR branch. It publishes a reply or `COMMENT` review.
 
 Every Agent job runs on `ubuntu-24.04-firewall` and uses the job's built-in token. New comments and reviews are published as `github-actions[bot]`.
 
@@ -58,6 +58,8 @@ Every Agent job runs on `ubuntu-24.04-firewall` and uses the job's built-in toke
 For ordinary Issue comments, the selector accepts `claude`, `codex`, and `codebuddy`. An invalid value fails before a backend starts. Each managed backend is a separate literal Action step so workflow hardening can audit its inputs independently. There is no legacy direct-provider Issue path.
 
 Codex and Claude accept provider/model role references. Both main and subagent roles are required. The host chooses direct or loopback gateway routing from the catalog provider and effective role keys. There is no gateway switch.
+
+PR mention and automatic review steps pass `managed_pr_context: ${{ vars.AGENT_PR_REVIEW_CONTEXT || 'diff' }}`. `diff` is the default; `repository` opts in to the fixed read-only context server and head/base/review layout described in [Managed PR modes](../actions/root-action.md#managed-pr-modes). Ordinary Issue steps reject `repository` because they do not run with `managed_pr`.
 
 | Backend   | GitHub settings                                                                                                  | Action call                                     |
 | --------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
@@ -73,6 +75,6 @@ See the [root Action reference](../actions/root-action.md#inputs) for input defa
 
 For an Issue, the Action reports progress in a tracking comment. On managed success with changes, it commits and pushes a task branch and reports the branch in the comment and run summary. The maintainer opens the PR from that branch.
 
-For a PR mention, the host publishes the model's validated reply. For automatic review, the host publishes a `COMMENT` review with only changed-line findings. The model process has no GitHub credentials and no writable PR checkout. The host does not approve, block, or merge the PR. Failed, cancelled, invalid, or stale results are not published. The host rechecks the PR head immediately before its single write; GitHub lacks an atomic compare-and-write operation, so a narrow check-to-write race remains best-effort.
+For a PR mention, the host publishes the model's validated reply. For automatic review, the host publishes a `COMMENT` review with only changed-line findings. Diff mode uses an empty read-only workspace; repository mode uses `.git`-free head/base snapshots and an aggregate diff under `/agent/review`, accessible only through the fixed context tools. The model process has no GitHub credentials and no writable PR checkout. The host does not approve, block, or merge the PR. Failed, cancelled, invalid, or stale results are not published. The host rechecks the PR head immediately before its single write; GitHub lacks an atomic compare-and-write operation, so a narrow check-to-write race remains best-effort.
 
-Hosted acceptance has passed for the CodeBuddy and Codex ordinary Issue branches, Codex native subagent delegation, and the Codex PR mention conversation reply. Claude PR paths and changed-file task-branch delivery remain pending. [Verification status](../README.md#verification-status)
+Hosted acceptance has passed for the CodeBuddy and Codex ordinary Issue branches, Codex native subagent delegation, and the Codex PR diff-mode mention conversation reply. Repository-context acceptance, Claude PR paths, and changed-file task-branch delivery remain pending. [Verification status](../README.md#verification-status)

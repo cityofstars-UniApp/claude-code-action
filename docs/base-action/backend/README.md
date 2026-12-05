@@ -8,4 +8,14 @@
 
 Codex and Claude role models are strict `provider/model` references from [`src/providers/model-catalog.json`](../../../src/providers/model-catalog.json). Both roles are required. Equal models use a single-model route unless the provider requires a session header. Same-provider models use the provider directly when they share an effective key and need no custom header. Different providers, different same-provider keys, or session-header providers use a loopback gateway. CodeBuddy remains native and single-model.
 
+## Repository review context policy
+
+| Backend   | Repository-mode allowlist                                                                                                                   |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex     | Five `mcp__review_context__*` tools; shell, unified execution, apply-patch, web, hooks, apps, plugins, and native subagents disabled.       |
+| Claude    | Five `mcp__review_context__*` tools with `dontAsk`; built-in tools empty; `Agent`, `Task`, `ToolSearch`, and conversation tools disallowed. |
+| CodeBuddy | Five `mcp__review_context__*` tools with `dontAsk`; built-in tools empty; `Agent`, `Task`, and `ToolSearch` disallowed.                     |
+
+The policy is host-fixed and does not create a public MCP/settings interface. Repository mode must fail before the model request if the pinned backend cannot enforce the allowlist or child policy. See [Managed PR modes](../../actions/root-action.md#managed-pr-modes).
+
 [Shared runner and managed layout](../README.md) · [Verification status](../../README.md#verification-status)
