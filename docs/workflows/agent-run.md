@@ -27,9 +27,9 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 | Job / step                                             | Action reference                                                                 | Declared condition                                     |
 | ------------------------------------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | `agent-run` / Checkout the calling repository          | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                      |
-| `agent-run` / `claude`<br>Run the Claude backend       | `cityofstars-UniApp/claude-code-action@04c3ec00d4f1982e90ecb0dcf600c1407101f837` | `steps.select.outputs.backend == 'claude'`             |
-| `agent-run` / `codex`<br>Run the Codex backend         | `cityofstars-UniApp/claude-code-action@04c3ec00d4f1982e90ecb0dcf600c1407101f837` | `steps.select.outputs.backend == 'codex'`              |
-| `agent-run` / `codebuddy`<br>Run the CodeBuddy backend | `cityofstars-UniApp/claude-code-action@04c3ec00d4f1982e90ecb0dcf600c1407101f837` | `steps.select.outputs.backend == 'codebuddy'`          |
+| `agent-run` / `claude`<br>Run the Claude backend       | `cityofstars-UniApp/claude-code-action@8e643f5e3673fb5d37d79da5b09d7ed178eab97e` | `steps.select.outputs.backend == 'claude'`             |
+| `agent-run` / `codex`<br>Run the Codex backend         | `cityofstars-UniApp/claude-code-action@8e643f5e3673fb5d37d79da5b09d7ed178eab97e` | `steps.select.outputs.backend == 'codex'`              |
+| `agent-run` / `codebuddy`<br>Run the CodeBuddy backend | `cityofstars-UniApp/claude-code-action@8e643f5e3673fb5d37d79da5b09d7ed178eab97e` | `steps.select.outputs.backend == 'codebuddy'`          |
 | `agent-run` / Upload agent diagnostics                 | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}` |
 
 <!-- END GENERATED: workflow-jobs -->
@@ -110,4 +110,4 @@ When the host starts a gateway, provider keys remain in the host process. The CL
 
 The workflow returns scalar backend and run status outputs. Managed tasks publish a step summary and leave the caller repository and Issue comments untouched.
 
-The caller template currently pins reusable workflow commit `31c86a3708eceec4b066e7eef387d9786dabfec7`. Upgrade the pin only after the target revision's input names and workflow hardening checks have been reviewed. The workflow's three Action steps are separately pinned to the runtime commit described by the generated Action-call table. [Verification status](../README.md#verification-status)
+The caller template currently pins reusable workflow commit `8e643f5e3673fb5d37d79da5b09d7ed178eab97e`. Upgrade the pin only after the target revision's input names and workflow hardening checks have been reviewed. The workflow's three Action steps are separately pinned to the runtime commit described by the generated Action-call table. [Verification status](../README.md#verification-status)
