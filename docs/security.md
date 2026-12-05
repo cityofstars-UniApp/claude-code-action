@@ -31,7 +31,7 @@ A direct route gives the CLI only the selected provider key. A gateway route kee
 - Managed execution requires Linux x64, Bubblewrap, and the fixed CLI package pin.
 - Issue tasks run in a writable snapshot. PR review and reusable prompt tasks run in read-only workspaces. Repository-mode PR review mounts distinct head, base, and review snapshots at fixed `/agent/*` paths; no `.git` directory is exposed.
 - The host owns timeout, cancellation, process-tree termination, cleanup, and normalized artifacts.
-- The internal repository-context server is host-owned and fixed. A host-owned launcher replaces the backend CLI environment with a minimal allowlist before the MCP process starts. The server exposes only list/search/read tools over the allowed snapshots, receives no GitHub or model credentials, and rejects path, symlink, binary, and budget violations.
+- The internal repository-context server is host-owned and fixed. A host-owned launcher starts the MCP server as a new process with a minimal replacement environment instead of forwarding the backend CLI's environment. The server exposes only list/search/read tools over the allowed snapshots, receives no GitHub or model credentials, and rejects path, symlink, binary, and budget violations.
 - Custom MCP configuration, output schemas, session resume, custom working directories, and arbitrary CLI arguments are not accepted by the managed interface. The internal context server is not a user-configurable MCP surface.
 
 ## PR publication
