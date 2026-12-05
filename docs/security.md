@@ -6,9 +6,9 @@ All Agent entry points use the root Action's managed runner. The model process r
 
 ## Access control
 
-- Agent jobs are restricted to GitHub actor ID `147187107` (`Cityofstarso-O`). The job-level gate is evaluated before runner allocation.
+- Agent jobs are restricted to GitHub actor ID `147187107` (`Cityofstarso-O`). The triggering actor must also match the initial owner actor, so another collaborator cannot rerun an owner-started workflow. The job-level gate is evaluated before runner allocation.
 - Other users, other collaborators, bots, GitHub Apps, and fork pull requests stop before checkout, secret access, CLI installation, diagnostics publication, or model execution.
-- The root Action independently checks the actor ID as its first step, before Bun installation, Bubblewrap setup, dependency installation, or model credential exposure.
+- The root Action independently checks the actor ID and triggering-actor consistency as its first step, before Bun installation, Bubblewrap setup, dependency installation, or model credential exposure.
 - The root Action also rechecks event, actor, fork, subscription, and repository permission state before running a backend.
 - `allowed_non_write_users` is rejected with the built-in job token.
 - `allowed_bots` is not part of the managed public interface.

@@ -4,7 +4,7 @@ GitHub repository variables and secrets supply values to a workflow. The workflo
 
 ## Repository access and pull requests
 
-Agent execution is restricted to `Cityofstarso-O`, GitHub actor ID `147187107`. Every Agent job checks this ID before runner allocation, and the root Action repeats the check before installing Bun or Bubblewrap. Other users, collaborators, bots, GitHub Apps, and fork pull requests do not reach model credentials or publication.
+Agent execution is restricted to `Cityofstarso-O`, GitHub actor ID `147187107`. Every Agent job checks this ID and requires the triggering actor to match the initial owner actor before runner allocation. The root Action repeats both checks before installing Bun or Bubblewrap. Other users, collaborators, bots, GitHub Apps, fork pull requests, and reruns initiated by another actor do not reach model credentials or publication.
 
 Keep pull requests enabled for the Issue and PR Agent paths, but use **Settings > General > Features > Pull requests > Collaborators only** so external users cannot propose pull requests to this public repository. This repository currently uses `pull_request_creation_policy: collaborators_only`; `Cityofstarso-O` is its only collaborator. A public repository can still be forked, and GitHub can create a skipped workflow-run record for a matching external event. That run record does not allocate an Agent runner when the owner gate fails.
 

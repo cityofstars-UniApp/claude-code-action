@@ -65,7 +65,12 @@ describe("managed-only root Action metadata", () => {
     const firstStep = action.runs.steps[0];
     expect(firstStep?.name).toBe("Require trusted repository owner");
     expect(firstStep?.env?.ACTOR_ID).toBe("${{ github.actor_id }}");
+    expect(firstStep?.env?.ACTOR).toBe("${{ github.actor }}");
+    expect(firstStep?.env?.TRIGGERING_ACTOR).toBe(
+      "${{ github.triggering_actor }}",
+    );
     expect(firstStep?.run).toContain("147187107");
+    expect(firstStep?.run).toContain("TRIGGERING_ACTOR");
 
     const setupBunIndex = action.runs.steps.findIndex(
       (step) => step.name === "Install Bun",
