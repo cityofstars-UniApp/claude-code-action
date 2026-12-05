@@ -1,57 +1,41 @@
-name: Claude Code
+# Minimal direct managed-Agent example.
+# Copy to .github/workflows/managed-agent.yml after setting the reviewed Action
+# commit and the role model variables and secrets documented in the repository.
+name: Managed Agent
 
 on:
-  issue_comment:
-    types: [created]
-  pull_request_review_comment:
-    types: [created]
-  issues:
-    types: [opened, assigned]
-  pull_request_review:
-    types: [submitted]
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: "Task for the managed agent"
+        required: true
+        type: string
+
+permissions:
+  contents: read
 
 jobs:
-  claude:
-    if: |
-      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@agent')) ||
-      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@agent')) ||
-      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@agent')) ||
-      (github.event_name == 'issues' && (contains(github.event.issue.body, '@agent') || contains(github.event.issue.title, '@agent')))
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
-      issues: write
-      actions: read # Required for Claude to read CI results on PRs
+  agent:
+    runs-on: ubuntu-24.04-firewall
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
         with:
-          fetch-depth: 1
-
-      - name: Run Claude Code
-        id: claude
-        uses: cityofstars-UniApp/claude-code-action@codex
+          persist-credentials: false
+      - name: Run managed agent
+        uses: cityofstars-UniApp/claude-code-action@REVIEWED_COMMIT_SHA
         with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-
-          # Match the workflow filter above.
-          trigger_phrase: "@agent"
-
-          # Optional: Trigger when specific user is assigned to an issue
-          # assignee_trigger: "claude-bot"
-
-          # Optional: Configure Claude's behavior with CLI arguments
-          # claude_args: |
-          #   --model claude-opus-4-1-20250805
-          #   --max-turns 10
-          #   --allowedTools "Bash(npm install),Bash(npm run build),Bash(npm run test:*),Bash(npm run lint:*)"
-          #   --system-prompt "Follow our coding standards. Ensure all new code has tests. Use TypeScript for new files."
-
-          # Optional: Advanced settings configuration
-          # settings: |
-          #   {
-          #     "env": {
-          #       "NODE_ENV": "test"
-          #     }
-          #   }
+          agent_backend: ${{ vars.AGENT_BACKEND || 'codex' }}
+          prompt: ${{ inputs.prompt }}
+          diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
+          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+          codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
+          codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
+          codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
+          codex_subagent_api_key: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
+          claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
+          claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
+          claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
+          claude_subagent_api_key: ${{ secrets.CLAUDE_SUBAGENT_API_KEY }}
+          codebuddy_model: ${{ vars.CODEBUDDY_MODEL }}
+          codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
+          codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
