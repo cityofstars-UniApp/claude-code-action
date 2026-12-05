@@ -182,6 +182,7 @@ async function resolveRepository(
   try {
     await runGit(["rev-parse", "--git-dir"], { cwd: repository, signal });
   } catch {
+    throwIfAborted(signal);
     fail("cwd is not a Git checkout");
   }
   return repository;
@@ -209,6 +210,7 @@ async function resolveBaseCommit(
       .toString("ascii")
       .trim();
   } catch {
+    throwIfAborted(signal);
     fail("baseSha does not name a commit");
   }
   if (!validObjectId(commit)) fail("baseSha did not resolve to a commit");
