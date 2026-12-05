@@ -38,7 +38,8 @@ function workerSource(fixture: {
     | "missing key"
     | "timeout"
     | "gateway"
-    | "gateway missing key";
+    | "gateway missing key"
+    | "pre-model stale";
 }): string {
   return `
 import { expect, mock, spyOn, test } from "bun:test";
@@ -273,6 +274,13 @@ test("managed worker fixture", async () => {
     prompt: "perform the task",
     signal: new AbortController().signal,
     profile,
+    ...(fixture.scenario === "pre-model stale"
+      ? {
+          beforeModelRequest: async () => {
+            throw new Error("stale fixture");
+          },
+        }
+      : {}),
   });
   const outcome = await run;
 
@@ -284,6 +292,12 @@ test("managed worker fixture", async () => {
   if (fixture.scenario === "timeout") {
     expect(outcome.status).toBe("timed_out");
     expect(terminated).toBe(true);
+    return;
+  }
+  if (fixture.scenario === "pre-model stale") {
+    expect(outcome.status).toBe("failure");
+    expect(outcome.error?.code).toBe("BACKEND_ERROR");
+    expect(isolatedCalls.map((call) => call.args)).toEqual([["--version"]]);
     return;
   }
   expect(outcome.status, outcome.error?.message).toBe("success");
@@ -451,6 +465,7 @@ describe("managed agent", () => {
     "timeout",
     "gateway",
     "gateway missing key",
+    "pre-model stale",
   ] as const)(
     "runs the managed %s case through the real runner in an isolated worker",
     async (scenario) => {

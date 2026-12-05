@@ -7,6 +7,7 @@ export interface CodexModelMetadata {
   readonly slug: string;
   readonly display_name: string;
   readonly context_window: number;
+  apply_patch_tool_type?: unknown;
   readonly [key: string]: unknown;
 }
 
@@ -386,15 +387,14 @@ export function buildCodexModelCatalog(
     if (seen.has(route.metadata.slug)) continue;
     seen.add(route.metadata.slug);
     if (options.repositoryContext) {
-      const metadata = {
+      const metadata: CodexModelMetadata = {
         ...route.metadata,
         shell_type: "disabled",
         multi_agent_version: "disabled",
         supports_search_tool: false,
         experimental_supported_tools: [],
-      } as unknown as CodexModelMetadata;
-      delete (metadata as unknown as Record<string, unknown>)
-        .apply_patch_tool_type;
+      };
+      delete metadata.apply_patch_tool_type;
       models.push(metadata);
     } else {
       models.push(route.metadata);

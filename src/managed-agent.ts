@@ -149,6 +149,8 @@ export interface RunManagedAgentOptions {
   readonly signal: AbortSignal;
   /** Explicit host policy; there is intentionally no default profile. */
   readonly profile: ManagedAgentProfile;
+  /** Final host revalidation immediately before the backend CLI is started. */
+  readonly beforeModelRequest?: () => Promise<void>;
 }
 
 export interface ManagedAgentPin {
@@ -1288,6 +1290,7 @@ function createManagedBackend(
   diagnosticContext: ManagedDiagnosticContext,
   sandboxRoot: string | undefined,
   repositoryContext: ManagedRepositoryContext | undefined,
+  beforeModelRequest: (() => Promise<void>) | undefined,
 ): AgentBackend {
   return {
     id: pin.backend,
@@ -1527,6 +1530,21 @@ function createManagedBackend(
           diagnosticContext.phase =
             repositoryContext === undefined ? "execute" : "model-request";
           assertActive(context.signal);
+          if (beforeModelRequest !== undefined) {
+            try {
+              await beforeModelRequest();
+            } catch (error) {
+              diagnosticContext.session.host(
+                `pre-model freshness failure: ${
+                  error instanceof Error ? error.message : "unknown error"
+                }`,
+              );
+              throw backendError(
+                "Pull request freshness could not be confirmed before the model request",
+              );
+            }
+            assertActive(context.signal);
+          }
           let promptText: string;
           try {
             promptText = await readFile(request.prompt.requestFile, "utf8");
@@ -1954,6 +1972,7 @@ export async function runManagedAgent(
     diagnosticContext,
     sandboxRoot,
     options.repositoryContext,
+    options.beforeModelRequest,
   );
   const runner = createAgentRunner({ backend, platform: "linux" });
   try {

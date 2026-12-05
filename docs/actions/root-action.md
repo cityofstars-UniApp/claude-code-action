@@ -47,7 +47,7 @@ Managed PR analysis remains read-only in both context modes. The model receives 
 
 ### Repository mode
 
-`repository` is opt-in. The host captures exact `baseSha` and `headSha` values, materializes both commits without exposing `.git`, writes review artifacts, verifies the read-only tool policy, and rechecks the PR identity, repository, base/head SHAs, and open state before managed execution and again before publication. A change during CLI setup is therefore caught before publication, not necessarily before the model request.
+`repository` is opt-in. The host captures exact `baseSha` and `headSha` values, materializes both commits without exposing `.git`, writes review artifacts, verifies the read-only tool policy, and rechecks the PR identity, repository, base/head SHAs, and open state after materialization, immediately before the model request, and again before publication. A stale or changed snapshot fails before the model request or before publication.
 
 - `headSha` is the primary reviewed snapshot and the agent working tree.
 - `baseSha` is an auxiliary evidence snapshot for understanding previous behavior.
