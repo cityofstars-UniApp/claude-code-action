@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "bun:test";
 import { escapeWorkflowCommands } from "../src/log";
 
@@ -29,7 +30,7 @@ describe("escapeWorkflowCommands", () => {
 
 test("escapeConsoleOutput escapes what console writes, and not @actions/core", () => {
   const { stdout, stderr } = spawnSync(
-    "bun",
+    process.execPath,
     [
       "-e",
       `import { escapeConsoleOutput } from "./src/log";
@@ -40,12 +41,14 @@ test("escapeConsoleOutput escapes what console writes, and not @actions/core", (
        try { await Bun.$\`git no-such-command\`.quiet(); } catch (e) { console.error(e); }
        core.warning("f\\n::warning::g");`,
     ],
-    { cwd: new URL("..", import.meta.url).pathname, encoding: "utf8" },
+    { cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8" },
   );
-  expect(stdout).toContain("a\n\\::warning::b");
-  expect(stdout).toContain("##[\\warning]d");
-  expect(stdout).toContain("100%s");
-  expect(stdout).toContain("\n::warning::f%0A::warning::g\n");
-  expect(stderr).toContain("\n\\::warning::e");
-  expect(stderr).toContain("no-such-command' is not a git command");
+  const out = stdout.replaceAll("\r\n", "\n");
+  const err = stderr.replaceAll("\r\n", "\n");
+  expect(out).toContain("a\n\\::warning::b");
+  expect(out).toContain("##[\\warning]d");
+  expect(out).toContain("100%s");
+  expect(out).toContain("\n::warning::f%0A::warning::g\n");
+  expect(err).toContain("\n\\::warning::e");
+  expect(err).toContain("no-such-command' is not a git command");
 });
