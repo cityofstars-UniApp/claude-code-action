@@ -90,7 +90,7 @@ export function createClaudeInitializer(
     if (
       Object.keys(options.credentialRefs ?? {}).some(
         (name) =>
-          name !== "ANTHROPIC_API_KEY" && name !== "CLAUDE_CODE_OAUTH_TOKEN",
+          name !== "CLAUDE_MAIN_API_KEY" && name !== "CLAUDE_SUBAGENT_API_KEY",
       )
     )
       reject();

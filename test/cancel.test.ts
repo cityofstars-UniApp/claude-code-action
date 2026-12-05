@@ -157,7 +157,7 @@ chmod 0755 "$HOME/.local/bin/claude"
           GITHUB_ENV: path("env"),
           GITHUB_PATH: path("path"),
           DEFAULT_WORKFLOW_TOKEN: "the-token",
-          ANTHROPIC_API_KEY: "test-api-key",
+          CODEX_MAIN_API_KEY: "test-api-key",
           PROMPT: "x",
           INPUT_PROMPT_FILE: path("prompt.txt"),
         },

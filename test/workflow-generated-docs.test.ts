@@ -75,7 +75,9 @@ test("generated job and Action tables preserve runners, permissions, and pins", 
   expect(new Set(pins).size).toBe(1);
   const pin = pins[0]!;
   expect(reusable.match(new RegExp(pin, "g"))).toHaveLength(3);
-  expect(reusable).toContain("`actions/checkout@v6`");
+  expect(reusable).toContain(
+    "`actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`",
+  );
   expect(reusable).toContain("`ubuntu-24.04-firewall`");
 });
 

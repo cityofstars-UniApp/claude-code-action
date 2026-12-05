@@ -5,7 +5,10 @@ import {
   checkWritePermissions,
 } from "../src/github/validation/permissions";
 import type { ParsedGitHubContext } from "../src/github/context";
-import { CLAUDE_APP_BOT_ID, CLAUDE_BOT_LOGIN } from "../src/github/constants";
+import {
+  GITHUB_ACTIONS_BOT_ID,
+  GITHUB_ACTIONS_BOT_LOGIN,
+} from "../src/github/constants";
 import { createMockAutomationContext } from "./mockContext";
 
 describe("checkWritePermissions", () => {
@@ -74,8 +77,8 @@ describe("checkWritePermissions", () => {
       classifyInlineComments: true,
       useCommitSigning: false,
       sshSigningKey: "",
-      botId: String(CLAUDE_APP_BOT_ID),
-      botName: CLAUDE_BOT_LOGIN,
+      botId: String(GITHUB_ACTIONS_BOT_ID),
+      botName: GITHUB_ACTIONS_BOT_LOGIN,
       allowedBots: "",
       allowedNonWriteUsers: "",
       trackProgress: false,

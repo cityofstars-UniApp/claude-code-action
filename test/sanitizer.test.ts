@@ -387,10 +387,10 @@ describe("redactSecrets", () => {
     ).toBe("Token: [REDACTED_GITHUB_TOKEN]");
   });
 
-  it("should redact Anthropic API keys (sk-ant-)", () => {
+  it("should redact Codex role API keys (sk-ant-)", () => {
     const key = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-abcdefgh";
-    expect(redactSecrets(`ANTHROPIC_API_KEY=${key}`)).toBe(
-      "ANTHROPIC_API_KEY=[REDACTED_ANTHROPIC_KEY]",
+    expect(redactSecrets(`CODEX_MAIN_API_KEY=${key}`)).toBe(
+      "CODEX_MAIN_API_KEY=[REDACTED_ANTHROPIC_KEY]",
     );
   });
 

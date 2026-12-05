@@ -154,8 +154,7 @@ const CLAUDE_ONLY_INPUTS = (
   "append_system_prompt fallback_model"
 ).split(" ");
 
-const CLAUDE_CREDENTIAL_INPUTS =
-  "anthropic_api_key claude_code_oauth_token".split(" ");
+const CLAUDE_CREDENTIAL_INPUTS: readonly string[] = [];
 
 const CLOUD_ROUTING_INPUTS = ["use_bedrock", "use_vertex", "use_foundry"];
 
