@@ -11,7 +11,7 @@ The root Action is the only public Agent Action in this repository. It runs a fi
 | `agent_backend`, `managed_pr`, `managed_pr_context`, `diagnostic_mode`, `timeout_seconds`      | Select the backend, read-only PR mode and context, diagnostics, and deadline. |
 | `codex_main_model`, `codex_subagent_model`, `codex_main_api_key`, `codex_subagent_api_key`     | Codex role model references and credentials.                                  |
 | `claude_main_model`, `claude_subagent_model`, `claude_main_api_key`, `claude_subagent_api_key` | Claude role model references and credentials.                                 |
-| `codebuddy_model`, `codebuddy_api_key`, `codebuddy_internet_environment`                       | Native CodeBuddy model, credential, and network environment.                  |
+| `model`, `codebuddy_api_key`, `codebuddy_internet_environment`                                 | Native CodeBuddy model, credential, and network environment.                  |
 | `prompt`, `trigger_phrase`, branch and actor controls                                          | Select the task and apply the trigger and owner-only repository checks.       |
 
 `agent_backend` defaults to `codex`. `managed_pr_context` defaults to `diff` and accepts only `diff` or `repository`. GitHub operations use the current job's `github.token`; no GitHub credential is an Action input.
@@ -47,7 +47,7 @@ Managed PR analysis remains read-only in both context modes. The model receives 
 
 ### Repository mode
 
-`repository` is opt-in. Before the model starts, the host captures exact `baseSha` and `headSha` values, materializes both commits without exposing `.git`, writes review artifacts, verifies the read-only tool policy, and rechecks the PR identity and open state. A stale or changed snapshot fails before the model request.
+`repository` is opt-in. The host captures exact `baseSha` and `headSha` values, materializes both commits without exposing `.git`, writes review artifacts, verifies the read-only tool policy, and rechecks the PR identity, repository, base/head SHAs, and open state before managed execution and again before publication. A change during CLI setup is therefore caught before publication, not necessarily before the model request.
 
 - `headSha` is the primary reviewed snapshot and the agent working tree.
 - `baseSha` is an auxiliary evidence snapshot for understanding previous behavior.

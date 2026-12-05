@@ -117,7 +117,7 @@ test("generated repository-context diagnostics include metadata, budgets, and ph
     "tool-policy",
     "model-request",
     "result-validation",
-    "publication",
+    "publish",
   ]) {
     expect(phases).toContain("| `" + phase + "` |");
   }
