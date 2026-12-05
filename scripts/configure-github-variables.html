@@ -549,14 +549,13 @@
             throw new Error("Select at least one target repository.");
           }
           const backend = effectiveBackend();
-          const decisions = fields
+          const values = fields
             .filter(
               ({ definition }) =>
                 !definition.backend || definition.backend === backend,
             )
             .map(({ definition, valueControl }) => ({
               name: definition.name,
-              mode: "set",
               value: valueControl.value,
             }));
           const secrets = fields
@@ -571,7 +570,7 @@
             }))
             .filter(({ name, value }) => name && value.length > 0);
           const data = await call("/api/apply", {
-            decisions,
+            values,
             repositories,
             secrets,
           });

@@ -29,12 +29,9 @@ export interface InteractiveVariableDefinition {
   secretName?: ManagedSecretName;
 }
 
-export type InteractiveDecisionMode = "default" | "set" | "empty" | "skip";
-
-export interface InteractiveDecision {
+export interface InteractiveValue {
   name: string;
-  mode: InteractiveDecisionMode;
-  value?: string;
+  value: string;
 }
 
 export interface InteractiveSecretUpdate {
@@ -409,33 +406,38 @@ export function resolveInteractiveSecrets(
   return updates;
 }
 
-export function resolveInteractiveDecisions(
+export function resolveInteractiveValues(
   definitions: readonly InteractiveVariableDefinition[],
-  decisions: readonly InteractiveDecision[],
+  input: unknown,
 ): InteractiveUpdate[] {
+  if (!Array.isArray(input)) throw new Error("values must be an array");
   const known = new Set(definitions.map(({ name }) => name));
-  const byName = new Map<string, InteractiveDecision>();
-  for (const decision of decisions) {
-    if (!known.has(decision.name)) {
-      throw new Error("Unknown interactive variable: " + decision.name);
+  const byName = new Map<string, string>();
+  for (const raw of input) {
+    const item = record(raw);
+    const name = stringValue(item?.name);
+    if (!name || !known.has(name)) {
+      throw new Error(
+        "Unknown interactive variable" + (name ? ": " + name : ""),
+      );
     }
-    if (byName.has(decision.name)) {
-      throw new Error("Duplicate interactive variable: " + decision.name);
+    if (typeof item?.value !== "string") {
+      throw new Error("Interactive variable value must be a string: " + name);
     }
-    byName.set(decision.name, decision);
+    if (byName.has(name)) {
+      throw new Error("Duplicate interactive variable: " + name);
+    }
+    byName.set(name, item.value.trim());
   }
   const backendDefinition = definitions.find(
     ({ name }) => name === "AGENT_BACKEND",
   );
-  const backendDecision = byName.get("AGENT_BACKEND");
-  const configuredBackend =
-    backendDecision?.mode === "set" || backendDecision?.mode === "empty"
-      ? (backendDecision.value ?? "").trim()
-      : (
-          backendDefinition?.currentValue ??
-          backendDefinition?.suggestedValue ??
-          ""
-        ).trim();
+  const configuredBackend = (
+    byName.get("AGENT_BACKEND") ??
+    backendDefinition?.currentValue ??
+    backendDefinition?.suggestedValue ??
+    ""
+  ).trim();
   const selectedBackend = configuredBackend || "codex";
   const updates: InteractiveUpdate[] = [];
   for (const definition of definitions) {
@@ -445,30 +447,9 @@ export function resolveInteractiveDecisions(
     ) {
       continue;
     }
-    const decision = byName.get(definition.name);
-    const mode = decision?.mode ?? "default";
-    if (mode === "skip") continue;
-    if (mode === "empty") {
-      updates.push({ name: definition.name, value: "" });
-      continue;
-    }
-    if (mode === "set") {
-      updates.push({
-        name: definition.name,
-        value: (decision?.value ?? "").trim(),
-      });
-      continue;
-    }
-    if (mode !== "default") {
-      throw new Error("Unknown interactive mode for " + definition.name);
-    }
-    if (definition.currentValue !== undefined) continue;
-    if (definition.suggestedValue !== undefined) {
-      updates.push({
-        name: definition.name,
-        value: definition.suggestedValue,
-      });
-    }
+    const value = byName.get(definition.name);
+    if (value === undefined) continue;
+    updates.push({ name: definition.name, value });
   }
   return updates;
 }
@@ -649,18 +630,14 @@ export async function runInteractiveConfiguration(options: {
         return responseJson(400, { error: "Invalid JSON" });
       }
       const bodyRecord = record(body);
-      const decisions = bodyRecord?.decisions;
-      if (!Array.isArray(decisions)) {
-        return responseJson(400, { error: "decisions must be an array" });
-      }
       try {
+        const updates = resolveInteractiveValues(
+          options.definitions,
+          bodyRecord?.values,
+        );
         const selectedRepositories = resolveSelectedRepositories(
           options.repositories,
           bodyRecord?.repositories,
-        );
-        const updates = resolveInteractiveDecisions(
-          options.definitions,
-          decisions as InteractiveDecision[],
         );
         const secrets = resolveInteractiveSecrets(
           options.definitions,
