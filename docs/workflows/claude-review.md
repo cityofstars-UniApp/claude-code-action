@@ -27,9 +27,9 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 | Job / step                              | Action reference                                                                 | Declared condition                                     |
 | --------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | `review` / Checkout the default branch  | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                      |
-| `review` / `claude`<br>Run Claude Code  | `cityofstars-UniApp/claude-code-action@e5cbf0599e33422a3464ef2866a57473cc028c64` | `steps.select.outputs.backend == 'claude'`             |
-| `review` / `codex`<br>Run Codex         | `cityofstars-UniApp/claude-code-action@e5cbf0599e33422a3464ef2866a57473cc028c64` | `steps.select.outputs.backend == 'codex'`              |
-| `review` / `codebuddy`<br>Run CodeBuddy | `cityofstars-UniApp/claude-code-action@e5cbf0599e33422a3464ef2866a57473cc028c64` | `steps.select.outputs.backend == 'codebuddy'`          |
+| `review` / `claude`<br>Run Claude Code  | `cityofstars-UniApp/claude-code-action@da6e710ce663a930c11b2f75c80082e100e4da38` | `steps.select.outputs.backend == 'claude'`             |
+| `review` / `codex`<br>Run Codex         | `cityofstars-UniApp/claude-code-action@da6e710ce663a930c11b2f75c80082e100e4da38` | `steps.select.outputs.backend == 'codex'`              |
+| `review` / `codebuddy`<br>Run CodeBuddy | `cityofstars-UniApp/claude-code-action@da6e710ce663a930c11b2f75c80082e100e4da38` | `steps.select.outputs.backend == 'codebuddy'`          |
 | `review` / Upload agent diagnostics     | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}` |
 
 <!-- END GENERATED: workflow-jobs -->
