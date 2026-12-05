@@ -43,6 +43,7 @@ jobs:
         with:
           agent_backend: claude
           managed_pr: review
+          managed_pr_context: ${{ vars.AGENT_PR_REVIEW_CONTEXT || 'diff' }}
           claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
           claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
@@ -57,6 +58,7 @@ jobs:
         with:
           agent_backend: codex
           managed_pr: review
+          managed_pr_context: ${{ vars.AGENT_PR_REVIEW_CONTEXT || 'diff' }}
           codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
           codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
@@ -71,6 +73,7 @@ jobs:
         with:
           agent_backend: codebuddy
           managed_pr: review
+          managed_pr_context: ${{ vars.AGENT_PR_REVIEW_CONTEXT || 'diff' }}
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
           model: ${{ vars.CODEBUDDY_MODEL }}

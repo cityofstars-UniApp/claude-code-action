@@ -33,12 +33,16 @@ const forbiddenInputs = [
   "execution_format",
   "capture_native_output",
   "managed_cli",
+  "review_context_budget",
+  "review_context_tools",
+  "review_context_mount",
 ];
 
 describe("managed-only root Action metadata", () => {
   test("defaults to the managed Codex backend", () => {
     expect(action.inputs.agent_backend?.default).toBe("codex");
     expect(action.inputs.managed_pr).toBeDefined();
+    expect(action.inputs.managed_pr_context?.default).toBe("diff");
     expect(action.inputs.diagnostic_mode?.default).toBe("summary");
     expect(action.inputs.timeout_seconds).toBeDefined();
   });

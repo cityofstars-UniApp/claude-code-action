@@ -232,6 +232,36 @@ describe("preparePrAgentReview", () => {
     expect(fake.writes).toHaveLength(0);
   });
 
+  test("repository mode keeps the diff out of the prompt and records diff files", async () => {
+    const fake = fakeOctokit({
+      files: [{ filename: "src/example.ts", patch: PATCH }],
+    });
+    const snapshot = await preparePrAgentReview(
+      fake.octokit,
+      context(),
+      "review",
+      "Review the changed code and report concrete findings.",
+      undefined,
+      { contextMode: "repository" },
+    );
+
+    expect(snapshot.contextMode).toBe("repository");
+    expect(snapshot.prompt).toContain("/agent/review/changes.diff");
+    expect(snapshot.prompt).toContain("/agent/workspace");
+    expect(snapshot.prompt).not.toContain("+new right-side line");
+    expect(snapshot.diff).toContain("+new right-side line");
+    expect(snapshot.files).toEqual([
+      expect.objectContaining({
+        path: "src/example.ts",
+        status: "modified",
+        patch: PATCH,
+      }),
+    ]);
+    expect(snapshot.lineRanges["src/example.ts"]).toEqual([
+      { start: 1, end: 3 },
+    ]);
+  });
+
   test("rejects an event repository mismatch before reading the diff", async () => {
     const fake = fakeOctokit();
     const mismatched = context({

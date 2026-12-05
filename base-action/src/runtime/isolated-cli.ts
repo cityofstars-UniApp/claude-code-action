@@ -92,6 +92,10 @@ function probeScript(): string {
 
 export interface SpawnIsolatedCliOptions {
   readonly workspace: string;
+  /** Optional stable path where the workspace is mounted inside the sandbox. */
+  readonly workspaceTarget?: string;
+  /** Optional sandbox cwd; must be the workspace target or a directory within it. */
+  readonly cwdTarget?: string;
   readonly home: string;
   readonly runtimeDir: string;
   readonly command: string;
@@ -118,6 +122,8 @@ interface Exit {
 
 interface InspectedOptions {
   readonly workspace: string;
+  readonly workspaceTarget: string;
+  readonly cwdTarget: string;
   readonly home: string;
   readonly runtimeDir: string;
   readonly command: string;
@@ -236,6 +242,20 @@ function assertNotHostControlPath(candidate: string): void {
   }
 }
 
+function normalizedSandboxPath(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.includes("\0") ||
+    !isAbsolute(value)
+  ) {
+    throw invalidOptions();
+  }
+  const normalized = resolve(value);
+  if (normalized === resolve("/")) throw invalidOptions();
+  return normalized;
+}
+
 function inspectOptions(value: unknown): InspectedOptions {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw invalidOptions();
@@ -252,6 +272,17 @@ function inspectOptions(value: unknown): InspectedOptions {
     throw invalidOptions();
 
   const workspace = canonicalDirectory(options.workspace);
+  const workspaceTarget =
+    options.workspaceTarget === undefined
+      ? workspace
+      : normalizedSandboxPath(options.workspaceTarget);
+  const cwdTarget =
+    options.cwdTarget === undefined
+      ? workspaceTarget
+      : normalizedSandboxPath(options.cwdTarget);
+  if (cwdTarget !== workspaceTarget && !isWithin(workspaceTarget, cwdTarget)) {
+    throw invalidOptions();
+  }
   const home = canonicalDirectory(options.home);
   const runtimeDir = canonicalDirectory(options.runtimeDir);
   if (
@@ -318,6 +349,8 @@ function inspectOptions(value: unknown): InspectedOptions {
 
   return Object.freeze({
     workspace,
+    workspaceTarget,
+    cwdTarget,
     home,
     runtimeDir,
     command,
@@ -385,14 +418,20 @@ function filteredEnv(options: InspectedOptions): Record<string, string> {
   return env;
 }
 
-function workspaceMountArgs(workspace: string, readOnly: boolean): string[] {
-  const args = [readOnly ? "--ro-bind" : "--bind", workspace, workspace];
+function workspaceMountArgs(
+  workspace: string,
+  workspaceTarget: string,
+  readOnly: boolean,
+): string[] {
+  const args = [readOnly ? "--ro-bind" : "--bind", workspace, workspaceTarget];
   const gitPath = join(workspace, ".git");
+  const targetGitPath = join(workspaceTarget, ".git");
   try {
     const stat = lstatSync(gitPath);
     if (stat.isSymbolicLink()) throw invalidOptions();
-    if (stat.isDirectory()) args.push("--tmpfs", gitPath);
-    else if (stat.isFile()) args.push("--ro-bind", WORKSPACE_GIT_MASK, gitPath);
+    if (stat.isDirectory()) args.push("--tmpfs", targetGitPath);
+    else if (stat.isFile())
+      args.push("--ro-bind", WORKSPACE_GIT_MASK, targetGitPath);
     else throw invalidOptions();
   } catch (error) {
     if (error instanceof Error && error.message === INVALID_OPTIONS)
@@ -418,7 +457,11 @@ function childArgs(options: InspectedOptions): string[] {
     "/var/tmp",
     "--tmpfs",
     "/dev/shm",
-    ...workspaceMountArgs(options.workspace, options.readOnly),
+    ...workspaceMountArgs(
+      options.workspace,
+      options.workspaceTarget,
+      options.readOnly,
+    ),
     "--ro-bind",
     options.runtimeDir,
     options.runtimeDir,
@@ -428,7 +471,7 @@ function childArgs(options: InspectedOptions): string[] {
   ];
   args.push(
     "--chdir",
-    options.workspace,
+    options.cwdTarget,
     "--",
     options.node ? join(options.runtimeDir, "bin", "node") : options.command,
   );

@@ -70,6 +70,10 @@ inputs:
   managed_pr:
     description: "Read-only managed PR analysis: mention or review."
     required: false
+  managed_pr_context:
+    description: "Managed PR review context: diff or repository."
+    required: false
+    default: "diff"
   diagnostic_mode:
     description: "Managed diagnostic capture: summary or full."
     required: false
@@ -228,6 +232,7 @@ runs:
         INCLUDE_FIX_LINKS: ${{ inputs.include_fix_links }}
         INPUT_AGENT_BACKEND: ${{ inputs.agent_backend }}
         INPUT_MANAGED_PR: ${{ inputs.managed_pr }}
+        INPUT_MANAGED_PR_CONTEXT: ${{ inputs.managed_pr_context }}
         INPUT_DIAGNOSTIC_MODE: ${{ inputs.diagnostic_mode }}
         INPUT_CLAUDE_MAIN_MODEL: ${{ inputs.claude_main_model }}
         INPUT_CLAUDE_SUBAGENT_MODEL: ${{ inputs.claude_subagent_model }}

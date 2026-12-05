@@ -182,6 +182,7 @@ jobs:
         with:
           agent_backend: claude
           managed_pr: mention
+          managed_pr_context: ${{ vars.AGENT_PR_REVIEW_CONTEXT || 'diff' }}
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
           trigger_phrase: "@agent"
@@ -197,6 +198,7 @@ jobs:
         with:
           agent_backend: codex
           managed_pr: mention
+          managed_pr_context: ${{ vars.AGENT_PR_REVIEW_CONTEXT || 'diff' }}
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
           trigger_phrase: "@agent"
@@ -212,6 +214,7 @@ jobs:
         with:
           agent_backend: codebuddy
           managed_pr: mention
+          managed_pr_context: ${{ vars.AGENT_PR_REVIEW_CONTEXT || 'diff' }}
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
           trigger_phrase: "@agent"
