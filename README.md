@@ -2,6 +2,8 @@
 
 Run managed Claude, Codex, or CodeBuddy on GitHub-hosted runners. The repository defaults to Codex for ordinary Issue comments, PR mentions, automatic PR review, and reusable prompt tasks; there is no direct-provider Action path.
 
+Agent execution is restricted to `Cityofstarso-O` (GitHub actor ID `147187107`). A workflow rerun must also be initiated by the same actor. Other users, collaborators, bots, GitHub Apps, and fork pull requests are skipped before Runner allocation and model execution. Pull requests remain enabled with a collaborator-only creation policy.
+
 - **Fix a focused Issue.** Describe the expected change and tests, then comment with `@agent`. A successful managed run with changes publishes a task branch for you to review and open as a PR. Claude uses the same managed role-model path and an automatic Messages gateway when the selected providers require it. [Usage](docs/guides/usage.md#repository-workflows)
 - **Review a PR.** Mention `@agent` on a same-repository PR or use automatic review. The analysis is read-only; the Action host validates and posts the reply or review. No branch is pushed. [PR modes](docs/actions/root-action.md#managed-pr-modes)
 - **Run a reusable task.** Call the pinned workflow with a prompt and an optional backend choice. Managed runs use a read-only snapshot and report results through the job summary and workflow outputs. [Caller example](examples/agent-run.yml) · [Workflow inputs](docs/workflows/agent-run.md#inputs)

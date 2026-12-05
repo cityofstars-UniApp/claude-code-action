@@ -156,12 +156,14 @@ runs:
     - name: Require trusted repository owner
       shell: bash
       env:
+        ACTOR: ${{ github.actor }}
         ACTOR_ID: ${{ github.actor_id }}
+        TRIGGERING_ACTOR: ${{ github.triggering_actor }}
       run: |
         set -euo pipefail
         trusted_actor_id='147187107'
-        if [[ "${ACTOR_ID:-}" != "${trusted_actor_id}" ]]; then
-          echo "::error::Only the trusted repository owner (actor ID ${trusted_actor_id}) may run this Action." >&2
+        if [[ "${ACTOR_ID:-}" != "${trusted_actor_id}" || -z "${ACTOR:-}" || -z "${TRIGGERING_ACTOR:-}" || "${TRIGGERING_ACTOR,,}" != "${ACTOR,,}" ]]; then
+          echo "::error::Only the trusted repository owner (actor ID ${trusted_actor_id}) may run or rerun this Action." >&2
           exit 1
         fi
 

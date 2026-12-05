@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { YAML } from "bun";
 
@@ -14,6 +14,7 @@ type Workflow = {
 
 const root = join(import.meta.dir, "..");
 const actorGate = "github.actor_id == '147187107'";
+const rerunGate = "github.triggering_actor == github.actor";
 
 function readWorkflow(path: string): Workflow {
   return YAML.parse(readFileSync(join(root, path), "utf8")) as Workflow;
@@ -53,13 +54,19 @@ for (const entry of agentWorkflows) {
       const job = workflow.jobs?.[jobName];
       expect(job, `${entry.path}:${jobName}`).toBeDefined();
       expect(String(job?.if), `${entry.path}:${jobName}`).toContain(actorGate);
+      expect(String(job?.if), `${entry.path}:${jobName}`).toContain(rerunGate);
     }
   });
 }
 
 test("no workflow or example exposes an ungated Agent job", () => {
-  for (const entry of agentWorkflows) {
-    const workflow = readWorkflow(entry.path);
+  const paths = [".github/workflows", "examples"].flatMap((directory) =>
+    readdirSync(join(root, directory))
+      .filter((file) => /\.ya?ml$/i.test(file))
+      .map((file) => join(directory, file)),
+  );
+  for (const path of paths) {
+    const workflow = readWorkflow(path);
     for (const [jobName, job] of Object.entries(workflow.jobs ?? {})) {
       const serialized = JSON.stringify(job);
       const mayRunAgent =
@@ -71,7 +78,8 @@ test("no workflow or example exposes an ungated Agent job", () => {
         ) ||
         serialized.includes("_api_key");
       if (mayRunAgent) {
-        expect(String(job.if), `${entry.path}:${jobName}`).toContain(actorGate);
+        expect(String(job.if), `${path}:${jobName}`).toContain(actorGate);
+        expect(String(job.if), `${path}:${jobName}`).toContain(rerunGate);
       }
     }
   }

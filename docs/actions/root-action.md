@@ -16,7 +16,7 @@ The root Action is the only public Agent Action in this repository. It runs a fi
 
 `agent_backend` defaults to `codex`. GitHub operations use the current job's `github.token`; no GitHub credential is an Action input.
 
-Actor authorization is an internal invariant, not an input. The first composite step requires GitHub actor ID `147187107` before any setup or secret exposure. Other users, bots, and GitHub Apps fail closed.
+Actor authorization is an internal invariant, not an input. The first composite step requires GitHub actor ID `147187107` and requires the triggering actor to match the initial actor before any setup or secret exposure. Other users, bots, GitHub Apps, and reruns by another actor fail closed.
 
 <!-- BEGIN GENERATED: diagnostic-action-mapping -->
 

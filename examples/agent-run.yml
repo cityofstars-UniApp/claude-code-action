@@ -58,7 +58,7 @@ permissions:
 jobs:
   agent:
     name: Agent
-    if: github.actor_id == '147187107'
+    if: github.actor_id == '147187107' && github.triggering_actor == github.actor
     # Read-only: this example does not push. The called workflow keeps its own
     # firewall runner and checks the trusted owner and fork status again.
     permissions:

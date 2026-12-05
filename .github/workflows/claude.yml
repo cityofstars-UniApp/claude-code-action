@@ -15,6 +15,7 @@ jobs:
   fork-check:
     if: |
       github.actor_id == '147187107' &&
+      github.triggering_actor == github.actor &&
       (
         (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@agent')) ||
         (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@agent')) ||
@@ -52,6 +53,7 @@ jobs:
     needs: fork-check
     if: |
       github.actor_id == '147187107' &&
+      github.triggering_actor == github.actor &&
       needs.fork-check.outputs.run-claude == 'true' &&
       github.event.pull_request == null &&
       github.event.issue.pull_request == null
@@ -141,6 +143,7 @@ jobs:
     needs: fork-check
     if: |
       github.actor_id == '147187107' &&
+      github.triggering_actor == github.actor &&
       needs.fork-check.outputs.run-claude == 'true' &&
       (github.event.pull_request != null || github.event.issue.pull_request != null)
     runs-on: ubuntu-24.04-firewall

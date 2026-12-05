@@ -6,7 +6,7 @@ on:
 
 jobs:
   review:
-    if: github.actor_id == '147187107' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04-firewall
     permissions:
       contents: read

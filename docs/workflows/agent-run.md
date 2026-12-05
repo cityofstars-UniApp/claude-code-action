@@ -18,9 +18,9 @@
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
-| Job                      | Runner                  | Needs | Declared permissions                          | Condition / reusable call            |
-| ------------------------ | ----------------------- | ----- | --------------------------------------------- | ------------------------------------ |
-| `agent-run`<br>Agent run | `ubuntu-24.04-firewall` | —     | `contents`: `read`<br>`pull-requests`: `read` | if: `github.actor_id == '147187107'` |
+| Job                      | Runner                  | Needs | Declared permissions                          | Condition / reusable call                                                       |
+| ------------------------ | ----------------------- | ----- | --------------------------------------------- | ------------------------------------------------------------------------------- |
+| `agent-run`<br>Agent run | `ubuntu-24.04-firewall` | —     | `contents`: `read`<br>`pull-requests`: `read` | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor` |
 
 **Action calls**
 
@@ -34,7 +34,7 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 <!-- END GENERATED: workflow-jobs -->
 
-The caller owns the event that reaches `workflow_call`, but the job only continues for GitHub actor ID `147187107` (`Cityofstarso-O`). Other users, bots, GitHub Apps, and associated PRs with a fork head stop before checkout. The job remains read-only and runs on `ubuntu-24.04-firewall`. The calling repository supplies the enforced egress policy. [Security](../security.md#access-control)
+The caller owns the event that reaches `workflow_call`, but the job only continues for GitHub actor ID `147187107` (`Cityofstarso-O`) when the triggering actor matches the initial actor. Other users, bots, GitHub Apps, reruns by another actor, and associated PRs with a fork head stop before checkout. The job remains read-only and runs on `ubuntu-24.04-firewall`. The calling repository supplies the enforced egress policy. [Security](../security.md#access-control)
 
 ## Execution flow
 

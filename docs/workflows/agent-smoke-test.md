@@ -18,9 +18,9 @@
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
-| Job                                                           | Runner                  | Needs | Declared permissions | Condition / reusable call            |
-| ------------------------------------------------------------- | ----------------------- | ----- | -------------------- | ------------------------------------ |
-| `smoke`<br>Smoke ${{ inputs.backend }} ${{ inputs.scenario }} | `ubuntu-24.04-firewall` | —     | Not declared         | if: `github.actor_id == '147187107'` |
+| Job                                                           | Runner                  | Needs | Declared permissions | Condition / reusable call                                                       |
+| ------------------------------------------------------------- | ----------------------- | ----- | -------------------- | ------------------------------------------------------------------------------- |
+| `smoke`<br>Smoke ${{ inputs.backend }} ${{ inputs.scenario }} | `ubuntu-24.04-firewall` | —     | Not declared         | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor` |
 
 **Action calls**
 
