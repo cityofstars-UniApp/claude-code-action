@@ -1138,12 +1138,17 @@ async function probeRepositoryContextServer(input: {
   const expectedIds = new Set([1, 2, 3, 4]);
   const responses = new Map<number, Record<string, unknown>>();
   let pending = "";
+  let stderr = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
   const completed = new Promise<void>((resolve, reject) => {
     timer = setTimeout(() => {
       reject(new Error("timed out"));
     }, 10_000);
-    child.process.stderr.resume();
+    child.process.stderr.setEncoding("utf8");
+    child.process.stderr.on("data", (chunk: string) => {
+      if (stderr.length < 4_096)
+        stderr += chunk.slice(0, 4_096 - stderr.length);
+    });
     child.process.stdout.setEncoding("utf8");
     child.process.stdout.on("data", (chunk: string) => {
       pending += chunk;
@@ -1171,7 +1176,13 @@ async function probeRepositoryContextServer(input: {
     child.process.once("error", () => reject(new Error("process error")));
     child.exited.then(({ code }) => {
       if (responses.size !== expectedIds.size) {
-        reject(new Error(`server exited ${code ?? "without code"}`));
+        reject(
+          new Error(
+            `server exited ${code ?? "without code"}${
+              stderr.trim() ? `: ${stderr.trim()}` : ""
+            }`,
+          ),
+        );
       }
     });
   });
