@@ -184,12 +184,19 @@ export function agentCliArguments(
       model,
     ];
   }
+  const repositoryTools = repositoryContext
+    ? [...repositoryContext.approvedTools, "ToolSearch", "DeferExecuteTool"]
+    : [];
   const tools = repositoryContext
-    ? ""
+    ? "ToolSearch,DeferExecuteTool"
     : readOnly
       ? "Read,Glob,Grep"
       : "Read,Glob,Grep,Edit,Write,Bash";
-  const allowedTools = repositoryContext?.approvedTools.join(",") ?? tools;
+  const allowedTools = repositoryContext ? repositoryTools.join(",") : tools;
+  const settings = JSON.stringify({
+    sandbox: { enabled: false },
+    ...(repositoryContext ? { permissions: { allow: repositoryTools } } : {}),
+  });
   return [
     "--print",
     "--verbose",
@@ -203,16 +210,14 @@ export function agentCliArguments(
     "--setting-sources",
     "user",
     "--settings",
-    '{"sandbox":{"enabled":false}}',
+    settings,
     "--permission-mode",
     repositoryContext ? "dontAsk" : readOnly ? "default" : "acceptEdits",
     "--tools",
     tools,
     "--allowedTools",
     allowedTools,
-    ...(repositoryContext
-      ? ["--disallowedTools", "Agent,Task,ToolSearch"]
-      : []),
+    ...(repositoryContext ? ["--disallowedTools", "Agent,Task"] : []),
     ...(model ? ["--model", model] : []),
   ];
 }
@@ -267,11 +272,17 @@ export function codeBuddyControlResponse(
 
   const toolName = request.tool_name;
   const toolUseId = request.tool_use_id;
-  const allowed = typeof toolName === "string" && approvedTools.has(toolName);
   const input =
     typeof request.input === "object" && request.input !== null
-      ? request.input
+      ? (request.input as Record<string, unknown>)
       : undefined;
+  const deferredToolName = input?.toolName;
+  const allowed =
+    typeof toolName === "string" &&
+    approvedTools.has(toolName) &&
+    (toolName !== "DeferExecuteTool" ||
+      (typeof deferredToolName === "string" &&
+        approvedTools.has(deferredToolName)));
   return {
     type: "control_response",
     response: {

@@ -31,7 +31,7 @@ The host sends a JSON user message on stdin and reduces the streamed responses. 
 
 ## Repository review context
 
-Repository-mode PR review uses `dontAsk`, an empty built-in tool set, strict inline MCP configuration, and only these approved tools:
+Repository-mode PR review uses `dontAsk`, strict inline MCP configuration, and only these repository tools:
 
 - `mcp__review_context__list_files`
 - `mcp__review_context__search_text`
@@ -39,4 +39,6 @@ Repository-mode PR review uses `dontAsk`, an empty built-in tool set, strict inl
 - `mcp__review_context__list_review_files`
 - `mcp__review_context__read_review_file`
 
-The host disallows `Agent`, `Task`, and `ToolSearch`, disables CodeBuddy auto-memory, and rejects any `control_request(can_use_tool)` outside the five-tool allowlist. The server receives no GitHub or model credentials and fails closed on inherited sensitive variables. If the pinned CLI cannot preserve this policy, repository mode fails before the model request rather than falling back to the normal read/write tool set.
+CodeBuddy reaches MCP tools through its fixed `ToolSearch` and `DeferExecuteTool` dispatch wrappers. The built-in tool filter exposes only those wrappers, while filesystem, shell, write, web, task, and agent tools are excluded. The inline settings permission list contains only the five MCP tools and the two wrappers. The host disallows `Agent` and `Task`, disables CodeBuddy auto-memory, and validates deferred execution so `DeferExecuteTool` can target only an approved MCP tool.
+
+The server is started through a host-owned launcher that replaces the CLI environment with a minimal allowlist before running the MCP process. It therefore receives no GitHub or model credentials and still fails closed if it inherits a sensitive variable. If the pinned CLI cannot preserve this policy, repository mode fails before the model request rather than falling back to the normal read/write tool set.

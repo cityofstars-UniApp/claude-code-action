@@ -124,4 +124,49 @@ describe("RepositoryContextTools", () => {
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("sensitive environment variable");
   });
+
+  test("launcher strips inherited sensitive variables before starting MCP", () => {
+    const root = mkdtempSync(join(tmpdir(), "repository-context-launcher-"));
+    roots.push(root);
+    const head = join(root, "head");
+    const base = join(root, "base");
+    const review = join(root, "review");
+    const home = join(root, "home");
+    for (const path of [head, base, review, home]) mkdirSync(path);
+    const launcher = resolve(
+      import.meta.dir,
+      "../src/mcp/repository-context-launcher.ts",
+    );
+    const server = resolve(
+      import.meta.dir,
+      "../src/mcp/repository-context-server.ts",
+    );
+    const result = spawnSync(
+      process.execPath,
+      [launcher, server, head, base, review, join(home, "state.json")],
+      {
+        env: {
+          ...process.env,
+          CODEBUDDY_API_KEY: "must-not-reach-tools",
+          GITHUB_TOKEN: "must-not-reach-tools",
+        },
+        input:
+          [
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              method: "initialize",
+              params: { protocolVersion: "2024-11-05" },
+            }),
+            JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+          ].join("\n") + "\n",
+        encoding: "utf8",
+        timeout: 10_000,
+      },
+    );
+    expect(result.status).toBe(0);
+    expect(result.stderr).not.toContain("sensitive environment variable");
+    expect(result.stdout).toContain('"name":"repository-context"');
+    expect(result.stdout).toContain('"name":"read_review_file"');
+  });
 });

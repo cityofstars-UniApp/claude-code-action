@@ -205,6 +205,9 @@ const INSTALL_POLICIES = new Set(["auto", "managed"]);
 const REPOSITORY_CONTEXT_SERVER_SOURCE = fileURLToPath(
   new URL("./mcp/repository-context-server.ts", import.meta.url),
 );
+const REPOSITORY_CONTEXT_LAUNCHER_SOURCE = fileURLToPath(
+  new URL("./mcp/repository-context-launcher.ts", import.meta.url),
+);
 const REPOSITORY_CONTEXT_SERVER_ID = "review_context";
 const REPOSITORY_CONTEXT_STATE_FILE = "repository-context-state.json";
 
@@ -1384,6 +1387,10 @@ function createManagedBackend(
           layout.runtimeDir,
           "repository-context-server.ts",
         );
+        const launcherPath = join(
+          layout.runtimeDir,
+          "repository-context-launcher.ts",
+        );
         const statePath = join(layout.home, REPOSITORY_CONTEXT_STATE_FILE);
         repositoryStateSource = statePath;
         repositoryStateCopy = join(
@@ -1394,26 +1401,12 @@ function createManagedBackend(
         diagnosticContext.repositoryContext = repositoryContext;
         const mcpCommand = join(layout.runtimeDir, "bin", "bun");
         const mcpArgs = [
+          launcherPath,
           serverPath,
           "/agent/workspace",
           "/agent/base",
           "/agent/review",
           statePath,
-        ];
-        const sensitiveEnvironmentNames = [
-          "GITHUB_TOKEN",
-          "GH_TOKEN",
-          "DEFAULT_WORKFLOW_TOKEN",
-          "CODEX_MAIN_API_KEY",
-          "CODEX_SUBAGENT_API_KEY",
-          "CLAUDE_MAIN_API_KEY",
-          "CLAUDE_SUBAGENT_API_KEY",
-          "CODEBUDDY_API_KEY",
-          "CODEX_GATEWAY_TOKEN",
-          "ANTHROPIC_API_KEY",
-          "ANTHROPIC_AUTH_TOKEN",
-          "CLAUDE_CODE_OAUTH_TOKEN",
-          "CODEBUDDY_AUTH_TOKEN",
         ];
         const mcpConfig = JSON.stringify({
           mcpServers: {
@@ -1421,14 +1414,15 @@ function createManagedBackend(
               type: "stdio",
               command: mcpCommand,
               args: mcpArgs,
-              env: Object.fromEntries(
-                sensitiveEnvironmentNames.map((name) => [name, ""]),
-              ),
+              env: {},
             },
           },
         });
         try {
-          await copyFile(REPOSITORY_CONTEXT_SERVER_SOURCE, serverPath);
+          await Promise.all([
+            copyFile(REPOSITORY_CONTEXT_SERVER_SOURCE, serverPath),
+            copyFile(REPOSITORY_CONTEXT_LAUNCHER_SOURCE, launcherPath),
+          ]);
         } catch {
           throw installError("repository-context tools could not be staged");
         }
@@ -1754,10 +1748,14 @@ function createManagedBackend(
                 ? profile === "read-only"
                   ? ["Read", "Glob", "Grep"]
                   : ["Read", "Glob", "Grep", "Edit", "Write", "Bash"]
-                : repositoryContext.allowedTools.flatMap((tool) => [
-                    tool,
-                    tool.replace("mcp__review_context__", ""),
-                  ])
+                : [
+                    ...repositoryContext.allowedTools.flatMap((tool) => [
+                      tool,
+                      tool.replace("mcp__review_context__", ""),
+                    ]),
+                    "ToolSearch",
+                    "DeferExecuteTool",
+                  ]
               : undefined,
             (record) => diagnosticContext.session.observeNativeRecord(record),
             pin.backend === "claude"

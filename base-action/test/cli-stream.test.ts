@@ -144,6 +144,34 @@ test("allows only host-approved CodeBuddy tool requests", () => {
       },
     },
   });
+
+  const deferred = {
+    type: "control_request",
+    request_id: "permission-2",
+    request: {
+      subtype: "can_use_tool",
+      tool_name: "DeferExecuteTool",
+      input: { toolName: "mcp__review_context__read_file" },
+      tool_use_id: "tool-2",
+    },
+  };
+  const deferredAllowed = codeBuddyControlResponse(
+    deferred,
+    new Set(["DeferExecuteTool", "mcp__review_context__read_file"]),
+  );
+  expect(deferredAllowed).toMatchObject({
+    response: { response: { allowed: true } },
+  });
+  const deferredDenied = codeBuddyControlResponse(
+    {
+      ...deferred,
+      request: { ...deferred.request, input: { toolName: "Bash" } },
+    },
+    new Set(["DeferExecuteTool", "mcp__review_context__read_file"]),
+  );
+  expect(deferredDenied).toMatchObject({
+    response: { response: { allowed: false } },
+  });
 });
 
 test("repository context restricts every backend to the fixed MCP tools", () => {
@@ -211,9 +239,30 @@ test("repository context restricts every backend to the fixed MCP tools", () => 
     repositoryContext: context,
   });
   expect(codebuddy[codebuddy.indexOf("--permission-mode") + 1]).toBe("dontAsk");
-  expect(codebuddy[codebuddy.indexOf("--tools") + 1]).toBe("");
+  expect(codebuddy[codebuddy.indexOf("--tools") + 1]).toBe(
+    "ToolSearch,DeferExecuteTool",
+  );
   expect(codebuddy[codebuddy.indexOf("--mcp-config") + 1]).toBe(
     context.mcpConfig,
+  );
+  expect(codebuddy[codebuddy.indexOf("--allowedTools") + 1]).toContain(
+    "mcp__review_context__read_file",
+  );
+  expect(codebuddy[codebuddy.indexOf("--allowedTools") + 1]).toContain(
+    "ToolSearch",
+  );
+  expect(codebuddy[codebuddy.indexOf("--allowedTools") + 1]).toContain(
+    "DeferExecuteTool",
+  );
+  const settings = JSON.parse(
+    codebuddy[codebuddy.indexOf("--settings") + 1]!,
+  ) as { permissions: { allow: string[] } };
+  expect(settings.permissions.allow).toEqual(
+    expect.arrayContaining([
+      "mcp__review_context__read_file",
+      "ToolSearch",
+      "DeferExecuteTool",
+    ]),
   );
   expect(codebuddy).not.toContain("Bash");
 });
