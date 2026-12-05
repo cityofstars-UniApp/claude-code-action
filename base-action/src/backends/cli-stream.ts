@@ -117,7 +117,7 @@ export function agentCliArguments(
                 ],
                 [
                   `mcp_servers.${repositoryContext.mcpServerId}.default_tools_approval_mode`,
-                  '"auto"',
+                  '"approve"',
                 ],
                 [
                   `mcp_servers.${repositoryContext.mcpServerId}.enabled_tools`,
