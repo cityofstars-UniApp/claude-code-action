@@ -7,7 +7,8 @@ All Agent entry points use the root Action's managed runner. The model process r
 ## Access control
 
 - Agent jobs are restricted to GitHub actor ID `147187107` (`Cityofstarso-O`). The triggering actor must also match the initial owner actor, so another collaborator cannot rerun an owner-started workflow. The job-level gate is evaluated before runner allocation.
-- Other users, other collaborators, bots, GitHub Apps, and fork pull requests stop before checkout, secret access, CLI installation, diagnostics publication, or model execution.
+- Other users, other collaborators, bots, and GitHub Apps stop before checkout, secret access, CLI installation, diagnostics publication, or model execution.
+- An owner-triggered comment on a fork PR may start the read-only `fork-check` preflight on `ubuntu-latest`. It has only `pull-requests: read`, never checks out code, and cannot access model credentials. Sensitive Agent jobs stop after fork detection.
 - The root Action independently checks the actor ID and triggering-actor consistency as its first step, before Bun installation, Bubblewrap setup, dependency installation, or model credential exposure.
 - The root Action also rechecks event, actor, fork, subscription, and repository permission state before running a backend.
 - `allowed_non_write_users` is rejected with the built-in job token.
