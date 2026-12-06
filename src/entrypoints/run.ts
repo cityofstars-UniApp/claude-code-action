@@ -311,6 +311,22 @@ export function selectedManagedBackend(
   throw new Error("INVALID_INPUT: agent_backend is not routable");
 }
 
+export function hasManagedTrigger(
+  flowId: FlowId | undefined,
+  managedPr: string | undefined,
+  modeName: string,
+  context: GitHubContext,
+): boolean {
+  if (flowId === "pr-review" || managedPr === "review") return true;
+  if (flowId === "comment" || managedPr === "mention" || modeName === "tag") {
+    return isEntityContext(context) && checkContainsTrigger(context);
+  }
+  return (
+    !!context.inputs?.prompt &&
+    !(isEntityContext(context) && isModeration(context))
+  );
+}
+
 export async function run(dependencies: RunDependencies = {}): Promise<void> {
   delete process.env.BUN_RUNTIME_TRANSPILER_CACHE_PATH;
 
@@ -445,13 +461,12 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     }
     assertAgentNotCancelled();
 
-    const containsTrigger =
-      managedPr === "review"
-        ? true
-        : managedPr === "mention" || modeName === "tag"
-          ? isEntityContext(context) && checkContainsTrigger(context)
-          : !!context.inputs?.prompt &&
-            !(isEntityContext(context) && isModeration(context));
+    const containsTrigger = hasManagedTrigger(
+      flowId,
+      managedPr,
+      modeName,
+      context,
+    );
     console.log(`Mode: ${modeName}`);
     console.log(`Trigger result: ${containsTrigger}`);
     if (!containsTrigger) {
