@@ -477,7 +477,6 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
         backend: plan.backend,
         inputs: options.inputs,
         cwd: headPath,
-        sandboxRoot: taskRoot,
         tempRoot: artifactsRoot,
         prompt: resume ? resumePrompt : prompt,
         signal: options.signal,
