@@ -1779,7 +1779,7 @@ function createManagedBackend(
                     }),
                   }),
                   {
-                    flag: "wx",
+                    flag: flow?.reuseRuntime ? "w" : "wx",
                     mode: 0o600,
                   },
                 );
