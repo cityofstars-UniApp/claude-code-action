@@ -177,7 +177,7 @@ function taskPrompt(
     request,
     "",
   ].join("\n");
-  return `${resources.promptText.trim()}\n\n---\n\n${header}${snapshot?.prompt ? `\n${snapshot.prompt}` : ""}`;
+  return `${resources.promptText.trim()}\n\n---\n\n${header}`;
 }
 
 async function isolateTargetConfiguration(
@@ -359,12 +359,11 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
   const taskRoot = await mkdtemp(
     join(options.tempRoot, `agent-${options.flowId}-`),
   );
+  const artifactsRoot = await mkdtemp(
+    join(options.tempRoot, `agent-${options.flowId}-artifacts-`),
+  );
   const runtimeRoot = join(taskRoot, "runtime", "managed-cli");
-  const artifactsRoot = join(taskRoot, "artifacts");
-  await Promise.all([
-    mkdir(runtimeRoot, { recursive: true, mode: 0o700 }),
-    mkdir(artifactsRoot, { recursive: true, mode: 0o700 }),
-  ]);
+  await mkdir(runtimeRoot, { recursive: true, mode: 0o700 });
 
   let snapshot: PrAgentReviewSnapshot | undefined;
   let headPath: string;

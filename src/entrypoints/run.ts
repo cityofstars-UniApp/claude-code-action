@@ -555,6 +555,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       });
       agentOutcome = withoutManagedDiagnostics(flowResult.agentOutcome);
       agentDiagnostics = flowResult.agentOutcome.diagnostics;
+      publishAgentOutcome(agentOutcome, agentDiagnostics);
       prepareCompleted = true;
       core.setOutput("flow_id", flowResult.flowId);
       core.setOutput("result_status", flowResult.resultStatus);
@@ -567,7 +568,6 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
         "conclusion",
         flowResult.publicationStatus === "published" ? "success" : "neutral",
       );
-      publishAgentOutcome(agentOutcome, agentDiagnostics);
       return;
     }
 
