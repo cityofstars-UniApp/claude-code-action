@@ -8,7 +8,7 @@
 
 ### Which backend handles PR comments and automatic reviews?
 
-`AGENT_BACKEND` selects `claude`, `codex`, or `codebuddy`. Empty defaults to `codex`. PR analysis is always read-only. `AGENT_PR_REVIEW_CONTEXT` defaults to `diff`; set it to `repository` to opt in to read-only head/base snapshots and the fixed context tools.
+`AGENT_BACKEND` selects `claude`, `codex`, or `codebuddy`. Empty defaults to `codex`. The `comment` flow answers from a read-only head snapshot. The `pr-review` flow uses read-only head and diff scopes and submits validated findings through the result MCP.
 
 ### Where do managed Issue changes go?
 

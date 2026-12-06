@@ -14,6 +14,12 @@ import {
   type ChildProcessWithoutNullStreams,
 } from "node:child_process";
 import { settleWithin } from "./cleanup";
+import {
+  mountTargetDirectories,
+  resolveMountPlan,
+  type IsolatedCliMount,
+  type MountPlan,
+} from "./mount-plan";
 
 const BWRAP_PATH = "/usr/bin/bwrap";
 const TERMINATE_GRACE_MS = 250;
@@ -90,21 +96,43 @@ function probeScript(): string {
   ].join(" && ");
 }
 
-export interface SpawnIsolatedCliOptions {
-  readonly workspace: string;
-  /** Optional stable path where the workspace is mounted inside the sandbox. */
-  readonly workspaceTarget?: string;
-  /** Optional sandbox cwd; must be the workspace target or a directory within it. */
-  readonly cwdTarget?: string;
+interface SpawnIsolatedCliBaseOptions {
   readonly home: string;
   readonly runtimeDir: string;
   readonly command: string;
   readonly args: readonly string[];
   readonly env: Readonly<Record<string, string>>;
-  readonly readOnly: boolean;
   /** Treat command as a JavaScript entry and run it with runtimeDir/bin/node. */
   readonly node?: true;
 }
+
+/** Backward-compatible single-workspace invocation. */
+export interface SpawnIsolatedCliOptions extends SpawnIsolatedCliBaseOptions {
+  readonly workspace: string;
+  /** Optional stable path where the workspace is mounted inside the sandbox. */
+  readonly workspaceTarget?: string;
+  /** Sandbox cwd; may be workspaceTarget or a directory below it. */
+  readonly cwdTarget?: string;
+  readonly readOnly: boolean;
+  readonly taskRoot?: never;
+  readonly mounts?: never;
+}
+
+/** Task-scoped multi-mount invocation with per-entry permissions. */
+export interface SpawnIsolatedCliMountOptions
+  extends SpawnIsolatedCliBaseOptions {
+  readonly taskRoot: string;
+  readonly mounts: readonly IsolatedCliMount[];
+  /** Must exactly match one of the mount targets. */
+  readonly cwdTarget: string;
+  readonly workspace?: never;
+  readonly workspaceTarget?: never;
+  readonly readOnly?: never;
+}
+
+export type SpawnIsolatedCliInvocationOptions =
+  | SpawnIsolatedCliOptions
+  | SpawnIsolatedCliMountOptions;
 
 export interface IsolatedCliProcess {
   readonly process: ChildProcessWithoutNullStreams;
@@ -121,15 +149,13 @@ interface Exit {
 }
 
 interface InspectedOptions {
-  readonly workspace: string;
-  readonly workspaceTarget: string;
-  readonly cwdTarget: string;
+  readonly hostCwd: string;
+  readonly mountPlan: MountPlan;
   readonly home: string;
   readonly runtimeDir: string;
   readonly command: string;
   readonly args: readonly string[];
   readonly env: Readonly<Record<string, string>>;
-  readonly readOnly: boolean;
   readonly node: boolean;
 }
 
@@ -197,6 +223,21 @@ function hostProtectedPath(name: string): string | undefined {
   return canonicalHostPath(process.env[name]);
 }
 
+function hostProtectedPaths(): string[] {
+  return [
+    hostProtectedPath("HOME"),
+    hostProtectedPath("RUNNER_TEMP"),
+    hostProtectedPath("TMPDIR"),
+    hostProtectedPath("TMP"),
+    hostProtectedPath("TEMP"),
+    canonicalHostPath(tmpdir()),
+    canonicalHostPath("/home"),
+    canonicalHostPath("/root"),
+    canonicalHostPath("/var"),
+    canonicalHostPath("/var/tmp"),
+  ].filter((path): path is string => path !== undefined);
+}
+
 const SYSTEM_READ_ONLY_ROOTS = [
   "/usr",
   "/bin",
@@ -222,18 +263,7 @@ function assertNotHostControlPath(candidate: string): void {
     )
       throw invalidOptions();
   }
-  for (const protectedPath of [
-    hostProtectedPath("HOME"),
-    hostProtectedPath("RUNNER_TEMP"),
-    hostProtectedPath("TMPDIR"),
-    hostProtectedPath("TMP"),
-    hostProtectedPath("TEMP"),
-    canonicalHostPath(tmpdir()),
-    canonicalHostPath("/home"),
-    canonicalHostPath("/root"),
-    canonicalHostPath("/var"),
-    canonicalHostPath("/var/tmp"),
-  ]) {
+  for (const protectedPath of hostProtectedPaths()) {
     if (
       protectedPath &&
       (candidate === protectedPath || isWithin(candidate, protectedPath))
@@ -259,9 +289,9 @@ function normalizedSandboxPath(value: unknown): string {
 function inspectOptions(value: unknown): InspectedOptions {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     throw invalidOptions();
-  const options = value as Partial<SpawnIsolatedCliOptions>;
+  const options = value as Partial<SpawnIsolatedCliInvocationOptions>;
   if (
-    typeof options.readOnly !== "boolean" ||
+    (options.readOnly !== undefined && typeof options.readOnly !== "boolean") ||
     (options.node !== undefined && options.node !== true) ||
     !Array.isArray(options.args) ||
     options.args.some((arg) => typeof arg !== "string" || arg.includes("\0")) ||
@@ -271,27 +301,90 @@ function inspectOptions(value: unknown): InspectedOptions {
   )
     throw invalidOptions();
 
-  const workspace = canonicalDirectory(options.workspace);
-  const workspaceTarget =
-    options.workspaceTarget === undefined
-      ? workspace
-      : normalizedSandboxPath(options.workspaceTarget);
-  const cwdTarget =
-    options.cwdTarget === undefined
-      ? workspaceTarget
-      : normalizedSandboxPath(options.cwdTarget);
-  if (cwdTarget !== workspaceTarget && !isWithin(workspaceTarget, cwdTarget)) {
-    throw invalidOptions();
+  const usesMounts = options.mounts !== undefined;
+  const usesLegacyWorkspace = options.workspace !== undefined;
+  if (usesMounts === usesLegacyWorkspace) throw invalidOptions();
+
+  let hostCwd: string;
+  let mountPlan: MountPlan;
+  if (usesMounts) {
+    if (
+      typeof options.taskRoot !== "string" ||
+      typeof options.cwdTarget !== "string" ||
+      options.workspaceTarget !== undefined ||
+      options.readOnly !== undefined
+    ) {
+      throw invalidOptions();
+    }
+    try {
+      mountPlan = resolveMountPlan(
+        {
+          taskRoot: options.taskRoot,
+          mounts: options.mounts as readonly IsolatedCliMount[],
+          cwdTarget: options.cwdTarget,
+        },
+        {
+          protectedPaths: [...SYSTEM_READ_ONLY_ROOTS, ...hostProtectedPaths()],
+        },
+      );
+    } catch {
+      throw invalidOptions();
+    }
+    hostCwd = mountPlan.taskRoot;
+  } else {
+    if (
+      typeof options.readOnly !== "boolean" ||
+      options.taskRoot !== undefined ||
+      options.mounts !== undefined
+    ) {
+      throw invalidOptions();
+    }
+    const workspace = canonicalDirectory(options.workspace);
+    const workspaceTarget =
+      options.workspaceTarget === undefined
+        ? workspace
+        : normalizedSandboxPath(options.workspaceTarget);
+    const cwdTarget =
+      options.cwdTarget === undefined
+        ? workspaceTarget
+        : normalizedSandboxPath(options.cwdTarget);
+    if (
+      cwdTarget !== workspaceTarget &&
+      !isWithin(workspaceTarget, cwdTarget)
+    ) {
+      throw invalidOptions();
+    }
+    assertNotHostControlPath(workspace);
+    mountPlan = Object.freeze({
+      taskRoot: workspace,
+      mounts: Object.freeze([
+        Object.freeze({
+          scope: "head" as const,
+          source: workspace,
+          target: workspaceTarget,
+          readOnly: options.readOnly,
+        }),
+      ]),
+      cwdTarget,
+    });
+    hostCwd = workspace;
   }
+
   const home = canonicalDirectory(options.home);
   const runtimeDir = canonicalDirectory(options.runtimeDir);
   if (
-    overlaps(workspace, home) ||
-    overlaps(workspace, runtimeDir) ||
-    overlaps(home, runtimeDir)
-  )
+    usesMounts &&
+    (!isWithin(mountPlan.taskRoot, home) ||
+      !isWithin(mountPlan.taskRoot, runtimeDir))
+  ) {
     throw invalidOptions();
-  assertNotHostControlPath(workspace);
+  }
+  for (const mount of mountPlan.mounts) {
+    if (overlaps(mount.source, home) || overlaps(mount.source, runtimeDir)) {
+      throw invalidOptions();
+    }
+  }
+  if (overlaps(home, runtimeDir)) throw invalidOptions();
   assertNotHostControlPath(home);
   assertNotHostControlPath(runtimeDir);
 
@@ -348,15 +441,13 @@ function inspectOptions(value: unknown): InspectedOptions {
   }
 
   return Object.freeze({
-    workspace,
-    workspaceTarget,
-    cwdTarget,
+    hostCwd,
+    mountPlan,
     home,
     runtimeDir,
     command,
     args: Object.freeze([...options.args]),
     env: Object.freeze(env),
-    readOnly: options.readOnly,
     node: options.node === true,
   });
 }
@@ -405,7 +496,7 @@ function filteredEnv(options: InspectedOptions): Record<string, string> {
   env.TMPDIR = "/tmp";
   env.TMP = "/tmp";
   env.TEMP = "/tmp";
-  env.PWD = options.cwdTarget;
+  env.PWD = options.mountPlan.cwdTarget;
   env.PATH = [
     join(options.runtimeDir, "bin"),
     "/usr/local/sbin",
@@ -418,26 +509,32 @@ function filteredEnv(options: InspectedOptions): Record<string, string> {
   return env;
 }
 
-function workspaceMountArgs(
-  workspace: string,
-  workspaceTarget: string,
-  readOnly: boolean,
-): string[] {
-  const args = [readOnly ? "--ro-bind" : "--bind", workspace, workspaceTarget];
-  const gitPath = join(workspace, ".git");
-  const targetGitPath = join(workspaceTarget, ".git");
-  try {
-    const stat = lstatSync(gitPath);
-    if (stat.isSymbolicLink()) throw invalidOptions();
-    if (stat.isDirectory()) args.push("--tmpfs", targetGitPath);
-    else if (stat.isFile())
-      args.push("--ro-bind", WORKSPACE_GIT_MASK, targetGitPath);
-    else throw invalidOptions();
-  } catch (error) {
-    if (error instanceof Error && error.message === INVALID_OPTIONS)
-      throw error;
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
-      throw invalidOptions();
+function mountBindArgs(plan: MountPlan): string[] {
+  const args: string[] = [];
+  for (const directory of mountTargetDirectories(plan))
+    args.push("--dir", directory);
+
+  for (const mount of plan.mounts) {
+    args.push(
+      mount.readOnly ? "--ro-bind" : "--bind",
+      mount.source,
+      mount.target,
+    );
+    const gitPath = join(mount.source, ".git");
+    const targetGitPath = join(mount.target, ".git");
+    try {
+      const stat = lstatSync(gitPath);
+      if (stat.isSymbolicLink()) throw invalidOptions();
+      if (stat.isDirectory()) args.push("--tmpfs", targetGitPath);
+      else if (stat.isFile())
+        args.push("--ro-bind", WORKSPACE_GIT_MASK, targetGitPath);
+      else throw invalidOptions();
+    } catch (error) {
+      if (error instanceof Error && error.message === INVALID_OPTIONS)
+        throw error;
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+        throw invalidOptions();
+    }
   }
   return args;
 }
@@ -457,11 +554,7 @@ function childArgs(options: InspectedOptions): string[] {
     "/var/tmp",
     "--tmpfs",
     "/dev/shm",
-    ...workspaceMountArgs(
-      options.workspace,
-      options.workspaceTarget,
-      options.readOnly,
-    ),
+    ...mountBindArgs(options.mountPlan),
     "--ro-bind",
     options.runtimeDir,
     options.runtimeDir,
@@ -471,7 +564,7 @@ function childArgs(options: InspectedOptions): string[] {
   ];
   args.push(
     "--chdir",
-    options.cwdTarget,
+    options.mountPlan.cwdTarget,
     "--",
     options.node ? join(options.runtimeDir, "bin", "node") : options.command,
   );
@@ -590,7 +683,7 @@ export async function probeIsolatedCli(): Promise<void> {
  * any credentials to this process.
  */
 export function spawnIsolatedCli(
-  options: SpawnIsolatedCliOptions,
+  options: SpawnIsolatedCliInvocationOptions,
 ): IsolatedCliProcess {
   try {
     assertBwrapAvailable();
@@ -602,7 +695,7 @@ export function spawnIsolatedCli(
   let child: ChildProcessWithoutNullStreams;
   try {
     child = spawnChild(BWRAP_PATH, childArgs(inspected), {
-      cwd: inspected.workspace,
+      cwd: inspected.hostCwd,
       // An explicit replacement env keeps ambient credentials out of bwrap
       // without placing secret values on bwrap command line.
       env: filteredEnv(inspected),

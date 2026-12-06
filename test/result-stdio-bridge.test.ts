@@ -1,0 +1,119 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+
+import {
+  ResultJsonRpcHandler,
+  ResultUnixSocketBroker,
+} from "../src/mcp/result-broker";
+import { commentReplyContract } from "../src/mcp/result-contracts";
+import { ResultDraft } from "../src/mcp/result-draft";
+import {
+  bridgeJsonRpcStreams,
+  connectResultStdioBridge,
+} from "../src/mcp/result-stdio-bridge";
+
+const roots: string[] = [];
+
+afterEach(() => {
+  for (const root of roots.splice(0)) {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+describe("stdio bridge core", () => {
+  test("forwards raw stdin and socket frames without parsing them", async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const socket = new PassThrough();
+    const detach = bridgeJsonRpcStreams({ input, output, socket });
+    let received = "";
+    output.on("data", (chunk) => {
+      received += chunk.toString("utf8");
+    });
+
+    input.write('{"jsonrpc":"2.0","id":1}\n');
+    await Bun.sleep(0);
+    expect(received).toBe('{"jsonrpc":"2.0","id":1}\n');
+
+    detach();
+    input.write("ignored\n");
+    await Bun.sleep(0);
+    expect(received).toBe('{"jsonrpc":"2.0","id":1}\n');
+  });
+
+  test("reports socket errors without writing to stdout", () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const socket = new PassThrough();
+    const errors: Error[] = [];
+    const detach = bridgeJsonRpcStreams({ input, output, socket }, (error) =>
+      errors.push(error),
+    );
+
+    socket.emit("error", new Error("socket failed"));
+    detach();
+    expect(errors.map(({ message }) => message)).toEqual(["socket failed"]);
+  });
+});
+
+test.skipIf(process.platform === "win32")(
+  "stdio bridge reaches the host-owned Unix socket broker",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "result-bridge-"));
+    roots.push(root);
+    const socketPath = join(root, "broker.sock");
+    const draft = new ResultDraft({
+      contract: commentReplyContract,
+      itemContext: undefined,
+      resultContext: undefined,
+    });
+    const broker = new ResultUnixSocketBroker({
+      socketPath,
+      handler: new ResultJsonRpcHandler(draft),
+    });
+    await broker.start();
+
+    const input = new PassThrough();
+    const output = new PassThrough();
+    let received = "";
+    output.on("data", (chunk) => {
+      received += chunk.toString("utf8");
+    });
+    const bridge = await connectResultStdioBridge({
+      socketPath,
+      input,
+      output,
+    });
+    input.write(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/list",
+      })}\n`,
+    );
+
+    for (let index = 0; index < 50 && !received.includes("\n"); index += 1) {
+      await Bun.sleep(10);
+    }
+    expect(received).toContain('"submit_result"');
+    bridge.disconnect();
+    await broker.close();
+  },
+  10_000,
+);
+
+test.skipIf(process.platform !== "linux")(
+  "bridge construction rejects a directory instead of a socket",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "result-bridge-directory-"));
+    roots.push(root);
+    const input = new PassThrough();
+    const output = new PassThrough();
+    await expect(
+      connectResultStdioBridge({ socketPath: root, input, output }),
+    ).rejects.toBeInstanceOf(Error);
+  },
+);

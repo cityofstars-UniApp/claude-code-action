@@ -1,0 +1,117 @@
+import { describe, expect, test } from "bun:test";
+
+import {
+  COMMENT_REPLY_CONTRACT_ID,
+  PR_REVIEW_REPORT_CONTRACT_ID,
+  commentReplyContract,
+  createDiffLineIndex,
+  prReviewReportContract,
+  type PrReviewReportItem,
+  type PrReviewReportResult,
+} from "../src/mcp/result-contracts";
+
+describe("comment-reply@1", () => {
+  test("validates one exact reply and requires it for the full result", async () => {
+    const item = { kind: "reply", body: "Thanks, this is fixed." } as const;
+    const validated = commentReplyContract.validateItem(item, undefined);
+    const missing = await commentReplyContract.validateResult([], undefined);
+
+    expect(COMMENT_REPLY_CONTRACT_ID).toBe("comment-reply@1");
+    expect(validated).toEqual({ ok: true, value: item });
+    expect(missing.ok).toBe(false);
+    if (missing.ok) throw new Error("expected validation failure");
+    expect(missing.code).toBe("missing-result");
+  });
+
+  test("rejects extra fields, empty bodies, and duplicate replies", async () => {
+    const item = commentReplyContract.validateItem(
+      { kind: "reply", body: " ", unexpected: true },
+      undefined,
+    );
+    const full = await commentReplyContract.validateResult(
+      [
+        { kind: "reply", body: "one" },
+        { kind: "reply", body: "two" },
+      ],
+      undefined,
+    );
+
+    expect(item.ok).toBe(false);
+    if (!item.ok) {
+      expect(item.code).toBe("invalid-item");
+      expect(item.issues.map(({ path }) => path)).toContain("item.body");
+    }
+    expect(full.ok).toBe(false);
+    if (!full.ok) expect(full.code).toBe("invalid-item");
+  });
+});
+
+describe("pr-review-report@1", () => {
+  const diffLineIndex = createDiffLineIndex([["src/app.ts", [10, 12, 14]]]);
+
+  test("validates summary and commentable RIGHT-side findings", async () => {
+    const summary = { kind: "summary", body: "Needs one fix." } as const;
+    const finding = {
+      kind: "finding",
+      path: "src/app.ts",
+      line: 12,
+      body: "Handle the null case.",
+    } as const;
+    const item = prReviewReportContract.validateItem(finding, {
+      diffLineIndex,
+    });
+    const full = await prReviewReportContract.validateResult(
+      [summary, finding],
+      { diffLineIndex },
+    );
+
+    expect(PR_REVIEW_REPORT_CONTRACT_ID).toBe("pr-review-report@1");
+    expect(item).toEqual({ ok: true, value: finding });
+    expect(full.ok).toBe(true);
+    if (full.ok) {
+      expect(full.value.summary).toEqual(summary);
+      expect(full.value.findings).toEqual([finding]);
+    }
+  });
+
+  test("rejects missing paths, non-RIGHT lines, and unsafe paths", () => {
+    const cases = [
+      { kind: "finding", path: "src/missing.ts", line: 1, body: "x" },
+      { kind: "finding", path: "src/app.ts", line: 11, body: "x" },
+      { kind: "finding", path: "../secret", line: 10, body: "x" },
+      { kind: "finding", path: "/etc/passwd", line: 10, body: "x" },
+    ];
+
+    for (const value of cases) {
+      const result = prReviewReportContract.validateItem(value, {
+        diffLineIndex,
+      });
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.code).toBe("invalid-item");
+    }
+  });
+
+  test("requires exactly one summary and accepts zero findings", async () => {
+    const summary = { kind: "summary", body: "No findings." } as const;
+    const missing = await prReviewReportContract.validateResult([], {});
+    const valid = await prReviewReportContract.validateResult([summary], {});
+
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.code).toBe("missing-result");
+    expect(valid.ok).toBe(true);
+    if (valid.ok) expect(valid.value.findings).toEqual([]);
+  });
+
+  test("full validation carries typed summary and findings", async () => {
+    const items: readonly PrReviewReportItem[] = [
+      { kind: "summary", body: "Summary" },
+      { kind: "finding", path: "src/app.ts", line: 10, body: "Finding" },
+    ];
+    const result = await prReviewReportContract.validateResult(items, {});
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      const value: PrReviewReportResult = result.value;
+      expect(value.findings).toHaveLength(1);
+    }
+  });
+});

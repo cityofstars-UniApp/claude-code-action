@@ -347,3 +347,67 @@ test("answers a CodeBuddy tool request while stdin remains open", async () => {
   expect(outcome.status).toBe("success");
   expect(JSON.stringify(events)).toContain("CODEBUDDY_TOOL_ALLOWED");
 });
+test("flow mode enables native tools, result MCP, and explicit resume", () => {
+  const flow = {
+    tools: ["Read", "Glob", "Grep"],
+    enableSubagents: true,
+    enableSkills: true,
+    resultMcp: {
+      serverId: "result",
+      command: "/runtime/bin/bun",
+      args: [
+        "--config=/runtime/result.toml",
+        "/runtime/result-main.ts",
+        "/agent/workspace/.agent-ipc/result.sock",
+      ],
+      approvedTools: [
+        "mcp__result__submit_result",
+        "mcp__result__update_result",
+      ],
+    },
+    resumeSessionId: "session-1",
+  } as const;
+
+  const codex = agentCliArguments("codex", {
+    model: "gpt-test",
+    readOnly: true,
+    flow,
+  });
+  expect(codex).not.toContain("--ephemeral");
+  expect(codex.slice(codex.indexOf("exec"), codex.indexOf("exec") + 4)).toEqual(
+    ["exec", "resume", "session-1", "--json"],
+  );
+  expect(codex).toContain("features.shell_tool=true");
+  expect(codex).toContain("features.collab=true");
+  expect(codex).toContain("agents.enabled=true");
+  expect(codex).toContain(
+    'mcp_servers.result.enabled_tools=["submit_result","update_result"]',
+  );
+
+  const claude = agentCliArguments("claude", {
+    model: "claude-test",
+    readOnly: true,
+    flow,
+  });
+  expect(claude).not.toContain("--no-session-persistence");
+  expect(claude[claude.indexOf("--resume") + 1]).toBe("session-1");
+  expect(claude[claude.indexOf("--tools") + 1]).toContain("Agent");
+  expect(claude[claude.indexOf("--tools") + 1]).toContain("Skill");
+  expect(claude[claude.indexOf("--allowedTools") + 1]).toContain(
+    "mcp__result__submit_result",
+  );
+
+  const codebuddy = agentCliArguments("codebuddy", {
+    model: "buddy-test",
+    readOnly: true,
+    flow,
+  });
+  expect(codebuddy).not.toContain("--no-session-persistence");
+  expect(codebuddy[codebuddy.indexOf("--resume") + 1]).toBe("session-1");
+  expect(codebuddy[codebuddy.indexOf("--tools") + 1]).toContain(
+    "DeferExecuteTool",
+  );
+  expect(codebuddy[codebuddy.indexOf("--allowedTools") + 1]).toContain(
+    "mcp__result__update_result",
+  );
+});

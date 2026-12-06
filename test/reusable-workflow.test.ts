@@ -111,7 +111,7 @@ describe("repository Agent entry points", () => {
 
   test("PR review uses the read-only managed path", () => {
     const steps = (review.jobs?.review?.steps ?? []) as Step[];
-    const agents = steps.filter((step) => step.with?.managed_pr === "review");
+    const agents = steps.filter((step) => step.with?.flow_id === "pr-review");
     expect(agents.map((step) => step.with?.agent_backend)).toEqual([
       "claude",
       "codex",

@@ -49,9 +49,7 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 <!-- END GENERATED: workflow-jobs -->
 
-The `claude` job handles ordinary Issue comments with `contents: write`, `pull-requests: write`, `issues: write`, and `actions: read`. Managed Issue comments can publish a tracking comment and a task branch after a successful change. The `pr-mention` job uses `contents: read` and `pull-requests: write`; it analyzes a host-provided diff by default, or read-only head/base snapshots when `AGENT_PR_REVIEW_CONTEXT=repository`, without checking out a writable PR branch. It publishes a reply or `COMMENT` review.
-
-Every Agent job runs on `ubuntu-24.04-firewall` and uses the job's built-in token. New comments and reviews are published as `github-actions[bot]`.
+The claude job handles ordinary Issue comments and selects low_id: comment. The pr-mention job also selects low_id: comment with read-only head access. The Action answers the original Issue, PR conversation, or inline thread after the result MCP validates one reply. PR tasks recheck freshness before publication. No branch is pushed.
 
 ## Settings and Action calls
 
@@ -59,22 +57,12 @@ For ordinary Issue comments, the selector accepts `claude`, `codex`, and `codebu
 
 Codex and Claude accept provider/model role references. Both main and subagent roles are required. The host chooses direct or loopback gateway routing from the catalog provider and effective role keys. There is no gateway switch.
 
-PR mention and automatic review steps pass `managed_pr_context: ${{ vars.AGENT_PR_REVIEW_CONTEXT || 'diff' }}`. `diff` is the default; `repository` opts in to the fixed read-only context server and head/base/review layout described in [Managed PR modes](../actions/root-action.md#managed-pr-modes). Ordinary Issue steps reject `repository` because they do not run with `managed_pr`.
-
-| Backend   | GitHub settings                                                                                                  | Action call                                     |
-| --------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| Claude    | `AGENT_BACKEND=claude`; required `CLAUDE_MAIN_MODEL` and `CLAUDE_SUBAGENT_MODEL`; matching Claude role keys      | Passes the managed Claude role models and keys. |
-| Codex     | `AGENT_BACKEND=codex` or empty; required `CODEX_MAIN_MODEL` and `CODEX_SUBAGENT_MODEL`; matching Codex role keys | Passes the managed Codex role models and keys.  |
-| CodeBuddy | `AGENT_BACKEND=codebuddy`; optional `CODEBUDDY_MODEL`; `CODEBUDDY_API_KEY`                                       | Passes the native model and key.                |
-
-The catalog currently has no verified Allin Claude main-model ID. Claude custom runs fail until a reviewed Messages-capable catalog entry is added. `opencode/deepseek-v4.1-flash` is the current Messages-capable entry.
-
-See the [root Action reference](../actions/root-action.md#inputs) for input defaults and environment mappings. See [Configuration](../guides/configuration.md#model-selection) for the full routing table.
+All comment steps pass low_id: comment. Automatic review passes low_id: pr-review. The selected flow YAML owns scope, prompt, agents, skills, output, and publisher. Repository variables select only backend, model roles, deadline, and diagnostics.
 
 ## Results
 
 For an Issue, the Action reports progress in a tracking comment. On managed success with changes, it commits and pushes a task branch and reports the branch in the comment and run summary. The maintainer opens the PR from that branch.
 
-For a PR mention, the host publishes the model's validated reply. For automatic review, the host publishes a `COMMENT` review with only changed-line findings. Diff mode uses an empty read-only workspace; repository mode uses `.git`-free head/base snapshots and an aggregate diff under `/agent/review`, accessible only through the fixed context tools. The model process has no GitHub credentials and no writable PR checkout. The host does not approve, block, or merge the PR. Failed, cancelled, invalid, or stale results are not published. The host rechecks the PR head immediately before its single write; GitHub lacks an atomic compare-and-write operation, so a narrow check-to-write race remains best-effort.
+For a PR mention, the host publishes one validated reply to the original PR conversation or inline thread. The comment flow reads a read-only head snapshot and cannot write files. Failed, cancelled, invalid, or stale results are not published. The host rechecks PR freshness immediately before its single write; GitHub lacks an atomic compare-and-write operation, so a narrow check-to-write race remains.
 
 Hosted acceptance has passed for the CodeBuddy and Codex ordinary Issue branches, Codex native subagent delegation, and the Codex PR diff-mode mention conversation reply. Codex, Claude, and CodeBuddy repository-context automatic review has passed hosted cross-file and small-PR acceptance. Claude PR mention publication and changed-file task-branch delivery remain pending. [Verification status](../README.md#verification-status)

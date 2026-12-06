@@ -1,0 +1,13 @@
+schemaVersion: 1
+version: 1
+scope: [head, diff]
+prompt: pr-review
+agents:
+  main:
+    tools: [list, read, search]
+  subagents:
+    test-coverage-reviewer:
+      tools: [list, read, search]
+skills: [pr-review-checklist]
+output: pr-review-report@1
+publish: github-pr-review

@@ -1,0 +1,534 @@
+import { chmod, lstat, unlink } from "node:fs/promises";
+import { createServer, type Server, type Socket } from "node:net";
+import { isAbsolute } from "node:path";
+import { StringDecoder } from "node:string_decoder";
+
+import {
+  ResultServiceError,
+  type ResultErrorCode,
+  type ResultIssue,
+} from "./result-contracts";
+import type {
+  SubmitResultInput,
+  SubmitResultReceipt,
+  UpdateResultInput,
+  UpdateResultReceipt,
+} from "./result-draft";
+
+export const SUBMIT_RESULT_TOOL_NAME = "submit_result";
+export const UPDATE_RESULT_TOOL_NAME = "update_result";
+export const DEFAULT_MAX_JSONRPC_FRAME_BYTES = 2 * 1024 * 1024;
+
+export interface ResultDraftLike {
+  submitResult(input: SubmitResultInput): SubmitResultReceipt;
+  updateResult(input: UpdateResultInput): UpdateResultReceipt;
+}
+
+export type JsonRpcId = string | number | null;
+
+export interface JsonRpcRequest {
+  readonly jsonrpc: "2.0";
+  readonly id?: JsonRpcId;
+  readonly method: string;
+  readonly params?: unknown;
+}
+
+export interface JsonRpcSuccess {
+  readonly jsonrpc: "2.0";
+  readonly id: JsonRpcId;
+  readonly result: unknown;
+}
+
+export interface JsonRpcFailure {
+  readonly jsonrpc: "2.0";
+  readonly id: JsonRpcId;
+  readonly error: {
+    readonly code: number;
+    readonly message: string;
+    readonly data?: unknown;
+  };
+}
+
+export type JsonRpcResponse = JsonRpcSuccess | JsonRpcFailure;
+
+export interface ResultToolError {
+  readonly ok: false;
+  readonly error: {
+    readonly code: ResultErrorCode;
+    readonly message: string;
+    readonly issues: readonly ResultIssue[];
+  };
+}
+
+export interface ResultToolSuccess {
+  readonly ok: true;
+  readonly receipt: SubmitResultReceipt | UpdateResultReceipt;
+}
+
+export type ResultJsonRpcHandlerResult = JsonRpcResponse | undefined;
+
+function callerThreadSource(request: JsonRpcRequest): string | undefined {
+  if (!isRecord(request.params)) return undefined;
+  const argumentsValue = isRecord(request.params.arguments)
+    ? request.params.arguments
+    : undefined;
+  const metadataCandidates = [
+    request.params._meta,
+    argumentsValue?._meta,
+    request.params.metadata,
+  ];
+  for (const metadata of metadataCandidates) {
+    if (!isRecord(metadata)) continue;
+    const codexMetadata = metadata["x-codex-turn-metadata"];
+    if (
+      isRecord(codexMetadata) &&
+      typeof codexMetadata.thread_source === "string"
+    ) {
+      return codexMetadata.thread_source;
+    }
+    if (typeof metadata.thread_source === "string") {
+      return metadata.thread_source;
+    }
+  }
+  return undefined;
+}
+
+/** Codex marks child turns as `subagent`; absent metadata remains compatible. */
+export function allowMainResultCaller(request: JsonRpcRequest): boolean {
+  return callerThreadSource(request) !== "subagent";
+}
+
+export interface ResultJsonRpcHandlerOptions {
+  readonly authorize?: (request: JsonRpcRequest) => boolean;
+}
+
+export class ResultJsonRpcHandler {
+  readonly #draft: ResultDraftLike;
+  readonly #authorize: (request: JsonRpcRequest) => boolean;
+
+  constructor(
+    draft: ResultDraftLike,
+    options: ResultJsonRpcHandlerOptions = {},
+  ) {
+    this.#draft = draft;
+    this.#authorize = options.authorize ?? (() => true);
+  }
+
+  async handle(request: unknown): Promise<ResultJsonRpcHandlerResult> {
+    if (!isJsonRpcRequest(request)) {
+      return jsonRpcError(null, -32600, "Invalid Request");
+    }
+    const notification = !Object.hasOwn(request, "id");
+    const id = request.id ?? null;
+    if (request.method === "tools/call" && !this.#authorize(request)) {
+      if (notification) return undefined;
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: toolError(
+          new ResultServiceError(
+            "forbidden",
+            "This caller may not mutate the host result draft.",
+          ),
+        ),
+      };
+    }
+    let result: unknown;
+    try {
+      result = await this.#dispatch(request.method, request.params);
+    } catch (error) {
+      if (notification) return undefined;
+      if (error instanceof JsonRpcMethodError) {
+        return jsonRpcError(id, error.code, error.message);
+      }
+      return jsonRpcError(id, -32603, "Internal error");
+    }
+    if (notification) return undefined;
+    return { jsonrpc: "2.0", id, result };
+  }
+
+  async #dispatch(method: string, params: unknown): Promise<unknown> {
+    switch (method) {
+      case "initialize":
+        return {
+          protocolVersion: "2024-11-05",
+          capabilities: { tools: {} },
+          serverInfo: { name: "result-broker", version: "1.0.0" },
+        };
+      case "notifications/initialized":
+      case "notifications/cancelled":
+        return undefined;
+      case "ping":
+        return {};
+      case "tools/list":
+        return { tools: resultToolDefinitions() };
+      case "tools/call":
+        return this.#callTool(params);
+      default:
+        throw new JsonRpcMethodError(-32601, "Method not found");
+    }
+  }
+
+  #callTool(params: unknown): unknown {
+    if (!isRecord(params) || typeof params.name !== "string") {
+      throw new JsonRpcMethodError(-32602, "Invalid tools/call params");
+    }
+    const args = params.arguments ?? {};
+    if (!isRecord(args)) {
+      throw new JsonRpcMethodError(-32602, "Tool arguments must be an object");
+    }
+
+    try {
+      let receipt: SubmitResultReceipt | UpdateResultReceipt;
+      switch (params.name) {
+        case SUBMIT_RESULT_TOOL_NAME:
+          receipt = this.#draft.submitResult({
+            requestId: args.requestId,
+            item: args.item,
+          });
+          break;
+        case UPDATE_RESULT_TOOL_NAME:
+          receipt = this.#draft.updateResult({
+            requestId: args.requestId,
+            resultId: args.resultId,
+            operation: args.operation,
+            ...(Object.hasOwn(args, "item") ? { item: args.item } : {}),
+          });
+          break;
+        default:
+          return toolError(
+            new ResultServiceError(
+              "forbidden",
+              `Tool '${params.name}' is not exposed by the result broker.`,
+            ),
+          );
+      }
+      return toolSuccess(receipt);
+    } catch (error) {
+      return toolError(normalizeToolError(error));
+    }
+  }
+}
+
+export function resultToolDefinitions(): readonly unknown[] {
+  return Object.freeze([
+    Object.freeze({
+      name: SUBMIT_RESULT_TOOL_NAME,
+      description:
+        "Submit one validated result item. Retrying with the same requestId and body returns the original receipt.",
+      inputSchema: Object.freeze({
+        type: "object",
+        additionalProperties: false,
+        required: ["requestId", "item"],
+        properties: Object.freeze({
+          requestId: Object.freeze({ type: "string", minLength: 1 }),
+          item: Object.freeze({ type: "object", additionalProperties: true }),
+        }),
+      }),
+    }),
+    Object.freeze({
+      name: UPDATE_RESULT_TOOL_NAME,
+      description:
+        "Replace or withdraw one previously submitted result by resultId. Replace requires the complete new item.",
+      inputSchema: Object.freeze({
+        type: "object",
+        additionalProperties: false,
+        required: ["requestId", "resultId", "operation"],
+        properties: Object.freeze({
+          requestId: Object.freeze({ type: "string", minLength: 1 }),
+          resultId: Object.freeze({ type: "string", minLength: 1 }),
+          operation: Object.freeze({ enum: ["replace", "withdraw"] }),
+          item: Object.freeze({ type: "object", additionalProperties: true }),
+        }),
+      }),
+    }),
+  ]);
+}
+
+export async function handleJsonRpcLine(
+  handler: ResultJsonRpcHandler,
+  line: string,
+): Promise<string | undefined> {
+  if (line.trim() === "") return undefined;
+  let request: unknown;
+  try {
+    request = JSON.parse(line) as unknown;
+  } catch {
+    return JSON.stringify(jsonRpcError(null, -32700, "Parse error"));
+  }
+  const response = await handler.handle(request);
+  return response === undefined ? undefined : JSON.stringify(response);
+}
+
+export interface ResultUnixSocketBrokerOptions {
+  readonly socketPath: string;
+  readonly handler: ResultJsonRpcHandler;
+  readonly maxFrameBytes?: number;
+}
+
+export class ResultUnixSocketBroker {
+  readonly socketPath: string;
+  readonly #handler: ResultJsonRpcHandler;
+  readonly #maxFrameBytes: number;
+  readonly #server: Server;
+  readonly #connections = new Set<Socket>();
+  #identity: { readonly dev: number; readonly ino: number } | undefined;
+  #started = false;
+  #startPromise: Promise<void> | undefined;
+  #closePromise: Promise<void> | undefined;
+
+  constructor(options: ResultUnixSocketBrokerOptions) {
+    assertUnixSocketPath(options.socketPath);
+    if (
+      options.maxFrameBytes !== undefined &&
+      (!Number.isSafeInteger(options.maxFrameBytes) ||
+        options.maxFrameBytes <= 0)
+    ) {
+      throw new ResultServiceError(
+        "invalid-request",
+        "maxFrameBytes must be a positive safe integer.",
+      );
+    }
+    this.socketPath = options.socketPath;
+    this.#handler = options.handler;
+    this.#maxFrameBytes =
+      options.maxFrameBytes ?? DEFAULT_MAX_JSONRPC_FRAME_BYTES;
+    this.#server = createServer((socket) => {
+      this.#connections.add(socket);
+      socket.once("close", () => this.#connections.delete(socket));
+      attachJsonRpcSocket(socket, this.#handler, this.#maxFrameBytes);
+    });
+  }
+
+  start(): Promise<void> {
+    if (this.#started) return this.#startPromise ?? Promise.resolve();
+    if (this.#startPromise !== undefined) return this.#startPromise;
+    this.#startPromise = this.#listen();
+    return this.#startPromise;
+  }
+
+  async close(): Promise<void> {
+    if (this.#closePromise !== undefined) return this.#closePromise;
+    this.#closePromise = (async () => {
+      for (const connection of this.#connections) connection.destroy();
+      this.#connections.clear();
+      if (this.#started) {
+        await new Promise<void>((resolve) =>
+          this.#server.close(() => resolve()),
+        );
+      }
+      await this.#removeOwnedSocket();
+      this.#started = false;
+    })();
+    return this.#closePromise;
+  }
+
+  async #listen(): Promise<void> {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const onError = (error: Error) => {
+          this.#server.off("listening", onListening);
+          reject(error);
+        };
+        const onListening = () => {
+          this.#server.off("error", onError);
+          resolve();
+        };
+        this.#server.once("error", onError);
+        this.#server.once("listening", onListening);
+        this.#server.listen(this.socketPath);
+      });
+      await chmod(this.socketPath, 0o600);
+      const stats = await lstat(this.socketPath);
+      this.#identity = { dev: stats.dev, ino: stats.ino };
+      this.#started = true;
+    } catch (error) {
+      this.#server.close();
+      throw new ResultServiceError(
+        "internal-error",
+        "The result broker could not listen on its Unix socket.",
+        [],
+        { cause: error },
+      );
+    }
+  }
+
+  async #removeOwnedSocket(): Promise<void> {
+    if (this.#identity === undefined) return;
+    try {
+      const stats = await lstat(this.socketPath);
+      if (
+        stats.isSocket() &&
+        stats.dev === this.#identity.dev &&
+        stats.ino === this.#identity.ino
+      ) {
+        await unlink(this.socketPath);
+      }
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT") throw error;
+    } finally {
+      this.#identity = undefined;
+    }
+  }
+}
+class JsonRpcMethodError extends Error {
+  readonly code: number;
+
+  constructor(code: number, message: string) {
+    super(message);
+    this.name = "JsonRpcMethodError";
+    this.code = code;
+  }
+}
+
+function attachJsonRpcSocket(
+  socket: Socket,
+  handler: ResultJsonRpcHandler,
+  maxFrameBytes: number,
+): void {
+  const decoder = new StringDecoder("utf8");
+  let pending = "";
+  let queue = Promise.resolve();
+
+  const enqueueLine = (line: string): void => {
+    if (line.trim() === "") return;
+    queue = queue
+      .then(async () => {
+        const response = await handleJsonRpcLine(handler, line);
+        if (response !== undefined && !socket.destroyed) {
+          socket.write(`${response}\n`);
+        }
+      })
+      .catch(() => {
+        if (!socket.destroyed) {
+          socket.end(
+            `${JSON.stringify(jsonRpcError(null, -32603, "Internal error"))}\n`,
+          );
+        }
+      });
+  };
+
+  socket.on("data", (chunk: Buffer) => {
+    pending += decoder.write(chunk);
+    if (utf8Bytes(pending) > maxFrameBytes) {
+      pending = "";
+      queue = queue.then(() => {
+        if (!socket.destroyed) {
+          socket.end(
+            `${JSON.stringify(
+              jsonRpcError(
+                null,
+                -32600,
+                `JSON-RPC frame exceeds ${maxFrameBytes} bytes`,
+              ),
+            )}\n`,
+          );
+        }
+      });
+      return;
+    }
+
+    let newline = pending.indexOf("\n");
+    while (newline >= 0) {
+      const line = pending.slice(0, newline).replace(/\r$/, "");
+      pending = pending.slice(newline + 1);
+      enqueueLine(line);
+      newline = pending.indexOf("\n");
+    }
+  });
+
+  socket.on("end", () => {
+    pending += decoder.end();
+    if (pending.trim() !== "") enqueueLine(pending);
+    void queue.then(() => socket.end());
+  });
+
+  socket.on("error", () => {
+    // The client can reconnect while the host-owned draft remains in memory.
+  });
+}
+
+function isJsonRpcRequest(value: unknown): value is JsonRpcRequest {
+  if (!isRecord(value) || value.jsonrpc !== "2.0") return false;
+  if (typeof value.method !== "string") return false;
+  if (!Object.hasOwn(value, "id")) return true;
+  return (
+    value.id === null ||
+    typeof value.id === "string" ||
+    typeof value.id === "number"
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function jsonRpcError(
+  id: JsonRpcId,
+  code: number,
+  message: string,
+): JsonRpcFailure {
+  return { jsonrpc: "2.0", id, error: { code, message } };
+}
+
+function toolSuccess(
+  receipt: SubmitResultReceipt | UpdateResultReceipt,
+): object {
+  const body: ResultToolSuccess = { ok: true, receipt };
+  return {
+    content: [{ type: "text", text: JSON.stringify(body) }],
+    structuredContent: body,
+    isError: false,
+  };
+}
+
+function toolError(error: ResultServiceError): object {
+  const body: ResultToolError = {
+    ok: false,
+    error: {
+      code: error.code,
+      message: error.message,
+      issues: error.issues,
+    },
+  };
+  return {
+    content: [{ type: "text", text: JSON.stringify(body) }],
+    structuredContent: body,
+    isError: true,
+  };
+}
+
+function normalizeToolError(error: unknown): ResultServiceError {
+  if (error instanceof ResultServiceError) return error;
+  return new ResultServiceError(
+    "internal-error",
+    "The result operation failed.",
+    [],
+    { cause: error },
+  );
+}
+
+function assertUnixSocketPath(socketPath: string): void {
+  if (process.platform === "win32") {
+    throw new ResultServiceError(
+      "invalid-request",
+      "The result broker requires a Unix-domain socket path.",
+    );
+  }
+  if (
+    typeof socketPath !== "string" ||
+    socketPath === "" ||
+    socketPath.includes("\0") ||
+    !isAbsolute(socketPath)
+  ) {
+    throw new ResultServiceError(
+      "invalid-request",
+      "socketPath must be a valid absolute Unix socket path.",
+    );
+  }
+}
+
+function utf8Bytes(value: string): number {
+  return Buffer.byteLength(value, "utf8");
+}

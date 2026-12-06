@@ -1,0 +1,11 @@
+schemaVersion: 1
+version: 1
+scope: [head]
+prompt: comment-reply
+agents:
+  main:
+    tools: [list, read, search]
+  subagents: {}
+skills: []
+output: comment-reply@1
+publish: github-reply

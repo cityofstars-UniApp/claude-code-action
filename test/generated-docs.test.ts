@@ -43,18 +43,9 @@ test("the variable table combines references into one numbered row per variable"
   expect(codexModel).toContain("1, 2: [`.github/workflows/claude.yml`]");
   expect(codexModel).toContain("3: [`.github/workflows/claude-review.yml`]");
   expect(codexModel).toContain("4: [`examples/agent-run.yml`]");
-
-  const reviewContext = rows.find(
-    ([, variable]) => variable === "AGENT_PR_REVIEW_CONTEXT",
-  )?.[0];
-  expect(reviewContext).toContain("1, 2, 3: [`.github/workflows/claude.yml`]");
-  expect(reviewContext).toContain(
-    "4, 5, 6: [`.github/workflows/claude-review.yml`]",
-  );
-  expect(reviewContext).toContain("with.managed_pr_context");
 });
 
-test("managed PR context documentation is generated from action.yml", async () => {
+test("flow documentation and legacy compatibility input are generated", async () => {
   const action = Bun.YAML.parse(
     await readFile(join(repositoryRoot, "action.yml"), "utf8"),
   ) as {
@@ -74,8 +65,8 @@ test("managed PR context documentation is generated from action.yml", async () =
     "utf8",
   );
   expect(page).toContain("BEGIN GENERATED: managed-pr-context-action-mapping");
-  expect(page).toContain("## Managed PR modes");
-  expect(page).toContain("`AGENT_PR_REVIEW_CONTEXT`");
+  expect(page).toContain("## Declarative flows");
+  expect(page).toContain("`flow_id`");
 });
 
 async function variablesIn(file: string) {

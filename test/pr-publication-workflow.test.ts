@@ -51,10 +51,7 @@ test("PR automatic review is opened-only and publishes diagnostics on failure", 
     const action = workflow.jobs?.review?.steps?.find(
       (step) => step.id === backend,
     );
-    expect(action?.with?.managed_pr).toBe("review");
-    expect(action?.with?.managed_pr_context).toBe(
-      "${{ vars.AGENT_PR_REVIEW_CONTEXT || 'diff' }}",
-    );
+    expect(action?.with?.flow_id).toBe("pr-review");
     expect(action?.with?.diagnostic_mode).toBe(
       "${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}",
     );
@@ -71,10 +68,7 @@ test("PR mention publishes diagnostics on failure", () => {
     const action = workflow.jobs?.["pr-mention"]?.steps?.find(
       (step) => step.id === backend,
     );
-    expect(action?.with?.managed_pr).toBe("mention");
-    expect(action?.with?.managed_pr_context).toBe(
-      "${{ vars.AGENT_PR_REVIEW_CONTEXT || 'diff' }}",
-    );
+    expect(action?.with?.flow_id).toBe("comment");
     expect(action?.with?.trigger_phrase).toBe("@agent");
     expect(action?.with?.diagnostic_mode).toBe(
       "${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}",

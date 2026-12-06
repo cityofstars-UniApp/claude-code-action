@@ -51,6 +51,10 @@ inputs:
     description: "Explicit task prompt for a trusted managed run."
     required: false
     default: ""
+  flow_id:
+    description: "Declarative managed flow: comment or pr-review."
+    required: false
+    default: ""
   use_sticky_comment:
     description: "Reuse a single managed tracking comment."
     required: false
@@ -135,6 +139,15 @@ outputs:
   session_id:
     description: "Provider session ID when the managed backend reports one."
     value: ${{ steps.run.outputs.session_id }}
+  flow_id:
+    description: "Declarative flow that ran."
+    value: ${{ steps.run.outputs.flow_id }}
+  result_status:
+    description: "Host result validation status."
+    value: ${{ steps.run.outputs.result_status }}
+  publication_status:
+    description: "Host GitHub publication status."
+    value: ${{ steps.run.outputs.publication_status }}
   backend:
     description: "Managed backend that ran."
     value: ${{ steps.run.outputs.backend }}
@@ -230,6 +243,7 @@ runs:
         DEFAULT_WORKFLOW_TOKEN: ${{ github.token }}
         TRACK_PROGRESS: ${{ inputs.track_progress }}
         INCLUDE_FIX_LINKS: ${{ inputs.include_fix_links }}
+        INPUT_FLOW_ID: ${{ inputs.flow_id }}
         INPUT_AGENT_BACKEND: ${{ inputs.agent_backend }}
         INPUT_MANAGED_PR: ${{ inputs.managed_pr }}
         INPUT_MANAGED_PR_CONTEXT: ${{ inputs.managed_pr_context }}

@@ -9,7 +9,7 @@
  */
 
 import * as core from "@actions/core";
-import { isAbsolute, join } from "path";
+import { isAbsolute, join, resolve } from "path";
 import { execFileSync } from "child_process";
 import { appendFile, mkdir, mkdtemp, rm } from "fs/promises";
 import { setupGitHubToken } from "../github/token";
@@ -73,6 +73,9 @@ import {
   readActionInput,
 } from "../../base-action/src/action-inputs";
 import type { AgentRunOutcome } from "../../base-action/src/contracts";
+import { runFlow } from "../flows/run-flow";
+import { parseRepositorySettings } from "../flows/settings";
+import type { FlowId } from "../flows/schema";
 import {
   AgentRunCancelledError,
   agentContractErrorText,
@@ -287,6 +290,15 @@ export function hasRepositoryCredentials(
   );
 }
 
+export function selectedFlowId(
+  inputs: Readonly<Record<string, string | undefined>>,
+): FlowId | undefined {
+  const value = readActionInput(inputs, "flow_id").value?.trim();
+  if (value === undefined || value === "") return undefined;
+  if (value === "comment" || value === "pr-review") return value;
+  throw new Error("flow_id must be comment or pr-review");
+}
+
 export function selectedManagedBackend(
   inputs: Readonly<Record<string, string | undefined>>,
 ): "claude" | "codex" | "codebuddy" {
@@ -304,6 +316,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
 
   const actionInputs = dependencies.inputs ?? collectActionInputs(process.env);
   const cwd = dependencies.cwd ?? process.cwd();
+  const flowId = selectedFlowId(actionInputs);
   const managedPr = readActionInput(actionInputs, "managed_pr").value;
   const managedPrContext = selectedManagedPrContext(actionInputs, managedPr);
   assertRoutableAgentBackend(actionInputs);
@@ -469,12 +482,14 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     assertAgentNotCancelled();
 
     managedIssue =
+      flowId === undefined &&
       managedPr === undefined &&
       modeName === "tag" &&
       context.eventName === "issue_comment" &&
       !context.isPR &&
       context.eventAction === "created";
     if (
+      flowId === undefined &&
       managedPr === undefined &&
       !managedIssue &&
       (modeName !== "agent" ||
@@ -499,6 +514,46 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       throw new Error(
         "Managed CLI requires a runner-owned temporary directory",
       );
+    }
+
+    if (flowId !== undefined) {
+      if (!isEntityContext(context)) {
+        throw new Error("flow_id requires an entity event");
+      }
+      await checkHumanActor(octokit.rest, context);
+      assertAgentNotCancelled();
+      const settings = parseRepositorySettings(actionInputs);
+      const flowResult = await runFlow({
+        root: resolve(import.meta.dir, "../.."),
+        flowId,
+        settings,
+        inputs: actionInputs,
+        context,
+        octokit: octokit.rest,
+        githubToken,
+        cwd,
+        tempRoot: actionInputs.RUNNER_TEMP!,
+        signal: agentController.signal,
+        ...(dependencies.runManagedAgent === undefined
+          ? {}
+          : { runManaged: dependencies.runManagedAgent }),
+      });
+      agentOutcome = withoutManagedDiagnostics(flowResult.agentOutcome);
+      agentDiagnostics = flowResult.agentOutcome.diagnostics;
+      prepareCompleted = true;
+      core.setOutput("flow_id", flowResult.flowId);
+      core.setOutput("result_status", flowResult.resultStatus);
+      core.setOutput("publication_status", flowResult.publicationStatus);
+      core.setOutput(
+        "run_status",
+        flowResult.publicationStatus === "published" ? "success" : "skipped",
+      );
+      core.setOutput(
+        "conclusion",
+        flowResult.publicationStatus === "published" ? "success" : "neutral",
+      );
+      publishAgentOutcome(agentOutcome, agentDiagnostics);
+      return;
     }
 
     if (managedPr !== undefined && isEntityContext(context)) {

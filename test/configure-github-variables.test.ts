@@ -32,7 +32,7 @@ test("discovers repository workflow variables with operator descriptions", async
   expect(names).toContain("CODEX_SUBAGENT_MODEL");
   expect(names).toContain("CLAUDE_MAIN_MODEL");
   expect(names).toContain("CLAUDE_SUBAGENT_MODEL");
-  expect(names).toContain("AGENT_PR_REVIEW_CONTEXT");
+  expect(names).not.toContain("AGENT_PR_REVIEW_CONTEXT");
 
   expect(names).toEqual([...names].sort());
 
@@ -45,45 +45,21 @@ test("discovers repository workflow variables with operator descriptions", async
   expect(
     definitions.find(({ name }) => name === "CODEX_MAIN_MODEL")?.suggestedValue,
   ).toBe("opencode/deepseek-v4.1-flash");
-  expect(
-    definitions.find(({ name }) => name === "AGENT_PR_REVIEW_CONTEXT"),
-  ).toEqual({
-    name: "AGENT_PR_REVIEW_CONTEXT",
-    description:
-      "Managed PR review context: diff keeps the existing prompt-only review; repository adds read-only head/base snapshots and fixed context tools.",
-    suggestedValue: "diff",
-  });
 });
 
-test("interactive configuration offers only the supported PR context modes", () => {
-  const [definition] = buildInteractiveDefinitions(
+test("removed PR context variables stay outside interactive configuration", () => {
+  const definitions = buildInteractiveDefinitions(
     [
       {
         name: "AGENT_PR_REVIEW_CONTEXT",
-        description: "PR context",
-        suggestedValue: "diff",
+        description: "legacy",
+        suggestedValue: "repository",
       },
     ],
     new Map(),
   );
-  expect(definition).toMatchObject({
-    input: "select",
-    allowCustom: false,
-    suggestedValue: "diff",
-    source: "Managed PR review context selector",
-  });
-  expect(definition?.options).toEqual([
-    {
-      value: "diff",
-      label: "Diff only (default, prompt-contained diff)",
-      source: "workflow",
-    },
-    {
-      value: "repository",
-      label: "Repository (read-only head/base/review snapshots)",
-      source: "workflow",
-    },
-  ]);
+  expect(definitions[0]?.input).toBe("text");
+  expect(definitions[0]?.options).toEqual([]);
 });
 
 test("unknown workflow variables receive a safe generic description", () => {
