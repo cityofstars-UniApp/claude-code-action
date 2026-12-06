@@ -369,6 +369,14 @@ async function publishReview(
   throw new FlowRuntimeError(publication.message);
 }
 
+export function createFlowDeadlineSignal(
+  parent: AbortSignal,
+  timeoutSeconds: number,
+): AbortSignal {
+  const timeoutMs = Math.min(timeoutSeconds * 1_000, 2_147_483_647);
+  return AbortSignal.any([parent, AbortSignal.timeout(timeoutMs)]);
+}
+
 export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
   const plan = await compileFlow({
     root: options.root,
@@ -378,6 +386,10 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
   if (plan.scope.some(({ scope }) => scope === "worktree")) {
     throw new FlowRuntimeError("Code-changing flows are not enabled in v1");
   }
+  const flowSignal = createFlowDeadlineSignal(
+    options.signal,
+    plan.timeoutSeconds,
+  );
   const resources = await prepareResources({
     actionRoot: options.root,
     plan,
@@ -403,7 +415,7 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
         options.context,
         options.flowId === "pr-review" ? "review" : "mention",
         requestText(options.context) || "Review this pull request.",
-        options.signal,
+        flowSignal,
         { contextMode: "repository" },
       );
       const scopeRoot = join(taskRoot, "scopes", "head");
@@ -413,7 +425,7 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
         repositoryCwd: options.cwd,
         workspaceRoot: scopeRoot,
         githubToken: options.githubToken,
-        signal: options.signal,
+        signal: flowSignal,
       });
       headPath = context.headPath;
       basePath = context.basePath;
@@ -433,7 +445,7 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
         options.cwd,
         headPath,
         headSha,
-        options.signal,
+        flowSignal,
       );
     }
 
@@ -505,7 +517,7 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
         cwd: headPath,
         tempRoot: artifactsRoot,
         prompt: resume ? resumePrompt : prompt,
-        signal: options.signal,
+        signal: flowSignal,
         profile: plan.readOnly ? "read-only" : "workspace-write",
         flow: makeFlowOptions(resume),
         beforeModelRequest:
@@ -515,7 +527,7 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
                 await revalidatePrAgentReview(
                   options.octokit,
                   snapshot!,
-                  options.signal,
+                  flowSignal,
                 );
               },
       });
@@ -537,13 +549,13 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
           }),
         });
         await broker.start();
-        const executed = await executeDraft(draft, runTurn, options.signal);
+        const executed = await executeDraft(draft, runTurn, flowSignal);
         const publicationStatus = await publishComment(
           options.octokit,
           options.context,
           executed.finalized.value,
           snapshot,
-          options.signal,
+          flowSignal,
         );
         return {
           flowId: plan.flowId,
@@ -576,12 +588,12 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
         }),
       });
       await broker.start();
-      const executed = await executeDraft(draft, runTurn, options.signal);
+      const executed = await executeDraft(draft, runTurn, flowSignal);
       const publicationStatus = await publishReview(
         options.octokit,
         snapshot,
         executed.finalized.value,
-        options.signal,
+        flowSignal,
       );
       return {
         flowId: plan.flowId,

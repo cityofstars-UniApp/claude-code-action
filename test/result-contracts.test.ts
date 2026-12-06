@@ -23,7 +23,11 @@ describe("comment-reply@1", () => {
     expect(missing.code).toBe("missing-result");
   });
 
-  test("rejects extra fields, empty bodies, and duplicate replies", async () => {
+  test("rejects extra fields, empty bodies, oversized replies, and duplicate replies", async () => {
+    const oversized = commentReplyContract.validateItem(
+      { kind: "reply", body: "x".repeat(65_537) },
+      undefined,
+    );
     const item = commentReplyContract.validateItem(
       { kind: "reply", body: " ", unexpected: true },
       undefined,
@@ -36,6 +40,8 @@ describe("comment-reply@1", () => {
       undefined,
     );
 
+    expect(oversized.ok).toBe(false);
+    if (!oversized.ok) expect(oversized.code).toBe("invalid-item");
     expect(item.ok).toBe(false);
     if (!item.ok) {
       expect(item.code).toBe("invalid-item");

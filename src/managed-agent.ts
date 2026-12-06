@@ -1429,41 +1429,64 @@ function createManagedBackend(
       }
       assertActive(context.signal);
 
-      try {
-        await installPinnedPackage(
-          pin,
-          layout.runtimeDir,
-          layout.installDir,
-          layout.home,
-          npmPath,
-          nodePath,
-          context.signal,
-        );
-      } catch (error) {
-        diagnosticContext.session.host(
-          "install failure " + errorMessage(error),
-        );
-        throw error;
-      }
-      assertActive(context.signal);
+      if (flow?.reuseRuntime !== true) {
+        try {
+          await installPinnedPackage(
+            pin,
+            layout.runtimeDir,
+            layout.installDir,
+            layout.home,
+            npmPath,
+            nodePath,
+            context.signal,
+          );
+        } catch (error) {
+          diagnosticContext.session.host(
+            "install failure " + errorMessage(error),
+          );
+          throw error;
+        }
+        assertActive(context.signal);
 
-      try {
-        await mkdir(join(layout.runtimeDir, "bin"), {
-          recursive: true,
-          mode: 0o700,
-        });
-        await stageRuntimeExecutable(
-          nodePath,
-          join(layout.runtimeDir, "bin", "node"),
-        );
-        await stageRuntimeExecutable(
-          bunPath,
-          join(layout.runtimeDir, "bin", "bun"),
-        );
-      } catch {
-        throw installError(
-          "Managed CLI runtime executables could not be staged",
-        );
+        try {
+          await mkdir(join(layout.runtimeDir, "bin"), {
+            recursive: true,
+            mode: 0o700,
+          });
+          await stageRuntimeExecutable(
+            nodePath,
+            join(layout.runtimeDir, "bin", "node"),
+          );
+          await stageRuntimeExecutable(
+            bunPath,
+            join(layout.runtimeDir, "bin", "bun"),
+          );
+        } catch {
+          throw installError(
+            "Managed CLI runtime executables could not be staged",
+          );
+        }
+
+        if (flow !== undefined) {
+          try {
+            for (const file of flow.homeFiles) {
+              const destination = resolve(layout.home, file.relativePath);
+              if (!isWithin(layout.home, destination)) {
+                throw new Error("home resource escaped");
+              }
+              await mkdir(dirname(destination), {
+                recursive: true,
+                mode: 0o700,
+              });
+              await writeFile(destination, file.content, {
+                flag: "wx",
+                mode: file.mode ?? 0o600,
+              });
+            }
+          } catch {
+            throw installError("Managed flow resources could not be installed");
+          }
+        }
       }
 
       const entry = await resolvePackageEntry(pin, layout.runtimeDir);
