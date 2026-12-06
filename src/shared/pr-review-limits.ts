@@ -1,0 +1,5 @@
+export const MAX_PR_AGENT_REVIEW_FINDINGS = 25;
+export const MAX_REPORT_CHARS = 100_000;
+export const MAX_SUMMARY_CHARS = 16_000;
+export const MAX_FINDING_CHARS = 8_000;
+export const MAX_PUBLICATION_BODY_CHARS = 60_000;

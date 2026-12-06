@@ -1,4 +1,11 @@
 import { posix } from "node:path";
+import {
+  MAX_FINDING_CHARS,
+  MAX_PR_AGENT_REVIEW_FINDINGS,
+  MAX_PUBLICATION_BODY_CHARS,
+  MAX_REPORT_CHARS,
+  MAX_SUMMARY_CHARS,
+} from "../shared/pr-review-limits";
 
 export const RESULT_ERROR_CODES = [
   "invalid-request",
@@ -170,6 +177,12 @@ export const prReviewReportContract: ResultContract<
     if (record.kind === "summary") {
       assertExactKeys(record, ["kind", "body"], "item", issues);
       assertNonEmptyString(record.body, "item.body", issues);
+      assertMaxStringLength(
+        record.body,
+        MAX_SUMMARY_CHARS,
+        "item.body",
+        issues,
+      );
       if (issues.length > 0) {
         return invalidItem("The review summary is not valid.", issues);
       }
@@ -186,6 +199,12 @@ export const prReviewReportContract: ResultContract<
       assertExactKeys(record, ["kind", "path", "line", "body"], "item", issues);
       assertRepositoryPath(record.path, "item.path", issues);
       assertPositiveInteger(record.line, "item.line", issues);
+      assertMaxStringLength(
+        record.body,
+        MAX_FINDING_CHARS,
+        "item.body",
+        issues,
+      );
       assertNonEmptyString(record.body, "item.body", issues);
       if (
         issues.length === 0 &&
@@ -248,19 +267,58 @@ export const prReviewReportContract: ResultContract<
         ]),
       };
     }
+    const findings = items.filter(
+      (item): item is PrReviewFindingItem => item.kind === "finding",
+    );
+    const summary = summaries[0]!;
+    const bodyLength =
+      summary.body.length +
+      findings.reduce((total, finding) => total + finding.body.length, 0);
+    const reportLength = JSON.stringify({
+      summary: summary.body,
+      findings: findings.map(({ path, line, body }) => ({ path, line, body })),
+    }).length;
+    if (
+      findings.length > MAX_PR_AGENT_REVIEW_FINDINGS ||
+      bodyLength > MAX_PUBLICATION_BODY_CHARS ||
+      reportLength > MAX_REPORT_CHARS
+    ) {
+      return invalidResult(
+        "The review report exceeds a publication limit.",
+        "items",
+        `expected at most ${MAX_PR_AGENT_REVIEW_FINDINGS} findings and bounded publication text`,
+      );
+    }
     return {
       ok: true,
-      value: Object.freeze({
-        summary: summaries[0]!,
-        findings: Object.freeze(
-          items.filter(
-            (item): item is PrReviewFindingItem => item.kind === "finding",
-          ),
-        ),
-      }),
+      value: Object.freeze({ summary, findings: Object.freeze(findings) }),
     };
   },
 });
+
+function invalidResult(
+  message: string,
+  path: string,
+  issueMessage: string,
+): ValidationFailure {
+  return {
+    ok: false,
+    code: "invalid-item",
+    message,
+    issues: Object.freeze([Object.freeze({ path, message: issueMessage })]),
+  };
+}
+
+function assertMaxStringLength(
+  value: unknown,
+  max: number,
+  path: string,
+  issues: ResultIssue[],
+): void {
+  if (typeof value === "string" && value.length > max) {
+    issues.push({ path, message: `expected at most ${max} characters` });
+  }
+}
 
 function invalidItem(
   message: string,

@@ -73,7 +73,7 @@ import {
   readActionInput,
 } from "../../base-action/src/action-inputs";
 import type { AgentRunOutcome } from "../../base-action/src/contracts";
-import { runFlow } from "../flows/run-flow";
+import { FlowRunFailure, runFlow } from "../flows/run-flow";
 import { parseRepositorySettings } from "../flows/settings";
 import type { FlowId } from "../flows/schema";
 import {
@@ -769,6 +769,11 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     publishAgentOutcome(agentOutcome, agentDiagnostics);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
+    if (error instanceof FlowRunFailure && error.agentOutcome !== undefined) {
+      agentOutcome = withoutManagedDiagnostics(error.agentOutcome);
+      agentDiagnostics = error.agentOutcome.diagnostics;
+      publishAgentOutcome(agentOutcome, agentDiagnostics);
+    }
     if (agentDiagnostics && agentOutcome?.status === "success") {
       const diagnostic =
         error instanceof PrAgentReviewPublicationError
