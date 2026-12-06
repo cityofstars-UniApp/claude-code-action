@@ -70,6 +70,7 @@ export interface ResultContract<TItem, TResult, TItemContext, TResultContext> {
 }
 
 export const COMMENT_REPLY_CONTRACT_ID = "comment-reply@1";
+const MAX_COMMENT_REPLY_CHARS = 65_536;
 
 export interface CommentReplyItem {
   readonly kind: "reply";
@@ -93,12 +94,19 @@ export const commentReplyContract: ResultContract<
     assertExactKeys(record, ["kind", "body"], "item", issues);
     assertLiteral(record.kind, "reply", "item.kind", issues);
     assertNonEmptyString(record.body, "item.body", issues);
+    assertMaxStringLength(
+      record.body,
+      MAX_COMMENT_REPLY_CHARS,
+      "item.body",
+      issues,
+    );
+    const body = normalizePublicationBody(record.body, "item.body", issues);
     if (issues.length > 0) {
       return invalidItem("The comment reply is not valid.", issues);
     }
     return {
       ok: true,
-      value: Object.freeze({ kind: "reply", body: record.body as string }),
+      value: Object.freeze({ kind: "reply", body: body as string }),
     };
   },
   validateResult(

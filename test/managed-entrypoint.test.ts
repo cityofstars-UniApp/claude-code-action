@@ -8,7 +8,10 @@ import {
   selectedManagedPrContext,
 } from "../src/entrypoints/run";
 import { collectActionInputs } from "../base-action/src/action-inputs";
-import { createFlowRunFailure } from "../src/flows/run-flow";
+import {
+  createFlowDeadlineSignal,
+  createFlowRunFailure,
+} from "../src/flows/run-flow";
 import { attachManagedAgentDiagnostics } from "../src/managed-agent";
 import { createMockContext } from "./mockContext";
 describe("managed-only entrypoint defaults", () => {
@@ -172,4 +175,17 @@ test("preserves diagnostics on flow failures before an outcome exists", () => {
     directory: "/tmp/diagnostics",
     summaryFile: "/tmp/diagnostics/summary.md",
   });
+});
+test("flow deadline follows the parent signal and expires once", async () => {
+  const parent = new AbortController();
+  const linked = createFlowDeadlineSignal(parent.signal, 60);
+  expect(linked.aborted).toBe(false);
+  parent.abort();
+  expect(linked.aborted).toBe(true);
+
+  const expiring = createFlowDeadlineSignal(new AbortController().signal, 1);
+  await new Promise<void>((resolve) => {
+    expiring.addEventListener("abort", () => resolve(), { once: true });
+  });
+  expect(expiring.aborted).toBe(true);
 });
