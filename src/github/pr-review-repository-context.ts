@@ -1,10 +1,17 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readdir, realpath, writeFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  lstat,
+  mkdir,
+  readdir,
+  readlink,
+  realpath,
+  writeFile,
+} from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
-import { createAgentTaskWorkspace } from "./operations/agent-task-changes";
+import { createReadOnlyAgentTaskWorkspace } from "./operations/agent-task-changes";
 import {
   renderPrAgentDiffHeader,
   type PrAgentReviewSnapshot,
@@ -261,8 +268,30 @@ async function inspectSnapshot(
     }
     for (const entry of entries) {
       const path = join(directory, entry.name);
-      if (entry.isSymbolicLink())
-        fail("a repository snapshot contains a symlink");
+      if (entry.isSymbolicLink()) {
+        let target: string;
+        try {
+          target = await readlink(path);
+        } catch {
+          fail("a repository snapshot symlink could not be inspected");
+        }
+        if (
+          !target ||
+          isAbsolute(target) ||
+          !isWithin(root, resolve(dirname(path), target))
+        ) {
+          fail("a repository snapshot contains an unsafe symlink");
+        }
+        usage.entries += 1;
+        usage.bytes += Buffer.byteLength(target);
+        if (usage.entries > MAX_REPOSITORY_CONTEXT_ENTRIES) {
+          fail("the repository snapshot exceeds its entry budget");
+        }
+        if (usage.bytes > MAX_REPOSITORY_CONTEXT_BYTES) {
+          fail("the repository snapshot exceeds its byte budget");
+        }
+        continue;
+      }
       if (entry.isDirectory()) {
         pending.push(path);
         continue;
@@ -403,14 +432,14 @@ export async function materializePrReviewRepositoryContext(
     options.signal,
   );
 
-  await createAgentTaskWorkspace(
+  await createReadOnlyAgentTaskWorkspace(
     repositoryCwd,
     headPath,
     options.snapshot.headSha,
     options.signal,
   );
   throwIfAborted(options.signal);
-  await createAgentTaskWorkspace(
+  await createReadOnlyAgentTaskWorkspace(
     repositoryCwd,
     basePath,
     options.snapshot.baseSha,

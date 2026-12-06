@@ -51,6 +51,15 @@ export interface AgentFlowCliOptions {
   readonly resumeSessionId?: string;
 }
 
+export type ClaudeCliPermissionMode = "auto" | "dontAsk";
+
+export function claudeCliPermissionMode(
+  flow: boolean,
+  repositoryContext: boolean,
+): ClaudeCliPermissionMode {
+  return flow || repositoryContext ? "dontAsk" : "auto";
+}
+
 function flowMcpConfiguration(options: AgentFlowCliOptions): string {
   const server = options.resultMcp;
   if (!server) return '{"mcpServers":{}}';
@@ -281,7 +290,10 @@ export function agentCliArguments(
       "--setting-sources",
       "user",
       "--permission-mode",
-      flow || repositoryContext ? "dontAsk" : "auto",
+      claudeCliPermissionMode(
+        flow !== undefined,
+        repositoryContext !== undefined,
+      ),
       "--tools",
       tools,
       ...(allowedTools ? ["--allowedTools", allowedTools] : []),
