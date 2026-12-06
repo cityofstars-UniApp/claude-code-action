@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   classifyPrAgentReviewPublicationFailure,
+  hasManagedTrigger,
   hasRepositoryCredentials,
   selectedFlowId,
   selectedManagedBackend,
@@ -105,4 +106,43 @@ test("selects only the registered declarative flow IDs", () => {
   expect(() => selectedFlowId({ INPUT_FLOW_ID: "workflow" })).toThrow(
     "flow_id must be comment or pr-review",
   );
+});
+test("declarative flows use their own trigger paths", () => {
+  const commentContext = createMockContext({
+    eventName: "issue_comment",
+    eventAction: "created",
+    isPR: false,
+    payload: {
+      comment: { body: "@agent explain this", user: { id: 1, login: "test-actor" } },
+      issue: { number: 1 },
+      repository: { default_branch: "main" },
+    } as never,
+  });
+  expect(hasManagedTrigger("comment", undefined, "tag", commentContext)).toBe(
+    true,
+  );
+  const noTriggerContext = createMockContext({
+    eventName: "issue_comment",
+    eventAction: "created",
+    isPR: false,
+    payload: {
+      comment: { body: "no trigger", user: { id: 1, login: "test-actor" } },
+      issue: { number: 1 },
+      repository: { default_branch: "main" },
+    } as never,
+  });
+  expect(hasManagedTrigger("comment", undefined, "tag", noTriggerContext)).toBe(
+    false,
+  );
+
+  const reviewContext = createMockContext({
+    eventName: "pull_request",
+    eventAction: "opened",
+    isPR: true,
+    entityNumber: 1,
+    payload: {} as never,
+  });
+  expect(
+    hasManagedTrigger("pr-review", undefined, "agent", reviewContext),
+  ).toBe(true);
 });
