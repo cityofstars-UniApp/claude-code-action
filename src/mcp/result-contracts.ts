@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { redactSecrets, sanitizeContent } from "../github/utils/sanitizer";
 import {
   MAX_FINDING_CHARS,
   MAX_PR_AGENT_REVIEW_FINDINGS,
@@ -183,6 +184,11 @@ export const prReviewReportContract: ResultContract<
         "item.body",
         issues,
       );
+      const summaryBody = normalizePublicationBody(
+        record.body,
+        "item.body",
+        issues,
+      );
       if (issues.length > 0) {
         return invalidItem("The review summary is not valid.", issues);
       }
@@ -190,7 +196,7 @@ export const prReviewReportContract: ResultContract<
         ok: true,
         value: Object.freeze({
           kind: "summary",
-          body: record.body as string,
+          body: summaryBody as string,
         }),
       };
     }
@@ -199,13 +205,18 @@ export const prReviewReportContract: ResultContract<
       assertExactKeys(record, ["kind", "path", "line", "body"], "item", issues);
       assertRepositoryPath(record.path, "item.path", issues);
       assertPositiveInteger(record.line, "item.line", issues);
+      assertNonEmptyString(record.body, "item.body", issues);
       assertMaxStringLength(
         record.body,
         MAX_FINDING_CHARS,
         "item.body",
         issues,
       );
-      assertNonEmptyString(record.body, "item.body", issues);
+      const findingBody = normalizePublicationBody(
+        record.body,
+        "item.body",
+        issues,
+      );
       if (
         issues.length === 0 &&
         context.diffLineIndex !== undefined &&
@@ -234,11 +245,10 @@ export const prReviewReportContract: ResultContract<
           kind: "finding",
           path: record.path as string,
           line: record.line as number,
-          body: record.body as string,
+          body: findingBody as string,
         }),
       };
     }
-
     issues.push({
       path: "item.kind",
       message: "expected 'summary' or 'finding'",
@@ -295,6 +305,23 @@ export const prReviewReportContract: ResultContract<
     };
   },
 });
+
+function normalizePublicationBody(
+  value: unknown,
+  path: string,
+  issues: ResultIssue[],
+): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const normalized = redactSecrets(sanitizeContent(value)).trim();
+  if (normalized.length === 0) {
+    issues.push({
+      path,
+      message: "expected content after publication sanitization",
+    });
+    return undefined;
+  }
+  return normalized;
+}
 
 function invalidResult(
   message: string,
