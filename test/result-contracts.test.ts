@@ -115,3 +115,50 @@ describe("pr-review-report@1", () => {
     }
   });
 });
+test("enforces publisher limits before finalization", async () => {
+  const diffLineIndex = createDiffLineIndex([["src/app.ts", [10, 11, 12]]]);
+  const oversizedSummary = prReviewReportContract.validateItem(
+    { kind: "summary", body: "x".repeat(16_001) },
+    {},
+  );
+  const oversizedFinding = prReviewReportContract.validateItem(
+    {
+      kind: "finding",
+      path: "src/app.ts",
+      line: 10,
+      body: "x".repeat(8_001),
+    },
+    { diffLineIndex },
+  );
+  const findings = Array.from({ length: 26 }, (_, index) => ({
+    kind: "finding" as const,
+    path: "src/app.ts",
+    line: 10,
+    body: `finding ${index}`,
+  }));
+  const tooMany = await prReviewReportContract.validateResult(
+    [{ kind: "summary", body: "summary" }, ...findings],
+    { diffLineIndex },
+  );
+  const aggregate = await prReviewReportContract.validateResult(
+    [
+      { kind: "summary", body: "x".repeat(16_000) },
+      ...Array.from({ length: 15 }, (_, index) => ({
+        kind: "finding" as const,
+        path: "src/app.ts",
+        line: 10,
+        body: `${index}`.padEnd(3_000, "x"),
+      })),
+    ],
+    { diffLineIndex },
+  );
+
+  expect(oversizedSummary.ok).toBe(false);
+  if (!oversizedSummary.ok) expect(oversizedSummary.code).toBe("invalid-item");
+  expect(oversizedFinding.ok).toBe(false);
+  if (!oversizedFinding.ok) expect(oversizedFinding.code).toBe("invalid-item");
+  expect(tooMany.ok).toBe(false);
+  if (!tooMany.ok) expect(tooMany.code).toBe("invalid-item");
+  expect(aggregate.ok).toBe(false);
+  if (!aggregate.ok) expect(aggregate.code).toBe("invalid-item");
+});

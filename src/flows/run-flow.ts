@@ -66,6 +66,17 @@ export interface FlowRunResult {
   readonly resumeCount: 0 | 1;
 }
 
+export class FlowRunFailure extends Error {
+  constructor(
+    message: string,
+    readonly agentOutcome: ManagedAgentOutcome | undefined,
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
+    this.name = "FlowRunFailure";
+  }
+}
+
 class FlowRuntimeError extends Error {
   constructor(message: string) {
     super(message);
@@ -369,6 +380,7 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
   let headPath: string;
   let basePath: string | undefined;
   let reviewPath: string | undefined;
+  let latestManagedOutcome: ManagedAgentOutcome | undefined;
   try {
     if (options.context.isPR) {
       snapshot = await preparePrAgentReview(
@@ -472,7 +484,7 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
           );
         }
       }
-      return (options.runManaged ?? runManagedAgent)({
+      const outcome = await (options.runManaged ?? runManagedAgent)({
         backend: plan.backend,
         inputs: options.inputs,
         cwd: headPath,
@@ -492,6 +504,8 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
                 );
               },
       });
+      latestManagedOutcome = outcome;
+      return outcome;
     };
 
     try {
@@ -568,6 +582,12 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
     } finally {
       await broker?.close().catch(() => {});
     }
+  } catch (error) {
+    throw new FlowRunFailure(
+      error instanceof Error ? error.message : "Flow execution failed",
+      latestManagedOutcome,
+      { cause: error },
+    );
   } finally {
     await rm(taskRoot, { recursive: true, force: true }).catch(() => {});
   }
