@@ -1886,6 +1886,7 @@ function createManagedBackend(
             ...(cliRepositoryContext === undefined
               ? {}
               : { repositoryContext: cliRepositoryContext }),
+            ...(cliFlow === undefined ? {} : { flow: cliFlow }),
           });
           diagnosticContext.session.host(
             `launch args=${JSON.stringify(cliArgs)}`,
