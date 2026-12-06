@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { validateBranchName } from "./branch";
 
 const MAX_GIT_OUTPUT_BYTES = 512 * 1024 * 1024;
@@ -60,6 +60,25 @@ function abortError(): Error {
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw abortError();
+}
+
+function isWithin(parent: string, child: string): boolean {
+  const part = relative(parent, child);
+  return (
+    part === "" ||
+    (part !== ".." && !part.startsWith(`..${sep}`) && !isAbsolute(part))
+  );
+}
+
+function safeSymlinkTarget(root: string, path: string, target: string): string {
+  if (!target || target.includes("\0") || isAbsolute(target)) {
+    fail("snapshot contains an unsafe symbolic link");
+  }
+  const resolved = resolve(dirname(path), target);
+  if (!isWithin(root, resolved)) {
+    fail("snapshot contains an unsafe symbolic link");
+  }
+  return resolved;
 }
 
 function gitPathForConfig(path: string): string {
@@ -351,6 +370,7 @@ async function prepareEmptyWorkspace(workspace: string): Promise<string> {
 async function collectWorkspaceFiles(
   workspace: string,
   selectedPaths?: ReadonlySet<string>,
+  allowSafeSymlinks = false,
 ): Promise<WorkspaceFile[]> {
   let root;
   try {
@@ -388,7 +408,14 @@ async function collectWorkspaceFiles(
       const stat = await fs.lstat(absolutePath);
 
       if (stat.isSymbolicLink()) {
-        fail("snapshot contains a symbolic link");
+        if (!allowSafeSymlinks) fail("snapshot contains a symbolic link");
+        safeSymlinkTarget(
+          workspace,
+          absolutePath,
+          await fs.readlink(absolutePath),
+        );
+        files.push({ relativePath, absolutePath, executable: false });
+        continue;
       }
       if (stat.isDirectory()) {
         await walk(absolutePath, relativePath);
@@ -460,8 +487,13 @@ async function hashWorkspaceFiles(
 async function validateExportedWorkspace(
   workspace: string,
   expected: Set<string>,
+  allowSafeSymlinks = false,
 ): Promise<void> {
-  const exported = await collectWorkspaceFiles(workspace);
+  const exported = await collectWorkspaceFiles(
+    workspace,
+    undefined,
+    allowSafeSymlinks,
+  );
   if (exported.length !== expected.size)
     fail("exported workspace did not validate");
   for (const { relativePath } of exported) {
@@ -482,6 +514,26 @@ export async function createAgentTaskWorkspace(
   baseSha: string,
   signal?: AbortSignal,
 ): Promise<void> {
+  await exportAgentTaskWorkspace(cwd, workspace, baseSha, signal, false);
+}
+
+/** Read-only snapshots may retain tracked symlinks when every target stays in scope. */
+export async function createReadOnlyAgentTaskWorkspace(
+  cwd: string,
+  workspace: string,
+  baseSha: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await exportAgentTaskWorkspace(cwd, workspace, baseSha, signal, true);
+}
+
+async function exportAgentTaskWorkspace(
+  cwd: string,
+  workspace: string,
+  baseSha: string,
+  signal: AbortSignal | undefined,
+  allowSafeSymlinks: boolean,
+): Promise<void> {
   throwIfAborted(signal);
   const repository = await resolveRepository(cwd, signal);
   const commit = await resolveBaseCommit(repository, baseSha, signal);
@@ -492,19 +544,44 @@ export async function createAgentTaskWorkspace(
     }),
   );
 
-  if (tree.some(({ mode }) => mode === "120000")) {
+  if (!allowSafeSymlinks && tree.some(({ mode }) => mode === "120000")) {
     fail("committed tree contains a symbolic link");
   }
   const files = tree.filter(({ mode }) => mode !== "160000");
   const blobs = await readBlobs(repository, files, signal);
   throwIfAborted(signal);
   const destination = await prepareEmptyWorkspace(workspace);
+  const directories = new Set<string>([destination]);
+  for (const { path } of files) {
+    let end = path.lastIndexOf("/");
+    while (end !== -1) {
+      directories.add(resolve(destination, ...path.slice(0, end).split("/")));
+      end = path.lastIndexOf("/", end - 1);
+    }
+  }
 
   for (const entry of files) {
     throwIfAborted(signal);
     const blob = blobs.get(entry.oid)!;
     const target = join(destination, ...entry.path.split("/"));
     await fs.mkdir(dirname(target), { recursive: true });
+    if (entry.mode === "120000") {
+      const targetValue = blob.toString("utf8");
+      if (!Buffer.from(targetValue, "utf8").equals(blob)) {
+        fail("committed tree contains an unsupported symbolic link target");
+      }
+      const resolvedTarget = safeSymlinkTarget(
+        destination,
+        target,
+        targetValue,
+      );
+      await fs.symlink(
+        targetValue,
+        target,
+        directories.has(resolvedTarget) ? "dir" : "file",
+      );
+      continue;
+    }
     await fs.writeFile(target, blob, {
       flag: "wx",
       mode: entry.mode === "100755" ? 0o755 : 0o644,
@@ -517,6 +594,7 @@ export async function createAgentTaskWorkspace(
   await validateExportedWorkspace(
     destination,
     new Set(files.map(({ path }) => path)),
+    allowSafeSymlinks,
   );
 }
 

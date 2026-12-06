@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -140,7 +141,7 @@ describe("materializePrReviewRepositoryContext", () => {
     );
   });
 
-  test("rejects a committed symlink before exposing a snapshot", async () => {
+  test("retains a committed symlink when its target stays in scope", async () => {
     const fixture = repository();
     const symlinkTarget = join(fixture.repo, ".symlink-target");
     writeFileSync(symlinkTarget, "AGENTS.md");
@@ -159,6 +160,37 @@ describe("materializePrReviewRepositoryContext", () => {
     const workspaceRoot = mkdtempSync(join(tmpdir(), "pr-review-workspace-"));
     roots.push(workspaceRoot);
 
+    const result = await materializePrReviewRepositoryContext({
+      snapshot: snapshot(fixture.baseSha, headSha),
+      repositoryCwd: fixture.repo,
+      workspaceRoot,
+      githubToken: "host-token",
+    });
+
+    const linkPath = join(result.headPath, "link.md");
+    expect(readlinkSync(linkPath)).toBe("AGENTS.md");
+    expect(readFileSync(linkPath, "utf8")).toBe("review rules\n");
+  });
+
+  test("rejects a committed symlink that escapes its scope", async () => {
+    const fixture = repository();
+    const symlinkTarget = join(fixture.repo, ".symlink-target");
+    writeFileSync(symlinkTarget, "../outside");
+    const blob = git(fixture.repo, ["hash-object", "-w", symlinkTarget]);
+    rmSync(symlinkTarget);
+    git(fixture.repo, [
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      "120000",
+      blob,
+      "link.md",
+    ]);
+    git(fixture.repo, ["commit", "-qm", "unsafe symlink"]);
+    const headSha = git(fixture.repo, ["rev-parse", "HEAD"]);
+    const workspaceRoot = mkdtempSync(join(tmpdir(), "pr-review-workspace-"));
+    roots.push(workspaceRoot);
+
     await expect(
       materializePrReviewRepositoryContext({
         snapshot: snapshot(fixture.baseSha, headSha),
@@ -166,8 +198,7 @@ describe("materializePrReviewRepositoryContext", () => {
         workspaceRoot,
         githubToken: "host-token",
       }),
-    ).rejects.toThrow(/symbolic link/i);
-    expect(existsSync(join(workspaceRoot, "workspace", "link.md"))).toBe(false);
+    ).rejects.toThrow(/unsafe symbolic link/i);
   });
 });
 

@@ -27,6 +27,7 @@ import { fileURLToPath } from "node:url";
 import { readActionInput } from "../base-action/src/action-inputs";
 import {
   agentCliArguments,
+  claudeCliPermissionMode,
   executeAgentCli,
   type AgentFlowCliOptions,
   type AgentRepositoryContextCliOptions,
@@ -1981,8 +1982,10 @@ function createManagedBackend(
             (record) => diagnosticContext.session.observeNativeRecord(record),
             pin.backend === "claude"
               ? {
-                  permissionMode:
-                    repositoryContext === undefined ? "auto" : "dontAsk",
+                  permissionMode: claudeCliPermissionMode(
+                    flow !== undefined,
+                    repositoryContext !== undefined,
+                  ),
                 }
               : undefined,
           );

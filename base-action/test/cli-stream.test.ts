@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import {
   agentCliArguments,
+  claudeCliPermissionMode,
   codeBuddyControlResponse,
   executeAgentCli,
   type CliBackendId,
@@ -348,6 +349,8 @@ test("answers a CodeBuddy tool request while stdin remains open", async () => {
   expect(JSON.stringify(events)).toContain("CODEBUDDY_TOOL_ALLOWED");
 });
 test("flow mode enables native tools, result MCP, and explicit resume", () => {
+  expect(claudeCliPermissionMode(true, false)).toBe("dontAsk");
+  expect(claudeCliPermissionMode(false, false)).toBe("auto");
   const flow = {
     tools: ["Read", "Glob", "Grep"],
     enableSubagents: true,
@@ -390,6 +393,7 @@ test("flow mode enables native tools, result MCP, and explicit resume", () => {
     flow,
   });
   expect(claude).not.toContain("--no-session-persistence");
+  expect(claude[claude.indexOf("--permission-mode") + 1]).toBe("dontAsk");
   expect(claude[claude.indexOf("--resume") + 1]).toBe("session-1");
   expect(claude[claude.indexOf("--tools") + 1]).toContain("Agent");
   expect(claude[claude.indexOf("--tools") + 1]).toContain("Skill");

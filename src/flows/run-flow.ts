@@ -17,7 +17,7 @@ import {
   type PrAgentReviewSnapshot,
 } from "../github/pr-agent-review";
 import { materializePrReviewRepositoryContext } from "../github/pr-review-repository-context";
-import { createAgentTaskWorkspace } from "../github/operations/agent-task-changes";
+import { createReadOnlyAgentTaskWorkspace } from "../github/operations/agent-task-changes";
 import { sanitizeContent } from "../github/utils/sanitizer";
 import type { IsolatedCliMount } from "../../base-action/src/runtime/mount-plan";
 import {
@@ -441,7 +441,7 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
         },
       ).trim();
       headPath = join(taskRoot, "scopes", "head");
-      await createAgentTaskWorkspace(
+      await createReadOnlyAgentTaskWorkspace(
         options.cwd,
         headPath,
         headSha,
