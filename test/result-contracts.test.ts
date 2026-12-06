@@ -117,6 +117,10 @@ describe("pr-review-report@1", () => {
 });
 test("enforces publisher limits before finalization", async () => {
   const diffLineIndex = createDiffLineIndex([["src/app.ts", [10, 11, 12]]]);
+  const sanitizedEmpty = prReviewReportContract.validateItem(
+    { kind: "summary", body: "<!-- hidden -->" },
+    {},
+  );
   const oversizedSummary = prReviewReportContract.validateItem(
     { kind: "summary", body: "x".repeat(16_001) },
     {},
@@ -153,6 +157,8 @@ test("enforces publisher limits before finalization", async () => {
     { diffLineIndex },
   );
 
+  expect(sanitizedEmpty.ok).toBe(false);
+  if (!sanitizedEmpty.ok) expect(sanitizedEmpty.code).toBe("invalid-item");
   expect(oversizedSummary.ok).toBe(false);
   if (!oversizedSummary.ok) expect(oversizedSummary.code).toBe("invalid-item");
   expect(oversizedFinding.ok).toBe(false);

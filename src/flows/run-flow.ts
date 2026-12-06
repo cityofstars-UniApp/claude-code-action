@@ -21,6 +21,8 @@ import { createAgentTaskWorkspace } from "../github/operations/agent-task-change
 import { sanitizeContent } from "../github/utils/sanitizer";
 import type { IsolatedCliMount } from "../../base-action/src/runtime/mount-plan";
 import {
+  readManagedAgentDiagnostics,
+  type ManagedAgentDiagnostics,
   runManagedAgent,
   type ManagedAgentOutcome,
   type ManagedFlowHomeFile,
@@ -70,11 +72,24 @@ export class FlowRunFailure extends Error {
   constructor(
     message: string,
     readonly agentOutcome: ManagedAgentOutcome | undefined,
+    readonly diagnostics: ManagedAgentDiagnostics | undefined,
     options?: ErrorOptions,
   ) {
     super(message, options);
     this.name = "FlowRunFailure";
   }
+}
+
+export function createFlowRunFailure(
+  error: unknown,
+  agentOutcome: ManagedAgentOutcome | undefined,
+): FlowRunFailure {
+  return new FlowRunFailure(
+    error instanceof Error ? error.message : "Flow execution failed",
+    agentOutcome,
+    readManagedAgentDiagnostics(error),
+    { cause: error },
+  );
 }
 
 class FlowRuntimeError extends Error {
@@ -583,11 +598,7 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
       await broker?.close().catch(() => {});
     }
   } catch (error) {
-    throw new FlowRunFailure(
-      error instanceof Error ? error.message : "Flow execution failed",
-      latestManagedOutcome,
-      { cause: error },
-    );
+    throw createFlowRunFailure(error, latestManagedOutcome);
   } finally {
     await rm(taskRoot, { recursive: true, force: true }).catch(() => {});
   }

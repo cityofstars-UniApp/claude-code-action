@@ -8,6 +8,8 @@ import {
   selectedManagedPrContext,
 } from "../src/entrypoints/run";
 import { collectActionInputs } from "../base-action/src/action-inputs";
+import { createFlowRunFailure } from "../src/flows/run-flow";
+import { attachManagedAgentDiagnostics } from "../src/managed-agent";
 import { createMockContext } from "./mockContext";
 describe("managed-only entrypoint defaults", () => {
   test("uses codex when no backend is supplied", () => {
@@ -158,5 +160,16 @@ test("collects flow_id from the composite Action environment", () => {
   ).toMatchObject({
     INPUT_FLOW_ID: "comment",
     INPUT_AGENT_BACKEND: "codex",
+  });
+});
+test("preserves diagnostics on flow failures before an outcome exists", () => {
+  const error = attachManagedAgentDiagnostics(new Error("runner failed"), {
+    directory: "/tmp/diagnostics",
+    summaryFile: "/tmp/diagnostics/summary.md",
+  });
+  const failure = createFlowRunFailure(error, undefined);
+  expect(failure.diagnostics).toEqual({
+    directory: "/tmp/diagnostics",
+    summaryFile: "/tmp/diagnostics/summary.md",
   });
 });
