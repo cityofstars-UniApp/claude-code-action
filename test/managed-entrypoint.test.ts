@@ -7,8 +7,8 @@ import {
   selectedManagedBackend,
   selectedManagedPrContext,
 } from "../src/entrypoints/run";
+import { collectActionInputs } from "../base-action/src/action-inputs";
 import { createMockContext } from "./mockContext";
-
 describe("managed-only entrypoint defaults", () => {
   test("uses codex when no backend is supplied", () => {
     expect(selectedManagedBackend({})).toBe("codex");
@@ -113,7 +113,10 @@ test("declarative flows use their own trigger paths", () => {
     eventAction: "created",
     isPR: false,
     payload: {
-      comment: { body: "@agent explain this", user: { id: 1, login: "test-actor" } },
+      comment: {
+        body: "@agent explain this",
+        user: { id: 1, login: "test-actor" },
+      },
       issue: { number: 1 },
       repository: { default_branch: "main" },
     } as never,
@@ -145,4 +148,15 @@ test("declarative flows use their own trigger paths", () => {
   expect(
     hasManagedTrigger("pr-review", undefined, "agent", reviewContext),
   ).toBe(true);
+});
+test("collects flow_id from the composite Action environment", () => {
+  expect(
+    collectActionInputs({
+      INPUT_FLOW_ID: "comment",
+      INPUT_AGENT_BACKEND: "codex",
+    }),
+  ).toMatchObject({
+    INPUT_FLOW_ID: "comment",
+    INPUT_AGENT_BACKEND: "codex",
+  });
 });

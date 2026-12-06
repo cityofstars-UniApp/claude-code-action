@@ -3,6 +3,7 @@ export type InputSource = "default" | "env" | "config" | "explicit";
 
 /** Inputs that configure the managed runner. */
 export const MANAGED_INPUT_NAMES: readonly string[] = Object.freeze([
+  "flow_id",
   "agent_backend",
   "managed_pr",
   "managed_pr_context",
