@@ -274,6 +274,7 @@ export class ResultUnixSocketBroker {
   readonly #maxFrameBytes: number;
   readonly #singleActiveConnection: boolean;
   #activeConnection: Socket | undefined;
+  #idleWaiters: Array<() => void> = [];
   readonly #server: Server;
   readonly #connections = new Set<Socket>();
   #identity: { readonly dev: number; readonly ino: number } | undefined;
@@ -309,11 +310,31 @@ export class ResultUnixSocketBroker {
       this.#activeConnection = socket;
       this.#connections.add(socket);
       socket.once("close", () => {
-        this.#connections.delete(socket);
-        if (this.#activeConnection === socket)
+        if (this.#activeConnection === socket) {
           this.#activeConnection = undefined;
+          for (const resolve of this.#idleWaiters.splice(0)) resolve();
+        }
+        this.#activeConnection = undefined;
       });
       attachJsonRpcSocket(socket, this.#handler, this.#maxFrameBytes);
+    });
+  }
+
+  async waitForIdle(timeoutMs = 2_000): Promise<boolean> {
+    if (this.#activeConnection === undefined) return true;
+    return await new Promise<boolean>((resolve) => {
+      let settled = false;
+      const finish = (idle: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        const index = this.#idleWaiters.indexOf(onIdle);
+        if (index >= 0) this.#idleWaiters.splice(index, 1);
+        resolve(idle);
+      };
+      const onIdle = () => finish(true);
+      const timer = setTimeout(() => finish(false), timeoutMs);
+      this.#idleWaiters.push(onIdle);
     });
   }
 

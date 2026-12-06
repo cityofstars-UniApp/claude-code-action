@@ -455,6 +455,7 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
       resultMcp: { serverId: "result", socketPath: socketTarget },
       ...(resume === undefined ? {} : { resume }),
     });
+    let broker: ResultUnixSocketBroker | undefined;
 
     const runTurn = async (
       resume:
@@ -463,8 +464,16 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
             readonly id: string;
           }
         | undefined,
-    ): Promise<ManagedAgentOutcome> =>
-      (options.runManaged ?? runManagedAgent)({
+    ): Promise<ManagedAgentOutcome> => {
+      if (resume !== undefined && broker !== undefined) {
+        const idle = await broker.waitForIdle();
+        if (!idle) {
+          throw new FlowRuntimeError(
+            "The previous result MCP bridge did not disconnect before resume",
+          );
+        }
+      }
+      return (options.runManaged ?? runManagedAgent)({
         backend: plan.backend,
         inputs: options.inputs,
         cwd: headPath,
@@ -485,8 +494,8 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
                 );
               },
       });
+    };
 
-    let broker: ResultUnixSocketBroker | undefined;
     try {
       if (plan.flowId === "comment") {
         const draft = new ResultDraft({
