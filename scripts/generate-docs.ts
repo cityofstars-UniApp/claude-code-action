@@ -5,6 +5,7 @@ import { actionDocsBlocks } from "./action-docs";
 import { codebuddyDocsBlocks } from "./codebuddy-docs";
 import { codexDocsBlocks } from "./codex-docs";
 import { diagnosticsDocsBlocks } from "./diagnostics-docs";
+import { flowDocsBlocks } from "./flow-docs";
 import { workflowDocsPages } from "./workflow-docs";
 import { workflowVariablesDocsBlocks } from "./workflow-variables";
 
@@ -40,6 +41,10 @@ const generatedPages: readonly GeneratedPage[] = [
   {
     path: "docs/base-action/backend/codex.md",
     blocks: codexDocsBlocks,
+  },
+  {
+    path: "flows/README.md",
+    blocks: flowDocsBlocks,
   },
   ...workflowDocsPages,
 ];

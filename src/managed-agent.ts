@@ -28,6 +28,7 @@ import { readActionInput } from "../base-action/src/action-inputs";
 import {
   agentCliArguments,
   executeAgentCli,
+  type AgentFlowCliOptions,
   type AgentRepositoryContextCliOptions,
 } from "../base-action/src/backends/cli-stream";
 import {
@@ -51,6 +52,7 @@ import {
   spawnIsolatedCli,
   type IsolatedCliProcess,
 } from "../base-action/src/runtime/isolated-cli";
+import type { IsolatedCliMount } from "../base-action/src/runtime/mount-plan";
 import {
   CODEX_GATEWAY_TOKEN_ENV,
   gatewayCliOptions,
@@ -137,6 +139,36 @@ export type ManagedAgentOutcome = AgentRunOutcome & {
   readonly diagnostics?: ManagedAgentDiagnostics;
 };
 
+export interface ManagedFlowHomeFile {
+  readonly relativePath: string;
+  readonly content: string;
+  readonly mode?: number;
+}
+
+export interface ManagedFlowResultMcp {
+  readonly serverId: string;
+  /** Path visible inside the sandbox. It must be inside a mounted scope. */
+  readonly socketPath: string;
+}
+
+export interface ManagedFlowOptions {
+  readonly taskRoot: string;
+  readonly mounts: readonly IsolatedCliMount[];
+  readonly workingDirectory: string;
+  readonly runtimeRoot: string;
+  readonly reuseRuntime: boolean;
+  readonly retainRuntime: boolean;
+  readonly nativeTools: readonly string[];
+  readonly enableSubagents: boolean;
+  readonly enableSkills: boolean;
+  readonly homeFiles: readonly ManagedFlowHomeFile[];
+  readonly resultMcp: ManagedFlowResultMcp;
+  readonly resume?: {
+    readonly backend: ManagedAgentBackend;
+    readonly id: string;
+  };
+}
+
 export interface RunManagedAgentOptions {
   readonly backend: ManagedAgentBackend;
   readonly inputs: Readonly<Record<string, string | undefined>>;
@@ -151,6 +183,7 @@ export interface RunManagedAgentOptions {
   readonly profile: ManagedAgentProfile;
   /** Final host revalidation immediately before the backend CLI is started. */
   readonly beforeModelRequest?: () => Promise<void>;
+  readonly flow?: ManagedFlowOptions;
 }
 
 export interface ManagedAgentPin {
@@ -204,6 +237,12 @@ const MAX_VERSION_OUTPUT_BYTES = 64 * 1024;
 const MANAGED_DIRECTORY = "managed-cli";
 const MANAGED_CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
 const INSTALL_POLICIES = new Set(["auto", "managed"]);
+const RESULT_STDIO_MAIN_SOURCE = fileURLToPath(
+  new URL("./mcp/result-stdio-main.ts", import.meta.url),
+);
+const RESULT_STDIO_BRIDGE_SOURCE = fileURLToPath(
+  new URL("./mcp/result-stdio-bridge.ts", import.meta.url),
+);
 const REPOSITORY_CONTEXT_SERVER_SOURCE = fileURLToPath(
   new URL("./mcp/repository-context-server.ts", import.meta.url),
 );
@@ -254,6 +293,7 @@ interface ParsedManagedOptions {
   readonly timeoutSeconds: number;
   readonly sandboxRoot?: string;
   readonly repositoryContext?: ManagedRepositoryContext;
+  readonly flow?: ManagedFlowOptions;
 }
 
 interface ManagedDiagnosticContext {
@@ -495,15 +535,17 @@ function parseManagedOptions(
     );
   }
 
-  rejectIfPresent(
-    options.inputs,
-    "resume_session",
-    "resume_session is not supported by a managed run",
-    new ContractValidationError(
-      "UNSUPPORTED_CAPABILITY",
-      "Managed runs do not support session resume",
-    ),
-  );
+  if (options.flow === undefined) {
+    rejectIfPresent(
+      options.inputs,
+      "resume_session",
+      "resume_session is not supported by a managed run",
+      new ContractValidationError(
+        "UNSUPPORTED_CAPABILITY",
+        "Managed runs do not support session resume",
+      ),
+    );
+  }
   rejectIfPresent(
     options.inputs,
     "output_schema_file",
@@ -583,6 +625,7 @@ function parseManagedOptions(
     ...(options.repositoryContext === undefined
       ? {}
       : { repositoryContext: options.repositoryContext }),
+    ...(options.flow === undefined ? {} : { flow: options.flow }),
   };
 }
 
@@ -638,6 +681,9 @@ function buildRequest(
     ...(parsed.model !== undefined ? { model: parsed.model } : {}),
     argv: [],
     timeoutSeconds: parsed.timeoutSeconds,
+    ...(parsed.flow?.resume === undefined
+      ? {}
+      : { resume: parsed.flow.resume }),
     executionFormat: "normalized-v1",
     captureNativeOutput: false,
     policy: {
@@ -1125,13 +1171,14 @@ export function claudeGatewayEnvironment(
 async function createRuntimeLayout(
   runDir: string,
   signal: AbortSignal,
+  rootOverride?: string,
 ): Promise<{
   readonly root: string;
   readonly runtimeDir: string;
   readonly home: string;
   readonly installDir: string;
 }> {
-  const root = join(runDir, MANAGED_DIRECTORY);
+  const root = rootOverride ?? join(runDir, MANAGED_DIRECTORY);
   const runtimeDir = join(root, "runtime");
   const home = join(root, "home");
   const installDir = join(root, "install");
@@ -1291,6 +1338,7 @@ function createManagedBackend(
   sandboxRoot: string | undefined,
   repositoryContext: ManagedRepositoryContext | undefined,
   beforeModelRequest: (() => Promise<void>) | undefined,
+  flow: ManagedFlowOptions | undefined,
 ): AgentBackend {
   return {
     id: pin.backend,
@@ -1316,7 +1364,11 @@ function createManagedBackend(
       assertActive(context.signal);
 
       diagnosticContext.phase = "install";
-      const layout = await createRuntimeLayout(context.runDir, context.signal);
+      const layout = await createRuntimeLayout(
+        context.runDir,
+        context.signal,
+        flow?.runtimeRoot,
+      );
       let activeCli: IsolatedCliProcess | undefined;
       let repositoryStateSource: string | undefined;
       let repositoryStateCopy: string | undefined;
@@ -1342,7 +1394,9 @@ function createManagedBackend(
             );
           }
           try {
-            await rm(layout.root, { recursive: true, force: true });
+            if (flow?.retainRuntime !== true) {
+              await rm(layout.root, { recursive: true, force: true });
+            }
           } catch (error) {
             cleanupError ??= error;
           }
@@ -1414,6 +1468,7 @@ function createManagedBackend(
 
       const entry = await resolvePackageEntry(pin, layout.runtimeDir);
       let cliRepositoryContext: AgentRepositoryContextCliOptions | undefined;
+      let cliFlow: AgentFlowCliOptions | undefined;
       if (repositoryContext !== undefined) {
         diagnosticContext.phase = "repository-mount";
         const serverPath = join(
@@ -1500,6 +1555,64 @@ function createManagedBackend(
             "repository-context tool policy could not be verified",
           );
         }
+      }
+      if (flow !== undefined) {
+        diagnosticContext.phase = "result-mcp";
+        const launcherPath = join(
+          layout.runtimeDir,
+          "result-stdio-launcher.ts",
+        );
+        const mainPath = join(layout.runtimeDir, "result-stdio-main.ts");
+        const bridgePath = join(layout.runtimeDir, "result-stdio-bridge.ts");
+        const bunfigPath = join(layout.runtimeDir, "result-stdio-bunfig.toml");
+        const tsconfigPath = join(
+          layout.runtimeDir,
+          "result-stdio-tsconfig.json",
+        );
+        try {
+          await Promise.all([
+            copyFile(REPOSITORY_CONTEXT_LAUNCHER_SOURCE, launcherPath),
+            copyFile(RESULT_STDIO_MAIN_SOURCE, mainPath),
+            copyFile(RESULT_STDIO_BRIDGE_SOURCE, bridgePath),
+            writeFile(bunfigPath, REPOSITORY_CONTEXT_BUNFIG, {
+              flag: "w",
+              mode: 0o600,
+            }),
+            writeFile(tsconfigPath, REPOSITORY_CONTEXT_TSCONFIG, {
+              flag: "w",
+              mode: 0o600,
+            }),
+          ]);
+        } catch {
+          throw installError("result MCP bridge could not be staged");
+        }
+        const approvedTools = Object.freeze([
+          `mcp__${flow.resultMcp.serverId}__submit_result`,
+          `mcp__${flow.resultMcp.serverId}__update_result`,
+        ]);
+        cliFlow = {
+          tools: flow.nativeTools,
+          enableSubagents: flow.enableSubagents,
+          enableSkills: flow.enableSkills,
+          resultMcp: {
+            serverId: flow.resultMcp.serverId,
+            command: join(layout.runtimeDir, "bin", "bun"),
+            args: [
+              "--no-env-file",
+              `--config=${bunfigPath}`,
+              `--tsconfig-override=${tsconfigPath}`,
+              launcherPath,
+              mainPath,
+              bunfigPath,
+              tsconfigPath,
+              flow.resultMcp.socketPath,
+            ],
+            approvedTools,
+          },
+          ...(flow.resume === undefined
+            ? {}
+            : { resumeSessionId: flow.resume.id }),
+        };
       }
       await probeExecutableVersion(
         entry.executablePath,
@@ -1778,22 +1891,36 @@ function createManagedBackend(
             `launch args=${JSON.stringify(cliArgs)}`,
           );
           try {
-            cli = spawnIsolatedCli({
-              workspace: sandboxRoot ?? request.cwd,
-              ...(repositoryContext === undefined
-                ? {}
-                : {
-                    workspaceTarget: "/agent",
-                    cwdTarget: "/agent/workspace",
-                  }),
-              home: layout.home,
-              runtimeDir: layout.runtimeDir,
-              command: entry.executablePath,
-              args: cliArgs,
-              env,
-              readOnly: profile === "read-only",
-              ...(entry.nodeEntry ? { node: true as const } : {}),
-            });
+            if (flow !== undefined) {
+              cli = spawnIsolatedCli({
+                taskRoot: flow.taskRoot,
+                mounts: flow.mounts,
+                cwdTarget: flow.workingDirectory,
+                home: layout.home,
+                runtimeDir: layout.runtimeDir,
+                command: entry.executablePath,
+                args: cliArgs,
+                env,
+                ...(entry.nodeEntry ? { node: true as const } : {}),
+              });
+            } else {
+              cli = spawnIsolatedCli({
+                workspace: sandboxRoot ?? request.cwd,
+                ...(repositoryContext === undefined
+                  ? {}
+                  : {
+                      workspaceTarget: "/agent",
+                      cwdTarget: "/agent/workspace",
+                    }),
+                home: layout.home,
+                runtimeDir: layout.runtimeDir,
+                command: entry.executablePath,
+                args: cliArgs,
+                env,
+                readOnly: profile === "read-only",
+                ...(entry.nodeEntry ? { node: true as const } : {}),
+              });
+            }
           } catch {
             throw backendError("Managed CLI could not be started");
           }
@@ -1807,18 +1934,25 @@ function createManagedBackend(
             credentialValue,
             pin.backend === "claude" ? request.model : undefined,
             pin.backend === "codebuddy"
-              ? repositoryContext === undefined
-                ? profile === "read-only"
-                  ? ["Read", "Glob", "Grep"]
-                  : ["Read", "Glob", "Grep", "Edit", "Write", "Bash"]
-                : [
-                    ...repositoryContext.allowedTools.flatMap((tool) => [
-                      tool,
-                      tool.replace("mcp__review_context__", ""),
-                    ]),
+              ? flow !== undefined
+                ? [
+                    ...flow.nativeTools,
+                    ...(cliFlow?.resultMcp?.approvedTools ?? []),
                     "ToolSearch",
                     "DeferExecuteTool",
                   ]
+                : repositoryContext === undefined
+                  ? profile === "read-only"
+                    ? ["Read", "Glob", "Grep"]
+                    : ["Read", "Glob", "Grep", "Edit", "Write", "Bash"]
+                  : [
+                      ...repositoryContext.allowedTools.flatMap((tool) => [
+                        tool,
+                        tool.replace("mcp__review_context__", ""),
+                      ]),
+                      "ToolSearch",
+                      "DeferExecuteTool",
+                    ]
               : undefined,
             (record) => diagnosticContext.session.observeNativeRecord(record),
             pin.backend === "claude"
@@ -1973,6 +2107,7 @@ export async function runManagedAgent(
     sandboxRoot,
     options.repositoryContext,
     options.beforeModelRequest,
+    options.flow,
   );
   const runner = createAgentRunner({ backend, platform: "linux" });
   try {

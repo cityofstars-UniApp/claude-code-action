@@ -271,26 +271,6 @@ export function buildInteractiveDefinitions(
         source: "Supported backend selector",
       };
     }
-    if (definition.name === "AGENT_PR_REVIEW_CONTEXT") {
-      return {
-        ...base,
-        input: "select" as const,
-        allowCustom: false,
-        options: [
-          {
-            value: "diff",
-            label: "Diff only (default, prompt-contained diff)",
-            source: "workflow",
-          },
-          {
-            value: "repository",
-            label: "Repository (read-only head/base/review snapshots)",
-            source: "workflow",
-          },
-        ],
-        source: "Managed PR review context selector",
-      };
-    }
     if (definition.name === "CODEBUDDY_MODEL") {
       const codebuddyChoices = buildCodeBuddyCnModelChoices();
       const options = mergeOptions(codebuddyChoices, localChoices);

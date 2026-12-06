@@ -157,32 +157,40 @@ isolatedTest("termination is bounded and idempotent", async () => {
 });
 
 isolatedTest(
-  "mounts repository review roots at stable read-only paths",
+  "mounts head, base and review as independently read-only entries",
   async () => {
     const root = mkdtempSync(join(tmpdir(), "isolated-cli-context-"));
     roots.push(root);
-    const sandboxRoot = join(root, "sandbox");
-    const home = join(root, "home");
-    const runtimeDir = join(root, "runtime");
-    mkdirSync(join(sandboxRoot, "workspace"), { recursive: true });
-    mkdirSync(join(sandboxRoot, "base"), { recursive: true });
-    mkdirSync(join(sandboxRoot, "review"), { recursive: true });
+    const taskRoot = join(root, "task");
+    const head = join(taskRoot, "head");
+    const base = join(taskRoot, "base");
+    const review = join(taskRoot, "review");
+    const home = join(taskRoot, "home");
+    const runtimeDir = join(taskRoot, "runtime");
+    mkdirSync(head, { recursive: true });
+    mkdirSync(base, { recursive: true });
+    mkdirSync(review, { recursive: true });
+    mkdirSync(join(head, ".git"), { recursive: true });
     mkdirSync(home);
     mkdirSync(runtimeDir);
-    writeFileSync(join(sandboxRoot, "workspace", "file.txt"), "head\n");
-    writeFileSync(join(sandboxRoot, "base", "file.txt"), "base\n");
-    writeFileSync(join(sandboxRoot, "review", "changes.diff"), "+head\n");
+    writeFileSync(join(head, "file.txt"), "head\n");
+    writeFileSync(join(base, "file.txt"), "base\n");
+    writeFileSync(join(review, "changes.diff"), "+head\n");
+    writeFileSync(join(head, ".git", "HEAD"), "host-secret\n");
     const command = join(runtimeDir, "context-check.sh");
     writeFileSync(
       command,
       `#!/bin/sh
 set -eu
-[ "$PWD" = "/agent/workspace" ]
-[ "$(cat /agent/workspace/file.txt)" = "head" ]
+[ "$PWD" = "/agent/head" ]
+[ "$(cat /agent/head/file.txt)" = "head" ]
 [ "$(cat /agent/base/file.txt)" = "base" ]
 grep -q '^+head$' /agent/review/changes.diff
-if (printf no > /agent/base/write-fail) 2>/dev/null; then exit 41; fi
-if (printf no > /agent/review/write-fail) 2>/dev/null; then exit 42; fi
+[ ! -e /agent/head/.git/HEAD ]
+[ ! -e /agent/unselected ]
+if (printf no > /agent/head/write-fail) 2>/dev/null; then exit 41; fi
+if (printf no > /agent/base/write-fail) 2>/dev/null; then exit 42; fi
+if (printf no > /agent/review/write-fail) 2>/dev/null; then exit 43; fi
 printf context-ok
 `,
       { mode: 0o755 },
@@ -190,22 +198,81 @@ printf context-ok
     chmodSync(command, 0o755);
 
     const child = spawnIsolatedCli({
-      workspace: sandboxRoot,
-      workspaceTarget: "/agent",
-      cwdTarget: "/agent/workspace",
+      taskRoot,
+      mounts: [
+        { scope: "head", source: head, target: "/agent/head", readOnly: true },
+        { scope: "base", source: base, target: "/agent/base", readOnly: true },
+        {
+          scope: "review",
+          source: review,
+          target: "/agent/review",
+          readOnly: true,
+        },
+      ],
+      cwdTarget: "/agent/head",
       home,
       runtimeDir,
       command,
       args: [],
       env: {},
-      readOnly: true,
     });
     const stdout = text(child.process.stdout);
     const stderr = text(child.process.stderr);
     expect(await child.exited).toEqual({ code: 0, signal: null });
     expect(await stdout).toBe("context-ok");
     expect(await stderr).toBe("");
-    expect(existsSync(join(sandboxRoot, "base", "write-fail"))).toBe(false);
-    expect(existsSync(join(sandboxRoot, "review", "write-fail"))).toBe(false);
+    expect(existsSync(join(head, "write-fail"))).toBe(false);
+    expect(existsSync(join(base, "write-fail"))).toBe(false);
+    expect(existsSync(join(review, "write-fail"))).toBe(false);
   },
 );
+
+isolatedTest("mounts a worktree as the sole writable entry", async () => {
+  const root = mkdtempSync(join(tmpdir(), "isolated-cli-worktree-"));
+  roots.push(root);
+  const taskRoot = join(root, "task");
+  const worktree = join(taskRoot, "worktree");
+  const home = join(taskRoot, "home");
+  const runtimeDir = join(taskRoot, "runtime");
+  mkdirSync(worktree, { recursive: true });
+  mkdirSync(home);
+  mkdirSync(runtimeDir);
+  const command = join(runtimeDir, "worktree-check.sh");
+  writeFileSync(
+    command,
+    `#!/bin/sh
+set -eu
+[ "$PWD" = "/agent/worktree" ]
+printf sandbox-write > /agent/worktree/write-ok
+[ ! -e /agent/base ]
+[ ! -e /agent/review ]
+printf worktree-ok
+`,
+    { mode: 0o755 },
+  );
+  chmodSync(command, 0o755);
+
+  const child = spawnIsolatedCli({
+    taskRoot,
+    mounts: [
+      {
+        scope: "worktree",
+        source: worktree,
+        target: "/agent/worktree",
+        readOnly: false,
+      },
+    ],
+    cwdTarget: "/agent/worktree",
+    home,
+    runtimeDir,
+    command,
+    args: [],
+    env: {},
+  });
+  const stdout = text(child.process.stdout);
+  const stderr = text(child.process.stderr);
+  expect(await child.exited).toEqual({ code: 0, signal: null });
+  expect(await stdout).toBe("worktree-ok");
+  expect(await stderr).toBe("");
+  expect(existsSync(join(worktree, "write-ok"))).toBe(true);
+});

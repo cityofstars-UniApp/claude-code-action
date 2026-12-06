@@ -36,6 +36,95 @@ export interface AgentCliProcess {
   terminate: () => Promise<void>;
 }
 
+export interface AgentManagedMcpCliOptions {
+  readonly serverId: string;
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly approvedTools: readonly string[];
+}
+
+export interface AgentFlowCliOptions {
+  readonly tools: readonly string[];
+  readonly enableSubagents: boolean;
+  readonly enableSkills: boolean;
+  readonly resultMcp?: AgentManagedMcpCliOptions;
+  readonly resumeSessionId?: string;
+}
+
+function flowMcpConfiguration(options: AgentFlowCliOptions): string {
+  const server = options.resultMcp;
+  if (!server) return '{"mcpServers":{}}';
+  return JSON.stringify({
+    mcpServers: {
+      [server.serverId]: {
+        type: "stdio",
+        command: server.command,
+        args: [...server.args],
+        env: {},
+      },
+    },
+  });
+}
+
+function flowNativeTools(options: AgentFlowCliOptions): string[] {
+  const tools = new Set(options.tools);
+  if (options.enableSubagents) tools.add("Agent");
+  if (options.enableSkills) tools.add("Skill");
+  return [...tools];
+}
+
+function codexFlowOverrides(options: AgentFlowCliOptions): string[] {
+  const overrides: [string, string][] = [
+    ["web_search", '"disabled"'],
+    ["tools.web_search", "false"],
+    ["tools.update_plan.enabled", "false"],
+    ["tools.experimental_request_user_input.enabled", "false"],
+    ["project_doc_max_bytes", "0"],
+    ["features.view_image", "false"],
+    ["features.sleep_tool", "false"],
+    ["features.codex_hooks", "false"],
+    ["features.apps", "false"],
+    ["features.plugins", "false"],
+    ["features.memory_tool", "false"],
+    ["features.standalone_web_search", "false"],
+    ["features.shell_tool", "true"],
+    ["features.unified_exec", "true"],
+    ["features.collab", options.enableSubagents ? "true" : "false"],
+    ["features.multi_agent_v2", options.enableSubagents ? "true" : "false"],
+    ["agents.enabled", options.enableSubagents ? "true" : "false"],
+  ];
+  const server = options.resultMcp;
+  if (server) {
+    overrides.push(
+      [`mcp_servers.${server.serverId}.command`, tomlString(server.command)],
+      [
+        `mcp_servers.${server.serverId}.args`,
+        `[${server.args.map(tomlString).join(",")}]`,
+      ],
+      [`mcp_servers.${server.serverId}.cwd`, '"/agent/workspace"'],
+      [`mcp_servers.${server.serverId}.enabled`, "true"],
+      [`mcp_servers.${server.serverId}.required`, "true"],
+      [`mcp_servers.${server.serverId}.startup_readiness`, '"connection"'],
+      [`mcp_servers.${server.serverId}.startup_timeout_sec`, "10"],
+      [`mcp_servers.${server.serverId}.tool_timeout_sec`, "20"],
+      [
+        `mcp_servers.${server.serverId}.default_tools_approval_mode`,
+        '"approve"',
+      ],
+      [
+        `mcp_servers.${server.serverId}.enabled_tools`,
+        JSON.stringify(
+          server.approvedTools.map((tool) =>
+            tool.replace(`mcp__${server.serverId}__`, ""),
+          ),
+        ),
+      ],
+      [`mcp_servers.${server.serverId}.env_vars`, "[]"],
+    );
+  }
+  return overrides.flatMap(([key, value]) => ["-c", `${key}=${value}`]);
+}
+
 export function agentCliArguments(
   backend: CliBackendId,
   {
@@ -43,25 +132,34 @@ export function agentCliArguments(
     readOnly,
     codexConfigOverrides = [],
     repositoryContext,
+    flow,
   }: {
     model?: string;
     readOnly: boolean;
     codexConfigOverrides?: readonly string[];
     repositoryContext?: AgentRepositoryContextCliOptions;
+    flow?: AgentFlowCliOptions;
   },
 ): string[] {
   if (backend === "codex") {
+    const execution = flow?.resumeSessionId
+      ? ["exec", "resume", flow.resumeSessionId]
+      : ["exec"];
     return [
       "--ask-for-approval",
       "never",
-      "exec",
+      ...execution,
       "--json",
-      "--ephemeral",
+      ...(flow ? [] : ["--ephemeral"]),
       "--ignore-user-config",
       "--ignore-rules",
       "--skip-git-repo-check",
-      "--sandbox",
-      readOnly ? "read-only" : "workspace-write",
+      ...(flow?.resumeSessionId
+        ? [
+            "-c",
+            `sandbox_mode=${readOnly ? '"read-only"' : '"workspace-write"'}`,
+          ]
+        : ["--sandbox", readOnly ? "read-only" : "workspace-write"]),
       ...(repositoryContext
         ? [
             ...(
@@ -132,6 +230,7 @@ export function agentCliArguments(
             ).flatMap(([key, value]) => ["-c", `${key}=${value}`]),
           ]
         : []),
+      ...(flow ? codexFlowOverrides(flow) : []),
       ...(model ? ["--model", model] : []),
       ...codexConfigOverrides,
       ...(repositoryContext
@@ -152,12 +251,19 @@ export function agentCliArguments(
     ];
   }
   if (backend === "claude") {
-    const tools = repositoryContext
-      ? ""
-      : readOnly
-        ? "Read,Glob,Grep,Agent"
-        : "Read,Glob,Grep,Edit,Write,Bash,Agent";
-    const allowedTools = repositoryContext?.approvedTools.join(",");
+    const tools = flow
+      ? flowNativeTools(flow).join(",")
+      : repositoryContext
+        ? ""
+        : readOnly
+          ? "Read,Glob,Grep,Agent"
+          : "Read,Glob,Grep,Edit,Write,Bash,Agent";
+    const flowAllowed = flow
+      ? [...flowNativeTools(flow), ...(flow.resultMcp?.approvedTools ?? [])]
+      : [];
+    const allowedTools = flow
+      ? flowAllowed.join(",")
+      : repositoryContext?.approvedTools.join(",");
     if (!model) throw new Error("Managed Claude requires an explicit model");
     return [
       "--print",
@@ -166,36 +272,56 @@ export function agentCliArguments(
       "stream-json",
       "--input-format",
       "stream-json",
-      "--no-session-persistence",
+      ...(flow ? [] : ["--no-session-persistence"]),
       "--strict-mcp-config",
       "--mcp-config",
-      repositoryContext?.mcpConfig ?? '{"mcpServers":{}}',
+      flow
+        ? flowMcpConfiguration(flow)
+        : (repositoryContext?.mcpConfig ?? '{"mcpServers":{}}'),
       "--setting-sources",
       "user",
       "--permission-mode",
-      repositoryContext ? "dontAsk" : "auto",
+      flow || repositoryContext ? "dontAsk" : "auto",
       "--tools",
       tools,
       ...(allowedTools ? ["--allowedTools", allowedTools] : []),
       ...(repositoryContext
         ? ["--disallowedTools", "Agent,Task,EndConversation,ToolSearch"]
         : []),
+      ...(flow?.resumeSessionId ? ["--resume", flow.resumeSessionId] : []),
       "--model",
       model,
     ];
   }
+  const flowTools = flow ? flowNativeTools(flow) : [];
   const repositoryTools = repositoryContext
     ? [...repositoryContext.approvedTools, "ToolSearch", "DeferExecuteTool"]
     : [];
-  const tools = repositoryContext
-    ? "ToolSearch,DeferExecuteTool"
-    : readOnly
-      ? "Read,Glob,Grep"
-      : "Read,Glob,Grep,Edit,Write,Bash";
-  const allowedTools = repositoryContext ? repositoryTools.join(",") : tools;
+  const tools = flow
+    ? [...flowTools, "ToolSearch", "DeferExecuteTool"].join(",")
+    : repositoryContext
+      ? "ToolSearch,DeferExecuteTool"
+      : readOnly
+        ? "Read,Glob,Grep"
+        : "Read,Glob,Grep,Edit,Write,Bash";
+  const allowedTools = flow
+    ? [
+        ...flowTools,
+        ...(flow.resultMcp?.approvedTools ?? []),
+        "ToolSearch",
+        "DeferExecuteTool",
+      ].join(",")
+    : repositoryContext
+      ? repositoryTools.join(",")
+      : tools;
+  const mcpConfig = flow
+    ? flowMcpConfiguration(flow)
+    : repositoryContext?.mcpConfig;
   const settings = JSON.stringify({
     sandbox: { enabled: false },
-    ...(repositoryContext ? { permissions: { allow: repositoryTools } } : {}),
+    ...(repositoryContext || flow
+      ? { permissions: { allow: allowedTools.split(",").filter(Boolean) } }
+      : {}),
   });
   return [
     "--print",
@@ -204,20 +330,25 @@ export function agentCliArguments(
     "stream-json",
     "--input-format",
     "stream-json",
-    "--no-session-persistence",
+    ...(flow ? [] : ["--no-session-persistence"]),
     "--strict-mcp-config",
-    ...(repositoryContext ? ["--mcp-config", repositoryContext.mcpConfig] : []),
+    ...(mcpConfig ? ["--mcp-config", mcpConfig] : []),
     "--setting-sources",
     "user",
     "--settings",
     settings,
     "--permission-mode",
-    repositoryContext ? "dontAsk" : readOnly ? "default" : "acceptEdits",
+    flow || repositoryContext
+      ? "dontAsk"
+      : readOnly
+        ? "default"
+        : "acceptEdits",
     "--tools",
     tools,
     "--allowedTools",
     allowedTools,
     ...(repositoryContext ? ["--disallowedTools", "Agent,Task"] : []),
+    ...(flow?.resumeSessionId ? ["--resume", flow.resumeSessionId] : []),
     ...(model ? ["--model", model] : []),
   ];
 }
