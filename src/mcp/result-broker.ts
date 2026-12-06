@@ -263,6 +263,8 @@ export async function handleJsonRpcLine(
 export interface ResultUnixSocketBrokerOptions {
   readonly socketPath: string;
   readonly handler: ResultJsonRpcHandler;
+  /** Reject direct extra connections while the CLI stdio bridge is active. */
+  readonly singleActiveConnection?: boolean;
   readonly maxFrameBytes?: number;
 }
 
@@ -270,6 +272,8 @@ export class ResultUnixSocketBroker {
   readonly socketPath: string;
   readonly #handler: ResultJsonRpcHandler;
   readonly #maxFrameBytes: number;
+  readonly #singleActiveConnection: boolean;
+  #activeConnection: Socket | undefined;
   readonly #server: Server;
   readonly #connections = new Set<Socket>();
   #identity: { readonly dev: number; readonly ino: number } | undefined;
@@ -291,11 +295,24 @@ export class ResultUnixSocketBroker {
     }
     this.socketPath = options.socketPath;
     this.#handler = options.handler;
+    this.#singleActiveConnection = options.singleActiveConnection !== false;
     this.#maxFrameBytes =
       options.maxFrameBytes ?? DEFAULT_MAX_JSONRPC_FRAME_BYTES;
     this.#server = createServer((socket) => {
+      if (
+        this.#singleActiveConnection &&
+        this.#activeConnection !== undefined
+      ) {
+        socket.destroy();
+        return;
+      }
+      this.#activeConnection = socket;
       this.#connections.add(socket);
-      socket.once("close", () => this.#connections.delete(socket));
+      socket.once("close", () => {
+        this.#connections.delete(socket);
+        if (this.#activeConnection === socket)
+          this.#activeConnection = undefined;
+      });
       attachJsonRpcSocket(socket, this.#handler, this.#maxFrameBytes);
     });
   }
