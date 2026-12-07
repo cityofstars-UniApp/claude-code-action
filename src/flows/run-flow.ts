@@ -32,7 +32,7 @@ import { compileFlow, type ExecutionPlan } from "./compiler";
 import {
   ResultJsonRpcHandler,
   ResultUnixSocketBroker,
-  allowMainResultCaller,
+  createResultCallerAuthorizer,
 } from "../mcp/result-broker";
 import {
   commentReplyContract,
@@ -545,7 +545,7 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
         broker = new ResultUnixSocketBroker({
           socketPath,
           handler: new ResultJsonRpcHandler(draft, {
-            authorize: allowMainResultCaller,
+            authorize: createResultCallerAuthorizer(plan.backend),
           }),
         });
         await broker.start();
@@ -584,7 +584,7 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
       broker = new ResultUnixSocketBroker({
         socketPath,
         handler: new ResultJsonRpcHandler(draft, {
-          authorize: allowMainResultCaller,
+          authorize: createResultCallerAuthorizer(plan.backend),
         }),
       });
       await broker.start();

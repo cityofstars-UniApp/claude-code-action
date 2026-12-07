@@ -67,51 +67,61 @@ export interface ResultToolSuccess {
 
 export type ResultJsonRpcHandlerResult = JsonRpcResponse | undefined;
 
+export type ResultMcpBackend = "codex" | "claude" | "codebuddy";
+
+export type ResultCallerAuthorizer = (request: JsonRpcRequest) => boolean;
+
 function callerThreadSource(request: JsonRpcRequest): string | undefined {
   if (!isRecord(request.params)) return undefined;
-  const argumentsValue = isRecord(request.params.arguments)
-    ? request.params.arguments
+  if (!isRecord(request.params._meta)) return undefined;
+  const codexMetadata = request.params._meta["x-codex-turn-metadata"];
+  if (!isRecord(codexMetadata)) return undefined;
+  return typeof codexMetadata.thread_source === "string"
+    ? codexMetadata.thread_source
     : undefined;
-  const metadataCandidates = [
-    request.params._meta,
-    argumentsValue?._meta,
-    request.params.metadata,
-  ];
-  for (const metadata of metadataCandidates) {
-    if (!isRecord(metadata)) continue;
-    const codexMetadata = metadata["x-codex-turn-metadata"];
-    if (
-      isRecord(codexMetadata) &&
-      typeof codexMetadata.thread_source === "string"
-    ) {
-      return codexMetadata.thread_source;
-    }
-    if (typeof metadata.thread_source === "string") {
-      return metadata.thread_source;
-    }
-  }
-  return undefined;
 }
 
-/** Codex marks child turns as `subagent`; absent metadata remains compatible. */
-export function allowMainResultCaller(request: JsonRpcRequest): boolean {
-  return callerThreadSource(request) !== "subagent";
+/**
+ * Codex transport metadata identifies the originating thread. Only the main
+ * user turn may mutate the host-owned draft; missing and unknown values fail
+ * closed.
+ */
+export function allowCodexMainResultCaller(request: JsonRpcRequest): boolean {
+  return callerThreadSource(request) === "user";
+}
+
+/**
+ * Claude and CodeBuddy do not emit Codex thread metadata. Their subagents are
+ * denied the result tools by host-generated agent configuration.
+ */
+export function allowNativeSubagentFilteredResultCaller(
+  _request: JsonRpcRequest,
+): boolean {
+  return true;
+}
+
+export function createResultCallerAuthorizer(
+  backend: ResultMcpBackend,
+): ResultCallerAuthorizer {
+  return backend === "codex"
+    ? allowCodexMainResultCaller
+    : allowNativeSubagentFilteredResultCaller;
 }
 
 export interface ResultJsonRpcHandlerOptions {
-  readonly authorize?: (request: JsonRpcRequest) => boolean;
+  readonly authorize?: ResultCallerAuthorizer;
 }
 
 export class ResultJsonRpcHandler {
   readonly #draft: ResultDraftLike;
-  readonly #authorize: (request: JsonRpcRequest) => boolean;
+  readonly #authorize: ResultCallerAuthorizer;
 
   constructor(
     draft: ResultDraftLike,
     options: ResultJsonRpcHandlerOptions = {},
   ) {
     this.#draft = draft;
-    this.#authorize = options.authorize ?? (() => true);
+    this.#authorize = options.authorize ?? (() => false);
   }
 
   async handle(request: unknown): Promise<ResultJsonRpcHandlerResult> {

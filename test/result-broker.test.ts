@@ -10,7 +10,8 @@ import {
   ResultUnixSocketBroker,
   SUBMIT_RESULT_TOOL_NAME,
   UPDATE_RESULT_TOOL_NAME,
-  allowMainResultCaller,
+  allowCodexMainResultCaller,
+  createResultCallerAuthorizer,
   handleJsonRpcLine,
   type JsonRpcResponse,
 } from "../src/mcp/result-broker";
@@ -30,7 +31,12 @@ function fixture() {
     itemContext: undefined,
     resultContext: undefined,
   });
-  return { draft, handler: new ResultJsonRpcHandler(draft) };
+  return {
+    draft,
+    handler: new ResultJsonRpcHandler(draft, {
+      authorize: createResultCallerAuthorizer("claude"),
+    }),
+  };
 }
 
 function responseResult(response: JsonRpcResponse | undefined): unknown {
@@ -51,6 +57,35 @@ function callResult(response: JsonRpcResponse | undefined): {
   return responseResult(response) as ReturnType<typeof callResult>;
 }
 
+test("result JSON-RPC handler denies mutations without an authorizer", async () => {
+  const draft = new ResultDraft({
+    contract: commentReplyContract,
+    itemContext: undefined,
+    resultContext: undefined,
+  });
+  const handler = new ResultJsonRpcHandler(draft);
+  const denied = callResult(
+    await handler.handle({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: SUBMIT_RESULT_TOOL_NAME,
+        arguments: {
+          requestId: "untrusted",
+          item: { kind: "reply", body: "must not be written" },
+        },
+        _meta: {
+          "x-codex-turn-metadata": { thread_source: "user" },
+        },
+      },
+    }),
+  );
+
+  expect(denied.isError).toBe(true);
+  expect(denied.structuredContent.error?.code).toBe("forbidden");
+  expect(draft.entryCount).toBe(0);
+});
 describe("result JSON-RPC handler", () => {
   test("advertises only submit_result and update_result", async () => {
     const { handler } = fixture();
@@ -209,52 +244,120 @@ test.skipIf(process.platform === "win32")(
   },
   10_000,
 );
-test("result broker rejects Codex subagent writes at the host boundary", async () => {
+test("Codex result authorization requires trusted outer user metadata", async () => {
   const draft = new ResultDraft({
     contract: commentReplyContract,
     itemContext: undefined,
     resultContext: undefined,
   });
   const handler = new ResultJsonRpcHandler(draft, {
-    authorize: allowMainResultCaller,
+    authorize: createResultCallerAuthorizer("codex"),
   });
-  const denied = callResult(
-    await handler.handle({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: {
-        name: SUBMIT_RESULT_TOOL_NAME,
-        arguments: {
-          requestId: "child",
-          item: { kind: "reply", body: "child result" },
-        },
-        _meta: {
-          "x-codex-turn-metadata": { thread_source: "subagent" },
-        },
+  const request = (id: number, metadata: Record<string, unknown> = {}) => ({
+    jsonrpc: "2.0" as const,
+    id,
+    method: "tools/call",
+    params: {
+      name: SUBMIT_RESULT_TOOL_NAME,
+      arguments: {
+        requestId: `request-${id}`,
+        item: { kind: "reply", body: `result-${id}` },
       },
-    }),
-  );
+      ...metadata,
+    },
+  });
+
   const allowed = callResult(
-    await handler.handle({
-      jsonrpc: "2.0",
-      id: 2,
-      method: "tools/call",
-      params: {
-        name: SUBMIT_RESULT_TOOL_NAME,
-        arguments: {
-          requestId: "main",
-          item: { kind: "reply", body: "main result" },
-        },
+    await handler.handle(
+      request(1, {
         _meta: {
           "x-codex-turn-metadata": { thread_source: "user" },
         },
+      }),
+    ),
+  );
+  const deniedRequests = [
+    request(2),
+    request(3, {
+      _meta: {
+        "x-codex-turn-metadata": { thread_source: "subagent" },
       },
     }),
-  );
+    request(4, {
+      _meta: {
+        "x-codex-turn-metadata": { thread_source: "guardian_review" },
+      },
+    }),
+    request(5, {
+      _meta: {
+        "x-codex-turn-metadata": { thread_source: "unknown" },
+      },
+    }),
+    request(6, {
+      arguments: {
+        requestId: "arguments-meta",
+        item: { kind: "reply", body: "spoofed arguments metadata" },
+        _meta: { thread_source: "user" },
+      },
+    }),
+    request(7, {
+      metadata: { thread_source: "user" },
+    }),
+    request(8, {
+      _meta: { thread_source: "user" },
+    }),
+  ];
 
-  expect(denied.isError).toBe(true);
-  expect(denied.structuredContent.error?.code).toBe("forbidden");
+  for (const deniedRequest of deniedRequests) {
+    const denied = callResult(await handler.handle(deniedRequest));
+    expect(denied.isError).toBe(true);
+    expect(denied.structuredContent.error?.code).toBe("forbidden");
+  }
+
   expect(allowed.isError).toBe(false);
   expect(draft.entryCount).toBe(1);
+});
+
+test("Codex result authorization accepts only the user thread source", () => {
+  const request = (metadata: unknown) => ({
+    jsonrpc: "2.0" as const,
+    id: 1,
+    method: "tools/call",
+    params: { _meta: metadata },
+  });
+
+  expect(
+    allowCodexMainResultCaller(
+      request({ "x-codex-turn-metadata": { thread_source: "user" } }),
+    ),
+  ).toBe(true);
+  for (const metadata of [
+    undefined,
+    {},
+    { "x-codex-turn-metadata": {} },
+    { "x-codex-turn-metadata": { thread_source: "subagent" } },
+    { "x-codex-turn-metadata": { thread_source: "guardian_review" } },
+    { "x-codex-turn-metadata": { thread_source: "other" } },
+    { "x-codex-turn-metadata": { thread_source: 1 } },
+    { thread_source: "user" },
+  ]) {
+    expect(allowCodexMainResultCaller(request(metadata))).toBe(false);
+  }
+});
+
+test("Claude and CodeBuddy do not inspect model-supplied thread metadata", () => {
+  const request = {
+    jsonrpc: "2.0" as const,
+    id: 1,
+    method: "tools/call",
+    params: {
+      arguments: {
+        _meta: { thread_source: "subagent" },
+      },
+      metadata: { thread_source: "subagent" },
+    },
+  };
+
+  expect(createResultCallerAuthorizer("claude")(request)).toBe(true);
+  expect(createResultCallerAuthorizer("codebuddy")(request)).toBe(true);
 });
