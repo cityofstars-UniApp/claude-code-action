@@ -747,6 +747,53 @@ if (process.platform === "linux") {
   );
 }
 
+if (process.platform === "linux") {
+  test.skipIf(!isolationAvailable && !isolationRequired)(
+    "runFlow publishes a valid first-turn result without resume",
+    async () => {
+      assertIsolationAvailable();
+      const fixture = flowFixture();
+      let captured: ManagedFlowOptions | undefined;
+      let turns = 0;
+
+      const result = await runFlow({
+        root: resolve(import.meta.dir, ".."),
+        flowId: "comment",
+        settings: fixture.settings,
+        inputs: {},
+        context: fixture.context,
+        octokit: fixture.octokit,
+        githubToken: "host-token",
+        cwd: fixture.repo,
+        tempRoot: fixture.tempRoot,
+        signal: new AbortController().signal,
+        runManaged: async (request) => {
+          turns += 1;
+          captured = request.flow;
+          if (!captured) throw new Error("flow options were not supplied");
+          expect(captured.resume).toBeUndefined();
+          expectFixedIpcFlow(captured);
+          expect(fixture.comments).toEqual([]);
+
+          const client = startSandboxResultClient(captured, "submit");
+          await awaitSandboxClient(client);
+          expect(client.stdout.text).toContain("SUBMITTED");
+          return successfulOutcome("single-turn-run");
+        },
+      });
+
+      expect(turns).toBe(1);
+      expect(result.resultStatus).toBe("valid");
+      expect(result.publicationStatus).toBe("published");
+      expect(result.resumeCount).toBe(0);
+      expect(result.agentOutcome.runId).toBe("single-turn-run");
+      expect(fixture.comments).toEqual(["Validated reply."]);
+      expect(captured).toBeDefined();
+      expect(existsSync(captured!.taskRoot)).toBe(false);
+    },
+    30_000,
+  );
+}
 if (process.platform !== "win32") {
   test("runFlow rejects resume while the previous trusted result connection is open", async () => {
     const fixture = flowFixture();
