@@ -16,6 +16,13 @@ import {
   probeIsolatedCli,
   spawnIsolatedCli,
 } from "../src/runtime/isolated-cli";
+import {
+  RESULT_IPC_DIRECTORY_NAME,
+  RESULT_IPC_MOUNT_TARGET,
+  RESULT_IPC_SCOPE,
+  RESULT_SOCKET_NAME,
+  RESULT_SOCKET_TARGET,
+} from "../src/runtime/result-ipc-contract";
 
 const hasBwrap =
   process.platform === "linux" &&
@@ -285,19 +292,22 @@ isolatedTest(
     roots.push(root);
     const taskRoot = join(root, "task");
     const head = join(taskRoot, "head");
-    const ipc = join(taskRoot, "ipc");
+    const ipc = join(taskRoot, RESULT_IPC_DIRECTORY_NAME);
     const home = join(taskRoot, "home");
     const runtimeDir = join(taskRoot, "runtime");
     mkdirSync(join(head, ".agent-ipc"), { recursive: true });
     mkdirSync(ipc, { recursive: true });
     mkdirSync(home);
     mkdirSync(runtimeDir);
-    writeFileSync(join(head, ".agent-ipc", "result.sock"), "snapshot file\n");
+    writeFileSync(
+      join(head, ".agent-ipc", RESULT_SOCKET_NAME),
+      "snapshot file\n",
+    );
 
     const server = createServer((socket) => socket.end("connected\n"));
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
-      server.listen(join(ipc, "result.sock"), resolve);
+      server.listen(join(ipc, RESULT_SOCKET_NAME), resolve);
     });
 
     try {
@@ -307,11 +317,11 @@ isolatedTest(
         `#!/bin/sh
 set -eu
 [ "$PWD" = "/agent/head" ]
-[ -S /agent/ipc/result.sock ]
-python3 -c 'import socket; s=socket.socket(socket.AF_UNIX); s.connect("/agent/ipc/result.sock"); assert s.recv(16)==b"connected\\n"'
-[ ! -S /agent/head/.agent-ipc/result.sock ]
-[ ! -e /agent/ipc/extra ]
-if (printf no > /agent/ipc/write-fail) 2>/dev/null; then exit 41; fi
+[ -S ${RESULT_SOCKET_TARGET} ]
+python3 -c 'import socket; s=socket.socket(socket.AF_UNIX); s.connect("${RESULT_SOCKET_TARGET}"); assert s.recv(16)==b"connected\\n"'
+[ ! -S /agent/head/.agent-ipc/${RESULT_SOCKET_NAME} ]
+[ ! -e ${RESULT_IPC_MOUNT_TARGET}/extra ]
+if (printf no > ${RESULT_IPC_MOUNT_TARGET}/write-fail) 2>/dev/null; then exit 41; fi
 printf ipc-ok
 `,
         { mode: 0o755 },
@@ -327,7 +337,12 @@ printf ipc-ok
             target: "/agent/head",
             readOnly: true,
           },
-          { scope: "ipc", source: ipc, target: "/agent/ipc", readOnly: true },
+          {
+            scope: RESULT_IPC_SCOPE,
+            source: ipc,
+            target: RESULT_IPC_MOUNT_TARGET,
+            readOnly: true,
+          },
         ],
         cwdTarget: "/agent/head",
         home,

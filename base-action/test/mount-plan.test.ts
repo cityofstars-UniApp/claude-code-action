@@ -8,6 +8,10 @@ import {
   type IsolatedCliMount,
   type IsolatedCliMountScope,
 } from "../src/runtime/mount-plan";
+import {
+  RESULT_IPC_MOUNT_TARGET,
+  RESULT_IPC_SCOPE,
+} from "../src/runtime/result-ipc-contract";
 
 const roots: string[] = [];
 
@@ -210,7 +214,7 @@ test("requires cwd to exactly match a mount target", () => {
   ).toThrow("Invalid isolated CLI mount plan");
 });
 
-test("enforces scope permissions and exclusive worktree mode", () => {
+test("enforces scope permissions and worktree scope combinations", () => {
   const { taskRoot } = fixture();
   const head = mount("head", join(taskRoot, "head"));
   const worktree = mount("worktree", join(taskRoot, "worktree"));
@@ -235,6 +239,14 @@ test("enforces scope permissions and exclusive worktree mode", () => {
     resolveMountPlan({
       taskRoot,
       cwdTarget: "/agent/worktree",
+      mounts: [worktree, head],
+    }),
+  ).toThrow("Invalid isolated CLI mount plan");
+
+  expect(() =>
+    resolveMountPlan({
+      taskRoot,
+      cwdTarget: "/agent/worktree",
       mounts: [worktree, mount("base", join(taskRoot, "base"))],
     }),
   ).toThrow("Invalid isolated CLI mount plan");
@@ -248,21 +260,43 @@ test("enforces scope permissions and exclusive worktree mode", () => {
   ).toThrow("Invalid isolated CLI mount plan");
 });
 
+test("accepts a worktree with only the fixed read-only IPC mount", () => {
+  const { taskRoot } = fixture();
+  const worktree = mount("worktree", join(taskRoot, "worktree"));
+  const ipc = mount(RESULT_IPC_SCOPE, join(taskRoot, "ipc"));
+  const plan = resolveMountPlan({
+    taskRoot,
+    cwdTarget: "/agent/worktree",
+    mounts: [worktree, ipc],
+  });
+
+  expect(plan.mounts.map((entry) => entry.scope)).toEqual([
+    "worktree",
+    RESULT_IPC_SCOPE,
+  ]);
+  expect(plan.mounts.find((entry) => entry.scope === RESULT_IPC_SCOPE)).toEqual(
+    ipc,
+  );
+});
 test("accepts only one fixed read-only IPC mount beside head", () => {
   const { taskRoot } = fixture();
   const head = mount("head", join(taskRoot, "head"));
-  const ipc = mount("ipc", join(taskRoot, "ipc"));
+  const ipc = mount(RESULT_IPC_SCOPE, join(taskRoot, "ipc"));
   const plan = resolveMountPlan({
     taskRoot,
     cwdTarget: "/agent/head",
     mounts: [head, ipc],
   });
 
-  expect(plan.mounts.find((entry) => entry.scope === "ipc")).toEqual(ipc);
-  expect(mountTargetDirectories(plan)).toContain("/agent/ipc");
+  expect(plan.mounts.find((entry) => entry.scope === RESULT_IPC_SCOPE)).toEqual(
+    ipc,
+  );
+  expect(mountTargetDirectories(plan)).toContain(RESULT_IPC_MOUNT_TARGET);
 
   for (const invalidIpc of [
-    { ...ipc, source: join(taskRoot, "head") },
+    // This distinct sibling is otherwise valid, so only the IPC fixed-source
+    // rule can reject it.
+    { ...ipc, source: join(taskRoot, "base") },
     { ...ipc, target: "/agent/result-ipc" },
     { ...ipc, readOnly: false },
   ]) {
@@ -278,7 +312,7 @@ test("accepts only one fixed read-only IPC mount beside head", () => {
   expect(() =>
     resolveMountPlan({
       taskRoot,
-      cwdTarget: "/agent/ipc",
+      cwdTarget: RESULT_IPC_MOUNT_TARGET,
       mounts: [head, ipc],
     }),
   ).toThrow("Invalid isolated CLI mount plan");

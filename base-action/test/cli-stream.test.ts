@@ -8,6 +8,7 @@ import {
   type CliBackendId,
 } from "../src/backends/cli-stream";
 import type { BackendEvent } from "../src/contracts";
+import { RESULT_SOCKET_TARGET } from "../src/runtime/result-ipc-contract";
 
 const usage = {
   input_tokens: 1,
@@ -361,7 +362,7 @@ test("flow mode enables native tools, result MCP, and explicit resume", () => {
       args: [
         "--config=/runtime/result.toml",
         "/runtime/result-main.ts",
-        "/agent/ipc/result.sock",
+        RESULT_SOCKET_TARGET,
       ],
       approvedTools: [
         "mcp__result__submit_result",

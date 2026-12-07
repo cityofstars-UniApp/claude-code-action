@@ -16,7 +16,7 @@ import {
   REPOSITORY_SETTINGS_FIELD_METADATA,
   type SchemaFieldMetadata,
 } from "../src/flows/schema";
-import { RESULT_SOCKET_TARGET } from "../src/flows/result-ipc";
+import { RESULT_SOCKET_TARGET } from "../base-action/src/runtime/result-ipc-contract";
 import { REPOSITORY_SETTING_INPUTS } from "../src/flows/settings";
 import { agentCliArguments } from "../base-action/src/backends/cli-stream";
 import { resultToolDefinitions } from "../src/mcp/result-broker";
