@@ -300,12 +300,14 @@ describe("gateway catalog builders", () => {
     ]);
   });
 
-  test("repository review disables Codex shell, apply-patch and multi-agent metadata", () => {
+  test("Codex flow metadata follows explicit shell, write and subagent policy", () => {
     const single = resolveModelPair("codex", allin, allin);
-    const [metadata] = buildCodexModelCatalog(single, {
-      repositoryContext: true,
+    const [readOnly] = buildCodexModelCatalog(single, {
+      shell: false,
+      applyPatch: false,
+      subagents: false,
     });
-    expect(metadata).toMatchObject({
+    expect(readOnly).toMatchObject({
       slug: "gpt-6.2-sol",
       shell_type: "disabled",
       multi_agent_version: "disabled",
@@ -313,14 +315,32 @@ describe("gateway catalog builders", () => {
     });
     expect(
       Object.prototype.hasOwnProperty.call(
-        metadata as unknown as Record<string, unknown>,
+        readOnly as unknown as Record<string, unknown>,
         "apply_patch_tool_type",
       ),
     ).toBe(false);
-    expect(
-      (single.main.metadata as unknown as Record<string, unknown>)
-        .apply_patch_tool_type,
-    ).toBe("freeform");
+
+    const [applyPatchOnly] = buildCodexModelCatalog(single, {
+      shell: false,
+      applyPatch: true,
+      subagents: false,
+    });
+    expect(applyPatchOnly).toMatchObject({
+      shell_type: "disabled",
+      apply_patch_tool_type: "freeform",
+      multi_agent_version: "disabled",
+    });
+
+    const [withShell] = buildCodexModelCatalog(single, {
+      shell: true,
+      applyPatch: true,
+      subagents: true,
+    });
+    expect(withShell).toMatchObject({
+      shell_type: "unified_exec",
+      apply_patch_tool_type: "freeform",
+      multi_agent_version: "v1",
+    });
   });
 
   test("rejects protocol mismatches", () => {

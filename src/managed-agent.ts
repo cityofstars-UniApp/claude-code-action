@@ -30,7 +30,7 @@ import {
   claudeCliPermissionMode,
   executeAgentCli,
   type AgentFlowCliOptions,
-  type AgentRepositoryContextCliOptions,
+  type AgentWorkspaceToolsCliOptions,
 } from "../base-action/src/backends/cli-stream";
 import {
   ContractValidationError,
@@ -167,6 +167,9 @@ export interface ManagedFlowOptions {
   readonly nativeTools: readonly string[];
   readonly enableSubagents: boolean;
   readonly enableSkills: boolean;
+  readonly shellEnabled: boolean;
+  readonly applyPatchEnabled: boolean;
+  readonly workspaceTools: readonly string[];
   readonly homeFiles: readonly ManagedFlowHomeFile[];
   readonly resultMcp: ManagedFlowResultMcp;
   readonly resume?: {
@@ -249,21 +252,21 @@ const RESULT_STDIO_MAIN_SOURCE = fileURLToPath(
 const RESULT_STDIO_BRIDGE_SOURCE = fileURLToPath(
   new URL("./mcp/result-stdio-bridge.ts", import.meta.url),
 );
-const REPOSITORY_CONTEXT_SERVER_SOURCE = fileURLToPath(
-  new URL("./mcp/repository-context-server.ts", import.meta.url),
+const WORKSPACE_TOOLS_SERVER_SOURCE = fileURLToPath(
+  new URL("./mcp/workspace-tools-server.ts", import.meta.url),
 );
-const REPOSITORY_CONTEXT_LAUNCHER_SOURCE = fileURLToPath(
-  new URL("./mcp/repository-context-launcher.ts", import.meta.url),
+const WORKSPACE_TOOLS_LAUNCHER_SOURCE = fileURLToPath(
+  new URL("./mcp/workspace-tools-launcher.ts", import.meta.url),
 );
-const REPOSITORY_CONTEXT_SERVER_ID = "review_context";
-const REPOSITORY_CONTEXT_STATE_FILE = "repository-context-state.json";
-const REPOSITORY_CONTEXT_BUNFIG_FILE = "repository-context-bunfig.toml";
-const REPOSITORY_CONTEXT_TSCONFIG_FILE = "repository-context-tsconfig.json";
-const REPOSITORY_CONTEXT_BUNFIG =
+const WORKSPACE_TOOLS_SERVER_ID = "workspace";
+const WORKSPACE_TOOLS_STATE_FILE = "workspace-tools-state.json";
+const WORKSPACE_TOOLS_BUNFIG_FILE = "workspace-tools-bunfig.toml";
+const WORKSPACE_TOOLS_TSCONFIG_FILE = "workspace-tools-tsconfig.json";
+const WORKSPACE_TOOLS_BUNFIG =
   "# Host-owned Bun config.\n[install]\noptional = false\n";
-const REPOSITORY_CONTEXT_TSCONFIG = "{}\n";
+const WORKSPACE_TOOLS_TSCONFIG = "{}\n";
 
-export function repositoryContextMcpArguments(input: {
+export function workspaceToolsMcpArguments(input: {
   readonly launcherPath: string;
   readonly serverPath: string;
   readonly bunfigPath: string;
@@ -282,8 +285,8 @@ export function repositoryContextMcpArguments(input: {
     input.bunfigPath,
     input.tsconfigPath,
     input.workspacePath ?? "/agent/workspace",
-    input.basePath ?? "/agent/base",
-    input.reviewPath ?? "/agent/review",
+    input.basePath ?? "",
+    input.reviewPath ?? "",
     input.statePath,
   ];
 }
@@ -456,7 +459,7 @@ function parseManagedOptions(
       context.allowedTools.length === 0 ||
       context.allowedTools.some(
         (tool: unknown) =>
-          typeof tool !== "string" || !tool.startsWith("mcp__review_context__"),
+          typeof tool !== "string" || !tool.startsWith("mcp__workspace__"),
       )
     ) {
       throw invalid("repositoryContext is invalid");
@@ -1216,24 +1219,39 @@ async function createRuntimeLayout(
   return { root, runtimeDir, home, installDir };
 }
 
-async function probeRepositoryContextServer(input: {
-  readonly sandboxRoot: string;
+async function probeWorkspaceToolsServer(input: {
+  readonly sandboxRoot?: string;
+  readonly taskRoot?: string;
+  readonly mounts?: readonly IsolatedCliMount[];
   readonly home: string;
   readonly runtimeDir: string;
   readonly command: string;
   readonly args: readonly string[];
 }): Promise<void> {
-  const child = spawnIsolatedCli({
-    workspace: input.sandboxRoot,
-    workspaceTarget: "/agent",
-    cwdTarget: "/agent/workspace",
-    home: input.home,
-    runtimeDir: input.runtimeDir,
-    command: input.command,
-    args: input.args,
-    env: {},
-    readOnly: true,
-  });
+  const child = spawnIsolatedCli(
+    input.taskRoot !== undefined && input.mounts !== undefined
+      ? {
+          taskRoot: input.taskRoot,
+          mounts: input.mounts,
+          cwdTarget: "/agent/workspace",
+          home: input.home,
+          runtimeDir: input.runtimeDir,
+          command: input.command,
+          args: input.args,
+          env: {},
+        }
+      : {
+          workspace: input.sandboxRoot!,
+          workspaceTarget: "/agent",
+          cwdTarget: "/agent/workspace",
+          home: input.home,
+          runtimeDir: input.runtimeDir,
+          command: input.command,
+          args: input.args,
+          env: {},
+          readOnly: true,
+        },
+  );
   const expectedIds = new Set([1, 2, 3, 4]);
   const responses = new Map<number, Record<string, unknown>>();
   let pending = "";
@@ -1302,8 +1320,8 @@ async function probeRepositoryContextServer(input: {
       id: 3,
       method: "tools/call",
       params: {
-        name: "list_files",
-        arguments: { revision: "head", path: "", depth: 0 },
+        name: "Glob",
+        arguments: { pattern: "*", path: "/agent/workspace" },
       },
     },
     {
@@ -1311,8 +1329,13 @@ async function probeRepositoryContextServer(input: {
       id: 4,
       method: "tools/call",
       params: {
-        name: "read_review_file",
-        arguments: { path: "changes.diff", start_line: 1, end_line: 5 },
+        name: "Grep",
+        arguments: {
+          pattern: "__agent_workspace_tools_probe__",
+          path: "/agent/workspace",
+          glob: "AGENTS.md",
+          output_mode: "files_with_matches",
+        },
       },
     },
   ];
@@ -1328,10 +1351,7 @@ async function probeRepositoryContextServer(input: {
       .map((tool) => tool.name)
       .filter((name): name is string => typeof name === "string")
       .sort();
-    if (
-      names.join(",") !==
-      "list_files,list_review_files,read_file,read_review_file,search_text"
-    ) {
+    if (names.join(",") !== "Glob,Grep,Read") {
       throw new Error("unexpected tool list");
     }
     for (const id of [3, 4]) {
@@ -1345,7 +1365,6 @@ async function probeRepositoryContextServer(input: {
     await child.terminate().catch(() => {});
   }
 }
-
 function createManagedBackend(
   pin: ManagedAgentPin,
   profile: ManagedAgentProfile,
@@ -1507,45 +1526,59 @@ function createManagedBackend(
       }
 
       const entry = await resolvePackageEntry(pin, layout.runtimeDir);
-      let cliRepositoryContext: AgentRepositoryContextCliOptions | undefined;
+      let cliWorkspaceTools: AgentWorkspaceToolsCliOptions | undefined;
       let cliFlow: AgentFlowCliOptions | undefined;
-      if (repositoryContext !== undefined) {
-        diagnosticContext.phase = "repository-mount";
-        const serverPath = join(
-          layout.runtimeDir,
-          "repository-context-server.ts",
-        );
+      const workspaceToolNames =
+        flow?.workspaceTools ?? repositoryContext?.allowedTools ?? [];
+      if (workspaceToolNames.length > 0) {
+        diagnosticContext.phase = "workspace-mount";
+        const serverPath = join(layout.runtimeDir, "workspace-tools-server.ts");
         const launcherPath = join(
           layout.runtimeDir,
-          "repository-context-launcher.ts",
+          "workspace-tools-launcher.ts",
         );
-        const bunfigPath = join(
-          layout.runtimeDir,
-          REPOSITORY_CONTEXT_BUNFIG_FILE,
-        );
+        const bunfigPath = join(layout.runtimeDir, WORKSPACE_TOOLS_BUNFIG_FILE);
         const tsconfigPath = join(
           layout.runtimeDir,
-          REPOSITORY_CONTEXT_TSCONFIG_FILE,
+          WORKSPACE_TOOLS_TSCONFIG_FILE,
         );
-        const statePath = join(layout.home, REPOSITORY_CONTEXT_STATE_FILE);
-        repositoryStateSource = statePath;
-        repositoryStateCopy = join(
-          context.runDir,
-          REPOSITORY_CONTEXT_STATE_FILE,
+        const statePath = join(layout.home, WORKSPACE_TOOLS_STATE_FILE);
+        if (repositoryContext !== undefined) {
+          repositoryStateSource = statePath;
+          repositoryStateCopy = join(
+            context.runDir,
+            WORKSPACE_TOOLS_STATE_FILE,
+          );
+          diagnosticContext.repositoryContextStateFile = repositoryStateCopy;
+          diagnosticContext.repositoryContext = repositoryContext;
+        }
+        const mountedTargets = new Set(
+          flow?.mounts.map((mount) => mount.target),
         );
-        diagnosticContext.repositoryContextStateFile = repositoryStateCopy;
-        diagnosticContext.repositoryContext = repositoryContext;
         const mcpCommand = join(layout.runtimeDir, "bin", "bun");
-        const mcpArgs = repositoryContextMcpArguments({
+        const mcpArgs = workspaceToolsMcpArguments({
           launcherPath,
           serverPath,
           bunfigPath,
           tsconfigPath,
+          workspacePath: flow === undefined ? undefined : "/agent/workspace",
+          basePath:
+            repositoryContext !== undefined
+              ? "/agent/base"
+              : mountedTargets.has("/agent/base")
+                ? "/agent/base"
+                : undefined,
+          reviewPath:
+            repositoryContext !== undefined
+              ? "/agent/review"
+              : mountedTargets.has("/agent/review")
+                ? "/agent/review"
+                : undefined,
           statePath,
         });
         const mcpConfig = JSON.stringify({
           mcpServers: {
-            [REPOSITORY_CONTEXT_SERVER_ID]: {
+            [WORKSPACE_TOOLS_SERVER_ID]: {
               type: "stdio",
               command: mcpCommand,
               args: mcpArgs,
@@ -1555,31 +1588,33 @@ function createManagedBackend(
         });
         try {
           await Promise.all([
-            copyFile(REPOSITORY_CONTEXT_SERVER_SOURCE, serverPath),
-            copyFile(REPOSITORY_CONTEXT_LAUNCHER_SOURCE, launcherPath),
-            writeFile(bunfigPath, REPOSITORY_CONTEXT_BUNFIG, {
+            copyFile(WORKSPACE_TOOLS_SERVER_SOURCE, serverPath),
+            copyFile(WORKSPACE_TOOLS_LAUNCHER_SOURCE, launcherPath),
+            writeFile(bunfigPath, WORKSPACE_TOOLS_BUNFIG, {
               flag: "wx",
               mode: 0o600,
             }),
-            writeFile(tsconfigPath, REPOSITORY_CONTEXT_TSCONFIG, {
+            writeFile(tsconfigPath, WORKSPACE_TOOLS_TSCONFIG, {
               flag: "wx",
               mode: 0o600,
             }),
           ]);
         } catch {
-          throw installError("repository-context tools could not be staged");
+          throw installError("workspace tools could not be staged");
         }
-        cliRepositoryContext = {
+        cliWorkspaceTools = {
           mcpConfig,
-          mcpServerId: REPOSITORY_CONTEXT_SERVER_ID,
+          mcpServerId: WORKSPACE_TOOLS_SERVER_ID,
           mcpCommand,
           mcpArgs,
-          approvedTools: repositoryContext.allowedTools,
+          approvedTools: workspaceToolNames,
         };
         diagnosticContext.phase = "tool-policy";
         try {
-          await probeRepositoryContextServer({
-            sandboxRoot: sandboxRoot!,
+          await probeWorkspaceToolsServer({
+            ...(flow === undefined
+              ? { sandboxRoot: sandboxRoot! }
+              : { taskRoot: flow.taskRoot, mounts: flow.mounts }),
             home: layout.home,
             runtimeDir: layout.runtimeDir,
             command: mcpCommand,
@@ -1587,12 +1622,12 @@ function createManagedBackend(
           });
         } catch (error) {
           diagnosticContext.session.host(
-            `repository-context probe failure: ${
+            `workspace tools probe failure: ${
               error instanceof Error ? error.message : "unknown error"
             }`,
           );
           throw unsupportedPolicy(
-            "repository-context tool policy could not be verified",
+            "workspace tool policy could not be verified",
           );
         }
       }
@@ -1611,14 +1646,14 @@ function createManagedBackend(
         );
         try {
           await Promise.all([
-            copyFile(REPOSITORY_CONTEXT_LAUNCHER_SOURCE, launcherPath),
+            copyFile(WORKSPACE_TOOLS_LAUNCHER_SOURCE, launcherPath),
             copyFile(RESULT_STDIO_MAIN_SOURCE, mainPath),
             copyFile(RESULT_STDIO_BRIDGE_SOURCE, bridgePath),
-            writeFile(bunfigPath, REPOSITORY_CONTEXT_BUNFIG, {
+            writeFile(bunfigPath, WORKSPACE_TOOLS_BUNFIG, {
               flag: "w",
               mode: 0o600,
             }),
-            writeFile(tsconfigPath, REPOSITORY_CONTEXT_TSCONFIG, {
+            writeFile(tsconfigPath, WORKSPACE_TOOLS_TSCONFIG, {
               flag: "w",
               mode: 0o600,
             }),
@@ -1634,6 +1669,17 @@ function createManagedBackend(
           tools: flow.nativeTools,
           enableSubagents: flow.enableSubagents,
           enableSkills: flow.enableSkills,
+          shell: flow.shellEnabled,
+          ...(cliWorkspaceTools === undefined
+            ? {}
+            : {
+                workspaceMcp: {
+                  serverId: cliWorkspaceTools.mcpServerId,
+                  command: cliWorkspaceTools.mcpCommand,
+                  args: cliWorkspaceTools.mcpArgs,
+                  approvedTools: cliWorkspaceTools.approvedTools,
+                },
+              }),
           resultMcp: {
             serverId: flow.resultMcp.serverId,
             command: join(layout.runtimeDir, "bin", "bun"),
@@ -1808,9 +1854,22 @@ function createManagedBackend(
                 await writeFile(
                   catalogPath,
                   JSON.stringify({
-                    models: buildCodexModelCatalog(modelPair, {
-                      repositoryContext: repositoryContext !== undefined,
-                    }),
+                    models: buildCodexModelCatalog(
+                      modelPair,
+                      flow !== undefined
+                        ? {
+                            shell: flow.shellEnabled,
+                            applyPatch: flow.applyPatchEnabled,
+                            subagents: flow.enableSubagents,
+                          }
+                        : repositoryContext !== undefined
+                          ? {
+                              shell: false,
+                              applyPatch: false,
+                              subagents: false,
+                            }
+                          : undefined,
+                    ),
                   }),
                   {
                     flag: flow?.reuseRuntime ? "w" : "wx",
@@ -1911,9 +1970,9 @@ function createManagedBackend(
             ...(request.model !== undefined ? { model: request.model } : {}),
             readOnly: profile === "read-only",
             codexConfigOverrides,
-            ...(cliRepositoryContext === undefined
+            ...(cliWorkspaceTools === undefined
               ? {}
-              : { repositoryContext: cliRepositoryContext }),
+              : { workspaceTools: cliWorkspaceTools }),
             ...(cliFlow === undefined ? {} : { flow: cliFlow }),
           });
           diagnosticContext.session.host(
@@ -1966,18 +2025,22 @@ function createManagedBackend(
               ? flow !== undefined
                 ? [
                     ...flow.nativeTools,
+                    ...(cliWorkspaceTools?.approvedTools ?? []),
                     ...(cliFlow?.resultMcp?.approvedTools ?? []),
                     "ToolSearch",
                     "DeferExecuteTool",
                   ]
-                : repositoryContext === undefined
+                : cliWorkspaceTools === undefined
                   ? profile === "read-only"
                     ? ["Read", "Glob", "Grep"]
                     : ["Read", "Glob", "Grep", "Edit", "Write", "Bash"]
                   : [
-                      ...repositoryContext.allowedTools.flatMap((tool) => [
+                      ...cliWorkspaceTools.approvedTools.flatMap((tool) => [
                         tool,
-                        tool.replace("mcp__review_context__", ""),
+                        tool.replace(
+                          `mcp__${cliWorkspaceTools.mcpServerId}__`,
+                          "",
+                        ),
                       ]),
                       "ToolSearch",
                       "DeferExecuteTool",
@@ -1988,7 +2051,7 @@ function createManagedBackend(
               ? {
                   permissionMode: claudeCliPermissionMode(
                     flow !== undefined,
-                    repositoryContext !== undefined,
+                    cliWorkspaceTools !== undefined,
                   ),
                 }
               : undefined,

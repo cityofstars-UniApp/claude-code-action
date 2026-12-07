@@ -19,7 +19,7 @@ import {
   MANAGED_AGENT_PINS,
   attachManagedAgentDiagnostics,
   readManagedAgentDiagnostics,
-  repositoryContextMcpArguments,
+  workspaceToolsMcpArguments,
   runManagedAgent,
 } from "../src/managed-agent";
 
@@ -46,6 +46,7 @@ function workerSource(fixture: {
     | "gateway"
     | "gateway missing key"
     | "pre-model stale"
+    | "codex flow"
     | "claude flow"
     | "codebuddy flow";
 }): string {
@@ -53,7 +54,7 @@ function workerSource(fixture: {
 import { expect, mock, spyOn, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 
 const fixture = ${JSON.stringify(fixture)};
@@ -75,7 +76,8 @@ const credential = backend === "codebuddy"
   : backend === "claude"
     ? "CLAUDE_MAIN_API_KEY"
     : undefined;
-const profile = backend === "codex" ? "workspace-write" : "read-only";
+const profile =
+  backend === "codex" && !isolatedFlow ? "workspace-write" : "read-only";
 let terminated = false;
 let gatewayBaseUrl;
 
@@ -93,7 +95,7 @@ function makeFakeProcess(output) {
     stdout.once("finish", () => resolveExit({ code: 0, signal: null }));
   });
   if (output !== undefined) queueMicrotask(() => stdout.end(output));
-  return { process: { stdin, stdout, stderr }, exited, terminate: async () => {
+  return { process: { stdin, stdout, stderr, once: () => undefined }, exited, terminate: async () => {
     terminated = true;
     stdout.end();
   } };
@@ -110,6 +112,19 @@ mock.module(fixture.isolatedCliModule, () => ({
     });
     if (options.args.includes("--version")) {
       return makeFakeProcess("cli " + version + "\\n");
+    }
+    if (options.command.endsWith("bun")) {
+      const responses = [
+        { jsonrpc: "2.0", id: 1, result: { serverInfo: { name: "workspace" } } },
+        {
+          jsonrpc: "2.0",
+          id: 2,
+          result: { tools: [{ name: "Read" }, { name: "Glob" }, { name: "Grep" }] },
+        },
+        { jsonrpc: "2.0", id: 3, result: { isError: false } },
+        { jsonrpc: "2.0", id: 4, result: { isError: false } },
+      ];
+      return makeFakeProcess(responses.map((response) => JSON.stringify(response)).join("\\n") + "\\n");
     }
     if (useGateway) {
       const option = (key) => JSON.parse(options.args.find((arg) => arg.startsWith(key + "=")).slice(key.length + 1));
@@ -344,9 +359,15 @@ test("managed worker fixture", async () => {
             runtimeRoot: join(fixture.root, "runtime", "managed-cli"),
             reuseRuntime: false,
             retainRuntime: false,
-            nativeTools: ["Read", "Glob", "Grep"],
-            enableSubagents: false,
+            nativeTools: ["mcp__workspace__Read", "mcp__workspace__Glob", "mcp__workspace__Grep"],
+            enableSubagents: backend === "codex",
             enableSkills: false,
+            shellEnabled: false,
+            applyPatchEnabled: false,
+            workspaceTools:
+              backend === "codex"
+                ? ["mcp__workspace__Read", "mcp__workspace__Glob", "mcp__workspace__Grep"]
+                : [],
             homeFiles: [],
             resultMcp: {
               serverId: "result",
@@ -381,13 +402,26 @@ test("managed worker fixture", async () => {
     expect(isolatedCalls.map((call) => call.args)).toEqual([["--version"]]);
     return;
   }
-  expect(outcome.status, outcome.error?.message).toBe("success");
+  const hostLog = outcome.diagnostics?.summaryFile
+    ? readFileSync(join(dirname(outcome.diagnostics.summaryFile), "host.log"), "utf8")
+    : "";
+  expect(
+    outcome.status,
+    JSON.stringify({
+      error: outcome.error,
+      diagnostics: outcome.diagnostics,
+      hostLog,
+      calls: isolatedCalls.map((call) => ({ command: call.command, args: call.args })),
+    }),
+  ).toBe("success");
   expect(outcome.backend).toBe(backend);
   expect(outcome.backendVersion).toBe(version);
   expect(outcome.finalText).toBe("managed answer");
   expect(isolatedCalls.length).toBeGreaterThanOrEqual(2);
   const versionCall = isolatedCalls.find((call) => call.args.includes("--version"));
-  const executionCall = isolatedCalls.find((call) => !call.args.includes("--version"));
+  const executionCall = isolatedCalls.find(
+    (call) => !call.args.includes("--version") && !call.command.endsWith("bun"),
+  );
   expect(versionCall.env).toEqual({});
   if (useGateway) {
     expect(executionCall.env).toEqual({ CODEX_GATEWAY_TOKEN: expect.stringMatching(/^[a-f0-9]{64}$/) });
@@ -477,23 +511,23 @@ describe("managed agent", () => {
     });
   });
 
-  test("uses trusted Bun config and tsconfig for repository MCP", () => {
-    const args = repositoryContextMcpArguments({
-      launcherPath: "/runtime/repository-context-launcher.ts",
-      serverPath: "/runtime/repository-context-server.ts",
-      bunfigPath: "/runtime/repository-context-bunfig.toml",
-      tsconfigPath: "/runtime/repository-context-tsconfig.json",
-      statePath: "/runtime/home/repository-context-state.json",
+  test("uses trusted Bun config and tsconfig for workspace MCP", () => {
+    const args = workspaceToolsMcpArguments({
+      launcherPath: "/runtime/workspace-tools-launcher.ts",
+      serverPath: "/runtime/workspace-tools-server.ts",
+      bunfigPath: "/runtime/workspace-tools-bunfig.toml",
+      tsconfigPath: "/runtime/workspace-tools-tsconfig.json",
+      statePath: "/runtime/home/workspace-tools-state.json",
     });
     expect(args.slice(0, 3)).toEqual([
       "--no-env-file",
-      "--config=/runtime/repository-context-bunfig.toml",
-      "--tsconfig-override=/runtime/repository-context-tsconfig.json",
+      "--config=/runtime/workspace-tools-bunfig.toml",
+      "--tsconfig-override=/runtime/workspace-tools-tsconfig.json",
     ]);
     expect(args.slice(3, 6)).toEqual([
-      "/runtime/repository-context-launcher.ts",
-      "/runtime/repository-context-server.ts",
-      "/runtime/repository-context-bunfig.toml",
+      "/runtime/workspace-tools-launcher.ts",
+      "/runtime/workspace-tools-server.ts",
+      "/runtime/workspace-tools-bunfig.toml",
     ]);
   });
 
@@ -528,7 +562,7 @@ describe("managed agent", () => {
       snapshotEntries: 1,
       snapshotBytes: 1,
       diffBytes: 1,
-      allowedTools: ["mcp__review_context__read_file"],
+      allowedTools: ["mcp__workspace__Read"],
     };
     const base = {
       backend: "codex" as const,
@@ -565,6 +599,7 @@ describe("managed agent", () => {
     "gateway",
     "gateway missing key",
     "pre-model stale",
+    "codex flow",
     "claude flow",
     "codebuddy flow",
   ] as const)(
@@ -611,6 +646,7 @@ describe("managed agent", () => {
       }
       if (
         scenario !== "codex" &&
+        scenario !== "codex flow" &&
         scenario !== "claude flow" &&
         scenario !== "codebuddy flow"
       ) {
@@ -631,6 +667,7 @@ describe("managed agent", () => {
       const result = JSON.parse(readFileSync(resultFile, "utf8")) as {
         outcome: { status: string; backend: string; backendVersion: string };
         isolatedCalls: Array<{
+          command: string;
           args: string[];
           env: Record<string, string>;
           readOnly: boolean;
@@ -643,7 +680,8 @@ describe("managed agent", () => {
         call.args.includes("--version"),
       );
       const executionCall = result.isolatedCalls.find(
-        (call) => !call.args.includes("--version"),
+        (call) =>
+          !call.args.includes("--version") && !call.command.endsWith("bun"),
       );
       expect(versionCall?.env).toEqual({});
       expect(executionCall?.args).not.toContain("project_doc_max_bytes=0");
@@ -663,8 +701,23 @@ describe("managed agent", () => {
         expect(executionCall?.env).toEqual({
           CODEX_GATEWAY_TOKEN: "fixture-main-upstream-key",
         });
-        expect(executionCall?.args).toContain("workspace-write");
-        expect(executionCall?.readOnly).toBe(false);
+        if (scenario === "codex flow") {
+          expect(executionCall?.args).toContain("read-only");
+          expect(executionCall?.args).toContain("features.shell_tool=false");
+          expect(executionCall?.args).toContain("features.unified_exec=false");
+          expect(executionCall?.args).toContain("features.collab=true");
+          expect(executionCall?.args).toContain("agents.enabled=true");
+          expect(executionCall?.args).toContain(
+            'mcp_servers.workspace.enabled_tools=["Read","Glob","Grep"]',
+          );
+          expect(executionCall?.args).toContain(
+            'mcp_servers.result.enabled_tools=["submit_result","update_result"]',
+          );
+          expect(executionCall?.args).not.toContain("exec_command");
+        } else {
+          expect(executionCall?.args).toContain("workspace-write");
+          expect(executionCall?.readOnly).toBe(false);
+        }
       } else {
         expect(executionCall?.env).toBeDefined();
         expect(executionCall?.args).toContain("--tools");

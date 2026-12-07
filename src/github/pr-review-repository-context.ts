@@ -21,12 +21,10 @@ const execFileAsync = promisify(execFile);
 
 export const MAX_REPOSITORY_CONTEXT_ENTRIES = 100_000;
 export const MAX_REPOSITORY_CONTEXT_BYTES = 1024 * 1024 * 1024;
-export const REPOSITORY_CONTEXT_ALLOWED_TOOLS = Object.freeze([
-  "mcp__review_context__list_files",
-  "mcp__review_context__search_text",
-  "mcp__review_context__read_file",
-  "mcp__review_context__list_review_files",
-  "mcp__review_context__read_review_file",
+export const WORKSPACE_TOOL_ALLOWED_TOOLS = Object.freeze([
+  "mcp__workspace__Read",
+  "mcp__workspace__Glob",
+  "mcp__workspace__Grep",
 ]);
 
 export type PrReviewRepositoryContext = {
@@ -468,6 +466,6 @@ export async function materializePrReviewRepositoryContext(
     snapshotEntries: usage.entries,
     snapshotBytes: usage.bytes,
     diffBytes: options.snapshot.diffBytes,
-    allowedTools: REPOSITORY_CONTEXT_ALLOWED_TOOLS,
+    allowedTools: WORKSPACE_TOOL_ALLOWED_TOOLS,
   };
 }
