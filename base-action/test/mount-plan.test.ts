@@ -22,7 +22,7 @@ function fixture(): { root: string; taskRoot: string } {
   roots.push(root);
   const taskRoot = join(root, "task");
   mkdirSync(taskRoot);
-  for (const scope of ["head", "base", "review", "worktree"] as const) {
+  for (const scope of ["head", "base", "review", "worktree", "ipc"] as const) {
     mkdirSync(join(taskRoot, scope));
   }
   return { root, taskRoot };
@@ -248,6 +248,41 @@ test("enforces scope permissions and exclusive worktree mode", () => {
   ).toThrow("Invalid isolated CLI mount plan");
 });
 
+test("accepts only one fixed read-only IPC mount beside head", () => {
+  const { taskRoot } = fixture();
+  const head = mount("head", join(taskRoot, "head"));
+  const ipc = mount("ipc", join(taskRoot, "ipc"));
+  const plan = resolveMountPlan({
+    taskRoot,
+    cwdTarget: "/agent/head",
+    mounts: [head, ipc],
+  });
+
+  expect(plan.mounts.find((entry) => entry.scope === "ipc")).toEqual(ipc);
+  expect(mountTargetDirectories(plan)).toContain("/agent/ipc");
+
+  for (const invalidIpc of [
+    { ...ipc, source: join(taskRoot, "head") },
+    { ...ipc, target: "/agent/result-ipc" },
+    { ...ipc, readOnly: false },
+  ]) {
+    expect(() =>
+      resolveMountPlan({
+        taskRoot,
+        cwdTarget: "/agent/head",
+        mounts: [head, invalidIpc],
+      }),
+    ).toThrow("Invalid isolated CLI mount plan");
+  }
+
+  expect(() =>
+    resolveMountPlan({
+      taskRoot,
+      cwdTarget: "/agent/ipc",
+      mounts: [head, ipc],
+    }),
+  ).toThrow("Invalid isolated CLI mount plan");
+});
 test("rejects unsafe or non-canonical sandbox targets", () => {
   const { taskRoot } = fixture();
 

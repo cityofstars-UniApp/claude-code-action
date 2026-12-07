@@ -361,7 +361,7 @@ test("flow mode enables native tools, result MCP, and explicit resume", () => {
       args: [
         "--config=/runtime/result.toml",
         "/runtime/result-main.ts",
-        "/agent/workspace/.agent-ipc/result.sock",
+        "/agent/ipc/result.sock",
       ],
       approvedTools: [
         "mcp__result__submit_result",
