@@ -23,24 +23,24 @@ The directory always contains the summary and normalized command records. Native
 
 <!-- BEGIN GENERATED: diagnostic-artifacts -->
 
-| Artifact                  | Produced                                       | Contents                                                                                                                                                       |
-| ------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `host.log`                | Always                                         | Bounded host lifecycle messages and diagnostic-session notes.                                                                                                  |
-| `commands.jsonl`          | Always                                         | Normalized command records and bounded output tails.                                                                                                           |
-| `gateway.jsonl`           | When a loopback model gateway is used          | Bounded model, role, provider, upstream host, status, and route fields without request or response content.                                                    |
-| `delegation.json`         | Codex managed runs                             | Bounded native spawn-call, child-completion, and fixed probe-marker evidence.                                                                                  |
-| `publication.json`        | When host publication fails                    | Redacted publication status, phase, error code, and bounded error message.                                                                                     |
-| `repository-context.json` | When repository review context is enabled      | Bounded context mode, exact SHAs, snapshot and diff sizes, allowed tools, read/search counters, truncation, and tool errors; never repository or diff content. |
-| `summary.md`              | Always                                         | Human-readable status, model route, CLI version, error phase, and recent test commands.                                                                        |
-| `events.jsonl`            | When the run provides a normalized events file | Credential-redacted copy of the normalized event stream.                                                                                                       |
-| `result.json`             | When the run provides a normalized result file | Credential-redacted copy of the normalized result manifest.                                                                                                    |
-| `native.jsonl`            | Only when diagnostic mode is `full`            | Credential-redacted backend-native records observed by the host.                                                                                               |
+| Artifact                  | Produced                                       | Contents                                                                                                                                                         |
+| ------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `host.log`                | Always                                         | Bounded host lifecycle messages and diagnostic-session notes.                                                                                                    |
+| `commands.jsonl`          | Always                                         | Normalized command records and bounded output tails.                                                                                                             |
+| `gateway.jsonl`           | When a loopback model gateway is used          | Bounded model, role, provider, upstream host, status, and route fields without request or response content.                                                      |
+| `delegation.json`         | Codex managed runs                             | Bounded native spawn-call, child-completion, and fixed probe-marker evidence.                                                                                    |
+| `publication.json`        | When host publication fails                    | Redacted publication status, phase, error code, and bounded error message.                                                                                       |
+| `repository-context.json` | When repository review context is enabled      | Bounded context mode, exact SHAs, snapshot and diff sizes, Read/Glob/Grep allowlist and counters, truncation, and tool errors; never repository or diff content. |
+| `summary.md`              | Always                                         | Human-readable status, model route, CLI version, error phase, and recent test commands.                                                                          |
+| `events.jsonl`            | When the run provides a normalized events file | Credential-redacted copy of the normalized event stream.                                                                                                         |
+| `result.json`             | When the run provides a normalized result file | Credential-redacted copy of the normalized result manifest.                                                                                                      |
+| `native.jsonl`            | Only when diagnostic mode is `full`            | Credential-redacted backend-native records observed by the host.                                                                                                 |
 
 <!-- END GENERATED: diagnostic-artifacts -->
 
 ## Repository review context
 
-Repository mode writes `repository-context.json` after the run. It records exact base/head SHAs, aggregate diff size, snapshot size, allowed tool names, read/search usage, truncation, and rejected tool calls. It never records file contents, diff text, prompts, Authorization values, or credentials. The host attributes failures to the stage that rejected or lost the context, while the normalized runner outcome keeps the shared `preflight`, `install`, `configure`, `execute`, and `finalize` contract phases.
+Repository mode writes `repository-context.json` after the run. It records exact base/head SHAs, aggregate diff size, snapshot size, allowed workspace tool names, Read/Glob/Grep usage, truncation, and rejected tool calls. It never records file contents, diff text, prompts, Authorization values, or credentials. The host attributes failures to the stage that rejected or lost the context, while the normalized runner outcome keeps the shared `preflight`, `install`, `configure`, `execute`, and `finalize` contract phases.
 
 <!-- BEGIN GENERATED: repository-context-diagnostics -->
 
@@ -56,47 +56,47 @@ Repository mode writes `repository-context.json` after the run. It records exact
 | `snapshotEntries` | Files counted across the head and base snapshots.                  |
 | `snapshotBytes`   | Bytes counted across the head and base snapshots.                  |
 | `diffBytes`       | Bytes in the complete aggregate base-to-head diff.                 |
-| `allowedTools`    | Fixed context-tool names exposed to the backend.                   |
-| `listCalls`       | Context list-tool calls observed by the host.                      |
-| `readCalls`       | Context read-tool calls observed by the host.                      |
-| `searchCalls`     | Context search-tool calls observed by the host.                    |
+| `allowedTools`    | Fixed workspace tool names exposed to the backend.                 |
+| `listCalls`       | Workspace Glob calls observed by the host.                         |
+| `readCalls`       | Workspace Read calls observed by the host.                         |
+| `searchCalls`     | Workspace Grep calls observed by the host.                         |
 | `filesRead`       | Successful file-read operations; repeated reads are counted again. |
 | `bytesRead`       | Bytes returned by file-read operations.                            |
-| `searchHits`      | Search matches returned within the search budget.                  |
-| `searchBytes`     | Bytes returned by search operations.                               |
+| `searchHits`      | Grep lines or entries returned within the budget.                  |
+| `searchBytes`     | Bytes returned by Grep operations.                                 |
 | `truncated`       | Whether any tool response hit a response or result cap.            |
-| `errors`          | Rejected or failed context-tool calls.                             |
+| `errors`          | Rejected or failed workspace-tool calls.                           |
 
 ### Fixed budgets
 
-| Budget                  | Fixed value                                  | Behavior                                                                 |
-| ----------------------- | -------------------------------------------- | ------------------------------------------------------------------------ |
-| Changed files           | `5,000`                                      | Repository mode fails instead of truncating a larger changed-file set.   |
-| Aggregate diff          | `20 MiB (20,971,520 bytes)`                  | The complete base-to-head diff fails the run when it exceeds this limit. |
-| Snapshot files          | `100,000`                                    | Head and base regular-file counts are combined.                          |
-| Snapshot bytes          | `1 GiB (1,073,741,824 bytes)`                | Head and base file sizes are combined.                                   |
-| List calls              | `100`                                        | Each response returns at most `250` entries.                             |
-| Single file read        | `64 KiB (65,536 bytes)`                      | Larger reads are rejected or bounded according to the tool contract.     |
-| Total file reads        | `4 MiB (4,194,304 bytes)` across `100` calls | Further reads fail without partial success.                              |
-| Search calls            | `50`                                         | Each response is capped at `32 KiB (32,768 bytes)` and `50` hits.        |
-| Total search results    | `1 MiB (1,048,576 bytes)`                    | Further searches fail without partial success.                           |
-| Largest readable file   | `8 MiB (8,388,608 bytes)`                    | Head/base files above this size are not exposed to the read tool.        |
-| Largest review artifact | `24 MiB (25,165,824 bytes)`                  | Aggregated diff and patch files above this size are rejected.            |
-| Search scan per request | `16 MiB (16,777,216 bytes)`                  | Search stops within the fixed scan budget.                               |
+| Budget                | Fixed value                                  | Behavior                                                                      |
+| --------------------- | -------------------------------------------- | ----------------------------------------------------------------------------- |
+| Changed files         | `5,000`                                      | Repository mode fails instead of truncating a larger changed-file set.        |
+| Aggregate diff        | `20 MiB (20,971,520 bytes)`                  | The complete base-to-head diff fails the run when it exceeds this limit.      |
+| Snapshot files        | `100,000`                                    | Head and base regular-file counts are combined.                               |
+| Snapshot bytes        | `1 GiB (1,073,741,824 bytes)`                | Head and base file sizes are combined.                                        |
+| Glob calls            | `100`                                        | Each response returns at most `250` files.                                    |
+| Single Read output    | `64 KiB (65,536 bytes)`                      | Larger reads are rejected or bounded according to the tool contract.          |
+| Total Read output     | `4 MiB (4,194,304 bytes)` across `100` calls | Further reads fail without partial success.                                   |
+| Grep calls            | `50`                                         | Each response is capped at `32 KiB (32,768 bytes)` and `50` lines or entries. |
+| Total Grep output     | `1 MiB (1,048,576 bytes)`                    | Further searches fail without partial success.                                |
+| Default readable file | `8 MiB (8,388,608 bytes)`                    | Read rejects larger files unless allow_large is set.                          |
+| allow_large maximum   | `24 MiB (25,165,824 bytes)`                  | The largest file the Read tool will open.                                     |
+| Grep scan per request | `16 MiB (16,777,216 bytes)`                  | Grep stops within the fixed scan budget.                                      |
 
 ### Failure stages
 
-Repository-context failures are attributed to the host stage below. The normalized runner outcome still uses the shared contract phases.
+Workspace-tools failures in repository mode are attributed to the host stage below. The normalized runner outcome still uses the shared contract phases.
 
-| Host stage                   | Responsibility                                                                     |
-| ---------------------------- | ---------------------------------------------------------------------------------- |
-| `snapshot`                   | Read PR metadata, every changed-file page, and the aggregate diff.                 |
-| `repository-materialization` | Fetch exact commits and write the head, base, and review snapshots.                |
-| `repository-mount`           | Prepare the fixed read-only sandbox paths and working directory.                   |
-| `tool-policy`                | Verify the backend and internal context server enforce the read-only tool surface. |
-| `model-request`              | Start the model request only after context and policy checks pass.                 |
-| `result-validation`          | Validate the strict JSON report, paths, and right-side diff lines.                 |
-| `publish`                    | Recheck PR freshness and make at most one host-owned GitHub write.                 |
+| Host stage                   | Responsibility                                                                       |
+| ---------------------------- | ------------------------------------------------------------------------------------ |
+| `snapshot`                   | Read PR metadata, every changed-file page, and the aggregate diff.                   |
+| `repository-materialization` | Fetch exact commits and write the head, base, and review snapshots.                  |
+| `workspace-mount`            | Prepare the fixed read-only workspace paths and working directory.                   |
+| `tool-policy`                | Verify the backend and internal workspace server enforce the read-only tool surface. |
+| `model-request`              | Start the model request only after context and policy checks pass.                   |
+| `result-validation`          | Validate the strict JSON report, paths, and right-side diff lines.                   |
+| `publish`                    | Recheck PR freshness and make at most one host-owned GitHub write.                   |
 
 <!-- END GENERATED: repository-context-diagnostics -->
 

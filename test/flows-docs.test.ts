@@ -24,7 +24,9 @@ test("flow documentation is generated from runtime declarations", async () => {
   expect(await renderRegisteredResources(resolve(repositoryRoot))).toContain(
     "`flows/skills/pr-review-checklist/SKILL.md`",
   );
-  expect(renderFlowToolMappings()).toContain("`exec_command`");
+  expect(renderFlowToolMappings()).toContain("`mcp__workspace__Read`");
+  expect(renderFlowToolMappings()).toContain("`mcp__workspace__Glob`");
+  expect(renderFlowToolMappings()).toContain("`mcp__workspace__Grep`");
   expect(renderFlowToolMappings()).toContain("`Glob`");
   expect(renderOutputAndPublishMappings()).toContain("`github-pr-review`");
 });

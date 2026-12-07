@@ -36,7 +36,7 @@ Use repository secrets: `CODEX_MAIN_API_KEY`, `CODEX_SUBAGENT_API_KEY`, `CLAUDE_
 
 ### Can managed agents use custom settings, MCP servers, output schemas, or arbitrary CLI arguments?
 
-Not yet. The managed interface rejects user-provided settings, MCP servers, output schemas, and arbitrary CLI arguments. Repository review mode is not an exception: it uses one host-owned, fixed internal context server with list/search/read tools and no user configuration. Public MCP/settings support remains tracked in Issue #10.
+Not yet. The managed interface rejects user-provided settings, MCP servers, output schemas, and arbitrary CLI arguments. Repository review mode is not an exception: it uses one host-owned, fixed internal workspace server with `Read`, `Glob`, and `Grep` and no user configuration. Public MCP/settings support remains tracked in Issue #10.
 
 ### What can a repository-mode PR review read?
 

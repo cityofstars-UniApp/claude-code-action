@@ -31,14 +31,12 @@ The host sends a JSON user message on stdin and reduces the streamed responses. 
 
 ## Repository review context
 
-Repository-mode PR review uses `dontAsk`, strict inline MCP configuration, and only these repository tools:
+Repository-mode PR review uses `dontAsk`, strict inline MCP configuration, and only these workspace tools:
 
-- `mcp__review_context__list_files`
-- `mcp__review_context__search_text`
-- `mcp__review_context__read_file`
-- `mcp__review_context__list_review_files`
-- `mcp__review_context__read_review_file`
+- `mcp__workspace__Read`
+- `mcp__workspace__Glob`
+- `mcp__workspace__Grep`
 
-CodeBuddy reaches MCP tools through its fixed `ToolSearch` and `DeferExecuteTool` dispatch wrappers. The built-in tool filter exposes only those wrappers, while filesystem, shell, write, web, task, and agent tools are excluded. The inline settings permission list contains only the five MCP tools and the two wrappers. The enforced execution boundary is the CLI's fixed tool filter plus its deferred-tool registry, which contains only the five MCP tools; forcing `DeferExecuteTool` to target `Bash` fails as unavailable. The host also disallows `Agent` and `Task`, keeps trusted project memory enabled for the head snapshot, and denies any observed control request outside the approved set.
+CodeBuddy reaches MCP tools through its fixed `ToolSearch` and `DeferExecuteTool` dispatch wrappers. The built-in tool filter exposes only those wrappers, while filesystem, shell, write, web, task, and agent tools are excluded. The inline settings permission list contains only the three workspace tools and the two wrappers. The enforced execution boundary is the CLI's fixed tool filter plus its deferred-tool registry, which contains only the workspace tools; forcing `DeferExecuteTool` to target `Bash` fails as unavailable. The host also disallows `Agent` and `Task`, keeps trusted project memory enabled for the head snapshot, and denies any observed control request outside the approved set.
 
 The server is started through a host-owned launcher. The launcher itself inherits the backend process environment, but it starts a new MCP server process with a minimal replacement environment rather than forwarding that environment. The server therefore receives no GitHub or model credentials and still fails closed if a sensitive variable reaches it. If the pinned CLI cannot preserve this policy, repository mode fails before the model request rather than falling back to the normal read/write tool set.
