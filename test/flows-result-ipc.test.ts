@@ -30,7 +30,6 @@ import {
   type ManagedAgentOutcome,
   type ManagedFlowOptions,
 } from "../src/managed-agent";
-import { selectFailureDiagnostics } from "../src/entrypoints/run";
 import type { PrAgentReviewSnapshot } from "../src/github/pr-agent-review";
 import { materializePrReviewRepositoryContext } from "../src/github/pr-review-repository-context";
 import {
@@ -519,7 +518,7 @@ test.skipIf(process.platform === "win32")(
     }).catch((error) => error);
 
     expect(failure).toBeInstanceOf(FlowRunFailure);
-    expect(selectFailureDiagnostics(failure, undefined)).toEqual(diagnostics);
+    expect((failure as FlowRunFailure).diagnostics).toEqual(diagnostics);
     expect(existsSync(join(directory, "host.log"))).toBe(true);
     expect(captured).toBeDefined();
     expect(existsSync(captured!.taskRoot)).toBe(false);

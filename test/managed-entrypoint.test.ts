@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -11,16 +12,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { collectActionInputs } from "../base-action/src/action-inputs";
-import { publishAgentDiagnostics } from "../src/agent-execution";
 import {
   classifyPrAgentReviewPublicationFailure,
   hasManagedTrigger,
   hasRepositoryCredentials,
-  selectFailureDiagnostics,
+  run,
   selectedFlowId,
   selectedManagedBackend,
   selectedManagedPrContext,
+  type RunDependencies,
 } from "../src/entrypoints/run";
+import type { Octokits } from "../src/github/api/client";
 import {
   createFlowDeadlineSignal,
   createFlowRunFailure,
@@ -178,54 +180,133 @@ test("collects flow_id from the composite Action environment", () => {
     INPUT_AGENT_BACKEND: "codex",
   });
 });
-test("publishes nested flow diagnostics through the entrypoint selection path", () => {
-  const root = mkdtempSync(join(tmpdir(), "flow-diagnostics-entrypoint-"));
-  const previousOutput = process.env.GITHUB_OUTPUT;
-  const previousSummary = process.env.GITHUB_STEP_SUMMARY;
+test("run publishes symbol diagnostics when a flow fails before returning an outcome", async () => {
+  const root = mkdtempSync(join(tmpdir(), "flow-diagnostics-run-"));
+  const repository = join(root, "repository");
+  const runnerTemp = join(root, "runner-temp");
+  const directory = join(root, "agent-diagnostics");
+  const summaryFile = join(directory, "summary.md");
+  const nativeFile = join(directory, "native.jsonl");
+  const hostLog = join(directory, "host.log");
+  const outputFile = join(root, "github-output");
+  const stepSummary = join(root, "step-summary");
+  const previousExitCode = process.exitCode;
+  const envNames = [
+    "ALLOW_FORK_PRS",
+    "DEFAULT_WORKFLOW_TOKEN",
+    "GH_TOKEN",
+    "GITHUB_OUTPUT",
+    "GITHUB_STEP_SUMMARY",
+    "GITHUB_TOKEN",
+  ] as const;
+  const previousEnv = Object.fromEntries(
+    envNames.map((name) => [name, process.env[name]]),
+  ) as Record<(typeof envNames)[number], string | undefined>;
+
+  mkdirSync(repository);
+  mkdirSync(runnerTemp);
+  mkdirSync(directory);
+  execFileSync("git", ["init", "-q"], { cwd: repository });
+  execFileSync("git", ["config", "user.email", "test@example.com"], {
+    cwd: repository,
+  });
+  execFileSync("git", ["config", "user.name", "Test"], { cwd: repository });
+  writeFileSync(join(repository, "README.md"), "fixture\n");
+  execFileSync("git", ["add", "."], { cwd: repository });
+  execFileSync("git", ["commit", "-qm", "fixture"], { cwd: repository });
+  writeFileSync(hostLog, "runner failed during prepare\n");
+  writeFileSync(nativeFile, '{"type":"error"}\n');
+  writeFileSync(summaryFile, "# Agent diagnostics\n\n- Status: failure\n");
+  writeFileSync(outputFile, "");
+  writeFileSync(stepSummary, "existing summary");
+  const original = attachManagedAgentDiagnostics(new Error("runner failed"), {
+    directory,
+    summaryFile,
+    nativeFile,
+  });
+  const octokit = {
+    rest: {
+      repos: {
+        getCollaboratorPermissionLevel: async () => ({
+          data: { permission: "write" },
+        }),
+      },
+      users: {
+        getByUsername: async () => ({ data: { type: "User" } }),
+      },
+    },
+  } as unknown as Octokits;
+  const flowDependencies: Pick<RunDependencies, "runFlow" | "runManagedAgent"> =
+    process.platform === "win32"
+      ? {
+          runFlow: async () => {
+            throw createFlowRunFailure(original, undefined);
+          },
+        }
+      : {
+          runManagedAgent: async () => {
+            throw original;
+          },
+        };
 
   try {
-    const directory = join(root, "agent-diagnostics");
-    const summaryFile = join(directory, "summary.md");
-    const nativeFile = join(directory, "native.jsonl");
-    const hostLog = join(directory, "host.log");
-    const outputFile = join(root, "github-output");
-    const stepSummary = join(root, "step-summary");
-    mkdirSync(directory);
-    writeFileSync(hostLog, "runner failed during prepare\n");
-    writeFileSync(nativeFile, '{"type":"error"}\n');
-    writeFileSync(summaryFile, "# Agent diagnostics\n\n- Status: failure\n");
-    writeFileSync(outputFile, "");
-    writeFileSync(stepSummary, "existing summary");
+    process.env.ALLOW_FORK_PRS = "false";
+    process.env.DEFAULT_WORKFLOW_TOKEN = "test-token";
     process.env.GITHUB_OUTPUT = outputFile;
     process.env.GITHUB_STEP_SUMMARY = stepSummary;
+    process.exitCode = undefined;
 
-    const original = attachManagedAgentDiagnostics(new Error("runner failed"), {
-      directory,
-      summaryFile,
-      nativeFile,
+    await run({
+      inputs: {
+        INPUT_AGENT_BACKEND: "codex",
+        INPUT_CODEX_MAIN_MODEL: "allin-ai/gpt-6.2-sol",
+        INPUT_CODEX_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash",
+        INPUT_DIAGNOSTIC_MODE: "full",
+        INPUT_FLOW_ID: "comment",
+        RUNNER_TEMP: runnerTemp,
+      },
+      cwd: repository,
+      context: {
+        env: {
+          GITHUB_RUN_ID: "1234567890",
+          TRIGGER_PHRASE: "@agent",
+        },
+        eventName: "issue_comment",
+        payload: {
+          action: "created",
+          comment: {
+            body: "@agent explain this",
+            user: { login: "test-actor" },
+          },
+          issue: { number: 1 },
+          repository: { default_branch: "codex" },
+        },
+        repo: { owner: "test-owner", repo: "test-repo" },
+        actor: "test-actor",
+      },
+      createOctokit: () => octokit,
+      registerCancellation: () => () => {},
+      ...flowDependencies,
     });
-    const failure = createFlowRunFailure(original, undefined);
-    const selected = selectFailureDiagnostics(failure, undefined);
-
-    expect(selected).toEqual({ directory, summaryFile, nativeFile });
-    expect(selected).not.toBeUndefined();
-    expect(existsSync(join(selected!.directory, "host.log"))).toBe(true);
-
-    publishAgentDiagnostics(selected);
 
     const output = readFileSync(outputFile, "utf8");
     expect(output).toContain("diagnostic_dir<<");
     expect(output).toContain(directory);
     expect(output).toContain("native_execution_file<<");
     expect(output).toContain(nativeFile);
-    expect(readFileSync(stepSummary, "utf8")).toBe(
+    const appendedSummary = readFileSync(stepSummary, "utf8");
+    expect(appendedSummary).toContain(
       "existing summary\n# Agent diagnostics\n\n- Status: failure\n",
     );
+    expect(appendedSummary).toContain("### Managed task delivery");
+    expect(existsSync(hostLog)).toBe(true);
   } finally {
-    if (previousOutput === undefined) delete process.env.GITHUB_OUTPUT;
-    else process.env.GITHUB_OUTPUT = previousOutput;
-    if (previousSummary === undefined) delete process.env.GITHUB_STEP_SUMMARY;
-    else process.env.GITHUB_STEP_SUMMARY = previousSummary;
+    process.exitCode = previousExitCode ?? 0;
+    for (const name of envNames) {
+      const value = previousEnv[name];
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
     rmSync(root, { recursive: true, force: true });
   }
 });
