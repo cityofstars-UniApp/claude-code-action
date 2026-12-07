@@ -19,3 +19,34 @@ test("managed isolation prepares bwrap and Ubuntu user namespaces before executi
   expect(setup).toContain("kernel.apparmor_restrict_unprivileged_userns=0");
   expect(setup).not.toContain("Skip the sandbox");
 });
+
+test("CI workflows require and execute Linux isolation lifecycle coverage", () => {
+  const workflows = {
+    ci: readFileSync(join(root, ".github/workflows/ci.yml"), "utf8"),
+    managed: readFileSync(
+      join(root, ".github/workflows/managed-agent-tests.yml"),
+      "utf8",
+    ),
+  };
+  for (const [name, workflow] of Object.entries(workflows)) {
+    expect(workflow, name).toContain("bubblewrap");
+    expect(workflow, name).toContain("kernel.unprivileged_userns_clone=1");
+    expect(workflow, name).toContain(
+      "kernel.apparmor_restrict_unprivileged_userns=0",
+    );
+    expect(workflow, name).toContain('REQUIRE_LINUX_ISOLATION: "1"');
+    expect(workflow, name).not.toContain("continue-on-error");
+  }
+  expect(workflows.managed).toContain("test/flows-result-ipc.test.ts");
+
+  const lifecycle = readFileSync(
+    join(root, "test/flows-result-ipc.test.ts"),
+    "utf8",
+  );
+  expect(lifecycle).toContain(
+    "test.skipIf(!isolationAvailable && !isolationRequired)",
+  );
+  expect(lifecycle).toContain("assertIsolationAvailable()");
+  expect(lifecycle).toContain("spawnIsolatedCli({");
+  expect(lifecycle).not.toContain("test.skipIf(!isolatedAvailable)");
+});

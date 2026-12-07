@@ -23,7 +23,9 @@ import {
   RESULT_SOCKET_NAME,
   RESULT_SOCKET_TARGET,
 } from "../src/runtime/result-ipc-contract";
+import { linuxIsolationRequired } from "../../test/linux-isolation";
 
+const isolationRequired = linuxIsolationRequired();
 const hasBwrap =
   process.platform === "linux" &&
   existsSync("/usr/bin/bwrap") &&
@@ -41,7 +43,16 @@ const isolatedAvailable = hasBwrap
       () => false,
     )
   : false;
-const isolatedTest = test.skipIf(!isolatedAvailable);
+const isolatedTest = test.skipIf(!isolatedAvailable && !isolationRequired);
+
+if (process.platform === "linux") {
+  test.skipIf(!isolatedAvailable && !isolationRequired)(
+    "bwrap probe is mandatory when Linux isolation is required",
+    async () => {
+      await expect(probeIsolatedCli()).resolves.toBeUndefined();
+    },
+  );
+}
 
 const roots: string[] = [];
 

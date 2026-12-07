@@ -17,13 +17,29 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
+      - name: Install Linux test dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap
+      - name: Configure Linux isolation
+        shell: bash
+        run: |
+          current_userns="$(sysctl -n kernel.unprivileged_userns_clone 2>/dev/null || true)"
+          if [[ -n "$current_userns" && "$current_userns" != "1" ]]; then
+            sudo sysctl -w kernel.unprivileged_userns_clone=1
+          fi
+          current_apparmor="$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || true)"
+          if [[ -n "$current_apparmor" && "$current_apparmor" != "0" ]]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
       - name: Run managed contract tests
+        env:
+          REQUIRE_LINUX_ISOLATION: "1"
         run: |
           bun test \
             test/action-metadata.test.ts \
             test/managed-entrypoint.test.ts \
             test/managed-agent.test.ts \
             test/managed-claude.test.ts \
+            test/flows-result-ipc.test.ts \
             test/model-routing.test.ts \
             test/codex-responses-gateway.test.ts \
             test/claude-messages-gateway.test.ts \
