@@ -1,6 +1,11 @@
 import { posix } from "node:path";
 import { redactSecrets, sanitizeContent } from "../github/utils/sanitizer";
 import {
+  normalizeLineRanges,
+  rangesContainLine,
+  type LineRange,
+} from "../shared/line-ranges";
+import {
   MAX_FINDING_CHARS,
   MAX_PR_AGENT_REVIEW_FINDINGS,
   MAX_PUBLICATION_BODY_CHARS,
@@ -153,20 +158,26 @@ export interface PrReviewReportResult {
   readonly findings: readonly PrReviewFindingItem[];
 }
 
-/** Repository-relative paths mapped to commentable RIGHT-side diff lines. */
-export type DiffLineIndex = ReadonlyMap<string, ReadonlySet<number>>;
+export type { LineRange } from "../shared/line-ranges";
+
+/** Repository-relative paths mapped to commentable RIGHT-side diff ranges. */
+export type DiffLineIndex = ReadonlyMap<string, readonly LineRange[]>;
 
 export interface PrReviewValidationContext {
   /** When supplied, every finding must point at a known RIGHT-side line. */
   readonly diffLineIndex?: DiffLineIndex;
 }
 
+/**
+ * Builds a compact index without enumerating individual diff lines. Every
+ * snapshot path remains present, including paths with no commentable lines.
+ */
 export function createDiffLineIndex(
-  entries: Iterable<readonly [string, Iterable<number>]>,
+  lineRanges: Readonly<Record<string, readonly LineRange[]>>,
 ): DiffLineIndex {
-  const index = new Map<string, ReadonlySet<number>>();
-  for (const [path, lines] of entries) {
-    index.set(path, Object.freeze(new Set(lines)));
+  const index = new Map<string, readonly LineRange[]>();
+  for (const [path, ranges] of Object.entries(lineRanges)) {
+    index.set(path, normalizeLineRanges(ranges));
   }
   return index;
 }
@@ -230,13 +241,13 @@ export const prReviewReportContract: ResultContract<
         context.diffLineIndex !== undefined &&
         typeof record.path === "string"
       ) {
-        const lines = context.diffLineIndex.get(record.path);
-        if (lines === undefined) {
+        const ranges = context.diffLineIndex.get(record.path);
+        if (ranges === undefined) {
           issues.push({
             path: "item.path",
             message: "the finding path is not present in the review diff",
           });
-        } else if (!lines.has(record.line as number)) {
+        } else if (!rangesContainLine(ranges, record.line as number)) {
           issues.push({
             path: "item.line",
             message:

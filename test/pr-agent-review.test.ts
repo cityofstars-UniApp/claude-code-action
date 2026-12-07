@@ -464,6 +464,9 @@ describe("publishPrAgentReview", () => {
     );
 
     expect(result.status).toBe("invalid");
+    expect(result.message).toBe(
+      "Finding src/example.ts:4 is not a right-side line shown in the pull request diff.",
+    );
     expect(fake.writes).toHaveLength(0);
   });
 
