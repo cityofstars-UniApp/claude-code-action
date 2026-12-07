@@ -1,13 +1,26 @@
 import { describe, expect, test } from "bun:test";
 import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { collectActionInputs } from "../base-action/src/action-inputs";
+import { publishAgentDiagnostics } from "../src/agent-execution";
+import {
   classifyPrAgentReviewPublicationFailure,
   hasManagedTrigger,
   hasRepositoryCredentials,
+  selectFailureDiagnostics,
   selectedFlowId,
   selectedManagedBackend,
   selectedManagedPrContext,
 } from "../src/entrypoints/run";
-import { collectActionInputs } from "../base-action/src/action-inputs";
 import {
   createFlowDeadlineSignal,
   createFlowRunFailure,
@@ -165,16 +178,56 @@ test("collects flow_id from the composite Action environment", () => {
     INPUT_AGENT_BACKEND: "codex",
   });
 });
-test("preserves diagnostics on flow failures before an outcome exists", () => {
-  const error = attachManagedAgentDiagnostics(new Error("runner failed"), {
-    directory: "/tmp/diagnostics",
-    summaryFile: "/tmp/diagnostics/summary.md",
-  });
-  const failure = createFlowRunFailure(error, undefined);
-  expect(failure.diagnostics).toEqual({
-    directory: "/tmp/diagnostics",
-    summaryFile: "/tmp/diagnostics/summary.md",
-  });
+test("publishes nested flow diagnostics through the entrypoint selection path", () => {
+  const root = mkdtempSync(join(tmpdir(), "flow-diagnostics-entrypoint-"));
+  const previousOutput = process.env.GITHUB_OUTPUT;
+  const previousSummary = process.env.GITHUB_STEP_SUMMARY;
+
+  try {
+    const directory = join(root, "agent-diagnostics");
+    const summaryFile = join(directory, "summary.md");
+    const nativeFile = join(directory, "native.jsonl");
+    const hostLog = join(directory, "host.log");
+    const outputFile = join(root, "github-output");
+    const stepSummary = join(root, "step-summary");
+    mkdirSync(directory);
+    writeFileSync(hostLog, "runner failed during prepare\n");
+    writeFileSync(nativeFile, '{"type":"error"}\n');
+    writeFileSync(summaryFile, "# Agent diagnostics\n\n- Status: failure\n");
+    writeFileSync(outputFile, "");
+    writeFileSync(stepSummary, "existing summary");
+    process.env.GITHUB_OUTPUT = outputFile;
+    process.env.GITHUB_STEP_SUMMARY = stepSummary;
+
+    const original = attachManagedAgentDiagnostics(new Error("runner failed"), {
+      directory,
+      summaryFile,
+      nativeFile,
+    });
+    const failure = createFlowRunFailure(original, undefined);
+    const selected = selectFailureDiagnostics(failure, undefined);
+
+    expect(selected).toEqual({ directory, summaryFile, nativeFile });
+    expect(selected).not.toBeUndefined();
+    expect(existsSync(join(selected!.directory, "host.log"))).toBe(true);
+
+    publishAgentDiagnostics(selected);
+
+    const output = readFileSync(outputFile, "utf8");
+    expect(output).toContain("diagnostic_dir<<");
+    expect(output).toContain(directory);
+    expect(output).toContain("native_execution_file<<");
+    expect(output).toContain(nativeFile);
+    expect(readFileSync(stepSummary, "utf8")).toBe(
+      "existing summary\n# Agent diagnostics\n\n- Status: failure\n",
+    );
+  } finally {
+    if (previousOutput === undefined) delete process.env.GITHUB_OUTPUT;
+    else process.env.GITHUB_OUTPUT = previousOutput;
+    if (previousSummary === undefined) delete process.env.GITHUB_STEP_SUMMARY;
+    else process.env.GITHUB_STEP_SUMMARY = previousSummary;
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 test("flow deadline follows the parent signal and expires once", async () => {
   const parent = new AbortController();
