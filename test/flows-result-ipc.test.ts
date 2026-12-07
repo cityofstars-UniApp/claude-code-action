@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -10,10 +11,11 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createConnection } from "node:net";
+import { createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
+import { finished } from "node:stream/promises";
 
 import {
   RESULT_IPC_DIRECTORY_NAME,
@@ -22,6 +24,12 @@ import {
   RESULT_SOCKET_NAME,
   RESULT_SOCKET_TARGET,
 } from "../base-action/src/runtime/result-ipc-contract";
+import {
+  probeIsolatedCli,
+  spawnIsolatedCli,
+  type IsolatedCliProcess,
+} from "../base-action/src/runtime/isolated-cli";
+import { resolveMountPlan } from "../base-action/src/runtime/mount-plan";
 import { createResultIpcLease } from "../src/flows/result-ipc";
 import { FlowRunFailure, runFlow } from "../src/flows/run-flow";
 import type { RepositorySettings } from "../src/flows/schema";
@@ -35,19 +43,57 @@ import { materializePrReviewRepositoryContext } from "../src/github/pr-review-re
 import {
   ResultJsonRpcHandler,
   ResultUnixSocketBroker,
+  SUBMIT_RESULT_TOOL_NAME,
 } from "../src/mcp/result-broker";
 import { commentReplyContract } from "../src/mcp/result-contracts";
 import { ResultDraft } from "../src/mcp/result-draft";
 import { connectResultStdioBridge } from "../src/mcp/result-stdio-bridge";
+import { linuxIsolationRequired } from "./linux-isolation";
 import { createMockContext } from "./mockContext";
 
 const roots: string[] = [];
+const children = new Set<IsolatedCliProcess>();
+const sockets = new Set<Socket>();
+const isolationRequired = linuxIsolationRequired();
+const isolationAvailable =
+  process.platform === "linux"
+    ? await probeIsolatedCli().then(
+        () => true,
+        () => false,
+      )
+    : false;
 
-afterEach(() => {
+afterEach(async () => {
+  for (const child of children) {
+    await child.terminate().catch(() => {});
+  }
+  children.clear();
+  for (const socket of sockets) socket.destroy();
+  sockets.clear();
   for (const root of roots.splice(0)) {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+class StreamCapture {
+  #output = "";
+
+  constructor(stream: NodeJS.ReadableStream) {
+    stream.on("data", (chunk: Buffer | string) => {
+      this.#output += chunk.toString();
+    });
+  }
+
+  get text(): string {
+    return this.#output;
+  }
+}
+function assertIsolationAvailable(): void {
+  if (isolationAvailable) return;
+  throw new Error(
+    "Linux bwrap isolation is required but probeIsolatedCli() failed",
+  );
+}
 
 function git(cwd: string, args: string[]): string {
   return execFileSync("git", args, {
@@ -330,58 +376,234 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
-function successfulOutcome(): ManagedAgentOutcome {
+function successfulOutcome(
+  runId = "result-ipc-run",
+  session?: NonNullable<ManagedAgentOutcome["session"]>,
+): ManagedAgentOutcome {
   return {
     schemaVersion: 1,
-    runId: "result-ipc-run",
+    runId,
     backend: "codebuddy",
     status: "success",
     conclusion: "success",
     phase: "finalize",
     durationMs: 1,
+    ...(session === undefined ? {} : { session }),
     artifacts: {},
   };
 }
 
-async function submitCommentOverSocket(socketPath: string): Promise<void> {
-  const socket = createConnection(socketPath);
-  await new Promise<void>((resolveConnected, reject) => {
-    socket.once("connect", resolveConnected);
-    socket.once("error", reject);
+interface SandboxResultClient {
+  readonly child: IsolatedCliProcess;
+  readonly stdout: StreamCapture;
+  readonly stderr: StreamCapture;
+}
+
+const RESULT_CLIENT_SOURCE = String.raw`#!/usr/bin/env python3
+import json
+import os
+import socket
+import sys
+
+socket_path = sys.argv[1]
+mode = sys.argv[2]
+expected_tool = sys.argv[3]
+
+if os.getcwd() != "/agent/workspace":
+    raise SystemExit("unexpected sandbox cwd: " + os.getcwd())
+if not os.path.isfile("/agent/workspace/AGENTS.md"):
+    raise SystemExit("head mount is missing AGENTS.md")
+if os.path.exists("/agent/base") or os.path.exists("/agent/review"):
+    raise SystemExit("unspecified scope was mounted")
+if "GITHUB_TOKEN" in os.environ:
+    raise SystemExit("ambient GitHub token reached the sandbox")
+
+def request(sock, message):
+    sock.sendall((json.dumps(message, separators=(",", ":")) + "\n").encode())
+    data = b""
+    while b"\n" not in data:
+        chunk = sock.recv(65536)
+        if not chunk:
+            raise SystemExit("result socket closed before a response")
+        data += chunk
+    line, remainder = data.split(b"\n", 1)
+    if remainder:
+        raise SystemExit("unexpected extra result response data")
+    return json.loads(line.decode())
+
+sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+sock.settimeout(5)
+sock.connect(socket_path)
+try:
+    if mode == "list":
+        response = request(sock, {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/list",
+        })
+        tools = response.get("result", {}).get("tools", [])
+        names = [tool.get("name") for tool in tools]
+        if expected_tool not in names:
+            raise SystemExit("result tool was not advertised: " + repr(names))
+        print("LIST_OK", flush=True)
+    elif mode == "submit":
+        response = request(sock, {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": expected_tool,
+                "arguments": {
+                    "requestId": "run-flow-resume-result",
+                    "item": {"kind": "reply", "body": "Validated reply."},
+                },
+            },
+        })
+        result = response.get("result", {})
+        if result.get("isError"):
+            raise SystemExit("result submission was rejected: " + json.dumps(result))
+        print("SUBMITTED", flush=True)
+    else:
+        raise SystemExit("unknown result client mode: " + mode)
+finally:
+    sock.close()
+`;
+
+function startSandboxResultClient(
+  flow: ManagedFlowOptions,
+  mode: "list" | "submit",
+): SandboxResultClient {
+  const ipcMount = flow.mounts.find(
+    (mount) => mount.scope === RESULT_IPC_SCOPE,
+  );
+  if (ipcMount === undefined) {
+    throw new Error("result IPC mount was not supplied");
+  }
+  const hostSocketPath = join(ipcMount.source, RESULT_SOCKET_NAME);
+  expect(Buffer.byteLength(hostSocketPath, "utf8")).toBeLessThanOrEqual(107);
+  expect(flow.workingDirectory).toBe("/agent/workspace");
+  expect(flow.resultMcp.socketPath).toBe(RESULT_SOCKET_TARGET);
+
+  const mountPlan = resolveMountPlan({
+    taskRoot: flow.taskRoot,
+    mounts: flow.mounts,
+    cwdTarget: flow.workingDirectory,
   });
+  expect(
+    mountPlan.mounts.map(({ scope, target, readOnly }) => ({
+      scope,
+      target,
+      readOnly,
+    })),
+  ).toEqual([
+    { scope: "head", target: "/agent/workspace", readOnly: true },
+    {
+      scope: RESULT_IPC_SCOPE,
+      target: RESULT_IPC_MOUNT_TARGET,
+      readOnly: true,
+    },
+  ]);
+
+  const home = join(flow.taskRoot, "fake-home");
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  mkdirSync(flow.runtimeRoot, { recursive: true, mode: 0o700 });
+  const command = join(flow.runtimeRoot, "result-client.py");
+  writeFileSync(command, RESULT_CLIENT_SOURCE, { mode: 0o700 });
+  chmodSync(command, 0o700);
+
+  const child = spawnIsolatedCli({
+    taskRoot: flow.taskRoot,
+    mounts: flow.mounts,
+    cwdTarget: flow.workingDirectory,
+    home,
+    runtimeDir: flow.runtimeRoot,
+    command,
+    args: [flow.resultMcp.socketPath, mode, SUBMIT_RESULT_TOOL_NAME],
+    env: {},
+  });
+  children.add(child);
+  return {
+    child,
+    stdout: new StreamCapture(child.process.stdout),
+    stderr: new StreamCapture(child.process.stderr),
+  };
+}
+
+async function awaitSandboxClient(client: SandboxResultClient): Promise<void> {
+  const exit = await client.child.exited;
+  await Promise.all([
+    finished(client.child.process.stdout),
+    finished(client.child.process.stderr),
+  ]);
+  if (exit.code !== 0 || exit.signal !== null) {
+    throw new Error(
+      `sandbox result client failed (${JSON.stringify(exit)})\n` +
+        `stdout:\n${client.stdout.text}\nstderr:\n${client.stderr.text}`,
+    );
+  }
+}
+
+async function readSocketLine(socket: Socket): Promise<unknown> {
+  return await new Promise<unknown>((resolveLine, rejectLine) => {
+    let pending = "";
+    const onData = (chunk: Buffer) => {
+      pending += chunk.toString("utf8");
+      const newline = pending.indexOf("\n");
+      if (newline < 0) return;
+      const line = pending.slice(0, newline);
+      cleanup();
+      try {
+        resolveLine(JSON.parse(line));
+      } catch (error) {
+        rejectLine(error);
+      }
+    };
+    const onEnd = () => {
+      cleanup();
+      rejectLine(new Error("result socket closed before a response"));
+    };
+    const onError = (error: Error) => {
+      cleanup();
+      rejectLine(error);
+    };
+    const cleanup = () => {
+      socket.off("data", onData);
+      socket.off("end", onEnd);
+      socket.off("error", onError);
+    };
+    socket.on("data", onData);
+    socket.once("end", onEnd);
+    socket.once("error", onError);
+  });
+}
+
+async function connectAndListResultSocket(socketPath: string): Promise<Socket> {
+  const socket = createConnection(socketPath);
+  sockets.add(socket);
+  await new Promise<void>((resolveConnected, rejectConnected) => {
+    const onConnect = () => {
+      socket.off("error", onError);
+      resolveConnected();
+    };
+    const onError = (error: Error) => {
+      socket.off("connect", onConnect);
+      rejectConnected(error);
+    };
+    socket.once("connect", onConnect);
+    socket.once("error", onError);
+  });
+  socket.on("error", () => {});
   socket.write(
     `${JSON.stringify({
       jsonrpc: "2.0",
       id: 1,
-      method: "tools/call",
-      params: {
-        name: "submit_result",
-        arguments: {
-          requestId: "run-flow-result",
-          item: { kind: "reply", body: "Validated reply." },
-        },
-      },
+      method: "tools/list",
     })}\n`,
   );
-  await new Promise<void>((resolveResponse, reject) => {
-    let response = "";
-    socket.on("data", (chunk) => {
-      response += chunk.toString("utf8");
-      if (!response.includes("\n")) return;
-      const parsed = JSON.parse(response.trim()) as {
-        result?: { isError?: boolean };
-      };
-      if (parsed.result?.isError === true) {
-        reject(new Error("result submission was rejected"));
-        return;
-      }
-      resolveResponse();
-    });
-    socket.once("error", reject);
-  });
-  socket.end();
+  const response = await readSocketLine(socket);
+  expect(JSON.stringify(response)).toContain(SUBMIT_RESULT_TOOL_NAME);
+  return socket;
 }
-
 function flowFixture() {
   const fixture = repository();
   const headSha = commitFiles(fixture.repo, {
@@ -446,40 +668,137 @@ function expectFixedIpcFlow(flow: ManagedFlowOptions): void {
   );
 }
 
-test.skipIf(process.platform === "win32")(
-  "runFlow starts and cleans IPC after a successful result",
-  async () => {
+if (process.platform === "linux") {
+  test.skipIf(!isolationAvailable && !isolationRequired)(
+    "runFlow resumes the returned session, publishes once, and cleans the task root",
+    async () => {
+      assertIsolationAvailable();
+      const fixture = flowFixture();
+      const firstSession = {
+        backend: "codebuddy" as const,
+        id: "resume-session-1",
+      };
+      let firstFlow: ManagedFlowOptions | undefined;
+      let resumedFlow: ManagedFlowOptions | undefined;
+      let turns = 0;
+
+      const result = await runFlow({
+        root: resolve(import.meta.dir, ".."),
+        flowId: "comment",
+        settings: fixture.settings,
+        inputs: {},
+        context: fixture.context,
+        octokit: fixture.octokit,
+        githubToken: "host-token",
+        cwd: fixture.repo,
+        tempRoot: fixture.tempRoot,
+        signal: new AbortController().signal,
+        runManaged: async (request) => {
+          turns += 1;
+          const flow = request.flow;
+          if (!flow) throw new Error("flow options were not supplied");
+
+          if (turns === 1) {
+            firstFlow = flow;
+            expect(flow.resume).toBeUndefined();
+            expect(flow.reuseRuntime).toBe(false);
+            expect(flow.retainRuntime).toBe(true);
+            expectFixedIpcFlow(flow);
+
+            const client = startSandboxResultClient(flow, "list");
+            await awaitSandboxClient(client);
+            expect(client.stdout.text).toContain("LIST_OK");
+            expect(fixture.comments).toEqual([]);
+            return successfulOutcome("initial-run", firstSession);
+          }
+
+          expect(turns).toBe(2);
+          resumedFlow = flow;
+          expect(flow.resume).toEqual(firstSession);
+          expect(flow.reuseRuntime).toBe(true);
+          expect(flow.retainRuntime).toBe(false);
+          expect(flow.taskRoot).toBe(firstFlow!.taskRoot);
+          expect(flow.mounts).toEqual(firstFlow!.mounts);
+          expect(flow.resultMcp).toEqual(firstFlow!.resultMcp);
+          expect(request.prompt).toContain(
+            "Continue the previous managed-agent session for this task.",
+          );
+          expectFixedIpcFlow(flow);
+          expect(fixture.comments).toEqual([]);
+
+          const client = startSandboxResultClient(flow, "submit");
+          await awaitSandboxClient(client);
+          expect(client.stdout.text).toContain("SUBMITTED");
+          return successfulOutcome("resume-run", firstSession);
+        },
+      });
+
+      expect(turns).toBe(2);
+      expect(firstFlow).toBeDefined();
+      expect(resumedFlow).toBeDefined();
+      expect(result.resultStatus).toBe("valid");
+      expect(result.publicationStatus).toBe("published");
+      expect(result.resumeCount).toBe(1);
+      expect(result.agentOutcome.runId).toBe("resume-run");
+      expect(fixture.comments).toEqual(["Validated reply."]);
+      expect(existsSync(firstFlow!.taskRoot)).toBe(false);
+    },
+    45_000,
+  );
+}
+
+if (process.platform !== "win32") {
+  test("runFlow rejects resume while the previous trusted result connection is open", async () => {
     const fixture = flowFixture();
     let captured: ManagedFlowOptions | undefined;
-    const result = await runFlow({
-      root: resolve(import.meta.dir, ".."),
-      flowId: "comment",
-      settings: fixture.settings,
-      inputs: {},
-      context: fixture.context,
-      octokit: fixture.octokit,
-      githubToken: "host-token",
-      cwd: fixture.repo,
-      tempRoot: fixture.tempRoot,
-      signal: new AbortController().signal,
-      runManaged: async (request) => {
-        captured = request.flow;
-        if (!captured) throw new Error("flow options were not supplied");
-        expectFixedIpcFlow(captured);
-        const ipc = captured.mounts.find(
-          (mount) => mount.scope === RESULT_IPC_SCOPE,
-        )!;
-        await submitCommentOverSocket(join(ipc.source, RESULT_SOCKET_NAME));
-        return successfulOutcome();
-      },
-    });
+    let staleSocket: Socket | undefined;
+    let turns = 0;
+    let failure: unknown;
 
-    expect(result.publicationStatus).toBe("published");
-    expect(fixture.comments).toEqual(["Validated reply."]);
+    try {
+      failure = await runFlow({
+        root: resolve(import.meta.dir, ".."),
+        flowId: "comment",
+        settings: fixture.settings,
+        inputs: {},
+        context: fixture.context,
+        octokit: fixture.octokit,
+        githubToken: "host-token",
+        cwd: fixture.repo,
+        tempRoot: fixture.tempRoot,
+        signal: new AbortController().signal,
+        runManaged: async (request) => {
+          turns += 1;
+          captured = request.flow;
+          if (!captured) throw new Error("flow options were not supplied");
+          expect(captured.resume).toBeUndefined();
+          expectFixedIpcFlow(captured);
+          const ipc = captured.mounts.find(
+            (mount) => mount.scope === RESULT_IPC_SCOPE,
+          )!;
+          staleSocket = await connectAndListResultSocket(
+            join(ipc.source, RESULT_SOCKET_NAME),
+          );
+          return successfulOutcome("stale-connection", {
+            backend: "codebuddy",
+            id: "stale-session",
+          });
+        },
+      }).catch((error) => error);
+    } finally {
+      staleSocket?.destroy();
+    }
+
+    expect(turns).toBe(1);
+    expect(failure).toBeInstanceOf(FlowRunFailure);
+    expect((failure as FlowRunFailure).message).toBe(
+      "The previous result MCP bridge did not disconnect before resume",
+    );
+    expect(fixture.comments).toEqual([]);
     expect(captured).toBeDefined();
     expect(existsSync(captured!.taskRoot)).toBe(false);
-  },
-);
+  }, 30_000);
+}
 
 test.skipIf(process.platform === "win32")(
   "runFlow preserves diagnostics after a real flow failure",
