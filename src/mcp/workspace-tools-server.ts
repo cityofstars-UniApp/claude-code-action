@@ -208,17 +208,62 @@ function finishWithinLimit(
   lines: string[],
   offset: number,
   requestedLimit: number,
-): { selected: string[]; appliedOffset: number; appliedLimit: number } {
+): {
+  selected: string[];
+  appliedOffset: number;
+  appliedLimit: number;
+  truncated: boolean;
+} {
   const appliedOffset = Math.min(offset, lines.length);
-  const appliedLimit = Math.min(
-    requestedLimit === 0 ? WORKSPACE_GREP_HITS : requestedLimit,
-    WORKSPACE_GREP_HITS,
-  );
+  const available = Math.max(0, lines.length - appliedOffset);
+  const appliedLimit =
+    requestedLimit === 0
+      ? 0
+      : Math.min(requestedLimit, WORKSPACE_GREP_HITS, available);
+  const end =
+    appliedLimit === 0
+      ? lines.length
+      : Math.min(lines.length, appliedOffset + appliedLimit);
   return {
-    selected: lines.slice(appliedOffset, appliedOffset + appliedLimit),
+    selected: lines.slice(appliedOffset, end),
     appliedOffset,
     appliedLimit,
+    truncated: end < lines.length,
   };
+}
+
+function completeStdoutLines(
+  stdout: string,
+  captureIncomplete: boolean,
+): string[] {
+  const lines = stdout.split(/\r?\n/);
+  if (captureIncomplete) lines.pop();
+  else if (lines.at(-1) === "") lines.pop();
+  return lines.filter((line) => line.length > 0);
+}
+
+function boundedLines(
+  lines: readonly string[],
+  limit: number,
+): { lines: string[]; text: string; truncated: boolean } {
+  const selected: string[] = [];
+  let bytes = 0;
+  for (const line of lines) {
+    const nextBytes =
+      bytes + Buffer.byteLength(line, "utf8") + (selected.length > 0 ? 1 : 0);
+    if (nextBytes > limit) {
+      return {
+        lines: selected,
+        text:
+          selected.join("\n") +
+          "\n[Output truncated by workspace tools budget.]",
+        truncated: true,
+      };
+    }
+    selected.push(line);
+    bytes = nextBytes;
+  }
+  return { lines: selected, text: selected.join("\n"), truncated: false };
 }
 
 async function estimateGrepScanBytes(
@@ -302,11 +347,16 @@ function buildRipgrepArgs(
   if (input.multiline === true) {
     args.push("--multiline", "--multiline-dotall");
   }
-  args.push("--glob=!.git/**", "--glob=!.agent-ipc/**");
   const glob = stringArgument(input.glob, "glob", 256);
   if (glob !== undefined) args.push(`--glob=${glob}`);
   const type = stringArgument(input.type, "type", 64);
   if (type !== undefined) args.push(`--type=${type}`);
+  args.push(
+    "--glob=!**/.git",
+    "--glob=!**/.git/**",
+    "--glob=!**/.agent-ipc",
+    "--glob=!**/.agent-ipc/**",
+  );
   args.push("--", pattern, searchPath);
   return { args, mode: outputMode };
 }
@@ -684,11 +734,13 @@ export class WorkspaceTools {
     let numMatches = 0;
     let totalLines = 0;
     let scannedBytes = 0;
+    const captureIncomplete =
+      processResult.outputTruncated || processResult.timedOut;
+    const stdoutLines = completeStdoutLines(
+      processResult.stdout,
+      captureIncomplete,
+    );
     if (mode === "content") {
-      const stdoutLines = processResult.stdout.split(/\r?\n/);
-      if (processResult.outputTruncated || processResult.timedOut) {
-        stdoutLines.pop();
-      }
       for (const raw of stdoutLines) {
         if (!raw.startsWith("{")) continue;
         let record: Record<string, unknown>;
@@ -761,11 +813,9 @@ export class WorkspaceTools {
         }
       }
     } else {
-      const lines = processResult.stdout
-        .split(/\r?\n/)
-        .map((line) => line.trimEnd())
-        .filter(Boolean);
-      for (const line of lines) {
+      for (const raw of stdoutLines) {
+        const line = raw.trimEnd();
+        if (line.length === 0) continue;
         if (mode === "files_with_matches") {
           filenames.add(line);
           rawLines.push(line);
@@ -790,28 +840,25 @@ export class WorkspaceTools {
       fail("grep scan budget exceeded");
     }
     const paged = finishWithinLimit(rawLines, offset, requestedLimit);
-    const boundedOutput = bounded(
-      paged.selected.join("\n"),
-      WORKSPACE_GREP_RESPONSE_BYTES,
-    );
-    const bytes = Buffer.byteLength(boundedOutput.text, "utf8");
+    const output = boundedLines(paged.selected, WORKSPACE_GREP_RESPONSE_BYTES);
+    const bytes = Buffer.byteLength(output.text, "utf8");
     if (this.#searchBytes + bytes > WORKSPACE_TOTAL_GREP_BYTES) {
       this.#truncated = true;
       fail("total grep budget exceeded");
     }
-    this.#searchHits += paged.selected.length;
+    this.#searchHits += output.lines.length;
     this.#searchBytes += bytes;
-    this.#truncated ||=
-      processResult.outputTruncated || boundedOutput.truncated;
     const truncated =
       processResult.outputTruncated ||
       processResult.timedOut ||
-      boundedOutput.truncated;
+      paged.truncated ||
+      output.truncated;
+    this.#truncated ||= truncated;
     const selectedFilenames = [
       ...new Set(
         rawPaths.slice(
           paged.appliedOffset,
-          paged.appliedOffset + paged.selected.length,
+          paged.appliedOffset + output.lines.length,
         ),
       ),
     ].sort((left, right) => left.localeCompare(right));
@@ -819,10 +866,8 @@ export class WorkspaceTools {
       mode,
       numFiles: selectedFilenames.length,
       filenames: selectedFilenames,
-      ...(paged.selected.length > 0 ? { content: boundedOutput.text } : {}),
-      ...(mode === "content"
-        ? { numLines: lineCount(boundedOutput.text) }
-        : {}),
+      ...(output.text.length > 0 ? { content: output.text } : {}),
+      ...(mode === "content" ? { numLines: output.lines.length } : {}),
       ...(numMatches > 0 ? { numMatches } : {}),
       totalFiles: filenames.size,
       ...(mode === "content" ? { totalLines } : {}),
@@ -832,7 +877,6 @@ export class WorkspaceTools {
       ...(processResult.timedOut ? { timedOut: true } : {}),
     });
   }
-
   async call(name: string, input: unknown): Promise<string> {
     try {
       if (typeof input !== "object" || input === null || Array.isArray(input)) {
