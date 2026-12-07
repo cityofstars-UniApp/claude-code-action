@@ -1772,9 +1772,6 @@ function createManagedBackend(
                     gateway.token,
                     modelPair.single ? undefined : modelPair.sub.model,
                   ),
-                  ...(repositoryContext === undefined
-                    ? {}
-                    : { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" }),
                 };
               } else {
                 credentialValue = decision.mainKey;
@@ -1784,9 +1781,6 @@ function createManagedBackend(
                     decision.mainKey,
                     modelPair.single ? undefined : modelPair.sub.model,
                   ),
-                  ...(repositoryContext === undefined
-                    ? {}
-                    : { CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1" }),
                 };
               }
             } else {
@@ -1885,12 +1879,6 @@ function createManagedBackend(
                       codebuddyInternetEnvironment,
                     NODE_USE_SYSTEM_CA: "1",
                     NODE_EXTRA_CA_CERTS: MANAGED_CA_BUNDLE,
-                    ...(repositoryContext === undefined
-                      ? {}
-                      : {
-                          CODEBUDDY_DISABLE_AUTO_MEMORY: "1",
-                          CODEBUDDY_CODE_DISABLE_AUTO_MEMORY: "1",
-                        }),
                   }
                 : {}),
             };

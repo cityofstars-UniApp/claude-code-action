@@ -377,6 +377,19 @@ test("flow mode enables native tools, result MCP, and explicit resume", () => {
     flow,
   });
   expect(codex).not.toContain("--ephemeral");
+  expect(codex).not.toContain("project_doc_max_bytes=0");
+  const repositoryCodex = agentCliArguments("codex", {
+    model: "gpt-test",
+    readOnly: true,
+    repositoryContext: {
+      mcpConfig: '{"mcpServers":{}}',
+      mcpServerId: "review_context",
+      mcpCommand: "/runtime/bin/bun",
+      mcpArgs: [],
+      approvedTools: ["mcp__review_context__read_file"],
+    },
+  });
+  expect(repositoryCodex).not.toContain("project_doc_max_bytes=0");
   expect(codex.slice(codex.indexOf("exec"), codex.indexOf("exec") + 4)).toEqual(
     ["exec", "resume", "session-1", "--json"],
   );
