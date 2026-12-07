@@ -7,6 +7,7 @@ import {
   type ParsedGitHubContext,
 } from "./context";
 import { redactSecrets, sanitizeContent } from "./utils/sanitizer";
+import { rangesContainLine, type LineRange } from "../shared/line-ranges";
 
 export const MAX_PR_AGENT_REVIEW_PROMPT_CHARS = 60_000;
 export const MAX_PR_AGENT_REVIEW_FINDINGS = 25;
@@ -41,11 +42,6 @@ export type PrAgentReviewRepository = {
 type ParsedRepository = PrAgentReviewRepository & {
   readonly owner: string;
   readonly name: string;
-};
-
-type LineRange = {
-  readonly start: number;
-  readonly end: number;
 };
 
 export function renderPrAgentDiffHeader(
@@ -819,10 +815,7 @@ function parseReport(
     }
     const ranges = snapshot.lineRanges[path];
     const line = valueFinding.line;
-    if (
-      !ranges ||
-      !ranges.some((range) => line >= range.start && line <= range.end)
-    ) {
+    if (!ranges || !rangesContainLine(ranges, line)) {
       return invalid(
         `Finding ${path}:${line} is not a right-side line shown in the pull request diff.`,
       );

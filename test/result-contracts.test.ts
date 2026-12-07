@@ -53,7 +53,13 @@ describe("comment-reply@1", () => {
 });
 
 describe("pr-review-report@1", () => {
-  const diffLineIndex = createDiffLineIndex([["src/app.ts", [10, 12, 14]]]);
+  const diffLineIndex = createDiffLineIndex({
+    "src/app.ts": [
+      { start: 10, end: 10 },
+      { start: 12, end: 12 },
+      { start: 14, end: 14 },
+    ],
+  });
 
   test("validates summary and commentable RIGHT-side findings", async () => {
     const summary = { kind: "summary", body: "Needs one fix." } as const;
@@ -97,6 +103,40 @@ describe("pr-review-report@1", () => {
     }
   });
 
+  test("preserves the exact path and line validation issue contracts", () => {
+    const unknownPath = prReviewReportContract.validateItem(
+      { kind: "finding", path: "src/missing.ts", line: 10, body: "x" },
+      { diffLineIndex },
+    );
+    expect(unknownPath).toEqual({
+      ok: false,
+      code: "invalid-item",
+      message: "The review finding is not valid.",
+      issues: [
+        {
+          path: "item.path",
+          message: "the finding path is not present in the review diff",
+        },
+      ],
+    });
+
+    for (const [line, message] of [
+      [11, "the finding line is not a RIGHT-side line in the review diff"],
+      [15, "the finding line is not a RIGHT-side line in the review diff"],
+      [0, "expected a positive safe integer"],
+    ] as const) {
+      const invalidLine = prReviewReportContract.validateItem(
+        { kind: "finding", path: "src/app.ts", line, body: "x" },
+        { diffLineIndex },
+      );
+      expect(invalidLine).toEqual({
+        ok: false,
+        code: "invalid-item",
+        message: "The review finding is not valid.",
+        issues: [{ path: "item.line", message }],
+      });
+    }
+  });
   test("requires exactly one summary and accepts zero findings", async () => {
     const summary = { kind: "summary", body: "No findings." } as const;
     const missing = await prReviewReportContract.validateResult([], {});
@@ -122,7 +162,9 @@ describe("pr-review-report@1", () => {
   });
 });
 test("enforces publisher limits before finalization", async () => {
-  const diffLineIndex = createDiffLineIndex([["src/app.ts", [10, 11, 12]]]);
+  const diffLineIndex = createDiffLineIndex({
+    "src/app.ts": [{ start: 10, end: 12 }],
+  });
   const sanitizedEmpty = prReviewReportContract.validateItem(
     { kind: "summary", body: "<!-- hidden -->" },
     {},

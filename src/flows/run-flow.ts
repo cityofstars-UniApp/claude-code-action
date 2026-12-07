@@ -127,19 +127,6 @@ function requestText(context: ParsedGitHubContext): string {
   return sanitizeContent(raw);
 }
 
-function prDiffIndex(snapshot: PrAgentReviewSnapshot) {
-  return createDiffLineIndex(
-    Object.entries(snapshot.lineRanges).map(([path, ranges]) => [
-      path,
-      ranges.flatMap(({ start, end }) => {
-        const lines: number[] = [];
-        for (let line = start; line <= end; line += 1) lines.push(line);
-        return lines;
-      }),
-    ]),
-  );
-}
-
 function scopeMounts(
   plan: ExecutionPlan,
   paths: Readonly<
@@ -617,7 +604,9 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
           "PR review flow requires a pull request snapshot",
         );
       }
-      const diffContext = { diffLineIndex: prDiffIndex(snapshot) };
+      const diffContext = {
+        diffLineIndex: createDiffLineIndex(snapshot.lineRanges),
+      };
       const draft = new ResultDraft({
         contract: prReviewReportContract,
         itemContext: diffContext,
