@@ -76,7 +76,7 @@ describe("flow resource preparation", () => {
     expect(agent.mode).toBe(0o644);
     expect(agent.content).toContain(`name = "${installedAgent}"`);
     expect(agent.content).toContain("developer_instructions =");
-    expect(agent.content).toContain("shell_tool = true");
+    expect(agent.content).toContain("shell_tool = false");
     expect(agent.content).toContain("[mcp_servers.result]\nenabled = false");
     expect(agent.content).not.toContain("model =");
 

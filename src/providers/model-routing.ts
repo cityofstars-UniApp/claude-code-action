@@ -371,9 +371,15 @@ export function decideModelRouting(
   return { mode: "direct-dual", gateway: false, mainKey, subKey };
 }
 
+export interface CodexToolPolicy {
+  readonly shell: boolean;
+  readonly applyPatch: boolean;
+  readonly subagents: boolean;
+}
+
 export function buildCodexModelCatalog(
   pair: ResolvedModelPair,
-  options: { readonly repositoryContext?: boolean } = {},
+  options?: CodexToolPolicy,
 ): readonly CodexModelMetadata[] {
   if (pair.protocol !== "responses") {
     throw new Error("Codex model catalogs require the responses protocol");
@@ -386,15 +392,21 @@ export function buildCodexModelCatalog(
     }
     if (seen.has(route.metadata.slug)) continue;
     seen.add(route.metadata.slug);
-    if (options.repositoryContext) {
+    if (options !== undefined) {
       const metadata: CodexModelMetadata = {
         ...route.metadata,
-        shell_type: "disabled",
-        multi_agent_version: "disabled",
+        shell_type: options.shell ? route.metadata.shell_type : "disabled",
+        multi_agent_version: options.subagents
+          ? route.metadata.multi_agent_version
+          : "disabled",
         supports_search_tool: false,
         experimental_supported_tools: [],
       };
-      delete metadata.apply_patch_tool_type;
+      if (options.applyPatch) {
+        metadata.apply_patch_tool_type = "freeform";
+      } else {
+        delete metadata.apply_patch_tool_type;
+      }
       models.push(metadata);
     } else {
       models.push(route.metadata);

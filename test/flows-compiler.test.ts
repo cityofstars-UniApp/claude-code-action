@@ -50,9 +50,9 @@ describe("flow compiler", () => {
         backendTools,
       ]),
     ).toEqual([
-      ["list", ["exec_command"]],
-      ["read", ["exec_command"]],
-      ["search", ["exec_command"]],
+      ["list", ["mcp__workspace__Glob"]],
+      ["read", ["mcp__workspace__Read"]],
+      ["search", ["mcp__workspace__Grep"]],
     ]);
     expect(Object.isFrozen(plan)).toBe(true);
     expect(Object.isFrozen(plan.scope)).toBe(true);
@@ -73,6 +73,7 @@ describe("flow compiler", () => {
     });
 
     expect(plan.scope.map(({ scope }) => scope)).toEqual(["head", "diff"]);
+    expect(plan.agents.main.tools).toEqual(["list", "read", "search"]);
     expect(
       plan.tools.map(({ capability, backendTools }) => [
         capability,
@@ -87,6 +88,7 @@ describe("flow compiler", () => {
       expect.objectContaining({
         name: "test-coverage-reviewer",
         modelRole: "subagent",
+        tools: ["list", "read", "search"],
         instructions: expect.objectContaining({
           path: "flows/agents/test-coverage-reviewer.md",
         }),

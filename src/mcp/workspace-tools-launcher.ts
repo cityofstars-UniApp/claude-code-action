@@ -14,7 +14,7 @@ const WINDOWS_ENVIRONMENT_NAMES = [
 
 function launcherEnvironment(): NodeJS.ProcessEnv {
   if (process.platform !== "win32") {
-    // The repository-context server needs no home directory or credentials.
+    // The workspace tools server needs no home directory or credentials.
     return { PATH: "/usr/bin:/bin", TMPDIR: "/tmp" };
   }
   const env: NodeJS.ProcessEnv = {};
@@ -39,7 +39,7 @@ if (
   args.some((arg) => arg.includes("\0"))
 ) {
   process.stderr.write(
-    "repository context launcher requires absolute server and trusted config paths\n",
+    "workspace tools launcher requires absolute server and trusted config paths\n",
   );
   process.exit(1);
 }
@@ -60,7 +60,7 @@ const child = spawn(
   },
 );
 child.on("error", () => {
-  process.stderr.write("repository context server could not be started\n");
+  process.stderr.write("workspace tools server could not be started\n");
   process.exitCode = 1;
 });
 child.on("exit", (code) => {

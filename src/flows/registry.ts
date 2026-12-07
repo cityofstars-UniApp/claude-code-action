@@ -222,20 +222,24 @@ export const BACKEND_REGISTRATIONS: readonly BackendRegistration[] =
       tools: Object.freeze([
         mapping(
           "list",
-          ["exec_command"],
-          "Uses a read-only shell command such as `rg --files`.",
+          ["mcp__workspace__Glob"],
+          "Uses the host-owned workspace Glob tool.",
         ),
         mapping(
           "read",
-          ["exec_command"],
-          "Uses a read-only shell command such as `sed`; the sandbox enforces read-only scope.",
+          ["mcp__workspace__Read"],
+          "Uses the host-owned workspace Read tool.",
         ),
         mapping(
           "search",
-          ["exec_command"],
-          "Uses a read-only shell command such as `rg`.",
+          ["mcp__workspace__Grep"],
+          "Uses the host-owned workspace Grep tool with structured arguments.",
         ),
-        mapping("write", ["apply_patch"], "Available only in worktree scope."),
+        mapping(
+          "write",
+          ["apply_patch"],
+          "Uses the native apply_patch tool without requiring shell access.",
+        ),
         mapping(
           "shell.exec",
           ["exec_command"],

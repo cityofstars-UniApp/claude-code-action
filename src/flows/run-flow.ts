@@ -174,6 +174,19 @@ function nativeTools(plan: ExecutionPlan): readonly string[] {
   );
 }
 
+function workspaceTools(plan: ExecutionPlan): readonly string[] {
+  if (plan.backend !== "codex") return Object.freeze([]);
+  return Object.freeze([
+    ...new Set(
+      plan.tools
+        .filter(({ capability }) =>
+          ["list", "read", "search"].includes(capability),
+        )
+        .flatMap(({ backendTools }) => backendTools),
+    ),
+  ]);
+}
+
 function taskPrompt(
   plan: ExecutionPlan,
   resources: ResourceInstallPlan,
@@ -500,6 +513,13 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
       nativeTools: nativeTools(plan),
       enableSubagents: plan.agents.subagents.length > 0,
       enableSkills: plan.skills.length > 0,
+      shellEnabled: plan.tools.some(
+        ({ capability }) => capability === "shell.exec",
+      ),
+      applyPatchEnabled: plan.tools.some(
+        ({ capability }) => capability === "write",
+      ),
+      workspaceTools: workspaceTools(plan),
       homeFiles: homeFiles(resources),
       resultMcp: {
         serverId: "result",

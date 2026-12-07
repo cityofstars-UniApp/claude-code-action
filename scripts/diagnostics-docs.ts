@@ -23,19 +23,19 @@ import {
   MAX_REPOSITORY_PR_FILES,
 } from "../src/github/pr-agent-review";
 import {
-  REPOSITORY_LIST_CALLS,
-  REPOSITORY_LIST_ENTRIES,
-  REPOSITORY_MAX_FILE_BYTES,
-  REPOSITORY_MAX_REVIEW_FILE_BYTES,
-  REPOSITORY_MAX_SEARCH_SCAN_BYTES,
-  REPOSITORY_READ_CALLS,
-  REPOSITORY_READ_FILE_BYTES,
-  REPOSITORY_SEARCH_CALLS,
-  REPOSITORY_SEARCH_HITS,
-  REPOSITORY_SEARCH_RESPONSE_BYTES,
-  REPOSITORY_TOTAL_READ_BYTES,
-  REPOSITORY_TOTAL_SEARCH_BYTES,
-} from "../src/mcp/repository-context-server";
+  WORKSPACE_GLOB_CALLS,
+  WORKSPACE_GLOB_ENTRIES,
+  WORKSPACE_MAX_FILE_BYTES,
+  WORKSPACE_MAX_GREP_SCAN_BYTES,
+  WORKSPACE_MAX_LARGE_FILE_BYTES,
+  WORKSPACE_READ_CALLS,
+  WORKSPACE_READ_FILE_BYTES,
+  WORKSPACE_GREP_CALLS,
+  WORKSPACE_GREP_HITS,
+  WORKSPACE_GREP_RESPONSE_BYTES,
+  WORKSPACE_TOTAL_GREP_BYTES,
+  WORKSPACE_TOTAL_READ_BYTES,
+} from "../src/mcp/workspace-tools-server";
 
 type ActionEntry = {
   readonly description?: string;
@@ -99,7 +99,7 @@ const DIAGNOSTIC_ARTIFACTS = [
     name: "repository-context.json",
     produced: "When repository review context is enabled",
     contents:
-      "Bounded context mode, exact SHAs, snapshot and diff sizes, allowed tools, read/search counters, truncation, and tool errors; never repository or diff content.",
+      "Bounded context mode, exact SHAs, snapshot and diff sizes, Read/Glob/Grep allowlist and counters, truncation, and tool errors; never repository or diff content.",
   },
   {
     name: "summary.md",
@@ -184,19 +184,19 @@ const REPOSITORY_CONTEXT_FIELDS = [
   ["snapshotEntries", "Files counted across the head and base snapshots."],
   ["snapshotBytes", "Bytes counted across the head and base snapshots."],
   ["diffBytes", "Bytes in the complete aggregate base-to-head diff."],
-  ["allowedTools", "Fixed context-tool names exposed to the backend."],
-  ["listCalls", "Context list-tool calls observed by the host."],
-  ["readCalls", "Context read-tool calls observed by the host."],
-  ["searchCalls", "Context search-tool calls observed by the host."],
+  ["allowedTools", "Fixed workspace tool names exposed to the backend."],
+  ["listCalls", "Workspace Glob calls observed by the host."],
+  ["readCalls", "Workspace Read calls observed by the host."],
+  ["searchCalls", "Workspace Grep calls observed by the host."],
   [
     "filesRead",
     "Successful file-read operations; repeated reads are counted again.",
   ],
   ["bytesRead", "Bytes returned by file-read operations."],
-  ["searchHits", "Search matches returned within the search budget."],
-  ["searchBytes", "Bytes returned by search operations."],
+  ["searchHits", "Grep lines or entries returned within the budget."],
+  ["searchBytes", "Bytes returned by Grep operations."],
   ["truncated", "Whether any tool response hit a response or result cap."],
-  ["errors", "Rejected or failed context-tool calls."],
+  ["errors", "Rejected or failed workspace-tool calls."],
 ] as const;
 
 const REPOSITORY_CONTEXT_PHASES = [
@@ -209,12 +209,12 @@ const REPOSITORY_CONTEXT_PHASES = [
     "Fetch exact commits and write the head, base, and review snapshots.",
   ],
   [
-    "repository-mount",
-    "Prepare the fixed read-only sandbox paths and working directory.",
+    "workspace-mount",
+    "Prepare the fixed read-only workspace paths and working directory.",
   ],
   [
     "tool-policy",
-    "Verify the backend and internal context server enforce the read-only tool surface.",
+    "Verify the backend and internal workspace server enforce the read-only tool surface.",
   ],
   [
     "model-request",
@@ -373,14 +373,14 @@ export function renderRepositoryContextBudgets(): string {
     `| Aggregate diff | ${inlineCode(formatBytes(MAX_REPOSITORY_PR_DIFF_BYTES))} | The complete base-to-head diff fails the run when it exceeds this limit. |`,
     `| Snapshot files | ${inlineCode(MAX_REPOSITORY_CONTEXT_ENTRIES.toLocaleString("en-US"))} | Head and base regular-file counts are combined. |`,
     `| Snapshot bytes | ${inlineCode(formatBytes(MAX_REPOSITORY_CONTEXT_BYTES))} | Head and base file sizes are combined. |`,
-    `| List calls | ${inlineCode(REPOSITORY_LIST_CALLS.toLocaleString("en-US"))} | Each response returns at most ${inlineCode(REPOSITORY_LIST_ENTRIES.toLocaleString("en-US"))} entries. |`,
-    `| Single file read | ${inlineCode(formatBytes(REPOSITORY_READ_FILE_BYTES))} | Larger reads are rejected or bounded according to the tool contract. |`,
-    `| Total file reads | ${inlineCode(formatBytes(REPOSITORY_TOTAL_READ_BYTES))} across ${inlineCode(REPOSITORY_READ_CALLS.toLocaleString("en-US"))} calls | Further reads fail without partial success. |`,
-    `| Search calls | ${inlineCode(REPOSITORY_SEARCH_CALLS.toLocaleString("en-US"))} | Each response is capped at ${inlineCode(formatBytes(REPOSITORY_SEARCH_RESPONSE_BYTES))} and ${inlineCode(REPOSITORY_SEARCH_HITS.toLocaleString("en-US"))} hits. |`,
-    `| Total search results | ${inlineCode(formatBytes(REPOSITORY_TOTAL_SEARCH_BYTES))} | Further searches fail without partial success. |`,
-    `| Largest readable file | ${inlineCode(formatBytes(REPOSITORY_MAX_FILE_BYTES))} | Head/base files above this size are not exposed to the read tool. |`,
-    `| Largest review artifact | ${inlineCode(formatBytes(REPOSITORY_MAX_REVIEW_FILE_BYTES))} | Aggregated diff and patch files above this size are rejected. |`,
-    `| Search scan per request | ${inlineCode(formatBytes(REPOSITORY_MAX_SEARCH_SCAN_BYTES))} | Search stops within the fixed scan budget. |`,
+    `| Glob calls | ${inlineCode(WORKSPACE_GLOB_CALLS.toLocaleString("en-US"))} | Each response returns at most ${inlineCode(WORKSPACE_GLOB_ENTRIES.toLocaleString("en-US"))} files. |`,
+    `| Single Read output | ${inlineCode(formatBytes(WORKSPACE_READ_FILE_BYTES))} | Larger reads are rejected or bounded according to the tool contract. |`,
+    `| Total Read output | ${inlineCode(formatBytes(WORKSPACE_TOTAL_READ_BYTES))} across ${inlineCode(WORKSPACE_READ_CALLS.toLocaleString("en-US"))} calls | Further reads fail without partial success. |`,
+    `| Grep calls | ${inlineCode(WORKSPACE_GREP_CALLS.toLocaleString("en-US"))} | Each response is capped at ${inlineCode(formatBytes(WORKSPACE_GREP_RESPONSE_BYTES))} and ${inlineCode(WORKSPACE_GREP_HITS.toLocaleString("en-US"))} lines or entries. |`,
+    `| Total Grep output | ${inlineCode(formatBytes(WORKSPACE_TOTAL_GREP_BYTES))} | Further searches fail without partial success. |`,
+    `| Default readable file | ${inlineCode(formatBytes(WORKSPACE_MAX_FILE_BYTES))} | Read rejects larger files unless allow_large is set. |`,
+    `| allow_large maximum | ${inlineCode(formatBytes(WORKSPACE_MAX_LARGE_FILE_BYTES))} | The largest file the Read tool will open. |`,
+    `| Grep scan per request | ${inlineCode(formatBytes(WORKSPACE_MAX_GREP_SCAN_BYTES))} | Grep stops within the fixed scan budget. |`,
   ].join("\n");
 }
 
@@ -407,7 +407,7 @@ export function renderRepositoryContextDiagnostics(): string {
     "",
     "### Failure stages",
     "",
-    "Repository-context failures are attributed to the host stage below. The normalized runner outcome still uses the shared contract phases.",
+    "Workspace-tools failures in repository mode are attributed to the host stage below. The normalized runner outcome still uses the shared contract phases.",
     "",
     renderRepositoryContextPhases(),
   ].join("\n");

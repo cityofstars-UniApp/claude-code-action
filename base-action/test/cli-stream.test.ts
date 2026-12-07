@@ -9,6 +9,7 @@ import {
 } from "../src/backends/cli-stream";
 import type { BackendEvent } from "../src/contracts";
 import { RESULT_SOCKET_TARGET } from "../src/runtime/result-ipc-contract";
+import { createCommandDiagnostics } from "../../src/diagnostics/command-diagnostics";
 
 const usage = {
   input_tokens: 1,
@@ -153,13 +154,13 @@ test("allows only host-approved CodeBuddy tool requests", () => {
     request: {
       subtype: "can_use_tool",
       tool_name: "DeferExecuteTool",
-      input: { toolName: "mcp__review_context__read_file" },
+      input: { toolName: "mcp__workspace__Read" },
       tool_use_id: "tool-2",
     },
   };
   const deferredAllowed = codeBuddyControlResponse(
     deferred,
-    new Set(["DeferExecuteTool", "mcp__review_context__read_file"]),
+    new Set(["DeferExecuteTool", "mcp__workspace__Read"]),
   );
   expect(deferredAllowed).toMatchObject({
     response: { response: { allowed: true } },
@@ -169,18 +170,18 @@ test("allows only host-approved CodeBuddy tool requests", () => {
       ...deferred,
       request: { ...deferred.request, input: { toolName: "Bash" } },
     },
-    new Set(["DeferExecuteTool", "mcp__review_context__read_file"]),
+    new Set(["DeferExecuteTool", "mcp__workspace__Read"]),
   );
   expect(deferredDenied).toMatchObject({
     response: { response: { allowed: false } },
   });
 });
 
-test("repository context restricts every backend to the fixed MCP tools", () => {
+test("workspace context restricts every backend to the fixed MCP tools", () => {
   const context = {
     mcpConfig: JSON.stringify({
       mcpServers: {
-        review_context: {
+        workspace: {
           type: "stdio",
           command: "/runtime/bin/bun",
           args: ["/runtime/server.ts"],
@@ -188,32 +189,30 @@ test("repository context restricts every backend to the fixed MCP tools", () => 
         },
       },
     }),
-    mcpServerId: "review_context",
+    mcpServerId: "workspace",
     mcpCommand: "/runtime/bin/bun",
     mcpArgs: ["/runtime/server.ts"],
     approvedTools: [
-      "mcp__review_context__list_files",
-      "mcp__review_context__search_text",
-      "mcp__review_context__read_file",
-      "mcp__review_context__list_review_files",
-      "mcp__review_context__read_review_file",
+      "mcp__workspace__Read",
+      "mcp__workspace__Glob",
+      "mcp__workspace__Grep",
     ],
   } as const;
 
   const codex = agentCliArguments("codex", {
     model: "gpt-6.2-sol",
     readOnly: true,
-    repositoryContext: context,
+    workspaceTools: context,
     codexConfigOverrides: ["-c", "agents.enabled=true"],
   });
   expect(codex).toContain("features.shell_tool=false");
   expect(codex).toContain("features.unified_exec=false");
   expect(codex).toContain("features.multi_agent_v2=false");
   expect(codex).toContain(
-    'mcp_servers.review_context.enabled_tools=["list_files","search_text","read_file","list_review_files","read_review_file"]',
+    'mcp_servers.workspace.enabled_tools=["Read","Glob","Grep"]',
   );
   expect(codex).toContain(
-    'mcp_servers.review_context.default_tools_approval_mode="approve"',
+    'mcp_servers.workspace.default_tools_approval_mode="approve"',
   );
   expect(codex).not.toContain("danger-full-access");
   const finalAgentsEnabled = codex
@@ -225,20 +224,20 @@ test("repository context restricts every backend to the fixed MCP tools", () => 
   const claude = agentCliArguments("claude", {
     model: "claude-test",
     readOnly: true,
-    repositoryContext: context,
+    workspaceTools: context,
   });
   expect(claude[claude.indexOf("--permission-mode") + 1]).toBe("dontAsk");
   expect(claude[claude.indexOf("--tools") + 1]).toBe("");
   expect(claude[claude.indexOf("--mcp-config") + 1]).toBe(context.mcpConfig);
   expect(claude[claude.indexOf("--allowedTools") + 1]).toContain(
-    "mcp__review_context__read_file",
+    "mcp__workspace__Read",
   );
   expect(claude).toContain("Agent,Task,EndConversation,ToolSearch");
 
   const codebuddy = agentCliArguments("codebuddy", {
     model: "deepseek-v4.1-flash",
     readOnly: true,
-    repositoryContext: context,
+    workspaceTools: context,
   });
   expect(codebuddy[codebuddy.indexOf("--permission-mode") + 1]).toBe("dontAsk");
   expect(codebuddy[codebuddy.indexOf("--tools") + 1]).toBe(
@@ -356,6 +355,17 @@ test("flow mode enables native tools, result MCP, and explicit resume", () => {
     tools: ["Read", "Glob", "Grep"],
     enableSubagents: true,
     enableSkills: true,
+    shell: false,
+    workspaceMcp: {
+      serverId: "workspace",
+      command: "/runtime/bin/bun",
+      args: ["/runtime/workspace-tools-server.ts"],
+      approvedTools: [
+        "mcp__workspace__Read",
+        "mcp__workspace__Glob",
+        "mcp__workspace__Grep",
+      ],
+    },
     resultMcp: {
       serverId: "result",
       command: "/runtime/bin/bun",
@@ -382,24 +392,29 @@ test("flow mode enables native tools, result MCP, and explicit resume", () => {
   const repositoryCodex = agentCliArguments("codex", {
     model: "gpt-test",
     readOnly: true,
-    repositoryContext: {
+    workspaceTools: {
       mcpConfig: '{"mcpServers":{}}',
-      mcpServerId: "review_context",
+      mcpServerId: "workspace",
       mcpCommand: "/runtime/bin/bun",
       mcpArgs: [],
-      approvedTools: ["mcp__review_context__read_file"],
+      approvedTools: ["mcp__workspace__Read"],
     },
   });
   expect(repositoryCodex).not.toContain("project_doc_max_bytes=0");
   expect(codex.slice(codex.indexOf("exec"), codex.indexOf("exec") + 4)).toEqual(
     ["exec", "resume", "session-1", "--json"],
   );
-  expect(codex).toContain("features.shell_tool=true");
+  expect(codex).toContain("features.shell_tool=false");
+  expect(codex).toContain("features.unified_exec=false");
   expect(codex).toContain("features.collab=true");
   expect(codex).toContain("agents.enabled=true");
   expect(codex).toContain(
+    'mcp_servers.workspace.enabled_tools=["Read","Glob","Grep"]',
+  );
+  expect(codex).toContain(
     'mcp_servers.result.enabled_tools=["submit_result","update_result"]',
   );
+  expect(codex).not.toContain("exec_command");
 
   const claude = agentCliArguments("claude", {
     model: "claude-test",
@@ -413,6 +428,9 @@ test("flow mode enables native tools, result MCP, and explicit resume", () => {
   expect(claude[claude.indexOf("--tools") + 1]).toContain("Skill");
   expect(claude[claude.indexOf("--allowedTools") + 1]).toContain(
     "mcp__result__submit_result",
+  );
+  expect(claude[claude.indexOf("--allowedTools") + 1]).toContain(
+    "mcp__workspace__Read",
   );
 
   const codebuddy = agentCliArguments("codebuddy", {
@@ -428,4 +446,82 @@ test("flow mode enables native tools, result MCP, and explicit resume", () => {
   expect(codebuddy[codebuddy.indexOf("--allowedTools") + 1]).toContain(
     "mcp__result__update_result",
   );
+  expect(codebuddy[codebuddy.indexOf("--allowedTools") + 1]).toContain(
+    "mcp__workspace__Grep",
+  );
+});
+
+test("only an explicit shell capability enables Codex shell features", () => {
+  const baseFlow = {
+    tools: ["apply_patch"],
+    enableSubagents: false,
+    enableSkills: false,
+  } as const;
+  const withoutShell = agentCliArguments("codex", {
+    model: "gpt-test",
+    readOnly: false,
+    flow: { ...baseFlow, shell: false },
+  });
+  expect(withoutShell).toContain("features.shell_tool=false");
+  expect(withoutShell).toContain("features.unified_exec=false");
+
+  const withShell = agentCliArguments("codex", {
+    model: "gpt-test",
+    readOnly: false,
+    flow: { ...baseFlow, shell: true },
+  });
+  expect(withShell).toContain("features.shell_tool=true");
+  expect(withShell).toContain("features.unified_exec=true");
+});
+
+test("read-only Codex flows cannot execute bun test or emit command diagnostics", () => {
+  const args = agentCliArguments("codex", {
+    model: "gpt-test",
+    readOnly: true,
+    flow: {
+      tools: [
+        "mcp__workspace__Read",
+        "mcp__workspace__Glob",
+        "mcp__workspace__Grep",
+      ],
+      enableSubagents: true,
+      enableSkills: true,
+      shell: false,
+      workspaceMcp: {
+        serverId: "workspace",
+        command: "/runtime/bin/bun",
+        args: ["/runtime/workspace-tools-server.ts"],
+        approvedTools: [
+          "mcp__workspace__Read",
+          "mcp__workspace__Glob",
+          "mcp__workspace__Grep",
+        ],
+      },
+      resultMcp: {
+        serverId: "result",
+        command: "/runtime/bin/bun",
+        args: ["/runtime/result-main.ts"],
+        approvedTools: [
+          "mcp__result__submit_result",
+          "mcp__result__update_result",
+        ],
+      },
+    },
+  });
+  expect(args).toContain("features.shell_tool=false");
+  expect(args).toContain("features.unified_exec=false");
+  expect(args).not.toContain("exec_command");
+
+  const diagnostics = createCommandDiagnostics({
+    backend: "codex",
+    redact: (value) => value,
+  });
+  diagnostics.observeRecord({
+    type: "item.completed",
+    item: {
+      type: "error",
+      message: "Unknown tool exec_command; bun test was not executed",
+    },
+  });
+  expect(diagnostics.finish().records).toEqual([]);
 });

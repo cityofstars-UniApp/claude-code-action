@@ -43,7 +43,7 @@ import {
 } from "../github/pr-agent-review";
 import {
   materializePrReviewRepositoryContext,
-  REPOSITORY_CONTEXT_ALLOWED_TOOLS,
+  WORKSPACE_TOOL_ALLOWED_TOOLS,
 } from "../github/pr-review-repository-context";
 import { detectMode } from "../modes/detector";
 import { prepareManagedIssueTask } from "../modes/tag";
@@ -596,7 +596,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
           snapshotEntries: 0,
           snapshotBytes: 0,
           diffBytes: snapshot.diffBytes,
-          allowedTools: REPOSITORY_CONTEXT_ALLOWED_TOOLS,
+          allowedTools: WORKSPACE_TOOL_ALLOWED_TOOLS,
           listCalls: 0,
           readCalls: 0,
           searchCalls: 0,
