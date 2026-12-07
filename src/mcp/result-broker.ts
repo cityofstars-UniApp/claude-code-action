@@ -357,7 +357,7 @@ export class ResultUnixSocketBroker {
         this.#connections.delete(socket);
         if (this.#trustedConnection === trusted) {
           this.#trustedConnection = undefined;
-          for (const resolve of this.#idleWaiters.splice(0)) resolve();
+          this.#resolveIdleWaiters();
         }
       });
       attachJsonRpcSocket(socket, this.#handler, this.#maxFrameBytes, () =>
@@ -432,6 +432,7 @@ export class ResultUnixSocketBroker {
       this.#trustedConnection = undefined;
       for (const connection of this.#connections) connection.destroy();
       this.#connections.clear();
+      this.#resolveIdleWaiters();
       if (this.#started) {
         await new Promise<void>((resolve) =>
           this.#server.close(() => resolve()),
@@ -443,6 +444,9 @@ export class ResultUnixSocketBroker {
     return this.#closePromise;
   }
 
+  #resolveIdleWaiters(): void {
+    for (const resolve of this.#idleWaiters.splice(0)) resolve();
+  }
   #authorizationContext(
     socket: Socket,
     lease: ResultTrustedConnectionLease,
