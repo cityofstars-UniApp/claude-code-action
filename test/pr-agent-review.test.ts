@@ -334,6 +334,52 @@ describe("preparePrAgentReview", () => {
     ).rejects.toThrow(/incomplete changed-file list/i);
   });
 
+  test("repository artifact mode keeps the 300-file diff-mode limit disabled", async () => {
+    const files = Array.from({ length: 301 }, (_, index) => ({
+      filename: `src/file-${index}.ts`,
+      patch: PATCH,
+      status: "modified",
+    }));
+    const fake = fakeOctokit({
+      pulls: () => ({ ...pullRequest(), changed_files: files.length }),
+      files,
+    });
+
+    const snapshot = await preparePrAgentReview(
+      fake.octokit,
+      context(),
+      "review",
+      "Review the changed code and report concrete findings.",
+      undefined,
+      { contextMode: "repository" },
+    );
+
+    expect(snapshot.contextMode).toBe("repository");
+    expect(snapshot.files).toHaveLength(301);
+    expect(snapshot.expectedChangedFiles).toBe(301);
+  });
+
+  test("legacy diff mode still rejects more than 300 changed files", async () => {
+    const files = Array.from({ length: 301 }, (_, index) => ({
+      filename: `src/file-${index}.ts`,
+      patch: PATCH,
+      status: "modified",
+    }));
+    const fake = fakeOctokit({
+      pulls: () => ({ ...pullRequest(), changed_files: files.length }),
+      files,
+    });
+
+    await expect(
+      preparePrAgentReview(
+        fake.octokit,
+        context(),
+        "review",
+        "Review the changed code and report concrete findings.",
+      ),
+    ).rejects.toThrow(/more than 300 changed files/i);
+  });
+
   test("renders rename and deletion headers with the correct old-side path", () => {
     expect(
       renderPrAgentDiffHeader({

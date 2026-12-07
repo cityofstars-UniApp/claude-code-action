@@ -14,7 +14,9 @@ import { promisify } from "node:util";
 import { createReadOnlyAgentTaskWorkspace } from "./operations/agent-task-changes";
 import { resolveSafeSymlinkTarget } from "./operations/symlink-target";
 import {
+  isPrAgentReviewSnapshot,
   renderPrAgentDiffHeader,
+  type PrAgentReviewSourceSnapshot,
   type PrAgentReviewSnapshot,
 } from "./pr-agent-review";
 
@@ -28,21 +30,36 @@ export const WORKSPACE_TOOL_ALLOWED_TOOLS = Object.freeze([
   "mcp__workspace__Grep",
 ]);
 
-export type PrReviewRepositoryContext = {
+export const REPOSITORY_ARTIFACT_SCOPES = ["head", "base", "diff"] as const;
+export type RepositoryArtifactScope =
+  (typeof REPOSITORY_ARTIFACT_SCOPES)[number];
+
+export type PrReviewRepositoryArtifacts = {
   readonly version: 1;
   readonly root: string;
   readonly headPath: string;
-  readonly basePath: string;
-  readonly reviewPath: string;
+  readonly basePath: string | null;
+  readonly reviewPath: string | null;
   readonly repository: string;
   readonly number: number;
   readonly headSha: string;
   readonly baseSha: string;
-  readonly changedFiles: number;
+  readonly changedFiles: number | null;
   readonly snapshotEntries: number;
   readonly snapshotBytes: number;
-  readonly diffBytes: number;
+  readonly diffBytes: number | null;
   readonly allowedTools: readonly string[];
+  readonly materializedScopes: readonly RepositoryArtifactScope[];
+};
+
+export type PrReviewRepositoryContext = Omit<
+  PrReviewRepositoryArtifacts,
+  "basePath" | "reviewPath" | "changedFiles" | "diffBytes"
+> & {
+  readonly basePath: string;
+  readonly reviewPath: string;
+  readonly changedFiles: number;
+  readonly diffBytes: number;
 };
 
 export interface MaterializePrReviewRepositoryOptions {
@@ -51,6 +68,43 @@ export interface MaterializePrReviewRepositoryOptions {
   readonly workspaceRoot: string;
   readonly githubToken: string;
   readonly signal?: AbortSignal;
+}
+
+export interface MaterializePrReviewRepositoryArtifactsOptions {
+  readonly sourceSnapshot: PrAgentReviewSourceSnapshot;
+  readonly reviewSnapshot?: PrAgentReviewSnapshot;
+  readonly scopes: readonly RepositoryArtifactScope[];
+  readonly repositoryCwd: string;
+  readonly workspaceRoot: string;
+  readonly githubToken: string;
+  readonly signal?: AbortSignal;
+}
+
+/** Internal hooks keep scope-selection tests deterministic without public input. */
+export interface PrReviewRepositoryMaterializationHooks {
+  readonly fetchCommit?: (
+    scope: "head" | "base",
+    sha: string,
+    signal: AbortSignal | undefined,
+  ) => Promise<void>;
+  readonly preflightCommitUsage?: (
+    scope: "head" | "base",
+    sha: string,
+    usage: SnapshotUsage,
+    signal: AbortSignal | undefined,
+  ) => Promise<void>;
+  readonly createReadOnlyWorkspace?: (
+    scope: "head" | "base",
+    sha: string,
+    path: string,
+    signal: AbortSignal | undefined,
+  ) => Promise<void>;
+  readonly inspectSnapshot?: (
+    scope: "head" | "base",
+    path: string,
+    usage: SnapshotUsage,
+    signal: AbortSignal | undefined,
+  ) => Promise<void>;
 }
 
 function fail(message: string): never {
@@ -365,21 +419,105 @@ async function writeReviewArtifacts(
   }
 }
 
-export async function materializePrReviewRepositoryContext(
-  options: MaterializePrReviewRepositoryOptions,
-): Promise<PrReviewRepositoryContext> {
-  throwIfAborted(options.signal);
-  if (options.snapshot.contextMode !== "repository") {
-    fail("repository context requires repository mode");
+function selectedRepositoryScopes(
+  scopes: readonly RepositoryArtifactScope[],
+): readonly RepositoryArtifactScope[] {
+  if (!Array.isArray(scopes)) {
+    fail("repository artifact scopes must be an array");
+  }
+  const selected = new Set<RepositoryArtifactScope>();
+  for (const scope of scopes) {
+    if (!REPOSITORY_ARTIFACT_SCOPES.some((value) => value === scope)) {
+      fail("repository artifact scopes contain an unsupported value");
+    }
+    if (selected.has(scope)) {
+      fail("repository artifact scopes must be unique");
+    }
+    selected.add(scope);
+  }
+  if (!selected.has("head")) {
+    fail("selected repository artifacts must include head");
+  }
+  return Object.freeze(
+    REPOSITORY_ARTIFACT_SCOPES.filter((scope) => selected.has(scope)),
+  );
+}
+
+function assertMatchingSourceSnapshots(
+  source: PrAgentReviewSourceSnapshot,
+  review: PrAgentReviewSnapshot,
+): void {
+  if (
+    source.version !== review.version ||
+    source.kind !== review.kind ||
+    source.contextMode !== review.contextMode ||
+    source.repository.id !== review.repository.id ||
+    source.repository.fullName.toLowerCase() !==
+      review.repository.fullName.toLowerCase() ||
+    source.headRepository.id !== review.headRepository.id ||
+    source.headRepository.fullName.toLowerCase() !==
+      review.headRepository.fullName.toLowerCase() ||
+    source.number !== review.number ||
+    source.baseSha !== review.baseSha ||
+    source.headSha !== review.headSha ||
+    source.expectedChangedFiles !== review.expectedChangedFiles ||
+    source.mentionThreadCommentId !== review.mentionThreadCommentId
+  ) {
+    fail(
+      "the source and review snapshots do not describe the same pull request",
+    );
+  }
+}
+
+function assertCompleteReviewSnapshot(snapshot: PrAgentReviewSnapshot): void {
+  if (!isPrAgentReviewSnapshot(snapshot)) {
+    fail("diff artifacts require a complete review snapshot");
   }
   if (
-    options.snapshot.headRepository.id !== options.snapshot.repository.id ||
-    options.snapshot.headRepository.fullName.toLowerCase() !==
-      options.snapshot.repository.fullName.toLowerCase()
+    snapshot.expectedChangedFiles !== null &&
+    snapshot.files.length !== snapshot.expectedChangedFiles
+  ) {
+    fail(
+      "the review snapshot changed-file list does not match the pull request",
+    );
+  }
+}
+
+export async function materializePrReviewRepositoryArtifacts(
+  options: MaterializePrReviewRepositoryArtifactsOptions,
+  hooks: PrReviewRepositoryMaterializationHooks = {},
+): Promise<PrReviewRepositoryArtifacts> {
+  throwIfAborted(options.signal);
+  const scopes = selectedRepositoryScopes(options.scopes);
+  const selected = new Set(scopes);
+  if (options.sourceSnapshot.contextMode !== "repository") {
+    fail("repository context requires repository mode");
+  }
+  if (options.reviewSnapshot !== undefined) {
+    if (!isPrAgentReviewSnapshot(options.reviewSnapshot)) {
+      fail("the review snapshot is incomplete");
+    }
+    assertMatchingSourceSnapshots(
+      options.sourceSnapshot,
+      options.reviewSnapshot,
+    );
+  }
+  if (selected.has("diff")) {
+    if (options.reviewSnapshot === undefined) {
+      fail("diff artifacts require a review snapshot");
+    }
+    assertCompleteReviewSnapshot(options.reviewSnapshot);
+  }
+  if (
+    options.sourceSnapshot.headRepository.id !==
+      options.sourceSnapshot.repository.id ||
+    options.sourceSnapshot.headRepository.fullName.toLowerCase() !==
+      options.sourceSnapshot.repository.fullName.toLowerCase()
   ) {
     fail("repository context does not support fork pull requests");
   }
   if (!options.githubToken) fail("the host GitHub token is unavailable");
+
   const repositoryCwd = await canonicalDirectory(
     options.repositoryCwd,
     "repository cwd",
@@ -396,73 +534,123 @@ export async function materializePrReviewRepositoryContext(
       fail("snapshot path escapes its root");
   }
 
-  await fetchCommit(
-    repositoryCwd,
-    options.snapshot.repository.fullName,
-    options.snapshot.headSha,
-    options.githubToken,
-    options.signal,
-  );
-  throwIfAborted(options.signal);
-  await fetchCommit(
-    repositoryCwd,
-    options.snapshot.repository.fullName,
-    options.snapshot.baseSha,
-    options.githubToken,
-    options.signal,
-  );
-  throwIfAborted(options.signal);
+  const trees = [
+    ...(selected.has("head")
+      ? [
+          {
+            scope: "head" as const,
+            sha: options.sourceSnapshot.headSha,
+            path: headPath,
+          },
+        ]
+      : []),
+    ...(selected.has("base")
+      ? [
+          {
+            scope: "base" as const,
+            sha: options.sourceSnapshot.baseSha,
+            path: basePath,
+          },
+        ]
+      : []),
+  ];
+  const fetchTree =
+    hooks.fetchCommit ??
+    ((_scope, sha, signal) =>
+      fetchCommit(
+        repositoryCwd,
+        options.sourceSnapshot.repository.fullName,
+        sha,
+        options.githubToken,
+        signal,
+      ));
+  const preflightTree =
+    hooks.preflightCommitUsage ??
+    ((_scope, sha, usage, signal) =>
+      preflightCommitUsage(repositoryCwd, sha, usage, signal));
+  const exportTree =
+    hooks.createReadOnlyWorkspace ??
+    ((_scope, sha, path, signal) =>
+      createReadOnlyAgentTaskWorkspace(repositoryCwd, path, sha, signal));
+  const inspectTree =
+    hooks.inspectSnapshot ??
+    ((_scope, path, usage, _signal) => inspectSnapshot(path, usage));
+
+  for (const tree of trees) {
+    await fetchTree(tree.scope, tree.sha, options.signal);
+    throwIfAborted(options.signal);
+  }
 
   const preflightUsage: SnapshotUsage = { entries: 0, bytes: 0 };
-  await preflightCommitUsage(
-    repositoryCwd,
-    options.snapshot.headSha,
-    preflightUsage,
-    options.signal,
-  );
-  await preflightCommitUsage(
-    repositoryCwd,
-    options.snapshot.baseSha,
-    preflightUsage,
-    options.signal,
-  );
+  for (const tree of trees) {
+    await preflightTree(tree.scope, tree.sha, preflightUsage, options.signal);
+    throwIfAborted(options.signal);
+  }
 
-  await createReadOnlyAgentTaskWorkspace(
-    repositoryCwd,
-    headPath,
-    options.snapshot.headSha,
-    options.signal,
-  );
-  throwIfAborted(options.signal);
-  await createReadOnlyAgentTaskWorkspace(
-    repositoryCwd,
-    basePath,
-    options.snapshot.baseSha,
-    options.signal,
-  );
-  throwIfAborted(options.signal);
-  await mkdir(reviewPath, { recursive: false, mode: 0o700 });
-  await writeReviewArtifacts(reviewPath, options.snapshot);
+  for (const tree of trees) {
+    await exportTree(tree.scope, tree.sha, tree.path, options.signal);
+    throwIfAborted(options.signal);
+  }
+  if (selected.has("diff")) {
+    await mkdir(reviewPath, { recursive: false, mode: 0o700 });
+    await writeReviewArtifacts(reviewPath, options.reviewSnapshot!);
+  }
 
   const usage: SnapshotUsage = { entries: 0, bytes: 0 };
-  await inspectSnapshot(headPath, usage);
-  await inspectSnapshot(basePath, usage);
+  for (const tree of trees) {
+    await inspectTree(tree.scope, tree.path, usage, options.signal);
+  }
   throwIfAborted(options.signal);
 
+  const reviewSnapshot = selected.has("diff") ? options.reviewSnapshot! : null;
   return {
     version: 1,
     root,
     headPath,
-    basePath,
-    reviewPath,
-    repository: options.snapshot.repository.fullName,
-    number: options.snapshot.number,
-    headSha: options.snapshot.headSha,
-    baseSha: options.snapshot.baseSha,
-    changedFiles: options.snapshot.files.length,
+    basePath: selected.has("base") ? basePath : null,
+    reviewPath: reviewSnapshot === null ? null : reviewPath,
+    repository: options.sourceSnapshot.repository.fullName,
+    number: options.sourceSnapshot.number,
+    headSha: options.sourceSnapshot.headSha,
+    baseSha: options.sourceSnapshot.baseSha,
+    changedFiles: reviewSnapshot?.files.length ?? null,
     snapshotEntries: usage.entries,
     snapshotBytes: usage.bytes,
-    diffBytes: options.snapshot.diffBytes,
+    diffBytes: reviewSnapshot?.diffBytes ?? null,
     allowedTools: WORKSPACE_TOOL_ALLOWED_TOOLS,
+    materializedScopes: scopes,
+  };
+}
+
+export async function materializePrReviewRepositoryContext(
+  options: MaterializePrReviewRepositoryOptions,
+  hooks: PrReviewRepositoryMaterializationHooks = {},
+): Promise<PrReviewRepositoryContext> {
+  const artifacts = await materializePrReviewRepositoryArtifacts(
+    {
+      sourceSnapshot: options.snapshot,
+      reviewSnapshot: options.snapshot,
+      scopes: REPOSITORY_ARTIFACT_SCOPES,
+      repositoryCwd: options.repositoryCwd,
+      workspaceRoot: options.workspaceRoot,
+      githubToken: options.githubToken,
+      signal: options.signal,
+    },
+    hooks,
+  );
+  if (
+    artifacts.basePath === null ||
+    artifacts.reviewPath === null ||
+    artifacts.changedFiles === null ||
+    artifacts.diffBytes === null
+  ) {
+    fail("the legacy repository context did not materialize every artifact");
+  }
+  return {
+    ...artifacts,
+    basePath: artifacts.basePath,
+    reviewPath: artifacts.reviewPath,
+    changedFiles: artifacts.changedFiles,
+    diffBytes: artifacts.diffBytes,
   };
 }
