@@ -361,6 +361,26 @@ test.skipIf(process.platform === "win32")(
   },
   10_000,
 );
+test.skipIf(process.platform === "win32")(
+  "broker shutdown resolves a pending idle wait",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "result-broker-close-"));
+    roots.push(root);
+    const socketPath = join(root, "result.sock");
+    const { handler } = fixture();
+    const broker = new ResultUnixSocketBroker({ socketPath, handler });
+    await broker.start();
+    broker.openTrustedConnectionWindow("turn-1");
+    const connection = await connectSocket(socketPath);
+    const idle = broker.waitForIdle(1_000);
+
+    await broker.close();
+
+    expect(await idle).toBe(true);
+    expect(connection.destroyed).toBe(true);
+  },
+  10_000,
+);
 test("Codex result authorization requires trusted outer user metadata", async () => {
   const draft = new ResultDraft({
     contract: commentReplyContract,
