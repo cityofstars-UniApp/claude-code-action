@@ -206,7 +206,7 @@ function taskPrompt(
   return `${resources.promptText.trim()}\n\n---\n\n${header}`;
 }
 
-async function isolateTargetConfiguration(
+export async function isolateTargetConfiguration(
   path: string | undefined,
 ): Promise<void> {
   if (!path) return;

@@ -14,16 +14,20 @@ const model = "claude-opus-5";
 const subagentModel = "deepseek-v4.1-flash";
 const local = "http://127.0.0.1:12345";
 
-test("Claude gets only the local gateway credential and uses an explicit subagent model", () => {
-  expect(claudeGatewayEnvironment(local, "local-token", subagentModel)).toEqual(
-    {
-      ANTHROPIC_BASE_URL: local,
-      ANTHROPIC_AUTH_TOKEN: "local-token",
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-      CLAUDE_CODE_SUBAGENT_MODEL: subagentModel,
-      CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1",
-    },
+test("Claude keeps trusted project memory enabled while using the local gateway credential", () => {
+  const environment = claudeGatewayEnvironment(
+    local,
+    "local-token",
+    subagentModel,
   );
+  expect(environment).not.toHaveProperty("CLAUDE_CODE_DISABLE_CLAUDE_MDS");
+  expect(environment).toEqual({
+    ANTHROPIC_BASE_URL: local,
+    ANTHROPIC_AUTH_TOKEN: "local-token",
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    CLAUDE_CODE_SUBAGENT_MODEL: subagentModel,
+    CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1",
+  });
   const args = agentCliArguments("claude", { model, readOnly: true });
   expect(args.slice(-2)).toEqual(["--model", model]);
   expect(args[args.indexOf("--permission-mode") + 1]).toBe("auto");

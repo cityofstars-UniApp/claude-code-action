@@ -39,7 +39,9 @@ function workerSource(fixture: {
     | "timeout"
     | "gateway"
     | "gateway missing key"
-    | "pre-model stale";
+    | "pre-model stale"
+    | "claude flow"
+    | "codebuddy flow";
 }): string {
   return `
 import { expect, mock, spyOn, test } from "bun:test";
@@ -51,10 +53,23 @@ import { PassThrough } from "node:stream";
 const fixture = ${JSON.stringify(fixture)};
 const isolatedCalls = [];
 const useGateway = fixture.scenario.startsWith("gateway");
-const backend = fixture.scenario === "codebuddy" ? "codebuddy" : "codex";
-const version = backend === "codebuddy" ? "2.188.1" : "0.173.0";
-const credential = backend === "codebuddy" ? "CODEBUDDY_API_KEY" : undefined;
-const profile = backend === "codebuddy" ? "read-only" : "workspace-write";
+const isolatedFlow = fixture.scenario.endsWith(" flow");
+const backend = fixture.scenario.startsWith("claude")
+  ? "claude"
+  : fixture.scenario.startsWith("codebuddy")
+    ? "codebuddy"
+    : "codex";
+const version = backend === "codebuddy"
+  ? "2.188.1"
+  : backend === "claude"
+    ? "2.1.332"
+    : "0.173.0";
+const credential = backend === "codebuddy"
+  ? "CODEBUDDY_API_KEY"
+  : backend === "claude"
+    ? "CLAUDE_MAIN_API_KEY"
+    : undefined;
+const profile = backend === "codex" ? "workspace-write" : "read-only";
 let terminated = false;
 let gatewayBaseUrl;
 
@@ -127,6 +142,14 @@ mock.module(fixture.isolatedCliModule, () => ({
       }
     }
     if (fixture.scenario === "timeout") return makeFakeProcess();
+    if (backend === "claude") {
+      return makeFakeProcess([
+        { type: "system", subtype: "init", model: "deepseek-v4.1-flash", permissionMode: "dontAsk", session_id: "session-1" },
+        { type: "result", subtype: "success", is_error: false, session_id: "session-1",
+          result: "managed answer", num_turns: 1, total_cost_usd: 0,
+          usage: { input_tokens: 1, cached_input_tokens: 0, cache_write_input_tokens: 0, output_tokens: 1 } },
+      ].map((event) => JSON.stringify(event)).join("\\n"));
+    }
     if (backend === "codebuddy") {
       return makeFakeProcess([
         { type: "system", subtype: "init", session_id: "session-1" },
@@ -195,6 +218,14 @@ mock.module("node:child_process", () => ({
           }),
         );
         executable(binary, "fake-native-codex");
+      } else if (spec === "@anthropic-ai/claude-code-linux-x64@2.1.332") {
+        const packageRoot = join(runtimeDir, "node_modules", "@anthropic-ai", "claude-code-linux-x64");
+        const binary = join(packageRoot, "claude");
+        mkdirSync(packageRoot, { recursive: true });
+        writeFileSync(join(packageRoot, "package.json"), JSON.stringify({
+          name: "@anthropic-ai/claude-code-linux-x64", version, bin: { claude: "claude" },
+        }));
+        executable(binary, "fake-native-claude");
       } else if (spec === "@tencent-ai/codebuddy-code@2.188.1") {
         const packageRoot = join(runtimeDir, "node_modules", "@tencent-ai", "codebuddy-code");
         const binary = join(packageRoot, "bin", "codebuddy");
@@ -224,8 +255,13 @@ delete process.env.CODEX_API_KEY;
 delete process.env.CODEBUDDY_API_KEY;
 delete process.env.CODEX_MAIN_API_KEY;
 delete process.env.CODEX_SUBAGENT_API_KEY;
+delete process.env.CLAUDE_MAIN_API_KEY;
+delete process.env.CLAUDE_SUBAGENT_API_KEY;
 if (backend === "codebuddy" && fixture.scenario !== "missing key") {
   process.env[credential] = "fixture-api-key";
+}
+if (backend === "claude") {
+  process.env.CLAUDE_MAIN_API_KEY = "fixture-claude-key";
 }
 if (backend === "codex" && fixture.scenario !== "missing key" && fixture.scenario !== "gateway missing key") {
   process.env.CODEX_MAIN_API_KEY = "fixture-main-upstream-key";
@@ -264,9 +300,14 @@ test("managed worker fixture", async () => {
               ? "opencode/deepseek-v4.1-flash"
               : "allin-ai/gpt-6.2-sol",
           }
-        : backend === "codebuddy"
-          ? { INPUT_MODEL: "codebuddy-model" }
-          : {}),
+        : backend === "claude"
+          ? {
+              INPUT_CLAUDE_MAIN_MODEL: "opencode/deepseek-v4.1-flash",
+              INPUT_CLAUDE_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash",
+            }
+          : backend === "codebuddy"
+            ? { INPUT_MODEL: "codebuddy-model" }
+            : {}),
       INPUT_TIMEOUT_SECONDS: fixture.scenario === "timeout" ? "1" : "30",
     },
     cwd: fixture.workspace,
@@ -274,6 +315,32 @@ test("managed worker fixture", async () => {
     prompt: "perform the task",
     signal: new AbortController().signal,
     profile,
+    ...(isolatedFlow
+      ? {
+          flow: {
+            taskRoot: fixture.root,
+            mounts: [
+              {
+                source: fixture.workspace,
+                target: "/agent/workspace",
+                readOnly: true,
+              },
+            ],
+            workingDirectory: "/agent/workspace",
+            runtimeRoot: join(fixture.root, "runtime", "managed-cli"),
+            reuseRuntime: false,
+            retainRuntime: false,
+            nativeTools: ["Read", "Glob", "Grep"],
+            enableSubagents: false,
+            enableSkills: false,
+            homeFiles: [],
+            resultMcp: {
+              serverId: "result",
+              socketPath: "/agent/workspace/.agent-ipc/result.sock",
+            },
+          },
+        }
+      : {}),
     ...(fixture.scenario === "pre-model stale"
       ? {
           beforeModelRequest: async () => {
@@ -311,6 +378,15 @@ test("managed worker fixture", async () => {
   if (useGateway) {
     expect(executionCall.env).toEqual({ CODEX_GATEWAY_TOKEN: expect.stringMatching(/^[a-f0-9]{64}$/) });
     await expect(fetch(gatewayBaseUrl + "/responses")).rejects.toThrow();
+  } else if (backend === "claude") {
+    const gatewayUrl = new URL(executionCall.env.ANTHROPIC_BASE_URL);
+    expect(gatewayUrl.protocol).toBe("http:");
+    expect(gatewayUrl.hostname).toBe("127.0.0.1");
+    expect(gatewayUrl.port).not.toBe("");
+    expect(executionCall.env.ANTHROPIC_AUTH_TOKEN).toMatch(/^[a-f0-9]{64}$/);
+    expect(executionCall.env).toMatchObject({
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    });
   } else if (backend === "codebuddy") {
     expect(executionCall.env).toEqual({
       CODEBUDDY_API_KEY: "fixture-api-key",
@@ -325,9 +401,18 @@ test("managed worker fixture", async () => {
     });
     expect(executionCall.args).toContain("-c");
   }
-  expect(executionCall.readOnly).toBe(profile === "read-only");
+  if (!isolatedFlow) expect(executionCall.readOnly).toBe(profile === "read-only");
+  expect(executionCall.args).not.toContain("project_doc_max_bytes=0");
+  expect(executionCall.env).not.toHaveProperty("CLAUDE_CODE_DISABLE_CLAUDE_MDS");
+  expect(executionCall.env).not.toHaveProperty("CODEBUDDY_DISABLE_AUTO_MEMORY");
+  expect(executionCall.env).not.toHaveProperty("CODEBUDDY_CODE_DISABLE_AUTO_MEMORY");
+  expect(executionCall.env).not.toHaveProperty("CODEBUDDY_DISABLE_PARENT_MEMORY");
   expect(executionCall.args).toContain(
-    backend === "codebuddy" ? "codebuddy-model" : "gpt-6.2-sol",
+    backend === "codebuddy"
+      ? "codebuddy-model"
+      : backend === "claude"
+        ? "deepseek-v4.1-flash"
+        : "gpt-6.2-sol",
   );
 
   writeFileSync(
@@ -466,6 +551,8 @@ describe("managed agent", () => {
     "gateway",
     "gateway missing key",
     "pre-model stale",
+    "claude flow",
+    "codebuddy flow",
   ] as const)(
     "runs the managed %s case through the real runner in an isolated worker",
     async (scenario) => {
@@ -508,8 +595,25 @@ describe("managed agent", () => {
           `Managed worker failed (${exitCode})\nstdout:\n${stdout}\nstderr:\n${stderr}`,
         );
       }
-      if (scenario !== "codex") return;
+      if (
+        scenario !== "codex" &&
+        scenario !== "claude flow" &&
+        scenario !== "codebuddy flow"
+      ) {
+        return;
+      }
 
+      const expectedBackend = scenario.startsWith("claude")
+        ? "claude"
+        : scenario.startsWith("codebuddy")
+          ? "codebuddy"
+          : "codex";
+      const expectedVersion =
+        expectedBackend === "claude"
+          ? "2.1.332"
+          : expectedBackend === "codebuddy"
+            ? "2.188.1"
+            : "0.173.0";
       const result = JSON.parse(readFileSync(resultFile, "utf8")) as {
         outcome: { status: string; backend: string; backendVersion: string };
         isolatedCalls: Array<{
@@ -519,8 +623,8 @@ describe("managed agent", () => {
         }>;
       };
       expect(result.outcome.status).toBe("success");
-      expect(result.outcome.backend).toBe("codex");
-      expect(result.outcome.backendVersion).toBe("0.173.0");
+      expect(result.outcome.backend).toBe(expectedBackend);
+      expect(result.outcome.backendVersion).toBe(expectedVersion);
       const versionCall = result.isolatedCalls.find((call) =>
         call.args.includes("--version"),
       );
@@ -528,11 +632,29 @@ describe("managed agent", () => {
         (call) => !call.args.includes("--version"),
       );
       expect(versionCall?.env).toEqual({});
-      expect(executionCall?.env).toEqual({
-        CODEX_GATEWAY_TOKEN: "fixture-main-upstream-key",
-      });
-      expect(executionCall?.args).toContain("workspace-write");
-      expect(executionCall?.readOnly).toBe(false);
+      expect(executionCall?.args).not.toContain("project_doc_max_bytes=0");
+      expect(executionCall?.env).not.toHaveProperty(
+        "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
+      );
+      expect(executionCall?.env).not.toHaveProperty(
+        "CODEBUDDY_DISABLE_AUTO_MEMORY",
+      );
+      expect(executionCall?.env).not.toHaveProperty(
+        "CODEBUDDY_CODE_DISABLE_AUTO_MEMORY",
+      );
+      expect(executionCall?.env).not.toHaveProperty(
+        "CODEBUDDY_DISABLE_PARENT_MEMORY",
+      );
+      if (expectedBackend === "codex") {
+        expect(executionCall?.env).toEqual({
+          CODEX_GATEWAY_TOKEN: "fixture-main-upstream-key",
+        });
+        expect(executionCall?.args).toContain("workspace-write");
+        expect(executionCall?.readOnly).toBe(false);
+      } else {
+        expect(executionCall?.env).toBeDefined();
+        expect(executionCall?.args).toContain("--tools");
+      }
     },
   );
 
