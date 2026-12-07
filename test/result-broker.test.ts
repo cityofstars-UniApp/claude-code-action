@@ -377,7 +377,7 @@ test.skipIf(process.platform === "win32")(
     await broker.close();
 
     expect(await idle).toBe(true);
-    expect(connection.destroyed).toBe(true);
+    await waitForSocketClose(connection);
   },
   10_000,
 );
