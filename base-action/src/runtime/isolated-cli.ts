@@ -6,7 +6,6 @@ import {
   realpathSync,
   statSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   spawn as spawnChild,
@@ -20,6 +19,7 @@ import {
   type IsolatedCliMount,
   type MountPlan,
 } from "./mount-plan";
+import { isProtectedHostControlPath } from "./protected-path-policy";
 
 const BWRAP_PATH = "/usr/bin/bwrap";
 const TERMINATE_GRACE_MS = 250;
@@ -210,66 +210,8 @@ function overlaps(left: string, right: string): boolean {
   return left === right || isWithin(left, right) || isWithin(right, left);
 }
 
-function canonicalHostPath(value: string | undefined): string | undefined {
-  if (!value || value.includes("\0") || !isAbsolute(value)) return undefined;
-  try {
-    return realpathSync(value);
-  } catch {
-    return undefined;
-  }
-}
-
-function hostProtectedPath(name: string): string | undefined {
-  return canonicalHostPath(process.env[name]);
-}
-
-function hostProtectedPaths(): string[] {
-  return [
-    hostProtectedPath("HOME"),
-    hostProtectedPath("RUNNER_TEMP"),
-    hostProtectedPath("TMPDIR"),
-    hostProtectedPath("TMP"),
-    hostProtectedPath("TEMP"),
-    canonicalHostPath(tmpdir()),
-    canonicalHostPath("/home"),
-    canonicalHostPath("/root"),
-    canonicalHostPath("/var"),
-    canonicalHostPath("/var/tmp"),
-  ].filter((path): path is string => path !== undefined);
-}
-
-const SYSTEM_READ_ONLY_ROOTS = [
-  "/usr",
-  "/bin",
-  "/sbin",
-  "/lib",
-  "/lib32",
-  "/lib64",
-  "/etc",
-  "/proc",
-  "/sys",
-  "/dev",
-  "/run",
-  "/boot",
-] as const;
-
 function assertNotHostControlPath(candidate: string): void {
-  if (candidate === resolve("/")) throw invalidOptions();
-  for (const root of SYSTEM_READ_ONLY_ROOTS) {
-    const canonical = canonicalHostPath(root);
-    if (
-      canonical &&
-      (candidate === canonical || isWithin(canonical, candidate))
-    )
-      throw invalidOptions();
-  }
-  for (const protectedPath of hostProtectedPaths()) {
-    if (
-      protectedPath &&
-      (candidate === protectedPath || isWithin(candidate, protectedPath))
-    )
-      throw invalidOptions();
-  }
+  if (isProtectedHostControlPath(candidate)) throw invalidOptions();
 }
 
 function normalizedSandboxPath(value: unknown): string {
@@ -317,16 +259,11 @@ function inspectOptions(value: unknown): InspectedOptions {
       throw invalidOptions();
     }
     try {
-      mountPlan = resolveMountPlan(
-        {
-          taskRoot: options.taskRoot,
-          mounts: options.mounts as readonly IsolatedCliMount[],
-          cwdTarget: options.cwdTarget,
-        },
-        {
-          protectedPaths: [...SYSTEM_READ_ONLY_ROOTS, ...hostProtectedPaths()],
-        },
-      );
+      mountPlan = resolveMountPlan({
+        taskRoot: options.taskRoot,
+        mounts: options.mounts as readonly IsolatedCliMount[],
+        cwdTarget: options.cwdTarget,
+      });
     } catch {
       throw invalidOptions();
     }

@@ -1,5 +1,4 @@
 import { realpathSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   dirname as posixDirname,
@@ -11,6 +10,10 @@ import {
   RESULT_IPC_MOUNT_TARGET,
   RESULT_IPC_SCOPE,
 } from "./result-ipc-contract";
+import {
+  isProtectedMountPath,
+  mountProtectedPaths,
+} from "./protected-path-policy";
 
 const INVALID_MOUNT_PLAN = "Invalid isolated CLI mount plan";
 const SANDBOX_MOUNT_ROOT = "/agent";
@@ -21,21 +24,6 @@ const MOUNT_SCOPES = [
   "worktree",
   RESULT_IPC_SCOPE,
 ] as const;
-const SYSTEM_READ_ONLY_ROOTS = [
-  "/usr",
-  "/bin",
-  "/sbin",
-  "/lib",
-  "/lib32",
-  "/lib64",
-  "/etc",
-  "/proc",
-  "/sys",
-  "/dev",
-  "/run",
-  "/boot",
-] as const;
-
 export type IsolatedCliMountScope = (typeof MOUNT_SCOPES)[number];
 
 export interface IsolatedCliMount {
@@ -108,53 +96,6 @@ function canonicalDirectory(value: unknown): string {
   }
 }
 
-function canonicalExistingPath(value: unknown): string | undefined {
-  if (
-    typeof value !== "string" ||
-    value.length === 0 ||
-    value.includes("\0") ||
-    !isAbsolute(value)
-  ) {
-    return undefined;
-  }
-  try {
-    return realpathSync(value);
-  } catch {
-    return undefined;
-  }
-}
-
-function defaultProtectedPaths(): readonly string[] {
-  return [
-    ...SYSTEM_READ_ONLY_ROOTS,
-    process.env.HOME,
-    process.env.RUNNER_TEMP,
-    process.env.TMPDIR,
-    process.env.TMP,
-    process.env.TEMP,
-    tmpdir(),
-    "/home",
-    "/root",
-    "/var",
-    "/var/tmp",
-  ].filter((path): path is string => path !== undefined);
-}
-
-function assertNotProtected(
-  candidate: string,
-  protectedPaths: readonly string[],
-): void {
-  for (const value of protectedPaths) {
-    const protectedPath = canonicalExistingPath(value);
-    if (
-      protectedPath &&
-      (candidate === protectedPath || isWithin(candidate, protectedPath))
-    ) {
-      invalidMountPlan();
-    }
-  }
-}
-
 function normalizedSandboxTarget(value: unknown): string {
   if (
     typeof value !== "string" ||
@@ -209,14 +150,14 @@ export function resolveMountPlan(
   ) {
     return invalidMountPlan();
   }
-  const protectedPaths = options.protectedPaths ?? defaultProtectedPaths();
+  const protectedPaths = options.protectedPaths ?? mountProtectedPaths();
   if (
     !Array.isArray(protectedPaths) ||
     protectedPaths.some((path) => typeof path !== "string")
   ) {
     return invalidMountPlan();
   }
-  assertNotProtected(taskRoot, protectedPaths);
+  if (isProtectedMountPath(taskRoot, protectedPaths)) invalidMountPlan();
 
   if (!Array.isArray(input.mounts) || input.mounts.length === 0)
     return invalidMountPlan();
@@ -245,7 +186,7 @@ export function resolveMountPlan(
 
     const source = canonicalDirectory(rawMount.source);
     if (!isWithin(taskRoot, source)) invalidMountPlan();
-    assertNotProtected(source, protectedPaths);
+    if (isProtectedMountPath(source, protectedPaths)) invalidMountPlan();
     if (sources.some((existing) => overlaps(existing, source)))
       invalidMountPlan();
     sources.push(source);
