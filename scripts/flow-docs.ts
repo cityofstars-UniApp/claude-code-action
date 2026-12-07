@@ -16,6 +16,7 @@ import {
   REPOSITORY_SETTINGS_FIELD_METADATA,
   type SchemaFieldMetadata,
 } from "../src/flows/schema";
+import { RESULT_SOCKET_TARGET } from "../src/flows/result-ipc";
 import { REPOSITORY_SETTING_INPUTS } from "../src/flows/settings";
 import { agentCliArguments } from "../base-action/src/backends/cli-stream";
 import { resultToolDefinitions } from "../src/mcp/result-broker";
@@ -175,10 +176,7 @@ export function renderFlowCliCommands(): string {
   const resultMcp = {
     serverId: "result",
     command: "/agent/runtime/bin/bun",
-    args: [
-      "/agent/runtime/result-stdio-main.ts",
-      "/agent/workspace/.agent-ipc/result.sock",
-    ],
+    args: ["/agent/runtime/result-stdio-main.ts", RESULT_SOCKET_TARGET],
     approvedTools: ["mcp__result__submit_result", "mcp__result__update_result"],
   } as const;
   const flow = {
