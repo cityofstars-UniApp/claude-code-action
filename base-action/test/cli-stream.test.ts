@@ -5,9 +5,14 @@ import {
   claudeCliPermissionMode,
   codeBuddyControlResponse,
   executeAgentCli,
+  type AgentFlowCliOptions,
   type CliBackendId,
 } from "../src/backends/cli-stream";
 import type { BackendEvent } from "../src/contracts";
+import {
+  SUBMIT_RESULT_TOOL_NAME,
+  UPDATE_RESULT_TOOL_NAME,
+} from "../../src/mcp/result-broker";
 import { RESULT_SOCKET_TARGET } from "../src/runtime/result-ipc-contract";
 import { createCommandDiagnostics } from "../../src/diagnostics/command-diagnostics";
 
@@ -451,6 +456,78 @@ test("flow mode enables native tools, result MCP, and explicit resume", () => {
   );
 });
 
+test("minimal flow does not advertise disabled native features or Result MCP", () => {
+  const flow: AgentFlowCliOptions = {
+    tools: [],
+    enableSubagents: false,
+    enableSkills: false,
+    shell: false,
+    workspaceMcp: {
+      serverId: "workspace",
+      command: "/runtime/bin/bun",
+      args: ["/runtime/workspace-tools-server.ts"],
+      approvedTools: [
+        "mcp__workspace__Read",
+        "mcp__workspace__Glob",
+        "mcp__workspace__Grep",
+      ],
+    },
+  };
+  const resultTools = [
+    `mcp__result__${SUBMIT_RESULT_TOOL_NAME}`,
+    `mcp__result__${UPDATE_RESULT_TOOL_NAME}`,
+  ];
+  const optionValue = (args: readonly string[], name: string) => {
+    const index = args.indexOf(name);
+    return index < 0 ? undefined : args[index + 1];
+  };
+
+  const codex = agentCliArguments("codex", {
+    model: "gpt-test",
+    readOnly: true,
+    flow,
+  });
+  expect(codex).toContain("features.collab=false");
+  expect(codex).toContain("features.multi_agent_v2=false");
+  expect(codex).toContain("agents.enabled=false");
+  expect(codex.join("\n")).not.toContain("mcp_servers.result.");
+  expect(codex.join("\n")).not.toContain("Agent");
+  expect(codex.join("\n")).not.toContain("Skill");
+
+  for (const backend of ["claude", "codebuddy"] as const) {
+    const args = agentCliArguments(backend, {
+      model: backend === "claude" ? "claude-test" : "buddy-test",
+      readOnly: true,
+      flow,
+    });
+    const tools = (optionValue(args, "--tools") ?? "")
+      .split(",")
+      .filter(Boolean);
+    const allowed = (optionValue(args, "--allowedTools") ?? "")
+      .split(",")
+      .filter(Boolean);
+    expect(tools).not.toContain("Agent");
+    expect(tools).not.toContain("Skill");
+    expect(allowed).not.toContain("Agent");
+    expect(allowed).not.toContain("Skill");
+    for (const resultTool of resultTools) {
+      expect(tools).not.toContain(resultTool);
+      expect(allowed).not.toContain(resultTool);
+    }
+    const mcpConfig = optionValue(args, "--mcp-config");
+    expect(mcpConfig).toBeDefined();
+    expect(
+      Object.keys(
+        (
+          JSON.parse(mcpConfig!) as {
+            mcpServers: Record<string, unknown>;
+          }
+        ).mcpServers,
+      ),
+    ).toEqual(["workspace"]);
+    expect(args.join("\n")).not.toContain("mcp__result__");
+  }
+});
 test("only an explicit shell capability enables Codex shell features", () => {
   const baseFlow = {
     tools: ["apply_patch"],
