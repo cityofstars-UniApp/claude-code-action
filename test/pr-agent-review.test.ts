@@ -4,7 +4,9 @@ import type { ParsedGitHubContext } from "../src/github/context";
 import {
   MAX_PR_AGENT_REVIEW_PROMPT_CHARS,
   preparePrAgentReview,
+  preparePrAgentReviewSource,
   publishPrAgentReview,
+  revalidatePrAgentReview,
   renderPrAgentDiffHeader,
   type PrAgentReviewSnapshot,
 } from "../src/github/pr-agent-review";
@@ -204,6 +206,49 @@ async function prepared(
 }
 
 describe("preparePrAgentReview", () => {
+  test("captures source metadata without reading changed-file pages", async () => {
+    const fake = fakeOctokit();
+    const snapshot = await preparePrAgentReviewSource(
+      fake.octokit,
+      context(),
+      "mention",
+    );
+
+    expect(snapshot).toMatchObject({
+      version: 1,
+      kind: "mention",
+      contextMode: "repository",
+      repository: { id: 101, fullName: `${OWNER}/${REPO}` },
+      number: 7,
+      baseSha: "base-sha",
+      headSha: "head-sha",
+      expectedChangedFiles: 1,
+      mentionThreadCommentId: null,
+    });
+    expect(Object.hasOwn(snapshot, "prompt")).toBe(false);
+    expect(Object.hasOwn(snapshot, "diff")).toBe(false);
+    expect(fake.getCount()).toBe(1);
+    expect(fake.listFileCalls).toHaveLength(0);
+    expect(fake.writes).toHaveLength(0);
+  });
+
+  test("source metadata still fails closed when the PR moves before the model", async () => {
+    let current = pullRequest();
+    const fake = fakeOctokit({ pulls: () => current });
+    const snapshot = await preparePrAgentReviewSource(
+      fake.octokit,
+      context(),
+      "mention",
+    );
+    current = pullRequest("moved-head");
+
+    await expect(
+      revalidatePrAgentReview(fake.octokit, snapshot),
+    ).rejects.toThrow(/head, base, or repository changed/i);
+    expect(fake.listFileCalls).toHaveLength(0);
+    expect(fake.writes).toHaveLength(0);
+  });
+
   test("builds a bounded inert prompt containing the head and diff", async () => {
     const secret = `ghp_${"a".repeat(36)}`;
     const { snapshot, fake } = await prepared({

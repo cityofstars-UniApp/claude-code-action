@@ -57,7 +57,7 @@ export function renderPrAgentDiffHeader(
  * The prompt is bounded and built only from read-only PR data. The line index
  * lets publication accept only right-side lines that were present in the diff.
  */
-export type PrAgentReviewSnapshot = {
+export type PrAgentReviewSourceSnapshot = {
   readonly version: 1;
   readonly kind: PrAgentReviewKind;
   readonly contextMode: PrAgentReviewContextMode;
@@ -67,13 +67,30 @@ export type PrAgentReviewSnapshot = {
   readonly baseSha: string;
   readonly headSha: string;
   readonly expectedChangedFiles: number | null;
+  readonly mentionThreadCommentId: number | null;
+};
+
+export type PrAgentReviewSnapshot = PrAgentReviewSourceSnapshot & {
   readonly prompt: string;
   readonly diff: string;
   readonly diffBytes: number;
   readonly files: readonly PrAgentReviewDiffFile[];
   readonly lineRanges: Readonly<Record<string, readonly LineRange[]>>;
-  readonly mentionThreadCommentId: number | null;
 };
+
+export function isPrAgentReviewSnapshot(
+  snapshot: PrAgentReviewSourceSnapshot,
+): snapshot is PrAgentReviewSnapshot {
+  return (
+    typeof (snapshot as Partial<PrAgentReviewSnapshot>).prompt === "string" &&
+    typeof (snapshot as Partial<PrAgentReviewSnapshot>).diff === "string" &&
+    Number.isSafeInteger(
+      (snapshot as Partial<PrAgentReviewSnapshot>).diffBytes,
+    ) &&
+    Array.isArray((snapshot as Partial<PrAgentReviewSnapshot>).files) &&
+    isRecord((snapshot as Partial<PrAgentReviewSnapshot>).lineRanges)
+  );
+}
 
 export type PrAgentReviewPublicationResult = {
   readonly status: "published" | "stale" | "invalid" | "aborted" | "error";
@@ -606,6 +623,92 @@ function samePullRequest(
   );
 }
 
+type PreparedPrAgentReviewInput = {
+  readonly repository: ParsedRepository;
+  readonly pull: ParsedPullRequest;
+  readonly threadId: number | null;
+};
+
+async function preparePrAgentReviewInput(
+  octokit: Octokit,
+  context: ParsedGitHubContext,
+  kind: PrAgentReviewKind,
+  signal: AbortSignal | undefined,
+): Promise<PreparedPrAgentReviewInput> {
+  throwIfAborted(signal);
+  if (kind !== "mention" && kind !== "review") {
+    fail("The PR agent review kind must be mention or review.");
+  }
+  if (
+    !context.isPR ||
+    !Number.isSafeInteger(context.entityNumber) ||
+    context.entityNumber <= 0
+  ) {
+    fail("Shared PR agent review is only available for pull requests.");
+  }
+
+  const repository = validateContext(context);
+  const threadId = kind === "mention" ? mentionThreadCommentId(context) : null;
+  let pull: ParsedPullRequest;
+  try {
+    pull = await readPullRequest(
+      octokit,
+      repository.owner,
+      repository.name,
+      context.entityNumber,
+      signal,
+    );
+  } catch (error) {
+    if (isAbortError(error) || signal?.aborted) throw abortError();
+    fail(`Pull request #${context.entityNumber} could not be read safely.`);
+  }
+  assertPreparedPullRequest(pull, repository, context.entityNumber);
+  assertEmbeddedEventMatches(context, pull);
+  return { repository, pull, threadId };
+}
+
+function sourceSnapshot(
+  kind: PrAgentReviewKind,
+  contextMode: PrAgentReviewContextMode,
+  pull: ParsedPullRequest,
+  threadId: number | null,
+): PrAgentReviewSourceSnapshot {
+  return {
+    version: 1,
+    kind,
+    contextMode,
+    repository: {
+      id: pull.baseRepository.id,
+      fullName: pull.baseRepository.fullName,
+    },
+    headRepository: pull.headRepository!,
+    number: pull.number,
+    baseSha: pull.baseSha,
+    headSha: pull.headSha,
+    expectedChangedFiles: pull.changedFiles,
+    mentionThreadCommentId: threadId,
+  };
+}
+
+/**
+ * Captures the exact PR source state needed for freshness checks without
+ * reading changed-file pages or preparing review artifacts.
+ */
+export async function preparePrAgentReviewSource(
+  octokit: Octokit,
+  context: ParsedGitHubContext,
+  kind: PrAgentReviewKind,
+  signal?: AbortSignal,
+): Promise<PrAgentReviewSourceSnapshot> {
+  const prepared = await preparePrAgentReviewInput(
+    octokit,
+    context,
+    kind,
+    signal,
+  );
+  return sourceSnapshot(kind, "repository", prepared.pull, prepared.threadId);
+}
+
 /**
  * Builds one bounded, read-only snapshot. The PR is read again after all diff
  * pages so the captured head/base cannot refer to a different page set.
@@ -618,44 +721,21 @@ export async function preparePrAgentReview(
   signal?: AbortSignal,
   options: { readonly contextMode?: PrAgentReviewContextMode } = {},
 ): Promise<PrAgentReviewSnapshot> {
-  throwIfAborted(signal);
-  if (kind !== "mention" && kind !== "review") {
-    fail("The PR agent review kind must be mention or review.");
-  }
   const contextMode = options.contextMode ?? "diff";
   if (contextMode !== "diff" && contextMode !== "repository") {
     fail("The PR agent review context mode must be diff or repository.");
   }
-  if (
-    !context.isPR ||
-    !Number.isSafeInteger(context.entityNumber) ||
-    context.entityNumber <= 0
-  ) {
-    fail("Shared PR agent review is only available for pull requests.");
-  }
-
-  const repository = validateContext(context);
   const cleanedRequest = boundedText(request, MAX_REQUEST_CHARS).trim();
   if (!cleanedRequest) {
     fail("The PR agent review request is empty.");
   }
-  const threadId = kind === "mention" ? mentionThreadCommentId(context) : null;
-
-  let initial: ParsedPullRequest;
-  try {
-    initial = await readPullRequest(
-      octokit,
-      repository.owner,
-      repository.name,
-      context.entityNumber,
-      signal,
-    );
-  } catch (error) {
-    if (isAbortError(error) || signal?.aborted) throw abortError();
-    fail(`Pull request #${context.entityNumber} could not be read safely.`);
-  }
-  assertPreparedPullRequest(initial, repository, context.entityNumber);
-  assertEmbeddedEventMatches(context, initial);
+  const prepared = await preparePrAgentReviewInput(
+    octokit,
+    context,
+    kind,
+    signal,
+  );
+  const { repository, pull: initial, threadId } = prepared;
   if (
     contextMode === "repository" &&
     initial.changedFiles !== null &&
@@ -711,18 +791,7 @@ export async function preparePrAgentReview(
       : buildPrompt({ ...promptInput, diff: diff.diff });
 
   return {
-    version: 1,
-    kind,
-    contextMode,
-    repository: {
-      id: initial.baseRepository.id,
-      fullName: initial.baseRepository.fullName,
-    },
-    headRepository: initial.headRepository!,
-    number: initial.number,
-    baseSha: initial.baseSha,
-    headSha: initial.headSha,
-    expectedChangedFiles: initial.changedFiles,
+    ...sourceSnapshot(kind, contextMode, initial, threadId),
     prompt,
     diff:
       contextMode === "repository"
@@ -731,14 +800,13 @@ export async function preparePrAgentReview(
     diffBytes: diff.diffBytes,
     files: diff.files,
     lineRanges: diff.lineRanges,
-    mentionThreadCommentId: threadId,
   };
 }
 
 /** Re-read the PR and fail before model execution if the prepared snapshot moved. */
 export async function revalidatePrAgentReview(
   octokit: Octokit,
-  snapshot: PrAgentReviewSnapshot,
+  snapshot: PrAgentReviewSourceSnapshot,
   signal?: AbortSignal,
 ): Promise<void> {
   throwIfAborted(signal);
@@ -845,7 +913,7 @@ function isReport(
 }
 
 function freshnessError(
-  snapshot: PrAgentReviewSnapshot,
+  snapshot: PrAgentReviewSourceSnapshot,
   pull: ParsedPullRequest,
 ): PrAgentReviewPublicationResult | null {
   if (
