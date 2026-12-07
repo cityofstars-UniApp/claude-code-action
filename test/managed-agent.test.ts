@@ -239,6 +239,9 @@ mock.module("node:child_process", () => ({
           }),
         );
         executable(binary, "fake-native-codex");
+        const ripgrep = join(packageRoot, "codex-path", "rg");
+        mkdirSync(join(ripgrep, ".."), { recursive: true });
+        executable(ripgrep, "fake-ripgrep");
       } else if (spec === "@anthropic-ai/claude-code-linux-x64@2.1.332") {
         const packageRoot = join(runtimeDir, "node_modules", "@anthropic-ai", "claude-code-linux-x64");
         const binary = join(packageRoot, "claude");
@@ -714,6 +717,15 @@ describe("managed agent", () => {
             'mcp_servers.result.enabled_tools=["submit_result","update_result"]',
           );
           expect(executionCall?.args).not.toContain("exec_command");
+          const workspaceProbe = result.isolatedCalls.find(
+            (call) =>
+              call.args.some((arg) =>
+                arg.endsWith("workspace-tools-launcher.ts"),
+              ) && call.command.endsWith("bun"),
+          );
+          expect(workspaceProbe?.args.at(-1)).toMatch(
+            /[\\/]codex-path[\\/]rg$/,
+          );
         } else {
           expect(executionCall?.args).toContain("workspace-write");
           expect(executionCall?.readOnly).toBe(false);

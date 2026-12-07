@@ -13,6 +13,7 @@ import {
   access,
   chmod,
   copyFile,
+  lstat,
   mkdir,
   open,
   readFile,
@@ -275,6 +276,7 @@ export function workspaceToolsMcpArguments(input: {
   readonly basePath?: string;
   readonly reviewPath?: string;
   readonly statePath: string;
+  readonly ripgrepPath?: string;
 }): string[] {
   return [
     "--no-env-file",
@@ -288,6 +290,7 @@ export function workspaceToolsMcpArguments(input: {
     input.basePath ?? "",
     input.reviewPath ?? "",
     input.statePath,
+    input.ripgrepPath ?? "",
   ];
 }
 
@@ -1066,6 +1069,24 @@ async function resolvePackageEntry(
   };
 }
 
+async function resolveCodexBundledRipgrep(
+  packageRoot: string,
+): Promise<string> {
+  const candidate = join(packageRoot, "codex-path", "rg");
+  try {
+    const info = await lstat(candidate);
+    if (info.isSymbolicLink() || !info.isFile()) throw new Error();
+    const canonical = await realpath(candidate);
+    if (!isWithin(packageRoot, canonical)) throw new Error();
+    await access(candidate, constants.X_OK);
+    return candidate;
+  } catch {
+    throw installError(
+      "Pinned Codex package is missing its bundled ripgrep executable",
+    );
+  }
+}
+
 async function probeExecutableVersion(
   executablePath: string,
   nodeEntry: boolean,
@@ -1555,6 +1576,10 @@ function createManagedBackend(
         const mountedTargets = new Set(
           flow?.mounts.map((mount) => mount.target),
         );
+        const bundledRipgrepPath =
+          pin.backend === "codex"
+            ? await resolveCodexBundledRipgrep(entry.packageRoot)
+            : undefined;
         const mcpCommand = join(layout.runtimeDir, "bin", "bun");
         const mcpArgs = workspaceToolsMcpArguments({
           launcherPath,
@@ -1575,6 +1600,9 @@ function createManagedBackend(
                 ? "/agent/review"
                 : undefined,
           statePath,
+          ...(bundledRipgrepPath === undefined
+            ? {}
+            : { ripgrepPath: bundledRipgrepPath }),
         });
         const mcpConfig = JSON.stringify({
           mcpServers: {

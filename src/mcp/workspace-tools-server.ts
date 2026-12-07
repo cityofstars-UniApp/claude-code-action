@@ -296,7 +296,7 @@ function buildRipgrepArgs(
   } else if (outputMode === "files_with_matches") {
     args.push("--files-with-matches");
   } else {
-    args.push("--count");
+    args.push("--count", "--with-filename");
   }
   if (input["-i"] === true) args.push("--ignore-case");
   if (input.multiline === true) {
@@ -310,9 +310,12 @@ function buildRipgrepArgs(
   args.push("--", pattern, searchPath);
   return { args, mode: outputMode };
 }
-function runRipgrep(args: readonly string[]): Promise<RipgrepResult> {
+function runRipgrep(
+  ripgrepPath: string,
+  args: readonly string[],
+): Promise<RipgrepResult> {
   return new Promise((resolveProcess, rejectProcess) => {
-    const child = spawn("rg", args, {
+    const child = spawn(ripgrepPath, args, {
       env: process.env,
       shell: false,
       windowsHide: true,
@@ -373,6 +376,7 @@ function runRipgrep(args: readonly string[]): Promise<RipgrepResult> {
 export class WorkspaceTools {
   readonly #roots: readonly WorkspaceRoot[];
   readonly #statePath: string;
+  readonly #ripgrepPath: string;
   #listCalls = 0;
   #readCalls = 0;
   #searchCalls = 0;
@@ -383,11 +387,16 @@ export class WorkspaceTools {
   #truncated = false;
   #errors = 0;
 
-  private constructor(roots: readonly WorkspaceRoot[], statePath: string) {
+  private constructor(
+    roots: readonly WorkspaceRoot[],
+    statePath: string,
+    ripgrepPath: string,
+  ) {
     this.#roots = Object.freeze(
       [...roots].sort((left, right) => right.path.length - left.path.length),
     );
     this.#statePath = statePath;
+    this.#ripgrepPath = ripgrepPath;
   }
 
   static async create(options: {
@@ -395,6 +404,7 @@ export class WorkspaceTools {
     readonly baseRoot?: string;
     readonly reviewRoot?: string;
     readonly statePath: string;
+    readonly ripgrepPath?: string;
   }): Promise<WorkspaceTools> {
     const roots: WorkspaceRoot[] = [
       {
@@ -417,7 +427,14 @@ export class WorkspaceTools {
     if (!isAbsolute(options.statePath) || options.statePath.includes("\0")) {
       fail("state path must be absolute");
     }
-    return new WorkspaceTools(roots, options.statePath);
+    const ripgrepPath = options.ripgrepPath ?? "rg";
+    if (
+      ripgrepPath !== "rg" &&
+      (!isAbsolute(ripgrepPath) || ripgrepPath.includes("\0"))
+    ) {
+      fail("ripgrep path must be absolute");
+    }
+    return new WorkspaceTools(roots, options.statePath, ripgrepPath);
   }
 
   stats(): WorkspaceToolsStats {
@@ -654,7 +671,7 @@ export class WorkspaceTools {
     const { args, mode } = buildRipgrepArgs(input, pattern, resolved.path);
     let processResult: RipgrepResult;
     try {
-      processResult = await runRipgrep(args);
+      processResult = await runRipgrep(this.#ripgrepPath, args);
     } catch {
       fail("ripgrep is unavailable");
     }
@@ -668,7 +685,11 @@ export class WorkspaceTools {
     let totalLines = 0;
     let scannedBytes = 0;
     if (mode === "content") {
-      for (const raw of processResult.stdout.split(/\r?\n/)) {
+      const stdoutLines = processResult.stdout.split(/\r?\n/);
+      if (processResult.outputTruncated || processResult.timedOut) {
+        stdoutLines.pop();
+      }
+      for (const raw of stdoutLines) {
         if (!raw.startsWith("{")) continue;
         let record: Record<string, unknown>;
         try {
@@ -706,24 +727,31 @@ export class WorkspaceTools {
         }
         const text = lines.replace(/\r?\n$/, "");
         const showNumber = input["-n"] !== false;
+        const submatches = Array.isArray(data?.submatches)
+          ? data.submatches
+              .map((submatch) => {
+                const match = (submatch as { match?: { text?: unknown } })
+                  .match;
+                return typeof match?.text === "string" ? match.text : undefined;
+              })
+              .filter((match): match is string => match !== undefined)
+          : [];
         const countMatches =
-          record.type === "match" &&
-          Array.isArray(data?.submatches) &&
-          data.submatches.length > 0
-            ? data.submatches.length
-            : record.type === "match"
-              ? 1
-              : 0;
+          record.type === "match" ? Math.max(1, submatches.length) : 0;
         if (countMatches > 0) {
           numMatches += countMatches;
           filenames.add(path);
         }
         if (record.type === "match") {
-          rawLines.push(
-            showNumber ? `${path}:${line}:${text}` : `${path}:${text}`,
-          );
-          rawPaths.push(path);
-          totalLines += 1;
+          const values =
+            input["-o"] === true && submatches.length > 0 ? submatches : [text];
+          for (const value of values) {
+            rawLines.push(
+              showNumber ? `${path}:${line}:${value}` : `${path}:${value}`,
+            );
+            rawPaths.push(path);
+            totalLines += 1;
+          }
         } else if (record.type === "context") {
           rawLines.push(
             showNumber ? `${path}-${line}-${text}` : `${path}-${text}`,
@@ -775,6 +803,10 @@ export class WorkspaceTools {
     this.#searchBytes += bytes;
     this.#truncated ||=
       processResult.outputTruncated || boundedOutput.truncated;
+    const truncated =
+      processResult.outputTruncated ||
+      processResult.timedOut ||
+      boundedOutput.truncated;
     const selectedFilenames = [
       ...new Set(
         rawPaths.slice(
@@ -796,6 +828,7 @@ export class WorkspaceTools {
       ...(mode === "content" ? { totalLines } : {}),
       appliedLimit: paged.appliedLimit,
       appliedOffset: paged.appliedOffset,
+      truncated,
       ...(processResult.timedOut ? { timedOut: true } : {}),
     });
   }
@@ -939,6 +972,7 @@ async function runServer(): Promise<void> {
   const baseRoot = process.argv[3] || undefined;
   const reviewRoot = process.argv[4] || undefined;
   const statePath = process.argv[5];
+  const ripgrepPath = process.argv[6] || undefined;
   if (!workspaceRoot || !statePath) {
     fail("workspace tools server requires workspace and state paths");
   }
@@ -947,6 +981,7 @@ async function runServer(): Promise<void> {
     ...(baseRoot === undefined ? {} : { baseRoot }),
     ...(reviewRoot === undefined ? {} : { reviewRoot }),
     statePath,
+    ...(ripgrepPath === undefined ? {} : { ripgrepPath }),
   });
   await tools.saveState();
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
