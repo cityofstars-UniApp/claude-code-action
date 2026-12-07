@@ -56,6 +56,7 @@ import {
 import type { IsolatedCliMount } from "../base-action/src/runtime/mount-plan";
 import {
   RESULT_IPC_MOUNT_TARGET,
+  RESULT_IPC_SCOPE,
   RESULT_SOCKET_TARGET,
 } from "../base-action/src/runtime/result-ipc-contract";
 import {
@@ -552,7 +553,7 @@ function parseManagedOptions(
     );
   } else {
     const ipcMounts = options.flow.mounts.filter(
-      (mount) => mount.scope === "ipc",
+      (mount) => mount.scope === RESULT_IPC_SCOPE,
     );
     if (
       ipcMounts.length !== 1 ||

@@ -11,6 +11,7 @@ import { join, resolve } from "node:path";
 
 import {
   RESULT_IPC_MOUNT_TARGET,
+  RESULT_IPC_SCOPE,
   RESULT_SOCKET_TARGET,
 } from "../base-action/src/runtime/result-ipc-contract";
 
@@ -333,7 +334,7 @@ test("managed worker fixture", async () => {
                 readOnly: true,
               },
               {
-                scope: "ipc",
+                scope: ${JSON.stringify(RESULT_IPC_SCOPE)},
                 source: join(fixture.root, "ipc"),
                 target: ${JSON.stringify(RESULT_IPC_MOUNT_TARGET)},
                 readOnly: true,
