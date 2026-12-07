@@ -10,6 +10,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import {
+  RESULT_IPC_MOUNT_TARGET,
+  RESULT_SOCKET_TARGET,
+} from "../src/flows/result-ipc";
+
+import {
   MANAGED_AGENT_PINS,
   attachManagedAgentDiagnostics,
   readManagedAgentDiagnostics,
@@ -280,6 +285,7 @@ spyOn(Bun, "which").mockImplementation((name) => {
 
 test("managed worker fixture", async () => {
   mkdirSync(fixture.runtime);
+  mkdirSync(join(fixture.root, "ipc"));
   executable(join(fixture.runtime, "npm"), "#!/bin/sh\\nexit 0\\n");
   executable(join(fixture.runtime, "node"), "fake-node");
   executable(join(fixture.runtime, "bun"), "fake-bun");
@@ -321,8 +327,15 @@ test("managed worker fixture", async () => {
             taskRoot: fixture.root,
             mounts: [
               {
+                scope: "head",
                 source: fixture.workspace,
                 target: "/agent/workspace",
+                readOnly: true,
+              },
+              {
+                scope: "ipc",
+                source: join(fixture.root, "ipc"),
+                target: ${JSON.stringify(RESULT_IPC_MOUNT_TARGET)},
                 readOnly: true,
               },
             ],
@@ -336,7 +349,7 @@ test("managed worker fixture", async () => {
             homeFiles: [],
             resultMcp: {
               serverId: "result",
-              socketPath: "/agent/workspace/.agent-ipc/result.sock",
+              socketPath: ${JSON.stringify(RESULT_SOCKET_TARGET)},
             },
           },
         }

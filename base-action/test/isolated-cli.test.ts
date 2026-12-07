@@ -9,6 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -276,3 +277,78 @@ printf worktree-ok
   expect(await stderr).toBe("");
   expect(existsSync(join(worktree, "write-ok"))).toBe(true);
 });
+
+isolatedTest(
+  "mounts the fixed host-owned result IPC directory read-only",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "isolated-cli-ipc-"));
+    roots.push(root);
+    const taskRoot = join(root, "task");
+    const head = join(taskRoot, "head");
+    const ipc = join(taskRoot, "ipc");
+    const home = join(taskRoot, "home");
+    const runtimeDir = join(taskRoot, "runtime");
+    mkdirSync(join(head, ".agent-ipc"), { recursive: true });
+    mkdirSync(ipc, { recursive: true });
+    mkdirSync(home);
+    mkdirSync(runtimeDir);
+    writeFileSync(join(head, ".agent-ipc", "result.sock"), "snapshot file\n");
+
+    const server = createServer((socket) => socket.end("connected\n"));
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(join(ipc, "result.sock"), resolve);
+    });
+
+    try {
+      const command = join(runtimeDir, "ipc-check.sh");
+      writeFileSync(
+        command,
+        `#!/bin/sh
+set -eu
+[ "$PWD" = "/agent/head" ]
+[ -S /agent/ipc/result.sock ]
+python3 -c 'import socket; s=socket.socket(socket.AF_UNIX); s.connect("/agent/ipc/result.sock"); assert s.recv(16)==b"connected\\n"'
+[ ! -S /agent/head/.agent-ipc/result.sock ]
+[ ! -e /agent/ipc/extra ]
+if (printf no > /agent/ipc/write-fail) 2>/dev/null; then exit 41; fi
+printf ipc-ok
+`,
+        { mode: 0o755 },
+      );
+      chmodSync(command, 0o755);
+
+      const child = spawnIsolatedCli({
+        taskRoot,
+        mounts: [
+          {
+            scope: "head",
+            source: head,
+            target: "/agent/head",
+            readOnly: true,
+          },
+          { scope: "ipc", source: ipc, target: "/agent/ipc", readOnly: true },
+        ],
+        cwdTarget: "/agent/head",
+        home,
+        runtimeDir,
+        command,
+        args: [],
+        env: {},
+      });
+      const stdout = text(child.process.stdout);
+      const stderr = text(child.process.stderr);
+      const exited = await child.exited;
+      const [receivedStdout, receivedStderr] = await Promise.all([
+        stdout,
+        stderr,
+      ]);
+      expect(exited, receivedStderr).toEqual({ code: 0, signal: null });
+      expect(receivedStdout).toBe("ipc-ok");
+      expect(receivedStderr).toBe("");
+      expect(existsSync(join(ipc, "write-fail"))).toBe(false);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  },
+);
