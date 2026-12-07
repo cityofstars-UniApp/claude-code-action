@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { validateBranchName } from "./branch";
+import { resolveSafeSymlinkTarget } from "./symlink-target";
 
 const MAX_GIT_OUTPUT_BYTES = 512 * 1024 * 1024;
 
@@ -60,25 +61,6 @@ function abortError(): Error {
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw abortError();
-}
-
-function isWithin(parent: string, child: string): boolean {
-  const part = relative(parent, child);
-  return (
-    part === "" ||
-    (part !== ".." && !part.startsWith(`..${sep}`) && !isAbsolute(part))
-  );
-}
-
-function safeSymlinkTarget(root: string, path: string, target: string): string {
-  if (!target || target.includes("\0") || isAbsolute(target)) {
-    fail("snapshot contains an unsafe symbolic link");
-  }
-  const resolved = resolve(dirname(path), target);
-  if (!isWithin(root, resolved)) {
-    fail("snapshot contains an unsafe symbolic link");
-  }
-  return resolved;
 }
 
 function gitPathForConfig(path: string): string {
@@ -409,11 +391,14 @@ async function collectWorkspaceFiles(
 
       if (stat.isSymbolicLink()) {
         if (!allowSafeSymlinks) fail("snapshot contains a symbolic link");
-        safeSymlinkTarget(
+        const resolvedTarget = resolveSafeSymlinkTarget(
           workspace,
           absolutePath,
           await fs.readlink(absolutePath),
         );
+        if (resolvedTarget === undefined) {
+          fail("snapshot contains an unsafe symbolic link");
+        }
         files.push({ relativePath, absolutePath, executable: false });
         continue;
       }
@@ -570,11 +555,14 @@ async function exportAgentTaskWorkspace(
       if (!Buffer.from(targetValue, "utf8").equals(blob)) {
         fail("committed tree contains an unsupported symbolic link target");
       }
-      const resolvedTarget = safeSymlinkTarget(
+      const resolvedTarget = resolveSafeSymlinkTarget(
         destination,
         target,
         targetValue,
       );
+      if (resolvedTarget === undefined) {
+        fail("snapshot contains an unsafe symbolic link");
+      }
       await fs.symlink(
         targetValue,
         target,

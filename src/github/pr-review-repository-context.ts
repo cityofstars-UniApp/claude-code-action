@@ -8,10 +8,11 @@ import {
   realpath,
   writeFile,
 } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 import { createReadOnlyAgentTaskWorkspace } from "./operations/agent-task-changes";
+import { resolveSafeSymlinkTarget } from "./operations/symlink-target";
 import {
   renderPrAgentDiffHeader,
   type PrAgentReviewSnapshot,
@@ -273,11 +274,7 @@ async function inspectSnapshot(
         } catch {
           fail("a repository snapshot symlink could not be inspected");
         }
-        if (
-          !target ||
-          isAbsolute(target) ||
-          !isWithin(root, resolve(dirname(path), target))
-        ) {
+        if (resolveSafeSymlinkTarget(root, path, target) === undefined) {
           fail("a repository snapshot contains an unsafe symlink");
         }
         usage.entries += 1;

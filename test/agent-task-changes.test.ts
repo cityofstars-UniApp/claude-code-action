@@ -6,13 +6,16 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, normalize } from "node:path";
 import {
   createAgentTaskWorkspace,
+  createReadOnlyAgentTaskWorkspace,
   publishAgentTaskChanges,
 } from "../src/github/operations/agent-task-changes";
 
@@ -169,6 +172,62 @@ describe("createAgentTaskWorkspace", () => {
     await expect(
       createAgentTaskWorkspace(repository, workspace, symlinkBase),
     ).rejects.toThrow(/symbolic link/i);
+  });
+
+  test("exports an in-root symlink in a read-only workspace", async () => {
+    const fileOid = git(
+      repository,
+      ["hash-object", "-w", "--stdin"],
+      "docs/keep.md",
+    );
+    const directoryOid = git(
+      repository,
+      ["hash-object", "-w", "--stdin"],
+      "docs",
+    );
+    git(repository, [
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      `120000,${fileOid},link.md`,
+    ]);
+    git(repository, [
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      `120000,${directoryOid},docs-link`,
+    ]);
+    git(repository, ["commit", "-qm", "add safe symlink"]);
+    const symlinkBase = git(repository, ["rev-parse", "HEAD"]);
+
+    await createReadOnlyAgentTaskWorkspace(repository, workspace, symlinkBase);
+
+    expect(readlinkSync(join(workspace, "link.md"))).toBe(
+      normalize("docs/keep.md"),
+    );
+    expect(readFileSync(join(workspace, "link.md"), "utf8")).toBe("keep me\n");
+    expect(readlinkSync(join(workspace, "docs-link"))).toBe("docs");
+    expect(statSync(join(workspace, "docs-link")).isDirectory()).toBe(true);
+  });
+
+  test("rejects an escaping symlink in a read-only workspace", async () => {
+    const oid = git(
+      repository,
+      ["hash-object", "-w", "--stdin"],
+      "../outside\n",
+    );
+    git(repository, [
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      `120000,${oid},link.md`,
+    ]);
+    git(repository, ["commit", "-qm", "add unsafe symlink"]);
+    const symlinkBase = git(repository, ["rev-parse", "HEAD"]);
+
+    await expect(
+      createReadOnlyAgentTaskWorkspace(repository, workspace, symlinkBase),
+    ).rejects.toThrow(/unsafe symbolic link/i);
   });
 });
 
