@@ -652,6 +652,91 @@ function flowFixture() {
   };
 }
 
+function pullRequestFlowFixture() {
+  const fixture = repository();
+  const headSha = commitFiles(fixture.repo, {
+    "src/head-only.txt": "head-only\n",
+  });
+  const tempRoot = join(fixture.root, "run-temp");
+  mkdirSync(tempRoot);
+  const settings: RepositorySettings = {
+    backend: "codebuddy",
+    mainModel: null,
+    subagentModel: null,
+    timeoutSeconds: 30,
+    diagnosticMode: "summary",
+  };
+  const context = createMockContext({
+    eventName: "issue_comment",
+    eventAction: "created",
+    entityNumber: 1,
+    isPR: true,
+    payload: {
+      action: "created",
+      issue: { number: 1, pull_request: {} },
+      comment: {
+        id: 55,
+        body: "@agent explain this pull request",
+        user: { id: 1, login: "test-actor" },
+      },
+      repository: {
+        full_name: "test-owner/test-repo",
+        name: "test-repo",
+        owner: { login: "test-owner" },
+      },
+    } as never,
+  });
+  let pullReads = 0;
+  let listFiles = 0;
+  const comments: string[] = [];
+  const repositoryIdentity = {
+    id: 1,
+    full_name: "test-owner/test-repo",
+    name: "test-repo",
+    owner: { login: "test-owner" },
+  };
+  const pull = {
+    number: 1,
+    state: "open",
+    merged: false,
+    title: "Head-only PR",
+    body: "Body",
+    changed_files: 1,
+    isCrossRepository: false,
+    base: { sha: fixture.baseSha, repo: repositoryIdentity },
+    head: { sha: headSha, repo: repositoryIdentity },
+  };
+  const octokit = {
+    pulls: {
+      get: async () => {
+        pullReads += 1;
+        return { data: pull };
+      },
+      listFiles: async () => {
+        listFiles += 1;
+        return { data: [], headers: {} };
+      },
+    },
+    issues: {
+      createComment: async ({ body }: { body: string }) => {
+        comments.push(body);
+        return { data: {} };
+      },
+    },
+  } as never;
+  return {
+    ...fixture,
+    headSha,
+    tempRoot,
+    settings,
+    context,
+    comments,
+    octokit,
+    pullReads: () => pullReads,
+    listFiles: () => listFiles,
+  };
+}
+
 function expectFixedIpcFlow(flow: ManagedFlowOptions): void {
   const head = flow.mounts.find((mount) => mount.scope === "head");
   const ipc = flow.mounts.find((mount) => mount.scope === RESULT_IPC_SCOPE);
@@ -669,6 +754,56 @@ function expectFixedIpcFlow(flow: ManagedFlowOptions): void {
 }
 
 if (process.platform === "linux") {
+  test.skipIf(!isolationAvailable && !isolationRequired)(
+    "head-only PR comment reads no changed files and mounts only head",
+    async () => {
+      assertIsolationAvailable();
+      const fixture = pullRequestFlowFixture();
+      let captured: ManagedFlowOptions | undefined;
+
+      const result = await runFlow({
+        root: resolve(import.meta.dir, ".."),
+        flowId: "comment",
+        settings: fixture.settings,
+        inputs: {},
+        context: fixture.context,
+        octokit: fixture.octokit,
+        githubToken: "host-token",
+        cwd: fixture.repo,
+        tempRoot: fixture.tempRoot,
+        signal: new AbortController().signal,
+        runManaged: async (request) => {
+          captured = request.flow;
+          if (!captured) throw new Error("flow options were not supplied");
+          expect(captured.mounts.map(({ scope }) => scope)).toEqual([
+            "head",
+            RESULT_IPC_SCOPE,
+          ]);
+          const head = captured.mounts.find(({ scope }) => scope === "head")!;
+          expect(
+            readFileSync(join(head.source, "src/head-only.txt"), "utf8"),
+          ).toBe("head-only\n");
+          expect(existsSync(join(head.source, "..", "base"))).toBe(false);
+          expect(existsSync(join(head.source, "..", "review"))).toBe(false);
+          await request.beforeModelRequest?.();
+
+          const client = startSandboxResultClient(captured, "submit");
+          await awaitSandboxClient(client);
+          expect(client.stdout.text).toContain("SUBMITTED");
+          return successfulOutcome("head-only-pr");
+        },
+      });
+
+      expect(result.publicationStatus).toBe("published");
+      expect(fixture.comments).toEqual(["Validated reply."]);
+      expect(fixture.listFiles()).toBe(0);
+      expect(fixture.pullReads()).toBe(3);
+      expect(captured).toBeDefined();
+      expect(existsSync(captured!.taskRoot)).toBe(false);
+    },
+    30_000,
+  );
+
   test.skipIf(!isolationAvailable && !isolationRequired)(
     "runFlow resumes the returned session, publishes once, and cleans the task root",
     async () => {
