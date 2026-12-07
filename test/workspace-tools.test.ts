@@ -20,6 +20,13 @@ import {
 } from "../src/mcp/workspace-tools-server";
 
 const roots: string[] = [];
+const RIPGREP_PATH = (() => {
+  const path = Bun.which("rg");
+  if (path === null) {
+    throw new Error("workspace Grep tests require ripgrep on PATH");
+  }
+  return path;
+})();
 
 afterEach(() => {
   for (const root of roots.splice(0)) {
@@ -54,6 +61,7 @@ async function fixture() {
     baseRoot: base,
     reviewRoot: review,
     statePath,
+    ripgrepPath: RIPGREP_PATH,
   });
   return { root, workspace, base, review, tools, statePath };
 }
@@ -159,18 +167,38 @@ describe("WorkspaceTools", () => {
         output_mode: "count",
       }),
     ) as { content: string; numMatches: number };
+    const directFile = join(f.workspace, "src/app.ts");
+    const directCount = JSON.parse(
+      await f.tools.call("Grep", {
+        pattern: "value",
+        path: directFile,
+        output_mode: "count",
+      }),
+    ) as {
+      content: string;
+      filenames: string[];
+      numFiles: number;
+      numMatches: number;
+    };
 
     expect(content.mode).toBe("content");
     expect(content.appliedLimit).toBe(5);
     expect(content.content).toContain(`${join(f.workspace, "src/app.ts")}:1:`);
     expect(content.content).toContain(`${join(f.workspace, "src/app.ts")}-2-`);
     expect(onlyMatching.content).toContain("value");
+    expect(onlyMatching.content).not.toContain("export const");
     expect(files).toMatchObject({
       mode: "files_with_matches",
       filenames: [join(f.workspace, "src/app.ts")],
     });
     expect(count.content).toContain(`${join(f.workspace, "src/app.ts")}:1`);
     expect(count.numMatches).toBe(1);
+    expect(directCount).toMatchObject({
+      content: `${directFile}:1`,
+      filenames: [directFile],
+      numFiles: 1,
+      numMatches: 1,
+    });
   });
 
   test("validates Read ranges and rejects PDFs, binary files, traversal and unknown tools", async () => {
@@ -357,6 +385,26 @@ test("Grep pagination is bounded and response truncation does not leak into late
   expect(second.content).toContain("unique-token");
 });
 
+test("Grep discards an incomplete trailing JSON record after process output truncation", async () => {
+  const f = await fixture();
+  const path = join(f.workspace, "src/broad.txt");
+  writeFileSync(
+    path,
+    Array.from({ length: 6_000 }, () => `needle ${"x".repeat(300)}`).join("\n"),
+  );
+  const result = JSON.parse(
+    await f.tools.call("Grep", {
+      pattern: "needle",
+      path,
+      output_mode: "content",
+      head_limit: 10,
+    }),
+  ) as { content: string; numLines: number; truncated: boolean };
+  expect(result.truncated).toBe(true);
+  expect(result.numLines).toBe(10);
+  expect(result.content).toContain("needle");
+});
+
 test("Grep reports the scan budget as a hard failure", async () => {
   const f = await fixture();
   writeFileSync(
@@ -412,7 +460,7 @@ test("workspace MCP server exits before serving when it inherits a sensitive var
   );
   const result = spawnSync(
     process.execPath,
-    [server, workspace, "", "", join(root, "state.json")],
+    [server, workspace, "", "", join(root, "state.json"), RIPGREP_PATH],
     {
       env: { ...process.env, GITHUB_TOKEN: "must-not-reach-tools" },
       encoding: "utf8",
@@ -447,37 +495,36 @@ test("workspace MCP launcher strips credentials and ignores workspace preload", 
     join(workspace, "evil.ts"),
     'import { writeFileSync } from "node:fs"; writeFileSync("preload-ran.txt", "yes");\n',
   );
-  const result = spawnSync(
-    process.execPath,
-    workspaceToolsMcpArguments({
-      launcherPath: launcher,
-      serverPath: server,
-      bunfigPath,
-      tsconfigPath,
-      workspacePath: workspace,
-      statePath: join(home, "state.json"),
-    }),
-    {
-      cwd: workspace,
-      env: {
-        ...process.env,
-        GITHUB_TOKEN: "must-not-reach-tools",
-        CODEX_MAIN_API_KEY: "must-not-reach-tools",
-      },
-      input:
-        [
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "initialize",
-            params: { protocolVersion: "2024-11-05" },
-          }),
-          JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
-        ].join("\n") + "\n",
-      encoding: "utf8",
-      timeout: 10_000,
+  const mcpArgs = workspaceToolsMcpArguments({
+    launcherPath: launcher,
+    serverPath: server,
+    bunfigPath,
+    tsconfigPath,
+    workspacePath: workspace,
+    statePath: join(home, "state.json"),
+    ripgrepPath: RIPGREP_PATH,
+  });
+  expect(mcpArgs.at(-1)).toBe(RIPGREP_PATH);
+  const result = spawnSync(process.execPath, mcpArgs, {
+    cwd: workspace,
+    env: {
+      ...process.env,
+      GITHUB_TOKEN: "must-not-reach-tools",
+      CODEX_MAIN_API_KEY: "must-not-reach-tools",
     },
-  );
+    input:
+      [
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: { protocolVersion: "2024-11-05" },
+        }),
+        JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+      ].join("\n") + "\n",
+    encoding: "utf8",
+    timeout: 10_000,
+  });
   expect(result.status).toBe(0);
   expect(result.stderr).not.toContain("sensitive environment variable");
   expect(result.stdout).toContain('"name":"workspace"');
