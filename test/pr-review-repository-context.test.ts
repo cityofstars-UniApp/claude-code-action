@@ -314,30 +314,127 @@ describe("materializePrReviewRepositoryArtifacts", () => {
     });
   }
 
-  test("rejects source and review snapshots that describe different PRs before Git I/O", async () => {
+  test("keeps changedFiles null for a head-only result with an unknown PR count", async () => {
     const fixture = repository();
     const workspaceRoot = mkdtempSync(
-      join(tmpdir(), "pr-review-mismatch-workspace-"),
+      join(tmpdir(), "pr-review-null-count-workspace-"),
     );
     roots.push(workspaceRoot);
     const reviewSnapshot = snapshot(fixture.baseSha, fixture.headSha);
-    const { calls, hooks } = recordingHooks();
+    const { hooks } = recordingHooks();
 
-    await expect(
-      materializePrReviewRepositoryArtifacts(
-        {
-          sourceSnapshot: sourceSnapshot(reviewSnapshot),
-          reviewSnapshot: { ...reviewSnapshot, headSha: "different-head" },
-          scopes: ["head", "diff"],
-          repositoryCwd: fixture.repo,
-          workspaceRoot,
-          githubToken: "host-token",
+    const result = await materializePrReviewRepositoryArtifacts(
+      {
+        sourceSnapshot: {
+          ...sourceSnapshot(reviewSnapshot),
+          expectedChangedFiles: null,
         },
-        hooks,
-      ),
-    ).rejects.toThrow(/do not describe the same pull request/i);
-    expect(Object.values(calls).flat()).toEqual([]);
+        scopes: ["head"],
+        repositoryCwd: fixture.repo,
+        workspaceRoot,
+        githubToken: "host-token",
+      },
+      hooks,
+    );
+
+    expect(result.changedFiles).toBeNull();
+    expect(result.diffBytes).toBeNull();
+    expect(result.reviewPath).toBeNull();
   });
+
+  const sourceMismatches: readonly {
+    readonly name: string;
+    readonly mutate: (snapshot: PrAgentReviewSnapshot) => PrAgentReviewSnapshot;
+  }[] = [
+    {
+      name: "repository id",
+      mutate: (value) => ({
+        ...value,
+        repository: { ...value.repository, id: value.repository.id + 1 },
+      }),
+    },
+    {
+      name: "repository name",
+      mutate: (value) => ({
+        ...value,
+        repository: { ...value.repository, fullName: "other/repository" },
+      }),
+    },
+    {
+      name: "head repository id",
+      mutate: (value) => ({
+        ...value,
+        headRepository: {
+          ...value.headRepository,
+          id: value.headRepository.id + 1,
+        },
+      }),
+    },
+    {
+      name: "head repository name",
+      mutate: (value) => ({
+        ...value,
+        headRepository: {
+          ...value.headRepository,
+          fullName: "fork/repository",
+        },
+      }),
+    },
+    {
+      name: "number",
+      mutate: (value) => ({ ...value, number: value.number + 1 }),
+    },
+    {
+      name: "base SHA",
+      mutate: (value) => ({ ...value, baseSha: "different-base" }),
+    },
+    {
+      name: "head SHA",
+      mutate: (value) => ({ ...value, headSha: "different-head" }),
+    },
+    {
+      name: "kind",
+      mutate: (value) => ({ ...value, kind: "mention" }),
+    },
+    {
+      name: "changed-file count",
+      mutate: (value) => ({
+        ...value,
+        expectedChangedFiles: (value.expectedChangedFiles ?? 0) + 1,
+      }),
+    },
+    {
+      name: "reply target",
+      mutate: (value) => ({ ...value, mentionThreadCommentId: 99 }),
+    },
+  ];
+
+  for (const mismatch of sourceMismatches) {
+    test(`rejects a ${mismatch.name} mismatch before Git I/O`, async () => {
+      const fixture = repository();
+      const workspaceRoot = mkdtempSync(
+        join(tmpdir(), "pr-review-mismatch-workspace-"),
+      );
+      roots.push(workspaceRoot);
+      const reviewSnapshot = snapshot(fixture.baseSha, fixture.headSha);
+      const { calls, hooks } = recordingHooks();
+
+      await expect(
+        materializePrReviewRepositoryArtifacts(
+          {
+            sourceSnapshot: sourceSnapshot(reviewSnapshot),
+            reviewSnapshot: mismatch.mutate(reviewSnapshot),
+            scopes: ["head", "diff"],
+            repositoryCwd: fixture.repo,
+            workspaceRoot,
+            githubToken: "host-token",
+          },
+          hooks,
+        ),
+      ).rejects.toThrow(/do not describe the same pull request/i);
+      expect(Object.values(calls).flat()).toEqual([]);
+    });
+  }
 
   test("rejects an incomplete artifact file list before Git I/O", async () => {
     const fixture = repository();
@@ -366,6 +463,41 @@ describe("materializePrReviewRepositoryArtifacts", () => {
     ).rejects.toThrow(/changed-file list does not match/i);
     expect(Object.values(calls).flat()).toEqual([]);
   });
+
+  for (const [label, expectedChangedFiles] of [
+    ["missing", null],
+    ["negative", -1],
+    ["non-integer", 1.5],
+    ["unsafe", Number.MAX_SAFE_INTEGER + 1],
+  ] as const) {
+    test(`rejects ${label} artifact changed-file count before Git I/O`, async () => {
+      const fixture = repository();
+      const workspaceRoot = mkdtempSync(
+        join(tmpdir(), "pr-review-invalid-count-workspace-"),
+      );
+      roots.push(workspaceRoot);
+      const reviewSnapshot = {
+        ...snapshot(fixture.baseSha, fixture.headSha),
+        expectedChangedFiles,
+      };
+      const { calls, hooks } = recordingHooks();
+
+      await expect(
+        materializePrReviewRepositoryArtifacts(
+          {
+            sourceSnapshot: sourceSnapshot(reviewSnapshot),
+            reviewSnapshot,
+            scopes: ["head", "diff"],
+            repositoryCwd: fixture.repo,
+            workspaceRoot,
+            githubToken: "host-token",
+          },
+          hooks,
+        ),
+      ).rejects.toThrow(/invalid changed-file count/i);
+      expect(Object.values(calls).flat()).toEqual([]);
+    });
+  }
 
   test("rejects fork identity before Git I/O", async () => {
     const fixture = repository();

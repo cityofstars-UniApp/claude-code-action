@@ -2,7 +2,11 @@ import { describe, expect, test } from "bun:test";
 import type { Octokit } from "@octokit/rest";
 import type { ParsedGitHubContext } from "../src/github/context";
 import {
+  assertPrDiffFetchBudget,
+  MAX_DIFF_CHARS,
   MAX_PR_AGENT_REVIEW_PROMPT_CHARS,
+  MAX_REPOSITORY_PR_DIFF_BYTES,
+  MAX_REPOSITORY_PR_FILES,
   preparePrAgentReview,
   preparePrAgentReviewSource,
   publishPrAgentReview,
@@ -232,6 +236,25 @@ describe("preparePrAgentReview", () => {
     expect(fake.writes).toHaveLength(0);
   });
 
+  test("allows a missing changed-file count for metadata-only source capture", async () => {
+    const fake = fakeOctokit({
+      pulls: () => {
+        const pull: Record<string, unknown> = { ...pullRequest() };
+        delete pull.changed_files;
+        return pull;
+      },
+    });
+    const snapshot = await preparePrAgentReviewSource(
+      fake.octokit,
+      context(),
+      "mention",
+    );
+
+    expect(snapshot.expectedChangedFiles).toBeNull();
+    expect(fake.getCount()).toBe(1);
+    expect(fake.listFileCalls).toHaveLength(0);
+  });
+
   test("source metadata still fails closed when the PR moves before the model", async () => {
     let current = pullRequest();
     const fake = fakeOctokit({ pulls: () => current });
@@ -334,6 +357,38 @@ describe("preparePrAgentReview", () => {
     ).rejects.toThrow(/incomplete changed-file list/i);
   });
 
+  for (const [label, changedFiles] of [
+    ["missing", undefined],
+    ["negative", -1],
+    ["non-integer", 1.5],
+    ["unsafe", Number.MAX_SAFE_INTEGER + 1],
+  ] as const) {
+    test(`review artifact mode rejects ${label} changed_files before listFiles`, async () => {
+      const fake = fakeOctokit({
+        pulls: () => {
+          const pull: Record<string, unknown> = { ...pullRequest() };
+          if (changedFiles === undefined) delete pull.changed_files;
+          else pull.changed_files = changedFiles;
+          return pull;
+        },
+      });
+
+      await expect(
+        preparePrAgentReview(
+          fake.octokit,
+          context(),
+          "review",
+          "Review the changed code and report concrete findings.",
+          undefined,
+          { contextMode: "repository" },
+        ),
+      ).rejects.toThrow(/valid changed-file count/i);
+      expect(fake.getCount()).toBe(1);
+      expect(fake.listFileCalls).toHaveLength(0);
+      expect(fake.writes).toHaveLength(0);
+    });
+  }
+
   test("repository artifact mode keeps the 300-file diff-mode limit disabled", async () => {
     const files = Array.from({ length: 301 }, (_, index) => ({
       filename: `src/file-${index}.ts`,
@@ -378,6 +433,98 @@ describe("preparePrAgentReview", () => {
         "Review the changed code and report concrete findings.",
       ),
     ).rejects.toThrow(/more than 300 changed files/i);
+  });
+
+  test("repository artifact mode rejects more than 5,000 changed files", async () => {
+    const files = Array.from(
+      { length: MAX_REPOSITORY_PR_FILES + 1 },
+      (_, index) => ({
+        filename: `src/file-${index}.ts`,
+        patch: null,
+        status: "modified",
+      }),
+    );
+    const fake = fakeOctokit({
+      pulls: () => ({ ...pullRequest(), changed_files: files.length }),
+      files,
+    });
+
+    await expect(
+      preparePrAgentReview(
+        fake.octokit,
+        context(),
+        "review",
+        "Review the changed code and report concrete findings.",
+        undefined,
+        { contextMode: "repository" },
+      ),
+    ).rejects.toThrow(/5000 changed-file repository-context limit/i);
+  });
+
+  test("production diff budget accepts exact limits and rejects overflow", () => {
+    expect(() =>
+      assertPrDiffFetchBudget(
+        "repository",
+        MAX_REPOSITORY_PR_FILES,
+        MAX_REPOSITORY_PR_DIFF_BYTES,
+      ),
+    ).not.toThrow();
+    expect(() =>
+      assertPrDiffFetchBudget(
+        "repository",
+        MAX_REPOSITORY_PR_FILES + 1,
+        MAX_REPOSITORY_PR_DIFF_BYTES,
+      ),
+    ).toThrow(/5000 changed-file repository-context limit/i);
+    expect(() =>
+      assertPrDiffFetchBudget(
+        "repository",
+        MAX_REPOSITORY_PR_FILES,
+        MAX_REPOSITORY_PR_DIFF_BYTES + 1,
+      ),
+    ).toThrow(/20971520-byte repository-context limit/i);
+    expect(() => assertPrDiffFetchBudget("diff", 300, 0)).not.toThrow();
+    expect(() => assertPrDiffFetchBudget("diff", 301, 0)).toThrow(
+      /more than 300 changed files/i,
+    );
+  });
+
+  test("legacy diff mode still bounds aggregate diff text to 42K", async () => {
+    const patch = `@@ -1 +1 @@\n+${"x".repeat(MAX_DIFF_CHARS + 1_000)}`;
+    const fake = fakeOctokit({
+      files: [{ filename: "src/large.ts", patch, status: "modified" }],
+    });
+
+    const snapshot = await preparePrAgentReview(
+      fake.octokit,
+      context(),
+      "review",
+      "Review the changed code and report concrete findings.",
+    );
+
+    expect(snapshot.diff).toHaveLength(MAX_DIFF_CHARS);
+    expect(snapshot.diff).toContain("[content truncated]");
+    expect(snapshot.files[0]?.patch).toBe(patch);
+  });
+
+  test("repository artifact mode does not fall back to the legacy 42K diff text cap", async () => {
+    const patch = `@@ -1 +1 @@\n+${"x".repeat(MAX_DIFF_CHARS + 1_000)}`;
+    const fake = fakeOctokit({
+      files: [{ filename: "src/large.ts", patch, status: "modified" }],
+    });
+
+    const snapshot = await preparePrAgentReview(
+      fake.octokit,
+      context(),
+      "review",
+      "Review the changed code and report concrete findings.",
+      undefined,
+      { contextMode: "repository" },
+    );
+
+    expect(snapshot.contextMode).toBe("repository");
+    expect(snapshot.diff.length).toBeGreaterThan(MAX_DIFF_CHARS);
+    expect(snapshot.diff).toContain(patch);
   });
 
   test("renders rename and deletion headers with the correct old-side path", () => {
@@ -654,7 +801,10 @@ describe("publishPrAgentReview", () => {
       fake.getCalls.push(params);
       read += 1;
       return {
-        data: read <= 2 ? pullRequest() : pullRequest("moved-head"),
+        data:
+          read <= 2
+            ? { ...pullRequest(), changed_files: 2 }
+            : { ...pullRequest("moved-head"), changed_files: 2 },
       };
     };
     const snapshot = await preparePrAgentReview(

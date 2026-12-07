@@ -473,10 +473,15 @@ function assertCompleteReviewSnapshot(snapshot: PrAgentReviewSnapshot): void {
   if (!isPrAgentReviewSnapshot(snapshot)) {
     fail("diff artifacts require a complete review snapshot");
   }
+  const expectedChangedFiles = snapshot.expectedChangedFiles;
   if (
-    snapshot.expectedChangedFiles !== null &&
-    snapshot.files.length !== snapshot.expectedChangedFiles
+    expectedChangedFiles === null ||
+    !Number.isSafeInteger(expectedChangedFiles) ||
+    expectedChangedFiles < 0
   ) {
+    fail("the review snapshot has an invalid changed-file count");
+  }
+  if (snapshot.files.length !== expectedChangedFiles) {
     fail(
       "the review snapshot changed-file list does not match the pull request",
     );
