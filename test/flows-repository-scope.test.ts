@@ -54,14 +54,14 @@ function context() {
   });
 }
 
-function fakeOctokit() {
+function fakeOctokit(pullFactory: () => Record<string, unknown> = pullRequest) {
   const listFileCalls: Record<string, unknown>[] = [];
   let getCalls = 0;
   const octokit = {
     pulls: {
       get: async () => {
         getCalls += 1;
-        return { data: pullRequest() };
+        return { data: pullFactory() };
       },
       listFiles: async (params: Record<string, unknown>) => {
         listFileCalls.push(params);
@@ -183,5 +183,24 @@ describe("flow repository artifact scopes", () => {
     expect(prepared.reviewSnapshot?.files).toHaveLength(1);
     expect(fake.getCalls()).toBe(2);
     expect(fake.listFileCalls).toHaveLength(1);
+  });
+
+  test("pr-review rejects a missing changed-file count before listFiles", async () => {
+    const pull: Record<string, unknown> = { ...pullRequest() };
+    delete pull.changed_files;
+    const fake = fakeOctokit(() => pull);
+
+    await expect(
+      prepareFlowPrAgentReviewState({
+        octokit: fake.octokit,
+        context: context(),
+        flowId: "pr-review",
+        request: "Review this pull request.",
+        scopes: ["head", "diff"],
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toThrow(/valid changed-file count/i);
+    expect(fake.getCalls()).toBe(1);
+    expect(fake.listFileCalls).toHaveLength(0);
   });
 });

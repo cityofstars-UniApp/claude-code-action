@@ -14,7 +14,7 @@ export const MAX_PR_AGENT_REVIEW_FINDINGS = 25;
 
 const MAX_REQUEST_CHARS = 8_000;
 const MAX_PR_BODY_CHARS = 8_000;
-const MAX_DIFF_CHARS = 42_000;
+export const MAX_DIFF_CHARS = 42_000;
 const MAX_DIFF_FILES = 300;
 export const MAX_REPOSITORY_PR_FILES = 5_000;
 export const MAX_REPOSITORY_PR_DIFF_BYTES = 20 * 1024 * 1024;
@@ -193,6 +193,13 @@ function requireSha(value: unknown, label: string): string {
   return value;
 }
 
+function requireChangedFileCount(value: number | null): number {
+  if (value === null) {
+    fail("GitHub did not return a valid changed-file count.");
+  }
+  return value;
+}
+
 function parsePullRequest(value: unknown): ParsedPullRequest {
   if (!isRecord(value)) {
     fail("GitHub did not return pull request data.");
@@ -319,6 +326,36 @@ function parseLineRanges(patch: string): LineRange[] {
   }
   return sawHunk ? ranges : [];
 }
+
+export function assertPrDiffFetchBudget(
+  contextMode: PrAgentReviewContextMode,
+  fileCount: number,
+  diffBytes: number,
+): void {
+  if (
+    !Number.isSafeInteger(fileCount) ||
+    fileCount < 0 ||
+    !Number.isSafeInteger(diffBytes) ||
+    diffBytes < 0
+  ) {
+    fail("The pull request diff counters are invalid.");
+  }
+  const repositoryMode = contextMode === "repository";
+  const maxFiles = repositoryMode ? MAX_REPOSITORY_PR_FILES : MAX_DIFF_FILES;
+  if (fileCount > maxFiles) {
+    fail(
+      repositoryMode
+        ? `The pull request exceeds the ${maxFiles} changed-file repository-context limit.`
+        : `GitHub returned more than ${maxFiles} changed files.`,
+    );
+  }
+  if (repositoryMode && diffBytes > MAX_REPOSITORY_PR_DIFF_BYTES) {
+    fail(
+      `The pull request diff exceeds the ${MAX_REPOSITORY_PR_DIFF_BYTES}-byte repository-context limit.`,
+    );
+  }
+}
+
 async function fetchDiff(
   octokit: Octokit,
   pull: ParsedPullRequest,
@@ -371,11 +408,7 @@ async function fetchDiff(
         fail(`GitHub returned the changed file ${path} more than once.`);
       }
       if (seen.size >= maxFiles) {
-        fail(
-          repositoryMode
-            ? `The pull request exceeds the ${maxFiles} changed-file repository-context limit.`
-            : `GitHub returned more than ${maxFiles} changed files.`,
-        );
+        assertPrDiffFetchBudget(options.contextMode, seen.size + 1, diffBytes);
       }
       seen.add(path);
       if (
@@ -407,13 +440,9 @@ async function fetchDiff(
           : `${header}\n${patch}`;
       diffBytes +=
         Buffer.byteLength(chunk, "utf8") + (chunks.length > 0 ? 2 : 0);
-      if (repositoryMode && diffBytes > MAX_REPOSITORY_PR_DIFF_BYTES) {
-        fail(
-          `The pull request diff exceeds the ${MAX_REPOSITORY_PR_DIFF_BYTES}-byte repository-context limit.`,
-        );
-      }
       chunks.push(chunk);
       files.push(entry);
+      assertPrDiffFetchBudget(options.contextMode, files.length, diffBytes);
     }
 
     const link = response.headers?.link;
@@ -736,10 +765,10 @@ export async function preparePrAgentReview(
     signal,
   );
   const { repository, pull: initial, threadId } = prepared;
+  const expectedChangedFiles = requireChangedFileCount(initial.changedFiles);
   if (
     contextMode === "repository" &&
-    initial.changedFiles !== null &&
-    initial.changedFiles > MAX_REPOSITORY_PR_FILES
+    expectedChangedFiles > MAX_REPOSITORY_PR_FILES
   ) {
     fail(
       `The pull request exceeds the ${MAX_REPOSITORY_PR_FILES} changed-file repository-context limit.`,
@@ -766,13 +795,9 @@ export async function preparePrAgentReview(
       "The pull request changed while its diff was being read; prepare it again.",
     );
   }
-  if (
-    contextMode === "repository" &&
-    initial.changedFiles !== null &&
-    diff.files.length !== initial.changedFiles
-  ) {
+  if (diff.files.length !== expectedChangedFiles) {
     fail(
-      "GitHub returned an incomplete changed-file list for the repository-context snapshot.",
+      "GitHub returned an incomplete changed-file list for the review snapshot.",
     );
   }
 
