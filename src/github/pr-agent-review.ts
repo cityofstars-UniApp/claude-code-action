@@ -315,7 +315,10 @@ async function fetchDiff(
 }> {
   const chunks: string[] = [];
   const files: PrAgentReviewDiffFile[] = [];
-  const lineRanges: Record<string, readonly LineRange[]> = {};
+  const lineRanges = Object.create(null) as Record<
+    string,
+    readonly LineRange[]
+  >;
   const seen = new Set<string>();
   const repositoryMode = options.contextMode === "repository";
   const maxFiles = repositoryMode ? MAX_REPOSITORY_PR_FILES : MAX_DIFF_FILES;

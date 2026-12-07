@@ -398,6 +398,79 @@ describe("preparePrAgentReview", () => {
 });
 
 describe("publishPrAgentReview", () => {
+  test("publishes a finding anchored to a __proto__ path", async () => {
+    const { snapshot, fake } = await prepared({
+      files: [{ filename: "__proto__", patch: PATCH, status: "modified" }],
+    });
+
+    expect(Object.hasOwn(snapshot.lineRanges, "__proto__")).toBe(true);
+    expect(snapshot.lineRanges["__proto__"]).toEqual([{ start: 1, end: 3 }]);
+
+    const result = await publishPrAgentReview(
+      fake.octokit,
+      snapshot,
+      JSON.stringify({
+        summary: "One issue found.",
+        findings: [
+          { path: "__proto__", line: 2, body: "Prototype-named file." },
+        ],
+      }),
+    );
+
+    expect(result.status).toBe("published");
+    expect(fake.writes).toHaveLength(1);
+    expect(fake.writes[0]).toEqual({
+      method: "createReview",
+      params: expect.objectContaining({
+        comments: [
+          {
+            path: "__proto__",
+            line: 2,
+            side: "RIGHT",
+            body: "Prototype-named file.",
+          },
+        ],
+      }),
+    });
+  });
+
+  test("keeps an empty __proto__ path distinct from an unknown path", async () => {
+    const { snapshot, fake } = await prepared({
+      files: [{ filename: "__proto__", patch: null, status: "added" }],
+    });
+
+    expect(Object.hasOwn(snapshot.lineRanges, "__proto__")).toBe(true);
+    expect(snapshot.lineRanges["__proto__"]).toEqual([]);
+
+    const known = await publishPrAgentReview(
+      fake.octokit,
+      snapshot,
+      JSON.stringify({
+        summary: "Invalid known path.",
+        findings: [{ path: "__proto__", line: 1, body: "Known but empty." }],
+      }),
+    );
+    const unknown = await publishPrAgentReview(
+      fake.octokit,
+      snapshot,
+      JSON.stringify({
+        summary: "Invalid unknown path.",
+        findings: [{ path: "missing.ts", line: 1, body: "Unknown." }],
+      }),
+    );
+
+    expect(known).toEqual({
+      status: "invalid",
+      message:
+        "Finding __proto__:1 is not a right-side line shown in the pull request diff.",
+    });
+    expect(unknown).toEqual({
+      status: "invalid",
+      message:
+        "Finding missing.ts:1 is not a right-side line shown in the pull request diff.",
+    });
+    expect(fake.writes).toHaveLength(0);
+  });
   test("publishes one COMMENT review with validated right-side inline findings", async () => {
     const { snapshot, fake } = await prepared();
 
