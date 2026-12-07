@@ -11,7 +11,7 @@ test("runFlow wires the compact review diff-context entry", () => {
     "utf8",
   );
 
-  expect(source).toContain("buildReviewDiffContext(snapshot.lineRanges)");
+  expect(source).toContain("buildReviewDiffContext(reviewSnapshot.lineRanges)");
   expect(source).not.toMatch(/\.flatMap\(\(\{\s*start,\s*end\s*\}\)/);
   expect(source).not.toMatch(/for \(let line = start; line <= end;/);
 });
