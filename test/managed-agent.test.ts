@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import {
   RESULT_IPC_MOUNT_TARGET,
   RESULT_SOCKET_TARGET,
-} from "../src/flows/result-ipc";
+} from "../base-action/src/runtime/result-ipc-contract";
 
 import {
   MANAGED_AGENT_PINS,

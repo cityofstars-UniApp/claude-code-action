@@ -1,15 +1,22 @@
 import { lstat, mkdir, realpath, rm } from "node:fs/promises";
-import { join, posix, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
+import {
+  RESULT_IPC_DIRECTORY_NAME,
+  RESULT_IPC_MOUNT_TARGET,
+  RESULT_IPC_SCOPE,
+  RESULT_SOCKET_NAME,
+  RESULT_SOCKET_TARGET,
+} from "../../base-action/src/runtime/result-ipc-contract";
 import type { IsolatedCliMount } from "../../base-action/src/runtime/mount-plan";
 
-export const RESULT_IPC_DIRECTORY_NAME = "ipc";
-export const RESULT_IPC_MOUNT_TARGET = "/agent/ipc";
-export const RESULT_SOCKET_NAME = "result.sock";
-export const RESULT_SOCKET_TARGET = posix.join(
+export {
+  RESULT_IPC_DIRECTORY_NAME,
   RESULT_IPC_MOUNT_TARGET,
+  RESULT_IPC_SCOPE,
   RESULT_SOCKET_NAME,
-);
+  RESULT_SOCKET_TARGET,
+} from "../../base-action/src/runtime/result-ipc-contract";
 
 export interface ResultIpcLease {
   /** Host-owned directory outside every materialized repository scope. */
@@ -43,7 +50,7 @@ export async function createResultIpcLease(
   const canonicalHostDirectory = await assertRealDirectory(hostDirectory);
   const hostSocketPath = join(canonicalHostDirectory, RESULT_SOCKET_NAME);
   const mount = Object.freeze({
-    scope: "ipc" as const,
+    scope: RESULT_IPC_SCOPE,
     source: canonicalHostDirectory,
     target: RESULT_IPC_MOUNT_TARGET,
     readOnly: true,

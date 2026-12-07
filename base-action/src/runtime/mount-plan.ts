@@ -6,12 +6,21 @@ import {
   isAbsolute as isPosixAbsolute,
   resolve as resolvePosix,
 } from "node:path/posix";
+import {
+  RESULT_IPC_DIRECTORY_NAME,
+  RESULT_IPC_MOUNT_TARGET,
+  RESULT_IPC_SCOPE,
+} from "./result-ipc-contract";
 
 const INVALID_MOUNT_PLAN = "Invalid isolated CLI mount plan";
 const SANDBOX_MOUNT_ROOT = "/agent";
-const MOUNT_SCOPES = ["head", "base", "review", "worktree", "ipc"] as const;
-const RESULT_IPC_SOURCE_NAME = "ipc";
-const RESULT_IPC_TARGET = "/agent/ipc";
+const MOUNT_SCOPES = [
+  "head",
+  "base",
+  "review",
+  "worktree",
+  RESULT_IPC_SCOPE,
+] as const;
 const SYSTEM_READ_ONLY_ROOTS = [
   "/usr",
   "/bin",
@@ -179,7 +188,8 @@ function isScope(value: unknown): value is IsolatedCliMountScope {
  * Validates task-scoped mount entries and returns an immutable plan. Sources
  * must be canonical directories strictly below taskRoot. Targets are virtual
  * Linux paths below /agent, and cwdTarget must exactly match one of them. The
- * result IPC mount is restricted to taskRoot/ipc -> /agent/ipc.
+ * result IPC mount is restricted to taskRoot/ipc -> /agent/ipc. A worktree may
+ * be combined only with the single auxiliary IPC mount.
  */
 export function resolveMountPlan(
   input: ResolveMountPlanInput,
@@ -255,20 +265,31 @@ export function resolveMountPlan(
     );
   }
 
-  if (scopes.has("worktree") && mounts.length !== 1) invalidMountPlan();
-  if (!scopes.has("worktree") && !scopes.has("head")) invalidMountPlan();
+  if (scopes.has("worktree")) {
+    if (scopes.has("head")) invalidMountPlan();
+    if (
+      mounts.some(
+        (mount) =>
+          mount.scope !== "worktree" && mount.scope !== RESULT_IPC_SCOPE,
+      )
+    ) {
+      invalidMountPlan();
+    }
+  } else if (!scopes.has("head")) {
+    invalidMountPlan();
+  }
 
-  const ipcMount = mounts.find((mount) => mount.scope === "ipc");
+  const ipcMount = mounts.find((mount) => mount.scope === RESULT_IPC_SCOPE);
   if (
     ipcMount !== undefined &&
-    (ipcMount.source !== join(taskRoot, RESULT_IPC_SOURCE_NAME) ||
-      ipcMount.target !== RESULT_IPC_TARGET)
+    (ipcMount.source !== join(taskRoot, RESULT_IPC_DIRECTORY_NAME) ||
+      ipcMount.target !== RESULT_IPC_MOUNT_TARGET)
   ) {
     invalidMountPlan();
   }
 
   const cwdTarget = normalizedSandboxTarget(input.cwdTarget);
-  if (!targets.includes(cwdTarget) || cwdTarget === RESULT_IPC_TARGET)
+  if (!targets.includes(cwdTarget) || cwdTarget === RESULT_IPC_MOUNT_TARGET)
     invalidMountPlan();
 
   return Object.freeze({

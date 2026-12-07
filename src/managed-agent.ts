@@ -55,13 +55,13 @@ import {
 } from "../base-action/src/runtime/isolated-cli";
 import type { IsolatedCliMount } from "../base-action/src/runtime/mount-plan";
 import {
+  RESULT_IPC_MOUNT_TARGET,
+  RESULT_SOCKET_TARGET,
+} from "../base-action/src/runtime/result-ipc-contract";
+import {
   CODEX_GATEWAY_TOKEN_ENV,
   gatewayCliOptions,
 } from "./codex/gateway-config";
-import {
-  RESULT_IPC_MOUNT_TARGET,
-  RESULT_SOCKET_TARGET,
-} from "./flows/result-ipc";
 import { startResponsesGateway } from "./codex/responses-gateway";
 import { startClaudeMessagesGateway } from "./claude/messages-gateway";
 import {
