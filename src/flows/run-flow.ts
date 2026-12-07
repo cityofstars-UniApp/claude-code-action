@@ -12,11 +12,17 @@ import {
 } from "../github/context";
 import {
   preparePrAgentReview,
+  preparePrAgentReviewSource,
   publishPrAgentReview,
   revalidatePrAgentReview,
+  type PrAgentReviewSourceSnapshot,
   type PrAgentReviewSnapshot,
 } from "../github/pr-agent-review";
-import { materializePrReviewRepositoryContext } from "../github/pr-review-repository-context";
+import {
+  materializePrReviewRepositoryArtifacts,
+  REPOSITORY_ARTIFACT_SCOPES,
+  type RepositoryArtifactScope,
+} from "../github/pr-review-repository-context";
 import { createReadOnlyAgentTaskWorkspace } from "../github/operations/agent-task-changes";
 import { sanitizeContent } from "../github/utils/sanitizer";
 import type { IsolatedCliMount } from "../../base-action/src/runtime/mount-plan";
@@ -100,6 +106,65 @@ class FlowRuntimeError extends Error {
   }
 }
 
+export function repositoryArtifactScopes(
+  scopes: ExecutionPlan["scope"],
+): readonly RepositoryArtifactScope[] {
+  const selected = new Set(scopes.map(({ scope }) => scope));
+  return Object.freeze(
+    REPOSITORY_ARTIFACT_SCOPES.filter((scope) => selected.has(scope)),
+  );
+}
+
+export function assertFlowScopeRequirements(
+  flowId: FlowId,
+  scopes: readonly RepositoryArtifactScope[],
+): void {
+  if (flowId === "pr-review" && !scopes.includes("diff")) {
+    throw new FlowRuntimeError("The pr-review flow requires diff scope");
+  }
+}
+
+export interface PrepareFlowPrAgentReviewStateOptions {
+  readonly octokit: Octokit;
+  readonly context: ParsedGitHubContext;
+  readonly flowId: FlowId;
+  readonly request: string;
+  readonly scopes: readonly RepositoryArtifactScope[];
+  readonly signal: AbortSignal;
+}
+
+export interface FlowPrAgentReviewState {
+  readonly sourceSnapshot: PrAgentReviewSourceSnapshot;
+  readonly reviewSnapshot: PrAgentReviewSnapshot | undefined;
+}
+
+export async function prepareFlowPrAgentReviewState(
+  options: PrepareFlowPrAgentReviewStateOptions,
+): Promise<FlowPrAgentReviewState> {
+  assertFlowScopeRequirements(options.flowId, options.scopes);
+  const kind = options.flowId === "pr-review" ? "review" : "mention";
+  if (!options.scopes.includes("diff")) {
+    return {
+      sourceSnapshot: await preparePrAgentReviewSource(
+        options.octokit,
+        options.context,
+        kind,
+        options.signal,
+      ),
+      reviewSnapshot: undefined,
+    };
+  }
+  const reviewSnapshot = await preparePrAgentReview(
+    options.octokit,
+    options.context,
+    kind,
+    options.request,
+    options.signal,
+    { contextMode: "repository" },
+  );
+  return { sourceSnapshot: reviewSnapshot, reviewSnapshot };
+}
+
 function isWithin(parent: string, child: string): boolean {
   const part = relative(parent, child);
   return (
@@ -178,7 +243,7 @@ function taskPrompt(
   plan: ExecutionPlan,
   resources: ResourceInstallPlan,
   context: ParsedGitHubContext,
-  snapshot: PrAgentReviewSnapshot | undefined,
+  snapshot: PrAgentReviewSourceSnapshot | undefined,
   resultSocketTarget: string,
 ): string {
   const request = requestText(context);
@@ -308,7 +373,7 @@ async function publishComment(
   octokit: Octokit,
   context: ParsedGitHubContext,
   result: CommentReplyResult,
-  snapshot: PrAgentReviewSnapshot | undefined,
+  snapshot: PrAgentReviewSourceSnapshot | undefined,
   signal: AbortSignal,
 ): Promise<"published" | "skipped-stale"> {
   if (snapshot) {
@@ -389,6 +454,8 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
   if (plan.scope.some(({ scope }) => scope === "worktree")) {
     throw new FlowRuntimeError("Code-changing flows are not enabled in v1");
   }
+  const artifactScopes = repositoryArtifactScopes(plan.scope);
+  assertFlowScopeRequirements(plan.flowId, artifactScopes);
   const flowSignal = createFlowDeadlineSignal(
     options.signal,
     plan.timeoutSeconds,
@@ -406,7 +473,8 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
   const runtimeRoot = join(taskRoot, "runtime", "managed-cli");
   await mkdir(runtimeRoot, { recursive: true, mode: 0o700 });
 
-  let snapshot: PrAgentReviewSnapshot | undefined;
+  let sourceSnapshot: PrAgentReviewSourceSnapshot | undefined;
+  let reviewSnapshot: PrAgentReviewSnapshot | undefined;
   let headPath: string;
   let basePath: string | undefined;
   let reviewPath: string | undefined;
@@ -414,27 +482,36 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
   let resultIpc: ResultIpcLease | undefined;
   try {
     if (options.context.isPR) {
-      snapshot = await preparePrAgentReview(
-        options.octokit,
-        options.context,
-        options.flowId === "pr-review" ? "review" : "mention",
-        requestText(options.context) || "Review this pull request.",
-        flowSignal,
-        { contextMode: "repository" },
-      );
+      const prepared = await prepareFlowPrAgentReviewState({
+        octokit: options.octokit,
+        context: options.context,
+        flowId: plan.flowId,
+        request: requestText(options.context) || "Review this pull request.",
+        scopes: artifactScopes,
+        signal: flowSignal,
+      });
+      sourceSnapshot = prepared.sourceSnapshot;
+      reviewSnapshot = prepared.reviewSnapshot;
       const scopeRoot = join(taskRoot, "scopes", "head");
       await mkdir(scopeRoot, { recursive: true, mode: 0o700 });
-      const context = await materializePrReviewRepositoryContext({
-        snapshot,
+      const context = await materializePrReviewRepositoryArtifacts({
+        sourceSnapshot,
+        reviewSnapshot,
+        scopes: artifactScopes,
         repositoryCwd: options.cwd,
         workspaceRoot: scopeRoot,
         githubToken: options.githubToken,
         signal: flowSignal,
       });
       headPath = context.headPath;
-      basePath = context.basePath;
-      reviewPath = context.reviewPath;
+      basePath = context.basePath ?? undefined;
+      reviewPath = context.reviewPath ?? undefined;
     } else {
+      if (artifactScopes.some((scope) => scope !== "head")) {
+        throw new FlowRuntimeError(
+          "Repository base and diff scopes require a pull request",
+        );
+      }
       const headSha = execFileSync(
         "git",
         ["rev-parse", "--verify", "HEAD^{commit}"],
@@ -473,7 +550,7 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
       plan,
       resources,
       options.context,
-      snapshot,
+      sourceSnapshot,
       ipc.sandboxSocketPath,
     );
     const resumePrompt = [
@@ -550,12 +627,12 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
         profile: plan.readOnly ? "read-only" : "workspace-write",
         flow: makeFlowOptions(resume),
         beforeModelRequest:
-          snapshot === undefined
+          sourceSnapshot === undefined
             ? undefined
             : async () => {
                 await revalidatePrAgentReview(
                   options.octokit,
-                  snapshot!,
+                  sourceSnapshot!,
                   flowSignal,
                 );
               },
@@ -583,7 +660,7 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
           options.octokit,
           options.context,
           executed.finalized.value,
-          snapshot,
+          sourceSnapshot,
           flowSignal,
         );
         return {
@@ -599,12 +676,12 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
         };
       }
 
-      if (!snapshot) {
+      if (!reviewSnapshot) {
         throw new FlowRuntimeError(
           "PR review flow requires a pull request snapshot",
         );
       }
-      const diffContext = buildReviewDiffContext(snapshot.lineRanges);
+      const diffContext = buildReviewDiffContext(reviewSnapshot.lineRanges);
       const draft = new ResultDraft({
         contract: prReviewReportContract,
         itemContext: diffContext,
@@ -620,7 +697,7 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
       const executed = await executeDraft(draft, runTurn, flowSignal);
       const publicationStatus = await publishReview(
         options.octokit,
-        snapshot,
+        reviewSnapshot,
         executed.finalized.value,
         flowSignal,
       );
