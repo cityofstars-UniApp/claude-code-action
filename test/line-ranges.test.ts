@@ -134,4 +134,44 @@ describe("compact line ranges", () => {
       ).ok,
     ).toBe(false);
   });
+
+  test("preserves __proto__ paths from null-prototype snapshots", () => {
+    const present = Object.create(null) as Record<string, readonly LineRange[]>;
+    present["__proto__"] = [{ start: 1, end: 2 }];
+    const presentContext = buildReviewDiffContext(present);
+
+    expect(presentContext.diffLineIndex.has("__proto__")).toBe(true);
+    expect(presentContext.diffLineIndex.get("__proto__")).toEqual([
+      { start: 1, end: 2 },
+    ]);
+    expect(
+      prReviewReportContract.validateItem(
+        { kind: "finding", path: "__proto__", line: 2, body: "valid" },
+        presentContext,
+      ).ok,
+    ).toBe(true);
+
+    const empty = Object.create(null) as Record<string, readonly LineRange[]>;
+    empty["__proto__"] = [];
+    const emptyContext = buildReviewDiffContext(empty);
+
+    expect(emptyContext.diffLineIndex.has("__proto__")).toBe(true);
+    expect(
+      prReviewReportContract.validateItem(
+        { kind: "finding", path: "__proto__", line: 1, body: "invalid" },
+        emptyContext,
+      ),
+    ).toEqual({
+      ok: false,
+      code: "invalid-item",
+      message: "The review finding is not valid.",
+      issues: [
+        {
+          path: "item.line",
+          message:
+            "the finding line is not a RIGHT-side line in the review diff",
+        },
+      ],
+    });
+  });
 });
