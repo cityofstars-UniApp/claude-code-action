@@ -69,7 +69,19 @@ export type ResultJsonRpcHandlerResult = JsonRpcResponse | undefined;
 
 export type ResultMcpBackend = "codex" | "claude" | "codebuddy";
 
-export type ResultCallerAuthorizer = (request: JsonRpcRequest) => boolean;
+export interface ResultCallerAuthorizationContext {
+  readonly trustedMainConnection: boolean;
+  readonly turnId?: string;
+  readonly epoch?: number;
+}
+
+export type ResultCallerAuthorizer = (
+  request: JsonRpcRequest,
+  context: ResultCallerAuthorizationContext,
+) => boolean;
+
+export const UNTRUSTED_RESULT_CALLER_CONTEXT: ResultCallerAuthorizationContext =
+  Object.freeze({ trustedMainConnection: false });
 
 function callerThreadSource(request: JsonRpcRequest): string | undefined {
   if (!isRecord(request.params)) return undefined;
@@ -86,8 +98,13 @@ function callerThreadSource(request: JsonRpcRequest): string | undefined {
  * user turn may mutate the host-owned draft; missing and unknown values fail
  * closed.
  */
-export function allowCodexMainResultCaller(request: JsonRpcRequest): boolean {
-  return callerThreadSource(request) === "user";
+export function allowCodexMainResultCaller(
+  request: JsonRpcRequest,
+  context: ResultCallerAuthorizationContext,
+): boolean {
+  return (
+    context.trustedMainConnection && callerThreadSource(request) === "user"
+  );
 }
 
 /**
@@ -96,8 +113,9 @@ export function allowCodexMainResultCaller(request: JsonRpcRequest): boolean {
  */
 export function allowNativeSubagentFilteredResultCaller(
   _request: JsonRpcRequest,
+  context: ResultCallerAuthorizationContext,
 ): boolean {
-  return true;
+  return context.trustedMainConnection;
 }
 
 export function createResultCallerAuthorizer(
@@ -124,13 +142,19 @@ export class ResultJsonRpcHandler {
     this.#authorize = options.authorize ?? (() => false);
   }
 
-  async handle(request: unknown): Promise<ResultJsonRpcHandlerResult> {
+  async handle(
+    request: unknown,
+    context: ResultCallerAuthorizationContext = UNTRUSTED_RESULT_CALLER_CONTEXT,
+  ): Promise<ResultJsonRpcHandlerResult> {
     if (!isJsonRpcRequest(request)) {
       return jsonRpcError(null, -32600, "Invalid Request");
     }
     const notification = !Object.hasOwn(request, "id");
     const id = request.id ?? null;
-    if (request.method === "tools/call" && !this.#authorize(request)) {
+    if (
+      request.method === "tools/call" &&
+      (!context.trustedMainConnection || !this.#authorize(request, context))
+    ) {
       if (notification) return undefined;
       return {
         jsonrpc: "2.0",
@@ -258,6 +282,7 @@ export function resultToolDefinitions(): readonly unknown[] {
 export async function handleJsonRpcLine(
   handler: ResultJsonRpcHandler,
   line: string,
+  context: ResultCallerAuthorizationContext = UNTRUSTED_RESULT_CALLER_CONTEXT,
 ): Promise<string | undefined> {
   if (line.trim() === "") return undefined;
   let request: unknown;
@@ -266,15 +291,23 @@ export async function handleJsonRpcLine(
   } catch {
     return JSON.stringify(jsonRpcError(null, -32700, "Parse error"));
   }
-  const response = await handler.handle(request);
+  const response = await handler.handle(request, context);
   return response === undefined ? undefined : JSON.stringify(response);
+}
+
+export interface ResultTrustedConnectionLease {
+  readonly turnId: string;
+  readonly epoch: number;
+}
+
+interface TrustedResultConnection {
+  readonly socket: Socket;
+  readonly lease: ResultTrustedConnectionLease;
 }
 
 export interface ResultUnixSocketBrokerOptions {
   readonly socketPath: string;
   readonly handler: ResultJsonRpcHandler;
-  /** Reject direct extra connections while the CLI stdio bridge is active. */
-  readonly singleActiveConnection?: boolean;
   readonly maxFrameBytes?: number;
 }
 
@@ -282,8 +315,9 @@ export class ResultUnixSocketBroker {
   readonly socketPath: string;
   readonly #handler: ResultJsonRpcHandler;
   readonly #maxFrameBytes: number;
-  readonly #singleActiveConnection: boolean;
-  #activeConnection: Socket | undefined;
+  #trustedWindow: ResultTrustedConnectionLease | undefined;
+  #trustedConnection: TrustedResultConnection | undefined;
+  #nextEpoch = 0;
   #idleWaiters: Array<() => void> = [];
   readonly #server: Server;
   readonly #connections = new Set<Socket>();
@@ -306,32 +340,68 @@ export class ResultUnixSocketBroker {
     }
     this.socketPath = options.socketPath;
     this.#handler = options.handler;
-    this.#singleActiveConnection = options.singleActiveConnection !== false;
     this.#maxFrameBytes =
       options.maxFrameBytes ?? DEFAULT_MAX_JSONRPC_FRAME_BYTES;
     this.#server = createServer((socket) => {
-      if (
-        this.#singleActiveConnection &&
-        this.#activeConnection !== undefined
-      ) {
+      const lease = this.#trustedWindow;
+      if (lease === undefined || this.#trustedConnection !== undefined) {
         socket.destroy();
         return;
       }
-      this.#activeConnection = socket;
+
+      const trusted: TrustedResultConnection = { socket, lease };
+      this.#trustedWindow = undefined;
+      this.#trustedConnection = trusted;
       this.#connections.add(socket);
       socket.once("close", () => {
-        if (this.#activeConnection === socket) {
-          this.#activeConnection = undefined;
+        this.#connections.delete(socket);
+        if (this.#trustedConnection === trusted) {
+          this.#trustedConnection = undefined;
           for (const resolve of this.#idleWaiters.splice(0)) resolve();
         }
-        this.#activeConnection = undefined;
       });
-      attachJsonRpcSocket(socket, this.#handler, this.#maxFrameBytes);
+      attachJsonRpcSocket(socket, this.#handler, this.#maxFrameBytes, () =>
+        this.#authorizationContext(socket, lease),
+      );
     });
   }
 
+  /**
+   * Opens exactly one host-owned connection slot for the next managed turn.
+   * Calling this method does not cross the Unix socket boundary.
+   */
+  openTrustedConnectionWindow(turnId: string): ResultTrustedConnectionLease {
+    if (!this.#started) {
+      throw new ResultServiceError(
+        "request-conflict",
+        "The result broker must be listening before opening a trusted window.",
+      );
+    }
+    const normalizedTurnId = turnId.trim();
+    if (normalizedTurnId === "" || normalizedTurnId.includes("\0")) {
+      throw new ResultServiceError(
+        "invalid-request",
+        "turnId must be a non-empty trusted turn identifier.",
+      );
+    }
+    if (this.#trustedConnection !== undefined) {
+      throw new ResultServiceError(
+        "request-conflict",
+        "The previous trusted result connection is still active.",
+      );
+    }
+
+    this.#nextEpoch += 1;
+    const lease = Object.freeze({
+      turnId: normalizedTurnId,
+      epoch: this.#nextEpoch,
+    });
+    this.#trustedWindow = lease;
+    return lease;
+  }
+
   async waitForIdle(timeoutMs = 2_000): Promise<boolean> {
-    if (this.#activeConnection === undefined) return true;
+    if (this.#trustedConnection === undefined) return true;
     return await new Promise<boolean>((resolve) => {
       let settled = false;
       const finish = (idle: boolean) => {
@@ -358,6 +428,8 @@ export class ResultUnixSocketBroker {
   async close(): Promise<void> {
     if (this.#closePromise !== undefined) return this.#closePromise;
     this.#closePromise = (async () => {
+      this.#trustedWindow = undefined;
+      this.#trustedConnection = undefined;
       for (const connection of this.#connections) connection.destroy();
       this.#connections.clear();
       if (this.#started) {
@@ -371,6 +443,20 @@ export class ResultUnixSocketBroker {
     return this.#closePromise;
   }
 
+  #authorizationContext(
+    socket: Socket,
+    lease: ResultTrustedConnectionLease,
+  ): ResultCallerAuthorizationContext {
+    const current = this.#trustedConnection;
+    return {
+      trustedMainConnection:
+        current?.socket === socket &&
+        current.lease.epoch === lease.epoch &&
+        !socket.destroyed,
+      turnId: lease.turnId,
+      epoch: lease.epoch,
+    };
+  }
   async #listen(): Promise<void> {
     try {
       await new Promise<void>((resolve, reject) => {
@@ -434,6 +520,7 @@ function attachJsonRpcSocket(
   socket: Socket,
   handler: ResultJsonRpcHandler,
   maxFrameBytes: number,
+  authorizationContext: () => ResultCallerAuthorizationContext,
 ): void {
   const decoder = new StringDecoder("utf8");
   let pending = "";
@@ -443,7 +530,11 @@ function attachJsonRpcSocket(
     if (line.trim() === "") return;
     queue = queue
       .then(async () => {
-        const response = await handleJsonRpcLine(handler, line);
+        const response = await handleJsonRpcLine(
+          handler,
+          line,
+          authorizationContext(),
+        );
         if (response !== undefined && !socket.destroyed) {
           socket.write(`${response}\n`);
         }
