@@ -14,6 +14,6 @@ Repository-mode PR review passes one inline MCP configuration containing only th
 - `mcp__review_context__list_review_files`
 - `mcp__review_context__read_review_file`
 
-The host disallows `Agent`, `Task`, `EndConversation`, and `ToolSearch`, disables project memory loading with `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1`, and validates the init event's `dontAsk` permission mode and model. Any permission or model mismatch fails the run. The server itself has no GitHub or model credentials and fails closed if sensitive environment variables are inherited.
+The host disallows `Agent`, `Task`, `EndConversation`, and `ToolSearch`, keeps trusted project memory enabled for the head snapshot, and validates the init event's `dontAsk` permission mode and model. Any permission or model mismatch fails the run. The server itself has no GitHub or model credentials and fails closed if sensitive environment variables are inherited.
 
 Legacy direct-provider Claude Action inputs are not part of this repository's public interface.
