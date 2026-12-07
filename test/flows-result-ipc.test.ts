@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -14,6 +15,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 
+import {
+  RESULT_IPC_DIRECTORY_NAME,
+  RESULT_IPC_MOUNT_TARGET,
+  RESULT_IPC_SCOPE,
+  RESULT_SOCKET_NAME,
+  RESULT_SOCKET_TARGET,
+} from "../base-action/src/runtime/result-ipc-contract";
 import { createResultIpcLease } from "../src/flows/result-ipc";
 import { runFlow } from "../src/flows/run-flow";
 import type { RepositorySettings } from "../src/flows/schema";
@@ -139,9 +147,11 @@ describe("result IPC outside untrusted PR snapshots", () => {
     expect(
       readFileSync(join(fixture.materialized.headPath, ".agent-ipc"), "utf8"),
     ).toBe("repository-controlled file\n");
-    expect(lease.mount.source).toBe(join(fixture.taskRoot, "ipc"));
+    expect(lease.mount.source).toBe(
+      join(fixture.taskRoot, RESULT_IPC_DIRECTORY_NAME),
+    );
     expect(lease.hostSocketPath).not.toBe(
-      join(fixture.materialized.headPath, ".agent-ipc", "result.sock"),
+      join(fixture.materialized.headPath, ".agent-ipc", RESULT_SOCKET_NAME),
     );
     writeFileSync(lease.hostSocketPath, "host-owned placeholder\n");
     expect(
@@ -155,23 +165,23 @@ describe("result IPC outside untrusted PR snapshots", () => {
 
   test("a tracked .agent-ipc/result.sock file cannot occupy the host socket", async () => {
     const fixture = await materializeHeadEntry(
-      ".agent-ipc/result.sock",
+      `.agent-ipc/${RESULT_SOCKET_NAME}`,
       "repository-controlled socket decoy\n",
     );
     const lease = await createResultIpcLease(fixture.taskRoot);
 
     expect(
       existsSync(
-        join(fixture.materialized.headPath, ".agent-ipc", "result.sock"),
+        join(fixture.materialized.headPath, ".agent-ipc", RESULT_SOCKET_NAME),
       ),
     ).toBe(true);
     expect(lease.hostSocketPath).toBe(
-      join(fixture.taskRoot, "ipc", "result.sock"),
+      join(fixture.taskRoot, RESULT_IPC_DIRECTORY_NAME, RESULT_SOCKET_NAME),
     );
     expect(lease.mount).toEqual({
-      scope: "ipc",
-      source: join(fixture.taskRoot, "ipc"),
-      target: "/agent/ipc",
+      scope: RESULT_IPC_SCOPE,
+      source: join(fixture.taskRoot, RESULT_IPC_DIRECTORY_NAME),
+      target: RESULT_IPC_MOUNT_TARGET,
       readOnly: true,
     });
 
@@ -184,13 +194,10 @@ describe("result IPC outside untrusted PR snapshots", () => {
       const fixture = repository();
       mkdirSync(join(fixture.repo, "agent-controlled"), { recursive: true });
       writeFileSync(
-        join(fixture.repo, "agent-controlled", "result.sock"),
+        join(fixture.repo, "agent-controlled", RESULT_SOCKET_NAME),
         "repository-controlled\n",
       );
-      writeFileSync(
-        join(fixture.repo, ".agent-ipc.link"),
-        "agent-controlled\n",
-      );
+      writeFileSync(join(fixture.repo, ".agent-ipc.link"), "agent-controlled");
       const blob = git(fixture.repo, ["hash-object", "-w", ".agent-ipc.link"]);
       rmSync(join(fixture.repo, ".agent-ipc.link"));
       git(fixture.repo, ["add", "agent-controlled"]);
@@ -211,10 +218,15 @@ describe("result IPC outside untrusted PR snapshots", () => {
       });
       const lease = await createResultIpcLease(task.taskRoot);
 
-      expect(
-        lstatSync(join(materialized.headPath, ".agent-ipc")).isSymbolicLink(),
-      ).toBe(true);
-      expect(lease.mount.source).toBe(join(task.taskRoot, "ipc"));
+      const linkPath = join(materialized.headPath, ".agent-ipc");
+      const decoyPath = join(materialized.headPath, "agent-controlled");
+      expect(lstatSync(linkPath).isSymbolicLink()).toBe(true);
+      expect(realpathSync(linkPath)).toBe(realpathSync(decoyPath));
+      expect(lstatSync(decoyPath).isDirectory()).toBe(true);
+      expect(existsSync(join(linkPath, RESULT_SOCKET_NAME))).toBe(true);
+      expect(lease.mount.source).toBe(
+        join(task.taskRoot, RESULT_IPC_DIRECTORY_NAME),
+      );
       expect(lease.mount.source).not.toBe(
         join(materialized.headPath, ".agent-ipc"),
       );
@@ -239,9 +251,11 @@ test.skipIf(process.platform === "win32")(
       handler: new ResultJsonRpcHandler(draft),
     });
 
-    expect(lease.sandboxSocketPath).toBe("/agent/ipc/result.sock");
-    expect(lease.mount.target).toBe("/agent/ipc");
-    expect(lease.hostSocketPath).toBe(join(lease.mount.source, "result.sock"));
+    expect(lease.sandboxSocketPath).toBe(RESULT_SOCKET_TARGET);
+    expect(lease.mount.target).toBe(RESULT_IPC_MOUNT_TARGET);
+    expect(lease.hostSocketPath).toBe(
+      join(lease.mount.source, RESULT_SOCKET_NAME),
+    );
     await broker.start();
     broker.openTrustedConnectionWindow("ipc-path-test");
     const bridge = await connectResultStdioBridge({
@@ -275,26 +289,46 @@ test.skipIf(process.platform === "win32")(
         ),
       });
       const controller = new AbortController();
+      const simulatedFailure = new Error("simulated failure");
+      const simulatedCancellation = new Error("simulated cancellation");
 
       try {
+        // Startup failures must fail the test rather than being mistaken for
+        // an expected cleanup scenario.
         await broker.start();
-        if (scenario === "failure") throw new Error("simulated failure");
-        if (scenario === "cancelled") {
-          controller.abort();
-          controller.signal.throwIfAborted();
+        expect(lstatSync(lease.hostSocketPath).isSocket()).toBe(true);
+
+        if (scenario === "failure") {
+          let caught: unknown;
+          try {
+            throw simulatedFailure;
+          } catch (error) {
+            caught = error;
+          }
+          expect(caught).toBe(simulatedFailure);
         }
-      } catch (error) {
-        expect(error).toBeInstanceOf(Error);
+        if (scenario === "cancelled") {
+          controller.abort(simulatedCancellation);
+          let caught: unknown;
+          try {
+            controller.signal.throwIfAborted();
+          } catch (error) {
+            caught = error;
+          }
+          expect(caught).toBe(simulatedCancellation);
+        }
       } finally {
-        await broker.close().catch(() => {});
+        await broker.close();
         await lease.close();
         await lease.close();
       }
 
       expect(existsSync(lease.hostDirectory)).toBe(false);
+      expect(existsSync(lease.hostSocketPath)).toBe(false);
     }
   },
 );
+
 function successfulOutcome(): ManagedAgentOutcome {
   return {
     schemaVersion: 1,
@@ -397,15 +431,15 @@ function flowFixture() {
 
 function expectFixedIpcFlow(flow: ManagedFlowOptions): void {
   const head = flow.mounts.find((mount) => mount.scope === "head");
-  const ipc = flow.mounts.find((mount) => mount.scope === "ipc");
+  const ipc = flow.mounts.find((mount) => mount.scope === RESULT_IPC_SCOPE);
   expect(head).toBeDefined();
   expect(ipc).toEqual({
-    scope: "ipc",
-    source: join(flow.taskRoot, "ipc"),
-    target: "/agent/ipc",
+    scope: RESULT_IPC_SCOPE,
+    source: join(flow.taskRoot, RESULT_IPC_DIRECTORY_NAME),
+    target: RESULT_IPC_MOUNT_TARGET,
     readOnly: true,
   });
-  expect(flow.resultMcp.socketPath).toBe("/agent/ipc/result.sock");
+  expect(flow.resultMcp.socketPath).toBe(RESULT_SOCKET_TARGET);
   expect(readFileSync(join(head!.source, ".agent-ipc"), "utf8")).toBe(
     "repository-controlled file\n",
   );
@@ -431,8 +465,10 @@ test.skipIf(process.platform === "win32")(
         captured = request.flow;
         if (!captured) throw new Error("flow options were not supplied");
         expectFixedIpcFlow(captured);
-        const ipc = captured.mounts.find((mount) => mount.scope === "ipc")!;
-        await submitCommentOverSocket(join(ipc.source, "result.sock"));
+        const ipc = captured.mounts.find(
+          (mount) => mount.scope === RESULT_IPC_SCOPE,
+        )!;
+        await submitCommentOverSocket(join(ipc.source, RESULT_SOCKET_NAME));
         return successfulOutcome();
       },
     });
