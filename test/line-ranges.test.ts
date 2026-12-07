@@ -1,9 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
-import {
-  createDiffLineIndex,
-  prReviewReportContract,
-} from "../src/mcp/result-contracts";
+import { buildReviewDiffContext } from "../src/flows/review-diff-context";
+import { prReviewReportContract } from "../src/mcp/result-contracts";
 import {
   normalizeLineRanges,
   rangesContainLine,
@@ -82,10 +80,11 @@ describe("compact line ranges", () => {
   });
 
   test("keeps every snapshot path and stores only compact ranges", () => {
-    const index = createDiffLineIndex({
+    const context = buildReviewDiffContext({
       "src/large.ts": [{ start: 1, end: 10_000_000 }],
       "src/empty.ts": [],
     });
+    const index = context.diffLineIndex;
 
     expect([...index.keys()]).toEqual(["src/large.ts", "src/empty.ts"]);
     expect(index.get("src/large.ts")).toEqual([{ start: 1, end: 10_000_000 }]);
@@ -98,7 +97,7 @@ describe("compact line ranges", () => {
           line: 1,
           body: "invalid",
         },
-        { diffLineIndex: index },
+        context,
       ),
     ).toEqual({
       ok: false,
@@ -120,7 +119,7 @@ describe("compact line ranges", () => {
           line: 10_000_000,
           body: "valid",
         },
-        { diffLineIndex: index },
+        context,
       ).ok,
     ).toBe(true);
     expect(
@@ -131,7 +130,7 @@ describe("compact line ranges", () => {
           line: 10_000_001,
           body: "invalid",
         },
-        { diffLineIndex: index },
+        context,
       ).ok,
     ).toBe(false);
   });

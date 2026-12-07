@@ -36,13 +36,13 @@ import {
 } from "../mcp/result-broker";
 import {
   commentReplyContract,
-  createDiffLineIndex,
   prReviewReportContract,
   type CommentReplyResult,
   type PrReviewReportResult,
 } from "../mcp/result-contracts";
 import { ResultDraft, type FinalizedResult } from "../mcp/result-draft";
 import { prepareResources, type ResourceInstallPlan } from "./resources";
+import { buildReviewDiffContext } from "./review-diff-context";
 import { createResultIpcLease, type ResultIpcLease } from "./result-ipc";
 import type { FlowId, RepositorySettings } from "./schema";
 
@@ -604,9 +604,7 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
           "PR review flow requires a pull request snapshot",
         );
       }
-      const diffContext = {
-        diffLineIndex: createDiffLineIndex(snapshot.lineRanges),
-      };
+      const diffContext = buildReviewDiffContext(snapshot.lineRanges);
       const draft = new ResultDraft({
         contract: prReviewReportContract,
         itemContext: diffContext,

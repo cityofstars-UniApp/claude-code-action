@@ -3,6 +3,8 @@ export interface LineRange {
   readonly end: number;
 }
 
+export type LineRangeIndex = ReadonlyMap<string, readonly LineRange[]>;
+
 function invalidRange(index: number, message: string): never {
   throw new TypeError(`Invalid line range at index ${index}: ${message}`);
 }
@@ -77,4 +79,17 @@ export function rangesContainLine(
     }
   }
   return false;
+}
+/**
+ * Builds a compact path index without enumerating individual diff lines.
+ * Callers pass the complete snapshot record so empty paths remain visible.
+ */
+export function buildLineRangeIndex(
+  lineRanges: Readonly<Record<string, readonly LineRange[]>>,
+): LineRangeIndex {
+  const index = new Map<string, readonly LineRange[]>();
+  for (const [path, ranges] of Object.entries(lineRanges)) {
+    index.set(path, normalizeLineRanges(ranges));
+  }
+  return index;
 }
