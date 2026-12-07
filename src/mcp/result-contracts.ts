@@ -1,10 +1,6 @@
 import { posix } from "node:path";
 import { redactSecrets, sanitizeContent } from "../github/utils/sanitizer";
-import {
-  normalizeLineRanges,
-  rangesContainLine,
-  type LineRange,
-} from "../shared/line-ranges";
+import { rangesContainLine, type LineRangeIndex } from "../shared/line-ranges";
 import {
   MAX_FINDING_CHARS,
   MAX_PR_AGENT_REVIEW_FINDINGS,
@@ -161,25 +157,11 @@ export interface PrReviewReportResult {
 export type { LineRange } from "../shared/line-ranges";
 
 /** Repository-relative paths mapped to commentable RIGHT-side diff ranges. */
-export type DiffLineIndex = ReadonlyMap<string, readonly LineRange[]>;
+export type DiffLineIndex = LineRangeIndex;
 
 export interface PrReviewValidationContext {
   /** When supplied, every finding must point at a known RIGHT-side line. */
   readonly diffLineIndex?: DiffLineIndex;
-}
-
-/**
- * Builds a compact index without enumerating individual diff lines. Every
- * snapshot path remains present, including paths with no commentable lines.
- */
-export function createDiffLineIndex(
-  lineRanges: Readonly<Record<string, readonly LineRange[]>>,
-): DiffLineIndex {
-  const index = new Map<string, readonly LineRange[]>();
-  for (const [path, ranges] of Object.entries(lineRanges)) {
-    index.set(path, normalizeLineRanges(ranges));
-  }
-  return index;
 }
 export const prReviewReportContract: ResultContract<
   PrReviewReportItem,

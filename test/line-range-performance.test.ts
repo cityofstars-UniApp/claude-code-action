@@ -4,26 +4,30 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 test("validates a large compact range in a bounded child process", () => {
+  const contextUrl = pathToFileURL(
+    resolve(import.meta.dir, "../src/flows/review-diff-context.ts"),
+  ).href;
   const contractUrl = pathToFileURL(
     resolve(import.meta.dir, "../src/mcp/result-contracts.ts"),
   ).href;
   const script = `
-    const { createDiffLineIndex, prReviewReportContract } = await import(${JSON.stringify(contractUrl)});
-    const index = createDiffLineIndex({
+    const { buildReviewDiffContext } = await import(${JSON.stringify(contextUrl)});
+    const { prReviewReportContract } = await import(${JSON.stringify(contractUrl)});
+    const context = buildReviewDiffContext({
       "src/large.ts": [{ start: 1, end: 1_000_000_000 }],
     });
-    const ranges = index.get("src/large.ts");
+    const ranges = context.diffLineIndex.get("src/large.ts");
     if (!ranges || ranges.length !== 1 || ranges[0].start !== 1 || ranges[0].end !== 1_000_000_000) {
       process.exit(2);
     }
     const valid = prReviewReportContract.validateItem(
       { kind: "finding", path: "src/large.ts", line: 999_999_999, body: "valid" },
-      { diffLineIndex: index },
+      context,
     );
     if (!valid.ok) process.exit(3);
     const invalid = prReviewReportContract.validateItem(
       { kind: "finding", path: "src/large.ts", line: 1_000_000_001, body: "invalid" },
-      { diffLineIndex: index },
+      context,
     );
     if (invalid.ok) process.exit(4);
     console.log("COMPACT_RANGE_OK");

@@ -4,11 +4,11 @@ import {
   COMMENT_REPLY_CONTRACT_ID,
   PR_REVIEW_REPORT_CONTRACT_ID,
   commentReplyContract,
-  createDiffLineIndex,
   prReviewReportContract,
   type PrReviewReportItem,
   type PrReviewReportResult,
 } from "../src/mcp/result-contracts";
+import { buildReviewDiffContext } from "../src/flows/review-diff-context";
 
 describe("comment-reply@1", () => {
   test("validates one exact reply and requires it for the full result", async () => {
@@ -53,7 +53,7 @@ describe("comment-reply@1", () => {
 });
 
 describe("pr-review-report@1", () => {
-  const diffLineIndex = createDiffLineIndex({
+  const diffContext = buildReviewDiffContext({
     "src/app.ts": [
       { start: 10, end: 10 },
       { start: 12, end: 12 },
@@ -69,12 +69,10 @@ describe("pr-review-report@1", () => {
       line: 12,
       body: "Handle the null case.",
     } as const;
-    const item = prReviewReportContract.validateItem(finding, {
-      diffLineIndex,
-    });
+    const item = prReviewReportContract.validateItem(finding, diffContext);
     const full = await prReviewReportContract.validateResult(
       [summary, finding],
-      { diffLineIndex },
+      diffContext,
     );
 
     expect(PR_REVIEW_REPORT_CONTRACT_ID).toBe("pr-review-report@1");
@@ -95,9 +93,7 @@ describe("pr-review-report@1", () => {
     ];
 
     for (const value of cases) {
-      const result = prReviewReportContract.validateItem(value, {
-        diffLineIndex,
-      });
+      const result = prReviewReportContract.validateItem(value, diffContext);
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.code).toBe("invalid-item");
     }
@@ -106,7 +102,7 @@ describe("pr-review-report@1", () => {
   test("preserves the exact path and line validation issue contracts", () => {
     const unknownPath = prReviewReportContract.validateItem(
       { kind: "finding", path: "src/missing.ts", line: 10, body: "x" },
-      { diffLineIndex },
+      diffContext,
     );
     expect(unknownPath).toEqual({
       ok: false,
@@ -127,7 +123,7 @@ describe("pr-review-report@1", () => {
     ] as const) {
       const invalidLine = prReviewReportContract.validateItem(
         { kind: "finding", path: "src/app.ts", line, body: "x" },
-        { diffLineIndex },
+        diffContext,
       );
       expect(invalidLine).toEqual({
         ok: false,
@@ -162,7 +158,7 @@ describe("pr-review-report@1", () => {
   });
 });
 test("enforces publisher limits before finalization", async () => {
-  const diffLineIndex = createDiffLineIndex({
+  const diffContext = buildReviewDiffContext({
     "src/app.ts": [{ start: 10, end: 12 }],
   });
   const sanitizedEmpty = prReviewReportContract.validateItem(
@@ -180,7 +176,7 @@ test("enforces publisher limits before finalization", async () => {
       line: 10,
       body: "x".repeat(8_001),
     },
-    { diffLineIndex },
+    diffContext,
   );
   const findings = Array.from({ length: 26 }, (_, index) => ({
     kind: "finding" as const,
@@ -190,7 +186,7 @@ test("enforces publisher limits before finalization", async () => {
   }));
   const tooMany = await prReviewReportContract.validateResult(
     [{ kind: "summary", body: "summary" }, ...findings],
-    { diffLineIndex },
+    diffContext,
   );
   const aggregate = await prReviewReportContract.validateResult(
     [
@@ -202,7 +198,7 @@ test("enforces publisher limits before finalization", async () => {
         body: `${index}`.padEnd(3_000, "x"),
       })),
     ],
-    { diffLineIndex },
+    diffContext,
   );
 
   expect(sanitizedEmpty.ok).toBe(false);
