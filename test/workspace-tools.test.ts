@@ -182,7 +182,7 @@ describe("WorkspaceTools", () => {
     };
 
     expect(content.mode).toBe("content");
-    expect(content.appliedLimit).toBe(5);
+    expect(content.appliedLimit).toBe(2);
     expect(content.content).toContain(`${join(f.workspace, "src/app.ts")}:1:`);
     expect(content.content).toContain(`${join(f.workspace, "src/app.ts")}-2-`);
     expect(onlyMatching.content).toContain("value");
@@ -199,6 +199,55 @@ describe("WorkspaceTools", () => {
       numFiles: 1,
       numMatches: 1,
     });
+  });
+
+  test("Grep private-path exclusions cannot be re-included by user globs", async () => {
+    const f = await fixture();
+    const privateNeedle = "private-only-needle";
+    for (const directory of [
+      join(f.workspace, ".git"),
+      join(f.workspace, "nested/.git"),
+      join(f.workspace, ".agent-ipc"),
+      join(f.workspace, "nested/.agent-ipc"),
+    ]) {
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(join(directory, "secret.txt"), `${privateNeedle}\n`);
+    }
+    const publicPath = join(f.workspace, "src/public.txt");
+    writeFileSync(publicPath, `${privateNeedle}\n`);
+
+    const content = JSON.parse(
+      await f.tools.call("Grep", {
+        pattern: privateNeedle,
+        path: f.workspace,
+        glob: "**",
+        output_mode: "content",
+      }),
+    ) as { content: string; filenames: string[] };
+    const files = JSON.parse(
+      await f.tools.call("Grep", {
+        pattern: privateNeedle,
+        path: f.workspace,
+        glob: "**/.git/**",
+        output_mode: "files_with_matches",
+      }),
+    ) as { filenames: string[]; numFiles: number };
+    const count = JSON.parse(
+      await f.tools.call("Grep", {
+        pattern: privateNeedle,
+        path: f.workspace,
+        glob: "**/.agent-ipc/**",
+        output_mode: "count",
+      }),
+    ) as { filenames: string[]; numFiles: number; numMatches?: number };
+
+    expect(content.filenames).toEqual([publicPath]);
+    expect(content.content).toContain(publicPath);
+    expect(content.content).not.toContain(".git");
+    expect(content.content).not.toContain(".agent-ipc");
+    expect(files).toMatchObject({ filenames: [], numFiles: 0 });
+    expect(count).toMatchObject({ filenames: [], numFiles: 0 });
+    expect(count.numMatches).toBeUndefined();
   });
 
   test("validates Read ranges and rejects PDFs, binary files, traversal and unknown tools", async () => {
@@ -385,6 +434,33 @@ test("Grep pagination is bounded and response truncation does not leak into late
   expect(second.content).toContain("unique-token");
 });
 
+test("Grep head_limit zero returns all matches when the response fits", async () => {
+  const f = await fixture();
+  const path = join(f.workspace, "src/zero-limit.txt");
+  writeFileSync(
+    path,
+    Array.from({ length: 60 }, () => "zero-limit-needle").join("\n"),
+  );
+  const result = JSON.parse(
+    await f.tools.call("Grep", {
+      pattern: "zero-limit-needle",
+      path,
+      output_mode: "content",
+      head_limit: 0,
+    }),
+  ) as {
+    content: string;
+    numLines: number;
+    appliedLimit: number;
+    appliedOffset: number;
+    truncated: boolean;
+  };
+  expect(result.numLines).toBe(60);
+  expect(result.appliedLimit).toBe(0);
+  expect(result.appliedOffset).toBe(0);
+  expect(result.truncated).toBe(false);
+});
+
 test("Grep discards an incomplete trailing JSON record after process output truncation", async () => {
   const f = await fixture();
   const path = join(f.workspace, "src/broad.txt");
@@ -397,11 +473,17 @@ test("Grep discards an incomplete trailing JSON record after process output trun
       pattern: "needle",
       path,
       output_mode: "content",
-      head_limit: 10,
+      head_limit: 0,
     }),
-  ) as { content: string; numLines: number; truncated: boolean };
+  ) as {
+    content: string;
+    numLines: number;
+    appliedLimit: number;
+    truncated: boolean;
+  };
   expect(result.truncated).toBe(true);
-  expect(result.numLines).toBe(10);
+  expect(result.appliedLimit).toBe(0);
+  expect(result.numLines).toBeGreaterThan(50);
   expect(result.content).toContain("needle");
 });
 
@@ -447,6 +529,66 @@ test("Grep enforces the aggregate returned-byte budget", async () => {
     }
   }
   expect(failed).toBe(true);
+});
+
+test("Grep files and count discard partial trailing records after output truncation", async () => {
+  const f = await fixture();
+  const directory = join(f.workspace, "src/bulk");
+  mkdirSync(directory);
+  const expectedPaths = new Set<string>();
+  for (let index = 0; index < 3_000; index += 1) {
+    const name = `${String(index).padStart(4, "0")}-${"x".repeat(120)}.txt`;
+    const path = join(directory, name);
+    expectedPaths.add(path);
+    writeFileSync(path, "bulk-needle\n");
+  }
+
+  const files = JSON.parse(
+    await f.tools.call("Grep", {
+      pattern: "bulk-needle",
+      path: directory,
+      output_mode: "files_with_matches",
+      head_limit: 0,
+    }),
+  ) as {
+    content: string;
+    filenames: string[];
+    truncated: boolean;
+  };
+  const count = JSON.parse(
+    await f.tools.call("Grep", {
+      pattern: "bulk-needle",
+      path: directory,
+      output_mode: "count",
+      head_limit: 0,
+    }),
+  ) as {
+    content: string;
+    filenames: string[];
+    numMatches: number;
+    totalFiles: number;
+    truncated: boolean;
+  };
+
+  expect(files.truncated).toBe(true);
+  expect(files.filenames.length).toBeGreaterThan(0);
+  expect(files.filenames.every((path) => expectedPaths.has(path))).toBe(true);
+  expect(
+    files.content
+      .split("\n")
+      .filter((line) => !line.startsWith("[Output truncated"))
+      .every((path) => expectedPaths.has(path)),
+  ).toBe(true);
+  expect(count.truncated).toBe(true);
+  expect(count.filenames.length).toBeGreaterThan(0);
+  expect(count.filenames.every((path) => expectedPaths.has(path))).toBe(true);
+  expect(
+    count.content
+      .split("\n")
+      .filter((line) => !line.startsWith("[Output truncated"))
+      .every((line) => line.endsWith(":1")),
+  ).toBe(true);
+  expect(count.numMatches).toBe(count.totalFiles);
 });
 
 test("workspace MCP server exits before serving when it inherits a sensitive variable", () => {
