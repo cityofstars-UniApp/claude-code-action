@@ -94,6 +94,28 @@ describe("compact line ranges", () => {
       prReviewReportContract.validateItem(
         {
           kind: "finding",
+          path: "src/empty.ts",
+          line: 1,
+          body: "invalid",
+        },
+        { diffLineIndex: index },
+      ),
+    ).toEqual({
+      ok: false,
+      code: "invalid-item",
+      message: "The review finding is not valid.",
+      issues: [
+        {
+          path: "item.line",
+          message:
+            "the finding line is not a RIGHT-side line in the review diff",
+        },
+      ],
+    });
+    expect(
+      prReviewReportContract.validateItem(
+        {
+          kind: "finding",
           path: "src/large.ts",
           line: 10_000_000,
           body: "valid",
