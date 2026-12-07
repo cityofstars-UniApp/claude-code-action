@@ -13,10 +13,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  materializePrReviewRepositoryArtifacts,
   materializePrReviewRepositoryContext,
   repositoryFetchEnvironment,
+  type PrReviewRepositoryMaterializationHooks,
+  type RepositoryArtifactScope,
 } from "../src/github/pr-review-repository-context";
-import type { PrAgentReviewSnapshot } from "../src/github/pr-agent-review";
+import type {
+  PrAgentReviewSnapshot,
+  PrAgentReviewSourceSnapshot,
+} from "../src/github/pr-agent-review";
 
 const roots: string[] = [];
 
@@ -85,6 +91,49 @@ function snapshot(baseSha: string, headSha: string): PrAgentReviewSnapshot {
   };
 }
 
+function sourceSnapshot(
+  snapshot: PrAgentReviewSnapshot,
+): PrAgentReviewSourceSnapshot {
+  const {
+    prompt: _prompt,
+    diff: _diff,
+    diffBytes: _diffBytes,
+    files: _files,
+    lineRanges: _lineRanges,
+    ...source
+  } = snapshot;
+  return source;
+}
+
+function recordingHooks() {
+  const calls = {
+    fetch: [] as string[],
+    preflight: [] as string[],
+    export: [] as string[],
+    inspect: [] as string[],
+  };
+  const hooks: PrReviewRepositoryMaterializationHooks = {
+    fetchCommit: async (scope) => {
+      calls.fetch.push(scope);
+    },
+    preflightCommitUsage: async (scope, _sha, usage) => {
+      calls.preflight.push(scope);
+      usage.entries += scope === "head" ? 1 : 2;
+      usage.bytes += scope === "head" ? 10 : 20;
+    },
+    createReadOnlyWorkspace: async (scope, _sha, path) => {
+      calls.export.push(scope);
+      mkdirSync(path);
+    },
+    inspectSnapshot: async (scope, _path, usage) => {
+      calls.inspect.push(scope);
+      usage.entries += scope === "head" ? 1 : 2;
+      usage.bytes += scope === "head" ? 10 : 20;
+    },
+  };
+  return { calls, hooks };
+}
+
 describe("materializePrReviewRepositoryContext", () => {
   test("exports head as the main tree, base separately, and writes review artifacts", async () => {
     const fixture = repository();
@@ -118,6 +167,7 @@ describe("materializePrReviewRepositoryContext", () => {
     expect(existsSync(join(result.reviewPath, "patches"))).toBe(true);
     expect(result.changedFiles).toBe(1);
     expect(result.snapshotEntries).toBeGreaterThan(0);
+    expect(result.materializedScopes).toEqual(["head", "base", "diff"]);
   });
 
   test("repository fetch strips model and host secrets from Git", () => {
@@ -199,6 +249,220 @@ describe("materializePrReviewRepositoryContext", () => {
         githubToken: "host-token",
       }),
     ).rejects.toThrow(/unsafe symbolic link/i);
+  });
+});
+
+const materializationScenarios: readonly {
+  readonly scopes: readonly RepositoryArtifactScope[];
+  readonly base: boolean;
+  readonly review: boolean;
+}[] = [
+  { scopes: ["head"], base: false, review: false },
+  { scopes: ["head", "base"], base: true, review: false },
+  { scopes: ["head", "diff"], base: false, review: true },
+  { scopes: ["head", "base", "diff"], base: true, review: true },
+];
+
+describe("materializePrReviewRepositoryArtifacts", () => {
+  for (const scenario of materializationScenarios) {
+    test(`materializes only ${scenario.scopes.join("+")}`, async () => {
+      const fixture = repository();
+      const workspaceRoot = mkdtempSync(
+        join(tmpdir(), "pr-review-selected-workspace-"),
+      );
+      roots.push(workspaceRoot);
+      const reviewSnapshot = snapshot(fixture.baseSha, fixture.headSha);
+      const { calls, hooks } = recordingHooks();
+
+      const result = await materializePrReviewRepositoryArtifacts(
+        {
+          sourceSnapshot: sourceSnapshot(reviewSnapshot),
+          ...(scenario.review ? { reviewSnapshot } : {}),
+          scopes: scenario.scopes,
+          repositoryCwd: fixture.repo,
+          workspaceRoot,
+          githubToken: "host-token",
+        },
+        hooks,
+      );
+
+      const treeScopes = scenario.scopes.filter((scope) => scope !== "diff");
+      expect(calls.fetch).toEqual(treeScopes);
+      expect(calls.preflight).toEqual(treeScopes);
+      expect(calls.export).toEqual(treeScopes);
+      expect(calls.inspect).toEqual(treeScopes);
+      expect(result.materializedScopes).toEqual(scenario.scopes);
+      expect(result.headPath).toBe(join(workspaceRoot, "workspace"));
+      expect(result.basePath).toBe(
+        scenario.base ? join(workspaceRoot, "base") : null,
+      );
+      expect(result.reviewPath).toBe(
+        scenario.review ? join(workspaceRoot, "review") : null,
+      );
+      expect(existsSync(join(workspaceRoot, "workspace"))).toBe(true);
+      expect(existsSync(join(workspaceRoot, "base"))).toBe(scenario.base);
+      expect(existsSync(join(workspaceRoot, "review"))).toBe(scenario.review);
+      expect(result.changedFiles).toBe(scenario.review ? 1 : null);
+      expect(result.diffBytes).toBe(scenario.review ? 120 : null);
+      expect(result.snapshotEntries).toBe(scenario.base ? 3 : 1);
+      expect(result.snapshotBytes).toBe(scenario.base ? 30 : 10);
+      if (scenario.review) {
+        expect(
+          readFileSync(join(result.reviewPath!, "changes.diff"), "utf8"),
+        ).toContain("+export const value = 'head';");
+      }
+    });
+  }
+
+  test("rejects source and review snapshots that describe different PRs before Git I/O", async () => {
+    const fixture = repository();
+    const workspaceRoot = mkdtempSync(
+      join(tmpdir(), "pr-review-mismatch-workspace-"),
+    );
+    roots.push(workspaceRoot);
+    const reviewSnapshot = snapshot(fixture.baseSha, fixture.headSha);
+    const { calls, hooks } = recordingHooks();
+
+    await expect(
+      materializePrReviewRepositoryArtifacts(
+        {
+          sourceSnapshot: sourceSnapshot(reviewSnapshot),
+          reviewSnapshot: { ...reviewSnapshot, headSha: "different-head" },
+          scopes: ["head", "diff"],
+          repositoryCwd: fixture.repo,
+          workspaceRoot,
+          githubToken: "host-token",
+        },
+        hooks,
+      ),
+    ).rejects.toThrow(/do not describe the same pull request/i);
+    expect(Object.values(calls).flat()).toEqual([]);
+  });
+
+  test("rejects an incomplete artifact file list before Git I/O", async () => {
+    const fixture = repository();
+    const workspaceRoot = mkdtempSync(
+      join(tmpdir(), "pr-review-incomplete-workspace-"),
+    );
+    roots.push(workspaceRoot);
+    const reviewSnapshot = {
+      ...snapshot(fixture.baseSha, fixture.headSha),
+      expectedChangedFiles: 2,
+    };
+    const { calls, hooks } = recordingHooks();
+
+    await expect(
+      materializePrReviewRepositoryArtifacts(
+        {
+          sourceSnapshot: sourceSnapshot(reviewSnapshot),
+          reviewSnapshot,
+          scopes: ["head", "diff"],
+          repositoryCwd: fixture.repo,
+          workspaceRoot,
+          githubToken: "host-token",
+        },
+        hooks,
+      ),
+    ).rejects.toThrow(/changed-file list does not match/i);
+    expect(Object.values(calls).flat()).toEqual([]);
+  });
+
+  test("rejects fork identity before Git I/O", async () => {
+    const fixture = repository();
+    const workspaceRoot = mkdtempSync(
+      join(tmpdir(), "pr-review-fork-workspace-"),
+    );
+    roots.push(workspaceRoot);
+    const source = sourceSnapshot(snapshot(fixture.baseSha, fixture.headSha));
+    const { calls, hooks } = recordingHooks();
+
+    await expect(
+      materializePrReviewRepositoryArtifacts(
+        {
+          sourceSnapshot: {
+            ...source,
+            headRepository: { id: 2, fullName: "fork/repository" },
+          },
+          scopes: ["head"],
+          repositoryCwd: fixture.repo,
+          workspaceRoot,
+          githubToken: "host-token",
+        },
+        hooks,
+      ),
+    ).rejects.toThrow(/fork pull requests/i);
+    expect(Object.values(calls).flat()).toEqual([]);
+  });
+
+  test("does not inspect an unsafe or over-budget base when head-only is requested", async () => {
+    const fixture = repository();
+    const symlinkTarget = join(fixture.repo, ".symlink-target");
+    writeFileSync(symlinkTarget, "../outside");
+    const blob = git(fixture.repo, ["hash-object", "-w", symlinkTarget]);
+    rmSync(symlinkTarget);
+    git(fixture.repo, [
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      `120000,${blob},link.md`,
+    ]);
+    git(fixture.repo, ["commit", "-qm", "unsafe base"]);
+    const unsafeBaseSha = git(fixture.repo, ["rev-parse", "HEAD"]);
+    git(fixture.repo, ["rm", "-q", "link.md"]);
+    writeFileSync(
+      join(fixture.repo, "src/app.ts"),
+      "export const value = 'head-only';\n",
+    );
+    git(fixture.repo, ["add", "."]);
+    git(fixture.repo, ["commit", "-qm", "safe head"]);
+    const headSha = git(fixture.repo, ["rev-parse", "HEAD"]);
+    const workspaceRoot = mkdtempSync(
+      join(tmpdir(), "pr-review-unsafe-base-workspace-"),
+    );
+    roots.push(workspaceRoot);
+    const source = sourceSnapshot(snapshot(unsafeBaseSha, headSha));
+    const recording = recordingHooks();
+    const failOnBase = <T>(scope: "head" | "base", succeed: () => T): T => {
+      if (scope === "base") throw new Error("base exceeded the unsafe budget");
+      return succeed();
+    };
+    const hooks: PrReviewRepositoryMaterializationHooks = {
+      fetchCommit: (scope, sha, signal) =>
+        failOnBase(scope, () =>
+          recording.hooks.fetchCommit!(scope, sha, signal),
+        ),
+      preflightCommitUsage: (scope, sha, usage, signal) =>
+        failOnBase(scope, () =>
+          recording.hooks.preflightCommitUsage!(scope, sha, usage, signal),
+        ),
+      createReadOnlyWorkspace: (scope, sha, path, signal) =>
+        failOnBase(scope, () =>
+          recording.hooks.createReadOnlyWorkspace!(scope, sha, path, signal),
+        ),
+      inspectSnapshot: (scope, path, usage, signal) =>
+        failOnBase(scope, () =>
+          recording.hooks.inspectSnapshot!(scope, path, usage, signal),
+        ),
+    };
+
+    const result = await materializePrReviewRepositoryArtifacts(
+      {
+        sourceSnapshot: source,
+        scopes: ["head"],
+        repositoryCwd: fixture.repo,
+        workspaceRoot,
+        githubToken: "host-token",
+      },
+      hooks,
+    );
+
+    expect(result.basePath).toBeNull();
+    expect(recording.calls.fetch).toEqual(["head"]);
+    expect(recording.calls.preflight).toEqual(["head"]);
+    expect(recording.calls.export).toEqual(["head"]);
+    expect(recording.calls.inspect).toEqual(["head"]);
+    expect(existsSync(join(workspaceRoot, "base"))).toBe(false);
+    expect(existsSync(join(workspaceRoot, "review"))).toBe(false);
   });
 });
 
