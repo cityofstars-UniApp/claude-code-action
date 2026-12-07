@@ -576,12 +576,6 @@ export class WorkspaceTools {
           : "file exceeds the default readable file limit; set allow_large to true",
       );
     }
-    if (input.pages !== undefined) {
-      stringArgument(input.pages, "pages", 32);
-      fail(
-        "pages is only supported for PDF files, which workspace tools do not read",
-      );
-    }
     const content = await readFile(resolved.path);
     if (isBinary(content)) fail("binary files cannot be read");
     const text = content.toString("utf8");
@@ -906,14 +900,13 @@ export const WORKSPACE_TOOL_DEFINITIONS = [
   {
     name: "Read",
     description:
-      "Read a UTF-8 text file from an allowed workspace root. Paths must be absolute.",
+      "Read a UTF-8 text file from an allowed workspace root. Paths must be absolute. PDF, image, and notebook formats are not supported.",
     inputSchema: {
       type: "object",
       properties: {
         file_path: { type: "string" },
         offset: { type: "integer", minimum: 1 },
         limit: { type: "integer", minimum: 1 },
-        pages: { type: "string" },
         allow_large: { type: "boolean" },
       },
       required: ["file_path"],

@@ -250,7 +250,7 @@ describe("WorkspaceTools", () => {
     expect(count.numMatches).toBeUndefined();
   });
 
-  test("validates Read ranges and rejects PDFs, binary files, traversal and unknown tools", async () => {
+  test("validates Read ranges and rejects binary files, traversal and unknown tools", async () => {
     const f = await fixture();
     const ranged = JSON.parse(
       await f.tools.call("Read", {
@@ -263,12 +263,6 @@ describe("WorkspaceTools", () => {
       content: "export const second = 2;",
       startLine: 2,
     });
-    await expect(
-      f.tools.call("Read", {
-        file_path: join(f.workspace, "src/app.ts"),
-        pages: "1",
-      }),
-    ).rejects.toThrow(/PDF/i);
     await expect(
       f.tools.call("Read", {
         file_path: join(f.workspace, "src/app.ts"),
@@ -334,8 +328,12 @@ test("publishes canonical Read/Glob/Grep schemas", () => {
     "Grep",
   ]);
   const read = WORKSPACE_TOOL_DEFINITIONS[0]!.inputSchema.properties;
+  expect(WORKSPACE_TOOL_DEFINITIONS[0]!.description).toContain("UTF-8 text");
+  expect(WORKSPACE_TOOL_DEFINITIONS[0]!.description).toContain(
+    "PDF, image, and notebook formats are not supported",
+  );
   expect(Object.keys(read).sort()).toEqual(
-    ["allow_large", "file_path", "limit", "offset", "pages"].sort(),
+    ["allow_large", "file_path", "limit", "offset"].sort(),
   );
   const glob = WORKSPACE_TOOL_DEFINITIONS[1]!.inputSchema.properties;
   expect(Object.keys(glob).sort()).toEqual(["path", "pattern"].sort());
