@@ -6,13 +6,13 @@ The CLI receives only the selected direct provider token or a per-run loopback t
 
 ## Repository review context
 
-Repository-mode PR review passes one inline MCP configuration containing only the host-owned `review_context` server. Claude receives an empty built-in tool set (`--tools ""`) and only these tools:
+Repository-mode PR review passes one inline MCP configuration containing only the host-owned `workspace` server. Claude receives an empty built-in tool set (`--tools ""`) and only these tools:
 
-- `mcp__review_context__list_files`
-- `mcp__review_context__search_text`
-- `mcp__review_context__read_file`
-- `mcp__review_context__list_review_files`
-- `mcp__review_context__read_review_file`
+- `mcp__workspace__Read`
+- `mcp__workspace__Glob`
+- `mcp__workspace__Grep`
+
+The workspace server accepts absolute paths only within the mounted head, base, and review roots. It rejects path escape, symlinks, `.git`, binary reads, oversized files, and budget violations. `Grep` uses structured arguments rather than a shell command.
 
 The host disallows `Agent`, `Task`, `EndConversation`, and `ToolSearch`, keeps trusted project memory enabled for the head snapshot, and validates the init event's `dontAsk` permission mode and model. Any permission or model mismatch fails the run. The server itself has no GitHub or model credentials and fails closed if sensitive environment variables are inherited.
 

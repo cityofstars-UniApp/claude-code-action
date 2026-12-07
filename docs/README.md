@@ -44,6 +44,6 @@ Hosted acceptance has passed on `ubuntu-24.04-firewall` for these paths:
 
 Claude PR mention publication, reusable prompt tasks, and changed-file task-branch delivery remain pending and are tracked in Issue #6. Repository-context automatic review is verified for Codex, Claude, and CodeBuddy. Local fixtures and skipped jobs are not hosted acceptance.
 
-Managed structured output, custom settings, and user-configurable MCP support are not implemented yet; they are tracked in Issue #10. The fixed internal repository-context server is not part of that public interface. The catalog contains `allin-ai/gpt-6.2-sol` for Responses and `opencode/deepseek-v4.1-flash` for Responses and Messages. No Allin Claude Messages model is registered because its exact ID is unverified.
+Managed structured output, custom settings, and user-configurable MCP support are not implemented yet; they are tracked in Issue #10. The fixed internal workspace tools server is not part of that public interface. The catalog contains `allin-ai/gpt-6.2-sol` for Responses and `opencode/deepseek-v4.1-flash` for Responses and Messages. No Allin Claude Messages model is registered because its exact ID is unverified.
 
 The [caller example](../examples/agent-run.yml) pins the reviewed reusable workflow revision whose contract it uses. Upgrade it separately after the workflow and Action revisions have passed local checks.

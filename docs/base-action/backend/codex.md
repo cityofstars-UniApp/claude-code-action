@@ -68,19 +68,21 @@ codex --ask-for-approval never exec --json --ephemeral --ignore-user-config --ig
 
 <!-- END GENERATED: codex-cli-examples -->
 
-## Repository review context
+## Workspace tools and repository review context
 
-Repository mode adds a required `review_context` MCP server to the fixed Codex configuration. The server is limited to the host-owned head, base, and review paths, and its enabled tool list is exactly:
+Read-only Codex flows add a required `workspace` MCP server to the fixed Codex configuration. Its logical tool list is exactly:
 
-- `list_files`
-- `search_text`
-- `read_file`
-- `list_review_files`
-- `read_review_file`
+- `Read`
+- `Glob`
+- `Grep`
 
-For this profile, the host disables shell and unified execution, apply-patch, web search, hooks, apps, plugins, and native subagents. The repository model catalog removes apply-patch metadata and marks shell and multi-agent support disabled. Codex may retain its core tool-discovery meta-tool, but the server allowlist prevents it from calling any repository tool outside the five names above.
+`Read` and `Glob` accept absolute paths confined to the mounted roots. `Grep` exposes the structured `pattern`, `path`, `glob`, `output_mode`, context, line-number, case, only-matching, type, pagination, and multiline fields and invokes ripgrep from a constructed argv without a shell. The server is limited to `/agent/workspace`, `/agent/base`, and `/agent/review`; roots that are not mounted are omitted. It rejects paths outside those roots, symlinks, `.git`, `.agent-ipc`, binary reads, oversized files, and budget violations.
 
-The CLI starts in `/agent/workspace` and Bubblewrap mounts `/agent/workspace`, `/agent/base`, and `/agent/review` read-only. The MCP server receives no GitHub or model credentials, and fails closed if it inherits sensitive environment variables. A pinned-version capability mismatch fails in the tool-policy stage before the model request.
+The workspace MCP and the result MCP are separate required servers. A native Codex subagent in `pr-review` inherits the workspace `Read`/`Glob`/`Grep` server; its generated agent config disables the result MCP so the subagent returns findings to the main agent. The host keeps shell unavailable unless the compiled flow explicitly declares `shell.exec`. Both `comment` and `pr-review` therefore launch with `features.shell_tool=false` and `features.unified_exec=false`, and no native `exec_command` tool is exposed. The repository model catalog also marks shell disabled for those flows.
+
+`write` maps to the native `apply_patch` tool, not to shell. The model catalog removes apply-patch metadata unless the compiled flow declares `write`, and can retain it while shell remains disabled. Web search, hooks, apps, plugins, and memory tools remain disabled for these managed flows.
+
+The CLI starts in `/agent/workspace`. The MCP server receives no GitHub or model credentials and fails closed if it inherits sensitive environment variables. A pinned-version capability mismatch fails in the tool-policy stage before the model request.
 
 ## Managed Codex Responses gateway
 
