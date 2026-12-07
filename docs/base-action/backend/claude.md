@@ -14,6 +14,8 @@ Repository-mode PR review passes one inline MCP configuration containing only th
 
 The workspace server accepts absolute paths only within the mounted head, base, and review roots. It rejects path escape, symlinks, `.git`, binary reads, oversized files, and budget violations. `Grep` uses structured arguments rather than a shell command.
 
+Workspace `Read` is a UTF-8 text-only subset with `file_path`, `offset`, `limit`, and `allow_large`. PDF, image, and notebook support is tracked by Issue #71.
+
 The host disallows `Agent`, `Task`, `EndConversation`, and `ToolSearch`, keeps trusted project memory enabled for the head snapshot, and validates the init event's `dontAsk` permission mode and model. Any permission or model mismatch fails the run. The server itself has no GitHub or model credentials and fails closed if sensitive environment variables are inherited.
 
 Legacy direct-provider Claude Action inputs are not part of this repository's public interface.

@@ -59,6 +59,8 @@ Codex and Claude accept provider/model role references. Both main and subagent r
 
 All comment steps pass low_id: comment. Automatic review passes low_id: pr-review. The selected flow YAML owns scope, prompt, agents, skills, output, and publisher. Repository variables select only backend, model roles, deadline, and diagnostics.
 
+Workspace `Read` is UTF-8 text-only and exposes only `file_path`, `offset`, `limit`, and `allow_large`. PDF, image, and notebook support is tracked by Issue #71.
+
 ## Results
 
 For an Issue, the Action reports progress in a tracking comment. On managed success with changes, it commits and pushes a task branch and reports the branch in the comment and run summary. The maintainer opens the PR from that branch.
