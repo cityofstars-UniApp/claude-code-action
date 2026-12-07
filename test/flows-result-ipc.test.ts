@@ -23,12 +23,14 @@ import {
   RESULT_SOCKET_TARGET,
 } from "../base-action/src/runtime/result-ipc-contract";
 import { createResultIpcLease } from "../src/flows/result-ipc";
-import { runFlow } from "../src/flows/run-flow";
+import { FlowRunFailure, runFlow } from "../src/flows/run-flow";
 import type { RepositorySettings } from "../src/flows/schema";
-import type {
-  ManagedAgentOutcome,
-  ManagedFlowOptions,
+import {
+  attachManagedAgentDiagnostics,
+  type ManagedAgentOutcome,
+  type ManagedFlowOptions,
 } from "../src/managed-agent";
+import { selectFailureDiagnostics } from "../src/entrypoints/run";
 import type { PrAgentReviewSnapshot } from "../src/github/pr-agent-review";
 import { materializePrReviewRepositoryContext } from "../src/github/pr-review-repository-context";
 import {
@@ -481,32 +483,44 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
-  "runFlow cleans IPC after agent failure",
+  "runFlow preserves diagnostics after a real flow failure",
   async () => {
     const fixture = flowFixture();
+    const directory = join(fixture.root, "agent-diagnostics");
+    const summaryFile = join(directory, "summary.md");
+    const nativeFile = join(directory, "native.jsonl");
+    mkdirSync(directory);
+    writeFileSync(join(directory, "host.log"), "managed prepare failed\n");
+    writeFileSync(summaryFile, "# Agent diagnostics\n\n- Status: failure\n");
+    writeFileSync(nativeFile, '{"type":"error"}\n');
+    const diagnostics = { directory, summaryFile, nativeFile };
     let captured: ManagedFlowOptions | undefined;
 
-    await expect(
-      runFlow({
-        root: resolve(import.meta.dir, ".."),
-        flowId: "comment",
-        settings: fixture.settings,
-        inputs: {},
-        context: fixture.context,
-        octokit: fixture.octokit,
-        githubToken: "host-token",
-        cwd: fixture.repo,
-        tempRoot: fixture.tempRoot,
-        signal: new AbortController().signal,
-        runManaged: async (request) => {
-          captured = request.flow;
-          if (!captured) throw new Error("flow options were not supplied");
-          expectFixedIpcFlow(captured);
-          throw new Error("simulated managed-agent failure");
-        },
-      }),
-    ).rejects.toMatchObject({ name: "FlowRunFailure" });
+    const failure: unknown = await runFlow({
+      root: resolve(import.meta.dir, ".."),
+      flowId: "comment",
+      settings: fixture.settings,
+      inputs: {},
+      context: fixture.context,
+      octokit: fixture.octokit,
+      githubToken: "host-token",
+      cwd: fixture.repo,
+      tempRoot: fixture.tempRoot,
+      signal: new AbortController().signal,
+      runManaged: async (request) => {
+        captured = request.flow;
+        if (!captured) throw new Error("flow options were not supplied");
+        expectFixedIpcFlow(captured);
+        throw attachManagedAgentDiagnostics(
+          new Error("simulated managed-agent failure"),
+          diagnostics,
+        );
+      },
+    }).catch((error) => error);
 
+    expect(failure).toBeInstanceOf(FlowRunFailure);
+    expect(selectFailureDiagnostics(failure, undefined)).toEqual(diagnostics);
+    expect(existsSync(join(directory, "host.log"))).toBe(true);
     expect(captured).toBeDefined();
     expect(existsSync(captured!.taskRoot)).toBe(false);
   },

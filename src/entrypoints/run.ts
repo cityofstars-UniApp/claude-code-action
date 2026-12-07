@@ -104,6 +104,20 @@ export function classifyPrAgentReviewPublicationFailure(
   };
 }
 
+/**
+ * Prefer diagnostics copied onto a flow wrapper, then preserve the existing
+ * direct-error and run-level fallbacks.
+ */
+export function selectFailureDiagnostics(
+  error: unknown,
+  agentDiagnostics: ManagedAgentDiagnostics | undefined,
+): ManagedAgentDiagnostics | undefined {
+  if (error instanceof FlowRunFailure && error.diagnostics !== undefined) {
+    return error.diagnostics;
+  }
+  return readManagedAgentDiagnostics(error) ?? agentDiagnostics;
+}
+
 class PrAgentReviewPublicationError extends Error {
   constructor(
     message: string,
@@ -800,8 +814,10 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
             })();
       annotateAgentDiagnostics(agentDiagnostics, diagnostic);
     }
-    const attachedDiagnostics =
-      readManagedAgentDiagnostics(error) ?? agentDiagnostics;
+    const attachedDiagnostics = selectFailureDiagnostics(
+      error,
+      agentDiagnostics,
+    );
     if (attachedDiagnostics !== undefined) {
       publishAgentDiagnostics(attachedDiagnostics);
     } else if (
