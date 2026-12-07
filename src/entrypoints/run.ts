@@ -104,20 +104,6 @@ export function classifyPrAgentReviewPublicationFailure(
   };
 }
 
-/**
- * Prefer diagnostics copied onto a flow wrapper, then preserve the existing
- * direct-error and run-level fallbacks.
- */
-export function selectFailureDiagnostics(
-  error: unknown,
-  agentDiagnostics: ManagedAgentDiagnostics | undefined,
-): ManagedAgentDiagnostics | undefined {
-  if (error instanceof FlowRunFailure && error.diagnostics !== undefined) {
-    return error.diagnostics;
-  }
-  return readManagedAgentDiagnostics(error) ?? agentDiagnostics;
-}
-
 class PrAgentReviewPublicationError extends Error {
   constructor(
     message: string,
@@ -188,6 +174,8 @@ export interface RunDependencies {
   readonly cwd?: string;
   readonly context?: GitHubContextSource;
   readonly registerCancellation?: typeof registerAsyncCancellation;
+  readonly createOctokit?: typeof createOctokit;
+  readonly runFlow?: typeof runFlow;
   readonly runManagedAgent?: typeof runManagedAgent;
 }
 
@@ -456,7 +444,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     );
 
     githubToken = setupGitHubToken();
-    octokit = createOctokit(githubToken);
+    octokit = (dependencies.createOctokit ?? createOctokit)(githubToken);
     if (managedPr === undefined) {
       process.env.GITHUB_TOKEN = githubToken;
       process.env.GH_TOKEN = githubToken;
@@ -552,7 +540,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       await checkHumanActor(octokit.rest, context);
       assertAgentNotCancelled();
       const settings = parseRepositorySettings(actionInputs);
-      const flowResult = await runFlow({
+      const flowResult = await (dependencies.runFlow ?? runFlow)({
         root: resolve(import.meta.dir, "../.."),
         flowId,
         settings,
@@ -814,10 +802,10 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
             })();
       annotateAgentDiagnostics(agentDiagnostics, diagnostic);
     }
-    const attachedDiagnostics = selectFailureDiagnostics(
-      error,
-      agentDiagnostics,
-    );
+    const attachedDiagnostics =
+      (error instanceof FlowRunFailure ? error.diagnostics : undefined) ??
+      readManagedAgentDiagnostics(error) ??
+      agentDiagnostics;
     if (attachedDiagnostics !== undefined) {
       publishAgentDiagnostics(attachedDiagnostics);
     } else if (
