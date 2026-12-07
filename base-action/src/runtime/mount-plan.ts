@@ -1,6 +1,6 @@
 import { realpathSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   dirname as posixDirname,
   isAbsolute as isPosixAbsolute,
@@ -9,7 +9,9 @@ import {
 
 const INVALID_MOUNT_PLAN = "Invalid isolated CLI mount plan";
 const SANDBOX_MOUNT_ROOT = "/agent";
-const MOUNT_SCOPES = ["head", "base", "review", "worktree"] as const;
+const MOUNT_SCOPES = ["head", "base", "review", "worktree", "ipc"] as const;
+const RESULT_IPC_SOURCE_NAME = "ipc";
+const RESULT_IPC_TARGET = "/agent/ipc";
 const SYSTEM_READ_ONLY_ROOTS = [
   "/usr",
   "/bin",
@@ -176,7 +178,8 @@ function isScope(value: unknown): value is IsolatedCliMountScope {
 /**
  * Validates task-scoped mount entries and returns an immutable plan. Sources
  * must be canonical directories strictly below taskRoot. Targets are virtual
- * Linux paths below /agent, and cwdTarget must exactly match one of them.
+ * Linux paths below /agent, and cwdTarget must exactly match one of them. The
+ * result IPC mount is restricted to taskRoot/ipc -> /agent/ipc.
  */
 export function resolveMountPlan(
   input: ResolveMountPlanInput,
@@ -255,8 +258,18 @@ export function resolveMountPlan(
   if (scopes.has("worktree") && mounts.length !== 1) invalidMountPlan();
   if (!scopes.has("worktree") && !scopes.has("head")) invalidMountPlan();
 
+  const ipcMount = mounts.find((mount) => mount.scope === "ipc");
+  if (
+    ipcMount !== undefined &&
+    (ipcMount.source !== join(taskRoot, RESULT_IPC_SOURCE_NAME) ||
+      ipcMount.target !== RESULT_IPC_TARGET)
+  ) {
+    invalidMountPlan();
+  }
+
   const cwdTarget = normalizedSandboxTarget(input.cwdTarget);
-  if (!targets.includes(cwdTarget)) invalidMountPlan();
+  if (!targets.includes(cwdTarget) || cwdTarget === RESULT_IPC_TARGET)
+    invalidMountPlan();
 
   return Object.freeze({
     taskRoot,

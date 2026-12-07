@@ -58,6 +58,10 @@ import {
   CODEX_GATEWAY_TOKEN_ENV,
   gatewayCliOptions,
 } from "./codex/gateway-config";
+import {
+  RESULT_IPC_MOUNT_TARGET,
+  RESULT_SOCKET_TARGET,
+} from "./flows/result-ipc";
 import { startResponsesGateway } from "./codex/responses-gateway";
 import { startClaudeMessagesGateway } from "./claude/messages-gateway";
 import {
@@ -546,6 +550,17 @@ function parseManagedOptions(
         "Managed runs do not support session resume",
       ),
     );
+  } else {
+    const ipcMounts = options.flow.mounts.filter(
+      (mount) => mount.scope === "ipc",
+    );
+    if (
+      ipcMounts.length !== 1 ||
+      ipcMounts[0]?.target !== RESULT_IPC_MOUNT_TARGET ||
+      options.flow.resultMcp.socketPath !== RESULT_SOCKET_TARGET
+    ) {
+      throw invalid("flow result IPC target is invalid");
+    }
   }
   rejectIfPresent(
     options.inputs,
