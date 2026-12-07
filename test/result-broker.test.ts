@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { createConnection } from "node:net";
+import { createConnection, type Socket } from "node:net";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,6 +57,61 @@ function callResult(response: JsonRpcResponse | undefined): {
   return responseResult(response) as ReturnType<typeof callResult>;
 }
 
+const TRUSTED_CONTEXT = {
+  trustedMainConnection: true,
+  turnId: "test-turn",
+  epoch: 1,
+} as const;
+
+function handle(handler: ResultJsonRpcHandler, request: unknown) {
+  return handler.handle(request, TRUSTED_CONTEXT);
+}
+async function connectSocket(socketPath: string): Promise<Socket> {
+  return await new Promise<Socket>((resolve, reject) => {
+    const socket = createConnection(socketPath);
+    const onError = (error: Error) => {
+      socket.destroy();
+      reject(error);
+    };
+    socket.once("connect", () => {
+      socket.off("error", onError);
+      socket.on("error", () => {});
+      resolve(socket);
+    });
+    socket.once("error", onError);
+  });
+}
+
+async function waitForSocketClose(socket: Socket): Promise<void> {
+  if (socket.destroyed) return;
+  await new Promise<void>((resolve) => socket.once("close", resolve));
+}
+
+async function requestOverSocket(
+  socket: Socket,
+  request: unknown,
+): Promise<JsonRpcResponse> {
+  return await new Promise<JsonRpcResponse>((resolve, reject) => {
+    let data = "";
+    const cleanup = () => {
+      socket.off("data", onData);
+      socket.off("error", onError);
+    };
+    const onError = (error: Error) => {
+      cleanup();
+      reject(error);
+    };
+    const onData = (chunk: Buffer) => {
+      data += chunk.toString("utf8");
+      if (!data.includes("\n")) return;
+      cleanup();
+      resolve(JSON.parse(data.trim()) as JsonRpcResponse);
+    };
+    socket.on("data", onData);
+    socket.once("error", onError);
+    socket.write(`${JSON.stringify(request)}\n`);
+  });
+}
 test("result JSON-RPC handler denies mutations without an authorizer", async () => {
   const draft = new ResultDraft({
     contract: commentReplyContract,
@@ -65,7 +120,7 @@ test("result JSON-RPC handler denies mutations without an authorizer", async () 
   });
   const handler = new ResultJsonRpcHandler(draft);
   const denied = callResult(
-    await handler.handle({
+    await handle(handler, {
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
@@ -86,16 +141,37 @@ test("result JSON-RPC handler denies mutations without an authorizer", async () 
   expect(denied.structuredContent.error?.code).toBe("forbidden");
   expect(draft.entryCount).toBe(0);
 });
+test("result mutations require the broker trust context even with an authorizer", async () => {
+  const { draft, handler } = fixture();
+  const denied = callResult(
+    await handler.handle({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: SUBMIT_RESULT_TOOL_NAME,
+        arguments: {
+          requestId: "no-context",
+          item: { kind: "reply", body: "must not be written" },
+        },
+      },
+    }),
+  );
+
+  expect(denied.isError).toBe(true);
+  expect(denied.structuredContent.error?.code).toBe("forbidden");
+  expect(draft.entryCount).toBe(0);
+});
 describe("result JSON-RPC handler", () => {
   test("advertises only submit_result and update_result", async () => {
     const { handler } = fixture();
-    const initialize = await handler.handle({
+    const initialize = await handle(handler, {
       jsonrpc: "2.0",
       id: 1,
       method: "initialize",
       params: {},
     });
-    const listed = await handler.handle({
+    const listed = await handle(handler, {
       jsonrpc: "2.0",
       id: 2,
       method: "tools/list",
@@ -117,7 +193,7 @@ describe("result JSON-RPC handler", () => {
 
   test("submits, replays, and updates by resultId", async () => {
     const { handler } = fixture();
-    const submit = await handler.handle({
+    const submit = await handle(handler, {
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
@@ -134,7 +210,7 @@ describe("result JSON-RPC handler", () => {
     expect(first.isError).toBe(false);
     expect(resultId).toBe("result-1");
 
-    const update = await handler.handle({
+    const update = await handle(handler, {
       jsonrpc: "2.0",
       id: 2,
       method: "tools/call",
@@ -157,7 +233,7 @@ describe("result JSON-RPC handler", () => {
   test("returns stable tool error codes without JSON-RPC crashes", async () => {
     const { handler } = fixture();
     const invalidItem = callResult(
-      await handler.handle({
+      await handle(handler, {
         jsonrpc: "2.0",
         id: 1,
         method: "tools/call",
@@ -168,7 +244,7 @@ describe("result JSON-RPC handler", () => {
       }),
     );
     const forbidden = callResult(
-      await handler.handle({
+      await handle(handler, {
         jsonrpc: "2.0",
         id: 2,
         method: "tools/call",
@@ -186,7 +262,7 @@ describe("result JSON-RPC handler", () => {
     const malformed = JSON.parse(
       (await handleJsonRpcLine(handler, "{bad"))!,
     ) as JsonRpcResponse;
-    const unknown = await handler.handle({
+    const unknown = await handle(handler, {
       jsonrpc: "2.0",
       id: 3,
       method: "unknown",
@@ -206,39 +282,80 @@ describe("result JSON-RPC handler", () => {
 });
 
 test.skipIf(process.platform === "win32")(
-  "Unix socket broker serves newline-delimited JSON-RPC and cleans up",
+  "Unix socket broker requires and consumes one trusted connection window",
   async () => {
     const root = mkdtempSync(join(tmpdir(), "result-broker-"));
     roots.push(root);
     const socketPath = join(root, "result.sock");
-    const { handler } = fixture();
+    const { draft, handler } = fixture();
     const broker = new ResultUnixSocketBroker({ socketPath, handler });
     await broker.start();
 
-    const response = await new Promise<JsonRpcResponse>((resolve, reject) => {
-      const socket = createConnection(socketPath);
-      let data = "";
-      socket.once("error", reject);
-      socket.on("data", (chunk) => {
-        data += chunk.toString("utf8");
-        if (!data.includes("\n")) return;
-        socket.destroy();
-        resolve(JSON.parse(data.trim()) as JsonRpcResponse);
-      });
-      socket.once("connect", () => {
-        socket.write(
-          `${JSON.stringify({
-            jsonrpc: "2.0",
-            id: 7,
-            method: "tools/list",
-          })}\n`,
-        );
-      });
-    });
+    const rejectedBeforeWindow = await connectSocket(socketPath);
+    rejectedBeforeWindow.write(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: 0,
+        method: "tools/call",
+        params: {
+          name: SUBMIT_RESULT_TOOL_NAME,
+          arguments: {
+            requestId: "forged-direct",
+            item: { kind: "reply", body: "must not be written" },
+          },
+          _meta: { "x-codex-turn-metadata": { thread_source: "user" } },
+        },
+      })}\n`,
+    );
+    await waitForSocketClose(rejectedBeforeWindow);
+    expect(draft.entryCount).toBe(0);
 
+    const firstLease = broker.openTrustedConnectionWindow("turn-1");
+    const first = await connectSocket(socketPath);
+    const firstResponse = await requestOverSocket(first, {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: SUBMIT_RESULT_TOOL_NAME,
+        arguments: {
+          requestId: "trusted",
+          item: { kind: "reply", body: "trusted result" },
+        },
+        _meta: { "x-codex-turn-metadata": { thread_source: "user" } },
+      },
+    });
+    expect(callResult(firstResponse).isError).toBe(false);
+    expect(draft.entryCount).toBe(1);
+
+    const second = await connectSocket(socketPath);
+    await waitForSocketClose(second);
+    expect(draft.entryCount).toBe(1);
+    expect(() => broker.openTrustedConnectionWindow("turn-2")).toThrow(
+      "still active",
+    );
+
+    first.destroy();
+    expect(await broker.waitForIdle()).toBe(true);
+
+    const rejectedAfterDisconnect = await connectSocket(socketPath);
+    await waitForSocketClose(rejectedAfterDisconnect);
+    expect(draft.entryCount).toBe(1);
+
+    const secondLease = broker.openTrustedConnectionWindow("turn-2");
+    expect(secondLease.epoch).toBeGreaterThan(firstLease.epoch);
+    const resumed = await connectSocket(socketPath);
+    const resumedResponse = await requestOverSocket(resumed, {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/list",
+    });
     expect(
-      (responseResult(response) as { tools: unknown[] }).tools,
+      (responseResult(resumedResponse) as { tools: unknown[] }).tools,
     ).toHaveLength(2);
+
+    resumed.destroy();
+    expect(await broker.waitForIdle()).toBe(true);
     await broker.close();
     expect(existsSync(socketPath)).toBe(false);
   },
@@ -268,7 +385,8 @@ test("Codex result authorization requires trusted outer user metadata", async ()
   });
 
   const allowed = callResult(
-    await handler.handle(
+    await handle(
+      handler,
       request(1, {
         _meta: {
           "x-codex-turn-metadata": { thread_source: "user" },
@@ -309,7 +427,7 @@ test("Codex result authorization requires trusted outer user metadata", async ()
   ];
 
   for (const deniedRequest of deniedRequests) {
-    const denied = callResult(await handler.handle(deniedRequest));
+    const denied = callResult(await handle(handler, deniedRequest));
     expect(denied.isError).toBe(true);
     expect(denied.structuredContent.error?.code).toBe("forbidden");
   }
@@ -325,11 +443,11 @@ test("Codex result authorization accepts only the user thread source", () => {
     method: "tools/call",
     params: { _meta: metadata },
   });
+  const authorize = (metadata: unknown) =>
+    allowCodexMainResultCaller(request(metadata), TRUSTED_CONTEXT);
 
   expect(
-    allowCodexMainResultCaller(
-      request({ "x-codex-turn-metadata": { thread_source: "user" } }),
-    ),
+    authorize({ "x-codex-turn-metadata": { thread_source: "user" } }),
   ).toBe(true);
   for (const metadata of [
     undefined,
@@ -341,7 +459,7 @@ test("Codex result authorization accepts only the user thread source", () => {
     { "x-codex-turn-metadata": { thread_source: 1 } },
     { thread_source: "user" },
   ]) {
-    expect(allowCodexMainResultCaller(request(metadata))).toBe(false);
+    expect(authorize(metadata)).toBe(false);
   }
 });
 
@@ -358,6 +476,10 @@ test("Claude and CodeBuddy do not inspect model-supplied thread metadata", () =>
     },
   };
 
-  expect(createResultCallerAuthorizer("claude")(request)).toBe(true);
-  expect(createResultCallerAuthorizer("codebuddy")(request)).toBe(true);
+  expect(createResultCallerAuthorizer("claude")(request, TRUSTED_CONTEXT)).toBe(
+    true,
+  );
+  expect(
+    createResultCallerAuthorizer("codebuddy")(request, TRUSTED_CONTEXT),
+  ).toBe(true);
 });

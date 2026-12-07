@@ -494,6 +494,7 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
       ...(resume === undefined ? {} : { resume }),
     });
     let broker: ResultUnixSocketBroker | undefined;
+    let turnIndex = 0;
 
     const runTurn = async (
       resume:
@@ -511,6 +512,13 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
           );
         }
       }
+      if (broker === undefined) {
+        throw new FlowRuntimeError("The result broker is not initialized");
+      }
+      turnIndex += 1;
+      broker.openTrustedConnectionWindow(
+        `${resume === undefined ? "initial" : "resume"}-${turnIndex}`,
+      );
       const outcome = await (options.runManaged ?? runManagedAgent)({
         backend: plan.backend,
         inputs: options.inputs,
