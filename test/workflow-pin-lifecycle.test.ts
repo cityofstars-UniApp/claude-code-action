@@ -5,28 +5,42 @@ import { join } from "node:path";
 import { YAML } from "bun";
 
 const root = join(import.meta.dir, "..");
-const actionWorkflows = [
+const requiredActionWorkflows = [
   ".github/workflows/claude.yml",
   ".github/workflows/claude-review.yml",
   ".github/workflows/agent-run.yml",
 ] as const;
-const callerFiles = ["examples/agent-run.yml"] as const;
 const repositoryReference = "cityofstars-UniApp/claude-code-action";
+const repositoryReferenceLower = repositoryReference.toLowerCase();
 const actionRefPattern =
-  /^cityofstars-UniApp\/claude-code-action@([0-9a-f]{40})$/;
+  /^cityofstars-UniApp\/claude-code-action@([0-9a-f]{40})$/i;
 const callerRefPattern =
-  /^cityofstars-UniApp\/claude-code-action\/\.github\/workflows\/agent-run\.yml@([0-9a-f]{40})$/;
-const pinOnlyFiles = new Set([
-  ".github/workflows/agent-run.yml",
-  ".github/workflows/claude-review.yml",
-  ".github/workflows/claude.yml",
-  "docs/workflows/agent-run.md",
-  "docs/workflows/claude-review.md",
-  "docs/workflows/claude.md",
-]);
+  /^cityofstars-UniApp\/claude-code-action\/\.github\/workflows\/[^@\s]+@([0-9a-f]{40})$/i;
+const actionPinPlaceholder = "cityofstars-UniApp/claude-code-action@<PIN>";
+const docPinPattern = /@[0-9a-f]{40}\b/gi;
+
+interface PinReference {
+  readonly kind: "action" | "caller";
+  readonly pin: string;
+  readonly value: string;
+}
 
 function read(relativePath: string): string {
   return readFileSync(join(root, relativePath), "utf8");
+}
+
+function git(args: string[], encoding: "utf8" | "buffer" = "utf8"): string {
+  return execFileSync("git", args, {
+    cwd: root,
+    encoding,
+    stdio: ["ignore", "pipe", "pipe"],
+  }).toString();
+}
+
+function trackedYamlFiles(): string[] {
+  return git(["ls-files", "-z", "--", "*.yml", "*.yaml"])
+    .split("\0")
+    .filter(Boolean);
 }
 
 function usesValues(value: unknown): string[] {
@@ -39,67 +53,97 @@ function usesValues(value: unknown): string[] {
   ];
 }
 
-function repositoryRefs(source: string): string[] {
-  return usesValues(YAML.parse(source)).filter((value) =>
-    value.startsWith(repositoryReference),
+function isSameRepository(value: string): boolean {
+  const normalized = value.toLowerCase();
+  return (
+    normalized === repositoryReferenceLower ||
+    normalized.startsWith(`${repositoryReferenceLower}@`) ||
+    normalized.startsWith(`${repositoryReferenceLower}/`)
   );
 }
 
+function classifyReference(value: string): PinReference {
+  const action = actionRefPattern.exec(value);
+  if (action !== null) return { kind: "action", pin: action[1]!, value };
+  const caller = callerRefPattern.exec(value);
+  if (caller !== null) return { kind: "caller", pin: caller[1]!, value };
+  throw new Error(`mutable or invalid same-repository reference: ${value}`);
+}
+
+function pinReferences(source: string): PinReference[] {
+  return usesValues(YAML.parse(source))
+    .filter(isSameRepository)
+    .map(classifyReference);
+}
+
 function actionPins(source: string): string[] {
-  const refs = repositoryRefs(source);
+  const refs = pinReferences(source).filter(({ kind }) => kind === "action");
   expect(refs.length).toBeGreaterThan(0);
-  return refs.map((value) => {
-    const match = actionRefPattern.exec(value);
-    if (match === null) {
-      throw new Error(`mutable or invalid Action reference: ${value}`);
-    }
-    return match[1]!;
-  });
+  return refs.map(({ pin }) => pin);
 }
 
-function callerPins(source: string): string[] {
-  const refs = repositoryRefs(source);
-  expect(refs.length).toBeGreaterThan(0);
-  return refs.map((value) => {
-    const match = callerRefPattern.exec(value);
-    if (match === null) {
-      throw new Error(
-        `mutable or invalid reusable workflow reference: ${value}`,
-      );
-    }
-    return match[1]!;
-  });
+function onePin(kind: PinReference["kind"]): string {
+  const all = trackedYamlFiles().flatMap((file) =>
+    pinReferences(read(file))
+      .filter((reference) => reference.kind === kind)
+      .map(({ pin }) => pin),
+  );
+  expect(all.length).toBeGreaterThan(0);
+  expect(new Set(all.map((pin) => pin.toLowerCase())).size).toBe(1);
+  return all[0]!.toLowerCase();
 }
 
-function git(args: string[]): string {
-  return execFileSync("git", args, {
-    cwd: root,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
+function normalizedPinYaml(source: string): unknown {
+  const parsed = YAML.parse(source) as unknown;
+  const visit = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(visit);
+    if (typeof value !== "object" || value === null) return value;
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, entry]) => [
+        key,
+        key === "uses" && typeof entry === "string" && isSameRepository(entry)
+          ? classifyReference(entry).kind === "action"
+            ? actionPinPlaceholder
+            : entry.replace(/@[0-9a-f]{40}$/i, "@<PIN>")
+          : visit(entry),
+      ]),
+    );
+  };
+  return visit(parsed);
 }
 
-function oneActionPin(): string {
-  const all = actionWorkflows.flatMap((file) => actionPins(read(file)));
-  expect(new Set(all).size).toBe(1);
-  return all[0]!;
+function normalizedDocPins(source: string): string {
+  return source.replace(docPinPattern, "@<PIN>");
 }
 
-test("rejects mutable Action and reusable workflow references", () => {
+test("rejects case-insensitive mixed SHA, branch, and tag references", () => {
   expect(() =>
-    actionPins(
-      "steps:\n  - uses: cityofstars-UniApp/claude-code-action@codex\n",
+    pinReferences(
+      [
+        "steps:",
+        "  - uses: cityofstars-UniApp/claude-code-action@2ad1fa4c0c8262611db601323587411ff2ea7261",
+        "  - uses: CityOfStars-UniApp/Claude-Code-Action@CoDeX",
+      ].join("\n"),
     ),
-  ).toThrow("mutable or invalid Action reference");
+  ).toThrow("mutable or invalid same-repository reference");
   expect(() =>
-    callerPins(
-      "jobs:\n  agent:\n    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@codex\n",
+    pinReferences(
+      [
+        "jobs:",
+        "  agent:",
+        "    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@2ad1fa4c0c8262611db601323587411ff2ea7261",
+        "  other:",
+        "    uses: CITYOFSTARS-UNIAPP/CLAUDE-CODE-ACTION/.github/workflows/agent-run.yml@ReLeAsE",
+      ].join("\n"),
     ),
-  ).toThrow("mutable or invalid reusable workflow reference");
+  ).toThrow("mutable or invalid same-repository reference");
 });
 
-test("all published Action entry points use one full runtime commit", () => {
-  const runtimePin = oneActionPin();
+test("all tracked workflow and caller Action uses share one runtime commit", () => {
+  const runtimePin = onePin("action");
+  for (const file of requiredActionWorkflows) {
+    expect(actionPins(read(file)), file).not.toHaveLength(0);
+  }
   expect(runtimePin).toMatch(/^[0-9a-f]{40}$/);
   expect(() => git(["cat-file", "-e", `${runtimePin}^{commit}`])).not.toThrow();
   for (const required of [
@@ -117,16 +161,14 @@ test("all published Action entry points use one full runtime commit", () => {
   }
 });
 
-test("the reusable workflow revision binds its Action steps to the runtime", () => {
-  const runtimePin = oneActionPin();
-  const workflowPins = callerFiles.flatMap((file) => callerPins(read(file)));
-  expect(new Set(workflowPins).size).toBe(1);
-  const workflowPin = workflowPins[0]!;
+test("the reusable workflow revision is pin-only and binds its Action steps", () => {
+  const runtimePin = onePin("action");
+  const workflowPin = onePin("caller");
   expect(workflowPin).toMatch(/^[0-9a-f]{40}$/);
   expect(() =>
     git(["cat-file", "-e", `${workflowPin}^{commit}`]),
   ).not.toThrow();
-  expect(git(["rev-list", "--parents", "-n", "1", workflowPin])).toBe(
+  expect(git(["rev-list", "--parents", "-n", "1", workflowPin]).trim()).toBe(
     `${workflowPin} ${runtimePin}`,
   );
 
@@ -140,13 +182,34 @@ test("the reusable workflow revision binds its Action steps to the runtime", () 
     .split("\n")
     .filter(Boolean)
     .sort();
-  expect(changed).toEqual([...pinOnlyFiles].sort());
-});
+  const changedYaml = changed.filter((path) => /\.ya?ml$/i.test(path));
+  const expectedDocs = changedYaml
+    .filter((path) => path.startsWith(".github/workflows/"))
+    .map((path) =>
+      path
+        .replace(".github/workflows/", "docs/workflows/")
+        .replace(/\.ya?ml$/, ".md"),
+    );
+  expect(changed).toEqual([...changedYaml, ...expectedDocs].sort());
 
-test("every reusable caller uses the reviewed workflow revision", () => {
-  const workflowPins = callerFiles.flatMap((file) => callerPins(read(file)));
-  expect(new Set(workflowPins).size).toBe(1);
-  expect(workflowPins[0]).toMatch(/^[0-9a-f]{40}$/);
+  for (const path of changedYaml) {
+    const before = git(["show", `${runtimePin}:${path}`]);
+    const after = git(["show", `${workflowPin}:${path}`]);
+    expect(normalizedPinYaml(after), `${path} changed beyond pin SHA`).toEqual(
+      normalizedPinYaml(before),
+    );
+    expect(
+      new Set(actionPins(after)),
+      `${path} contains a stale Action pin`,
+    ).toEqual(new Set([runtimePin]));
+  }
+  for (const path of expectedDocs) {
+    const before = git(["show", `${runtimePin}:${path}`]);
+    const after = git(["show", `${workflowPin}:${path}`]);
+    expect(normalizedDocPins(after), `${path} changed beyond pin SHA`).toBe(
+      normalizedDocPins(before),
+    );
+  }
 });
 
 test("pin-object checks run with full Git history", () => {
@@ -163,7 +226,7 @@ test("pin-object checks run with full Git history", () => {
       >;
     };
     const checkout = workflow.jobs?.[jobId]?.steps?.find((step) =>
-      step.uses?.startsWith("actions/checkout@"),
+      step.uses?.toLowerCase().startsWith("actions/checkout@"),
     );
     expect(checkout?.with?.["fetch-depth"], file).toBe(0);
   }
