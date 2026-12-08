@@ -23,7 +23,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Run managed agent
-        uses: cityofstars-UniApp/claude-code-action@c97c2aabcd6ca75b25ab77762642dd0a17f41cb2
+        uses: cityofstars-UniApp/claude-code-action@27108545e95d256fcea5fc9fbc706d924adac5bd
         with:
           agent_backend: ${{ vars.AGENT_BACKEND || 'codex' }}
           prompt: ${{ inputs.prompt }}
