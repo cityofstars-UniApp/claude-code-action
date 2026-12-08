@@ -23,6 +23,7 @@ describe("flow registry", () => {
     expect(FLOW_REGISTRATIONS.map(({ id }) => id)).toEqual([
       "comment",
       "pr-review",
+      "pr-review-multi",
     ]);
     for (const backend of BACKEND_REGISTRATIONS) {
       expect(backend.tools.map(({ capability }) => capability)).toEqual([

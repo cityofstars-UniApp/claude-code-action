@@ -101,6 +101,13 @@ export const FLOW_REGISTRATIONS: readonly FlowRegistration[] = freezeEntries([
     description:
       "Reviews a pull request head and its diff, with optional native subagent delegation.",
   },
+  {
+    id: "pr-review-multi",
+    configPath: "config/flows/pr-review-multi.yml",
+    readOnly: true,
+    description:
+      "Runs the host-owned Router, specialist, Normalizer, and Judge review pipeline.",
+  },
 ]);
 
 export const PROMPT_REGISTRATIONS: readonly ResourceRegistration[] =

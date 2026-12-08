@@ -10,6 +10,7 @@ import {
   RESULT_IPC_MOUNT_TARGET,
   RESULT_IPC_SCOPE,
 } from "./result-ipc-contract";
+import { CONTEXT_MOUNT_SCOPE } from "./context-mount";
 import {
   isProtectedMountPath,
   mountProtectedPaths,
@@ -22,6 +23,7 @@ const MOUNT_SCOPES = [
   "base",
   "review",
   "worktree",
+  CONTEXT_MOUNT_SCOPE,
   RESULT_IPC_SCOPE,
 ] as const;
 export type IsolatedCliMountScope = (typeof MOUNT_SCOPES)[number];
@@ -37,6 +39,8 @@ export interface ResolveMountPlanInput {
   readonly taskRoot: string;
   readonly mounts: readonly IsolatedCliMount[];
   readonly cwdTarget: string;
+  /** Fixed, host-owned read-only roots outside the per-stage task root. */
+  readonly sharedRoots?: readonly string[];
 }
 
 export interface ResolveMountPlanOptions {
@@ -143,6 +147,16 @@ export function resolveMountPlan(
   const taskRoot = canonicalDirectory(input.taskRoot);
   if (taskRoot === resolve("/")) invalidMountPlan();
 
+  const rawSharedRoots = input.sharedRoots ?? [];
+  if (
+    !Array.isArray(rawSharedRoots) ||
+    rawSharedRoots.length > 8 ||
+    rawSharedRoots.some((path) => typeof path !== "string")
+  ) {
+    invalidMountPlan();
+  }
+  const sharedRoots = rawSharedRoots.map((path) => canonicalDirectory(path));
+
   if (
     typeof options !== "object" ||
     options === null ||
@@ -158,6 +172,15 @@ export function resolveMountPlan(
     return invalidMountPlan();
   }
   if (isProtectedMountPath(taskRoot, protectedPaths)) invalidMountPlan();
+  if (
+    new Set(sharedRoots).size !== sharedRoots.length ||
+    sharedRoots.some(
+      (root) =>
+        overlaps(root, taskRoot) || isProtectedMountPath(root, protectedPaths),
+    )
+  ) {
+    invalidMountPlan();
+  }
 
   if (!Array.isArray(input.mounts) || input.mounts.length === 0)
     return invalidMountPlan();
@@ -185,7 +208,11 @@ export function resolveMountPlan(
     if (rawMount.readOnly !== expectedReadOnly) invalidMountPlan();
 
     const source = canonicalDirectory(rawMount.source);
-    if (!isWithin(taskRoot, source)) invalidMountPlan();
+    const inTaskRoot = isWithin(taskRoot, source);
+    const inSharedRoot = sharedRoots.some(
+      (root) => source === root || isWithin(root, source),
+    );
+    if (!inTaskRoot && !inSharedRoot) invalidMountPlan();
     if (isProtectedMountPath(source, protectedPaths)) invalidMountPlan();
     if (sources.some((existing) => overlaps(existing, source)))
       invalidMountPlan();
@@ -211,7 +238,9 @@ export function resolveMountPlan(
     if (
       mounts.some(
         (mount) =>
-          mount.scope !== "worktree" && mount.scope !== RESULT_IPC_SCOPE,
+          mount.scope !== "worktree" &&
+          mount.scope !== RESULT_IPC_SCOPE &&
+          mount.scope !== CONTEXT_MOUNT_SCOPE,
       )
     ) {
       invalidMountPlan();
@@ -230,7 +259,11 @@ export function resolveMountPlan(
   }
 
   const cwdTarget = normalizedSandboxTarget(input.cwdTarget);
-  if (!targets.includes(cwdTarget) || cwdTarget === RESULT_IPC_MOUNT_TARGET)
+  if (
+    !targets.includes(cwdTarget) ||
+    cwdTarget === RESULT_IPC_MOUNT_TARGET ||
+    cwdTarget === "/agent/context"
+  )
     invalidMountPlan();
 
   return Object.freeze({

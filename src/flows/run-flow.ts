@@ -40,14 +40,17 @@ import {
   ResultUnixSocketBroker,
   createResultCallerAuthorizer,
 } from "../mcp/result-broker";
-import type { FinalizedResult } from "../mcp/result-draft";
 import {
   resolveResultPublicationPlan,
   type ResultPublicationCapabilities,
-  type ResultDraftHandle,
 } from "./result-publication";
 import { prepareResources, type ResourceInstallPlan } from "./resources";
 import { createResultIpcLease, type ResultIpcLease } from "./result-ipc";
+import { executeDraft } from "./stage-result";
+import { PrReviewMultiFailure, runPrReviewMulti } from "./pr-review-multi";
+import { isolateTargetConfiguration } from "./target-isolation";
+
+export { isolateTargetConfiguration } from "./target-isolation";
 import type { FlowId, RepositorySettings } from "./schema";
 
 export interface RunFlowOptions {
@@ -289,21 +292,6 @@ function taskPrompt(
   return `${resources.promptText.trim()}\n\n---\n\n${header}`;
 }
 
-export async function isolateTargetConfiguration(
-  path: string | undefined,
-): Promise<void> {
-  if (!path) return;
-  for (const name of [
-    ".codex",
-    ".claude",
-    ".codebuddy",
-    ".agents",
-    ".mcp.json",
-  ]) {
-    await rm(join(path, name), { recursive: true, force: true });
-  }
-}
-
 async function writeProjectFiles(
   headPath: string,
   resources: ResourceInstallPlan,
@@ -328,62 +316,6 @@ function homeFiles(
   }));
 }
 
-async function executeDraft(
-  draft: ResultDraftHandle,
-  runTurn: (
-    resume:
-      | {
-          readonly backend: "codex" | "claude" | "codebuddy";
-          readonly id: string;
-        }
-      | undefined,
-  ) => Promise<ManagedAgentOutcome>,
-  signal: AbortSignal,
-): Promise<{
-  readonly finalized: FinalizedResult<unknown, unknown>;
-  readonly outcome: ManagedAgentOutcome;
-  readonly resumeCount: 0 | 1;
-}> {
-  const first = await runTurn(undefined);
-  if (first.status !== "success") {
-    throw new FlowRuntimeError("The managed CLI did not complete successfully");
-  }
-  try {
-    return {
-      finalized: await draft.finalize(),
-      outcome: first,
-      resumeCount: 0,
-    };
-  } catch (error) {
-    if (!first.session || !isMissingOrInvalidDraft(error)) throw error;
-  }
-  signal.throwIfAborted();
-  if (!first.session) {
-    throw new FlowRuntimeError(
-      "The managed CLI did not return a resumable session",
-    );
-  }
-  const resumed = await runTurn(first.session);
-  if (resumed.status !== "success") {
-    throw new FlowRuntimeError(
-      "The managed resume turn did not complete successfully",
-    );
-  }
-  return {
-    finalized: await draft.finalize(),
-    outcome: resumed,
-    resumeCount: 1,
-  };
-}
-
-function isMissingOrInvalidDraft(error: unknown): boolean {
-  if (typeof error !== "object" || error === null || !("code" in error)) {
-    return false;
-  }
-  const code = (error as { code?: unknown }).code;
-  return code === "missing-result" || code === "invalid-item";
-}
-
 export function createFlowDeadlineSignal(
   parent: AbortSignal,
   timeoutSeconds: number,
@@ -398,6 +330,42 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
     flowId: options.flowId,
     settings: options.settings,
   });
+  if (plan.flowId === "pr-review-multi") {
+    try {
+      return await runPrReviewMulti({
+        root: options.root,
+        plan,
+        settings: options.settings,
+        inputs: options.inputs,
+        context: options.context,
+        octokit: options.octokit,
+        githubToken: options.githubToken,
+        cwd: options.cwd,
+        tempRoot: options.tempRoot,
+        signal: options.signal,
+        ...(options.runManaged === undefined
+          ? {}
+          : { runManaged: options.runManaged }),
+      });
+    } catch (error) {
+      if (error instanceof PrReviewMultiFailure) {
+        throw new FlowRunFailure(
+          error.message,
+          error.agentOutcome,
+          error.diagnostics,
+          { cause: error },
+        );
+      }
+      throw error;
+    }
+  }
+  return await runSingleFlow(options, plan);
+}
+
+async function runSingleFlow(
+  options: RunFlowOptions,
+  plan: ExecutionPlan,
+): Promise<FlowRunResult> {
   if (plan.scope.some(({ scope }) => scope === "worktree")) {
     throw new FlowRuntimeError("Code-changing flows are not enabled in v1");
   }

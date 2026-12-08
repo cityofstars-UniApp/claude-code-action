@@ -12,6 +12,10 @@ import {
   RESULT_IPC_MOUNT_TARGET,
   RESULT_IPC_SCOPE,
 } from "../src/runtime/result-ipc-contract";
+import {
+  CONTEXT_MOUNT_SCOPE,
+  CONTEXT_MOUNT_TARGET,
+} from "../src/runtime/context-mount";
 
 const roots: string[] = [];
 
@@ -26,7 +30,14 @@ function fixture(): { root: string; taskRoot: string } {
   roots.push(root);
   const taskRoot = join(root, "task");
   mkdirSync(taskRoot);
-  for (const scope of ["head", "base", "review", "worktree", "ipc"] as const) {
+  for (const scope of [
+    "head",
+    "base",
+    "review",
+    "worktree",
+    "context",
+    "ipc",
+  ] as const) {
     mkdirSync(join(taskRoot, scope));
   }
   return { root, taskRoot };
@@ -74,6 +85,71 @@ test("resolves immutable read-only head, base and review mounts", () => {
     "/agent/head",
     "/agent/review",
   ]);
+});
+
+test("mounts shared snapshot and context roots into an isolated stage root", () => {
+  const { root, taskRoot } = fixture();
+  const snapshotRoot = join(root, "snapshot");
+  const contextRoot = join(root, "context");
+  mkdirSync(join(snapshotRoot, "workspace"), { recursive: true });
+  mkdirSync(join(snapshotRoot, "review"), { recursive: true });
+  mkdirSync(contextRoot);
+  const plan = resolveMountPlan({
+    taskRoot,
+    cwdTarget: "/agent/workspace",
+    sharedRoots: [snapshotRoot, contextRoot],
+    mounts: [
+      {
+        scope: "head",
+        source: join(snapshotRoot, "workspace"),
+        target: "/agent/workspace",
+        readOnly: true,
+      },
+      {
+        scope: "review",
+        source: join(snapshotRoot, "review"),
+        target: "/agent/review",
+        readOnly: true,
+      },
+      {
+        scope: CONTEXT_MOUNT_SCOPE,
+        source: contextRoot,
+        target: CONTEXT_MOUNT_TARGET,
+        readOnly: true,
+      },
+      mount(RESULT_IPC_SCOPE, join(taskRoot, "ipc")),
+    ],
+  });
+  expect(plan.mounts.map(({ scope, target }) => ({ scope, target }))).toEqual([
+    { scope: "head", target: "/agent/workspace" },
+    { scope: "review", target: "/agent/review" },
+    { scope: CONTEXT_MOUNT_SCOPE, target: CONTEXT_MOUNT_TARGET },
+    { scope: RESULT_IPC_SCOPE, target: RESULT_IPC_MOUNT_TARGET },
+  ]);
+});
+
+test("rejects shared sources outside declared roots and overlapping shared roots", () => {
+  const { root, taskRoot } = fixture();
+  const snapshotRoot = join(root, "snapshot");
+  const outside = join(root, "outside");
+  mkdirSync(snapshotRoot);
+  mkdirSync(outside);
+  expect(() =>
+    resolveMountPlan({
+      taskRoot,
+      cwdTarget: "/agent/head",
+      sharedRoots: [snapshotRoot],
+      mounts: [mount("head", outside)],
+    }),
+  ).toThrow("Invalid isolated CLI mount plan");
+  expect(() =>
+    resolveMountPlan({
+      taskRoot,
+      cwdTarget: "/agent/head",
+      sharedRoots: [root],
+      mounts: [mount("head", join(taskRoot, "head"))],
+    }),
+  ).toThrow("Invalid isolated CLI mount plan");
 });
 
 test("accepts one writable worktree mount", () => {
