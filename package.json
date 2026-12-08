@@ -5,6 +5,7 @@
   "scripts": {
     "docs:generate": "bun scripts/generate-docs.ts",
     "docs:check": "bun scripts/generate-docs.ts check",
+    "acceptance:pr-review-multi-codebuddy": "bun scripts/acceptance/pr-review-multi-codebuddy.ts",
     "vars:configure": "bun scripts/configure-github-variables.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
