@@ -105,39 +105,68 @@ function callerReferences(source: string): PinReference[] {
   return pinReferences(source).filter(({ kind }) => kind === "caller");
 }
 
+function localWorkflowReferences(source: string): string[] {
+  return usesValues(YAML.parse(source)).filter((value) =>
+    /^\.\/\.github\/workflows\/[^@\s]+$/.test(value),
+  );
+}
+
 function validateReusableCallers(
   source: string,
   runtimePin: string,
   readWorkflow: (pin: string, workflowPath: string) => string,
+  readLocalWorkflow: (workflowPath: string) => string,
+  localContext = "worktree",
   visited = new Set<string>(),
 ): void {
-  for (const caller of callerReferences(source)) {
-    const key = `${caller.pin}:${caller.workflowPath}`;
-    if (visited.has(key)) continue;
+  const validateTarget = (
+    target: string,
+    label: string,
+    nextReadLocalWorkflow: (workflowPath: string) => string,
+    nextLocalContext: string,
+  ) => {
+    const key = `${nextLocalContext}:${label}`;
+    if (visited.has(key)) return;
     visited.add(key);
-    const target = readWorkflow(caller.pin, caller.workflowPath!);
     const parsed = YAML.parse(target) as { on?: { workflow_call?: unknown } };
     if (parsed.on?.workflow_call === undefined) {
       throw new Error(
-        `same-repository caller is not a reusable workflow: ${caller.value}`,
+        `same-repository caller is not a reusable workflow: ${label}`,
       );
     }
     const references = pinReferences(target);
     const actions = references.filter(({ kind }) => kind === "action");
-    const nestedCallers = references.filter(({ kind }) => kind === "caller");
-    if (actions.length === 0 && nestedCallers.length === 0) {
-      throw new Error(
-        `reusable workflow has no managed Action or nested caller: ${caller.workflowPath}`,
-      );
-    }
     for (const action of actions) {
       if (action.pin.toLowerCase() !== runtimePin.toLowerCase()) {
         throw new Error(
-          `reusable workflow contains a stale Action pin: ${caller.workflowPath}`,
+          `reusable workflow contains a stale Action pin: ${label}`,
         );
       }
     }
-    validateReusableCallers(target, runtimePin, readWorkflow, visited);
+    validateReusableCallers(
+      target,
+      runtimePin,
+      readWorkflow,
+      nextReadLocalWorkflow,
+      nextLocalContext,
+      visited,
+    );
+  };
+
+  for (const caller of callerReferences(source)) {
+    const target = readWorkflow(caller.pin, caller.workflowPath!);
+    validateTarget(
+      target,
+      caller.workflowPath!,
+      (workflowPath) => readWorkflow(caller.pin, workflowPath),
+      `${caller.pin}:${caller.workflowPath}`,
+    );
+  }
+  for (const workflowPath of localWorkflowReferences(source)) {
+    const key = `${localContext}:${workflowPath}`;
+    if (visited.has(key)) continue;
+    const target = readLocalWorkflow(workflowPath);
+    validateTarget(target, workflowPath, readLocalWorkflow, localContext);
   }
 }
 
@@ -222,8 +251,16 @@ test("the reusable workflow revision is pin-only and binds its Action steps", ()
 
   const readWorkflow = (pin: string, workflowPath: string) =>
     git(["show", `${pin}:${workflowPath}`]);
+  const visited = new Set<string>();
   for (const file of trackedYamlFiles()) {
-    validateReusableCallers(read(file), runtimePin, readWorkflow);
+    validateReusableCallers(
+      read(file),
+      runtimePin,
+      readWorkflow,
+      read,
+      "worktree",
+      visited,
+    );
   }
 
   const changed = git(["diff", "--name-only", `${runtimePin}..${workflowPin}`])
@@ -279,8 +316,40 @@ test("recursively rejects a stale Action pin in another reusable workflow", () =
     "      - uses: cityofstars-UniApp/claude-code-action@ffffffffffffffffffffffffffffffffffffffff",
   ].join("\n");
   expect(() =>
-    validateReusableCallers(caller, runtimePin, () => target),
+    validateReusableCallers(
+      caller,
+      runtimePin,
+      () => target,
+      () => target,
+    ),
   ).toThrow("reusable workflow contains a stale Action pin");
+});
+
+test("recursively validates local reusable workflow references", () => {
+  const runtimePin = onePin("action");
+  const caller = [
+    "on:",
+    "  workflow_call:",
+    "jobs:",
+    "  delegated:",
+    "    uses: ./.github/workflows/other.yml",
+  ].join("\n");
+  const target = [
+    "on:",
+    "  workflow_call:",
+    "jobs:",
+    "  agent:",
+    "    steps:",
+    "      - uses: cityofstars-UniApp/claude-code-action@CoDeX",
+  ].join("\n");
+  expect(() =>
+    validateReusableCallers(
+      caller,
+      runtimePin,
+      () => target,
+      () => target,
+    ),
+  ).toThrow("mutable or invalid same-repository reference");
 });
 
 test("pin-object checks run with full Git history", () => {
