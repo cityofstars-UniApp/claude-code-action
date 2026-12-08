@@ -22,6 +22,7 @@ import {
 import { RESULT_SOCKET_TARGET } from "../base-action/src/runtime/result-ipc-contract";
 import { REPOSITORY_SETTING_INPUTS } from "../src/flows/settings";
 import { agentCliArguments } from "../base-action/src/backends/cli-stream";
+import { workspaceToolsMcpArguments } from "../src/managed-agent";
 import {
   RESULT_MCP_SERVER_ID,
   qualifiedResultToolNames,
@@ -200,20 +201,63 @@ export const flowDocsBlocks = {
   "result-mcp-contract": renderResultMcpContract,
 };
 export function renderFlowCliCommands(): string {
+  const runtime = "/agent/runtime";
   const resultMcp = {
     serverId: RESULT_MCP_SERVER_ID,
-    command: "/agent/runtime/bin/bun",
-    args: ["/agent/runtime/result-stdio-main.ts", RESULT_SOCKET_TARGET],
+    command: `${runtime}/bin/bun`,
+    args: [
+      "--no-env-file",
+      `--config=${runtime}/result-stdio-bunfig.toml`,
+      `--tsconfig-override=${runtime}/result-stdio-tsconfig.json`,
+      `${runtime}/result-stdio-launcher.ts`,
+      `${runtime}/result-stdio-main.ts`,
+      `${runtime}/result-stdio-bunfig.toml`,
+      `${runtime}/result-stdio-tsconfig.json`,
+      RESULT_SOCKET_TARGET,
+    ],
     approvedTools: qualifiedResultToolNames(RESULT_MCP_SERVER_ID),
   } as const;
-  const flow = {
-    tools: ["Read", "Glob", "Grep"],
-    enableSubagents: true,
-    enableSkills: true,
-    resultMcp,
+  const workspaceMcp = {
+    serverId: "workspace",
+    command: `${runtime}/bin/bun`,
+    args: workspaceToolsMcpArguments({
+      launcherPath: `${runtime}/workspace-tools-launcher.ts`,
+      serverPath: `${runtime}/workspace-tools-server.ts`,
+      bunfigPath: `${runtime}/workspace-tools-bunfig.toml`,
+      tsconfigPath: `${runtime}/workspace-tools-tsconfig.json`,
+      workspacePath: "/agent/workspace",
+      statePath: "/agent/home/workspace-tools-state.json",
+      ripgrepPath: `${runtime}/codex-path/rg`,
+    }),
+    approvedTools: [
+      "mcp__workspace__Glob",
+      "mcp__workspace__Read",
+      "mcp__workspace__Grep",
+    ],
   } as const;
   const rows: string[] = [];
   for (const backend of ["codex", "claude", "codebuddy"] as const) {
+    const flow =
+      backend === "codex"
+        ? {
+            tools: [
+              "mcp__workspace__Glob",
+              "mcp__workspace__Read",
+              "mcp__workspace__Grep",
+            ],
+            enableSubagents: false,
+            enableSkills: false,
+            shell: false,
+            workspaceMcp,
+            resultMcp,
+          }
+        : {
+            tools: ["Glob", "Read", "Grep"],
+            enableSubagents: false,
+            enableSkills: false,
+            shell: false,
+            resultMcp,
+          };
     for (const mode of ["start", "resume"] as const) {
       const args = agentCliArguments(backend, {
         ...(backend === "codebuddy"
