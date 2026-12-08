@@ -30,3 +30,22 @@ test("repository workflows do not call the standalone base Action", () => {
     );
   }
 });
+
+test("workflow hardening checks out pinned Git objects", () => {
+  const workflow = YAML.parse(
+    readFileSync(
+      join(root, ".github/workflows/workflow-hardening.yml"),
+      "utf8",
+    ),
+  ) as {
+    jobs?: {
+      "workflow-hardening"?: {
+        steps?: Array<{ name?: string; with?: Record<string, unknown> }>;
+      };
+    };
+  };
+  const checkout = workflow.jobs?.["workflow-hardening"]?.steps?.find(
+    (step) => step.name === "Checkout repository",
+  );
+  expect(checkout?.with?.["fetch-depth"]).toBe(0);
+});
