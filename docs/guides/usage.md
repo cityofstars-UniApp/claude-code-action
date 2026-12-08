@@ -1,6 +1,6 @@
 # Usage
 
-This fork runs managed Claude, Codex, and CodeBuddy on GitHub-hosted, egress-firewall runners. Start with the [configuration checklist](configuration.md#what-to-configure). Hosted acceptance for CodeBuddy/Codex Issue runs, Codex native delegation, Claude connectivity, and Codex PR diff-mode review/mention publication has passed; Codex, Claude, and CodeBuddy repository-context automatic review have passed hosted cross-file and small-PR acceptance. Other remaining paths are tracked in [Verification status](../README.md#verification-status).
+This fork runs managed Claude, Codex, and CodeBuddy on GitHub-hosted, egress-firewall runners. Start with the [configuration checklist](configuration.md#what-to-configure). Deterministic local and Linux checks cover the current declarative flows, scope and mount handling, Result MCP behavior, and generated documentation. Hosted acceptance for the current `comment` and `pr-review` flows remains pending in Issue #6; older delegation, gateway, diff, and repository-context runs are component evidence only. See [Verification status](../README.md#verification-status).
 
 The repository trigger is `@agent`. `agent_backend` defaults to `codex`. The root Action, repository workflows, PR mentions, automatic reviews, and reusable tasks all use the managed runner; there is no direct-provider fallback.
 
@@ -16,7 +16,7 @@ The repository trigger is `@agent`. `agent_backend` defaults to `codex`. The roo
 
 The checked-in entry points are [the Issue and PR workflow](../workflows/claude.md), [automatic PR review](../workflows/claude-review.md), and [the reusable agent workflow](../workflows/agent-run.md). The copyable caller is [`examples/agent-run.yml`](../../examples/agent-run.yml). Keep each `uses:` reference pinned to a reviewed full commit when calling across repositories.
 
-For a focused Issue or PR question, post a comment such as @agent Explain why the parser regression in #42 happens and suggest the smallest fix. The comment flow reads the repository and responds with a host-validated reply. Code-changing flows are not enabled in v1.
+For a focused Issue or PR question, post a comment such as @agent Explain why the parser regression in #42 happens and suggest the smallest fix. The comment flow reads a head snapshot and responds with a host-validated reply. It does not create or push a task branch. Code-changing flows are not enabled in v1; a writable Issue path requires a separately designed write flow.
 
 PR comments use `flow_id: comment`. Automatic review uses `flow_id: pr-review` with read-only head and diff scopes. Both submit structured items through the result MCP and cannot access a GitHub credential or an arbitrary MCP server.
 

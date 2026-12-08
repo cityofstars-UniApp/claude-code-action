@@ -26,23 +26,15 @@ See the [guide index](guides/README.md) for operator tasks and the [configuratio
 
 ## Verification status
 
-Windows local verification covers model-catalog validation, route selection, managed CLI fixtures, loopback gateway substitutes, repository snapshot/tool-policy fixtures, workflow selection, generated documentation, and workflow hardening.
+Deterministic local and Linux verification covers flow schema and compilation, resource rendering, CLI argument construction, read-only scope and mount plans, Result MCP draft/update/resume behavior, workflow selection, generated documentation, and Bubblewrap multi-mount behavior.
 
-Hosted acceptance has passed on `ubuntu-24.04-firewall` for these paths:
+Hosted component evidence exists for older managed paths, but it is not end-to-end acceptance of the current declarative flows:
 
-- Codex native delegation run [47477878398](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47477878398): 3 main/Allin requests and 1 subagent/OpenCode request were 2xx; `spawn_agent=1` and one child completed.
-- Claude connectivity run [47478208161](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47478208161): CLI `2.1.332`, OpenCode Messages gateway 2xx, `auto` mode, and `SMOKE_OK`.
-- Codex automatic review run [47480795948](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47480795948): `github-actions[bot]` published one COMMENT review with an inline finding at the opening head.
-- Codex PR mention run [47480908818](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47480908818): `github-actions[bot]` published one conversation reply with one host-generated head marker; encoded model content could not forge an additional marker.
-- Stale-head run [47481098111](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47481098111): publication was rejected after the PR head moved, no review was created, and `publication.json` recorded `status: stale` with phase `publish`.
-- Codex repository-context cross-file run [47556508455](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47556508455): Action `b70f06a` published the external-caller and invalid-branch-name findings after 4 reads, 1 search, 3 files, and 4,505 bytes read.
-- Codex repository-context docs-only run [47556670843](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47556670843): the review produced no actionable finding after 2 reads, 1 search, 1 file, and 744 bytes read.
-- Claude repository-context cross-file run [47556838399](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47556838399): the review published the external-caller and invalid-branch-name findings after 8 reads, 2 searches, 7 files, and 14,321 bytes read.
-- Claude repository-context docs-only run [47557035946](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47557035946): the review produced no actionable finding after 5 reads, 3 searches, 4 files, and 2,996 bytes read with no truncation.
-- CodeBuddy repository-context cross-file run [47557213222](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47557213222): the review published the external-caller and invalid-branch-name findings after 7 reads, 1 search, 7 files, and 10,279 bytes read with no tool errors.
-- CodeBuddy repository-context docs-only run [47558395083](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47558395083): the review produced no actionable finding after 5 reads, 4 searches, 4 files, and 3,023 bytes read with no truncation.
+- Codex native delegation run [47477878398](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47477878398) and Claude connectivity run [47478208161](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47478208161) exercised backend and gateway components.
+- Legacy Codex PR review, mention, and stale-head runs [47480795948](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47480795948), [47480908818](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47480908818), and [47481098111](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47481098111) exercised the pre-flow diff publication path.
+- Legacy repository-context review runs [47556508455](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47556508455) through [47558395083](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47558395083) exercised the internal repository-context mode for Codex, Claude, and CodeBuddy.
 
-Claude PR mention publication, reusable prompt tasks, and changed-file task-branch delivery remain pending and are tracked in Issue #6. Repository-context automatic review is verified for Codex, Claude, and CodeBuddy. Local fixtures and skipped jobs are not hosted acceptance.
+Hosted acceptance for the current declarative `comment` and `pr-review` flows, Result MCP submit/update/resume, read-only scope and mount isolation, Issue/PR/review-thread replies, PR review publication, and final freshness checks remains pending in Issue #6. Legacy task-branch publication is not a current Issue-flow requirement and is not in the declarative-flow acceptance scope. Local fixtures and skipped jobs are not hosted acceptance.
 
 Managed structured output, custom settings, and user-configurable MCP support are not implemented yet; they are tracked in Issue #10. The fixed internal workspace tools server is not part of that public interface. The catalog contains `allin-ai/gpt-6.2-sol` for Responses and `opencode/deepseek-v4.1-flash` for Responses and Messages. No Allin Claude Messages model is registered because its exact ID is unverified.
 

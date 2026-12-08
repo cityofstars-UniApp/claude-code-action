@@ -1,6 +1,6 @@
 # Guides
 
-- Choose how to run an Issue fix, reusable task, or local worktree. [Usage](usage.md)
+- Choose how to run a read-only Issue/PR reply, reusable task, or local worktree. [Usage](usage.md)
 - Set GitHub variables and secrets and trace how the workflow passes them to the managed CLI. [Configuration](configuration.md)
 - Check which operations each workflow supports. [Capabilities and limitations](capabilities-and-limitations.md)
 - Configure the local toolchain and platform boundaries. [Development environment](development-environment.md)

@@ -12,3 +12,5 @@ What an agent can do depends on the managed execution profile, not just the mode
 
 The declarative flows use native file tools under Bubblewrap mounts. Only configured scopes are visible, and target repository agent and MCP configuration is removed before host-owned resources are installed. The result MCP exposes only `submit_result` and `update_result`. Freshness, validation, cancellation, and the shared deadline fail closed.
 Failed, cancelled, invalid, or stale results are not published as reviews or replies. User-configurable MCP configuration, custom settings, output schemas, and arbitrary CLI arguments remain outside the managed interface. The host owns separate internal workspace and result MCP services. Neither is a public MCP surface. See [Security](../security.md#managed-only-boundary) for the trust boundaries.
+
+The current v1 entry points have no writable Issue flow. Legacy task-branch publication remains internal compatibility code and is not selected by a current `flow_id` run. A writable Issue path must be designed separately and must not be restored by widening the read-only `comment` flow.

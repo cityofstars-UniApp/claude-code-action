@@ -63,8 +63,8 @@ Workspace `Read` is UTF-8 text-only and exposes only `file_path`, `offset`, `lim
 
 ## Results
 
-For an Issue, the Action reports progress in a tracking comment. On managed success with changes, it commits and pushes a task branch and reports the branch in the comment and run summary. The maintainer opens the PR from that branch.
+For an Issue, the read-only `comment` flow publishes one host-validated reply to the original Issue. It does not create, commit, or push a task branch. The legacy task-change implementation remains internal compatibility code and is not selected by a current `flow_id` run.
 
 For a PR mention, the host publishes one validated reply to the original PR conversation or inline thread. The comment flow reads a read-only head snapshot and cannot write files. Failed, cancelled, invalid, or stale results are not published. The host rechecks PR freshness immediately before its single write; GitHub lacks an atomic compare-and-write operation, so a narrow check-to-write race remains.
 
-Hosted acceptance has passed for the CodeBuddy and Codex ordinary Issue branches, Codex native subagent delegation, and the Codex PR diff-mode mention conversation reply. Codex, Claude, and CodeBuddy repository-context automatic review has passed hosted cross-file and small-PR acceptance. Claude PR mention publication and changed-file task-branch delivery remain pending. [Verification status](../README.md#verification-status)
+Deterministic local and Linux checks cover the current declarative comment and review paths. Older Codex native delegation, gateway connectivity, diff publication, and repository-context runs are hosted component evidence only. Hosted acceptance for the current `comment` and `pr-review` flows and Result MCP remains pending in Issue #6. [Verification status](../README.md#verification-status)
