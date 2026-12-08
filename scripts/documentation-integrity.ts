@@ -250,27 +250,29 @@ async function markdownFiles(
 export async function inspectDocumentation(
   root: string,
   roots: readonly string[] = defaultDocumentationRoots,
+  overrides: ReadonlyMap<string, string> = new Map(),
 ): Promise<DocumentationIntegrityIssue[]> {
   const files = (
     await Promise.all(
-      rosterRoots(roots).map((path) => markdownFiles(root, path)),
+      uniqueDocumentationRoots(roots).map((path) => markdownFiles(root, path)),
     )
   )
     .flat()
     .sort();
   const issues: DocumentationIntegrityIssue[] = [];
   for (const path of files) {
+    const relativePath = relative(root, path).replaceAll("\\", "/");
     issues.push(
       ...inspectDocumentationText(
-        relative(root, path).replaceAll("\\", "/"),
-        await readFile(path, "utf8"),
+        relativePath,
+        overrides.get(relativePath) ?? (await readFile(path, "utf8")),
       ),
     );
   }
   return issues;
 }
 
-function rosterRoots(roots: readonly string[]): string[] {
+function uniqueDocumentationRoots(roots: readonly string[]): string[] {
   return [...new Set(roots)];
 }
 

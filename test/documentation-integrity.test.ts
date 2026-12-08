@@ -8,6 +8,7 @@ import {
   inspectDocumentation,
   inspectDocumentationText,
 } from "../scripts/documentation-integrity";
+import { repositoryRoot } from "../scripts/generate-docs";
 
 test("literal escapes are ignored only in frontmatter and code", () => {
   const text = [
@@ -120,6 +121,28 @@ test("scans only docs and flows while skipping frontmatter literal escapes", asy
   }
 });
 
+test("inspection can evaluate prospective generator contents", async () => {
+  const root = await mkdtemp(join(tmpdir(), "documentation-integrity-"));
+  try {
+    await mkdir(join(root, "docs"), { recursive: true });
+    await writeFile(
+      join(root, "docs/page.md"),
+      `Stored ${String.fromCharCode(0x0c)} content.`,
+    );
+    const overrides = new Map<string, string>([
+      ["docs/page.md", "Clean prospective content."],
+    ]);
+
+    expect(await inspectDocumentation(root, ["docs"])).toHaveLength(1);
+    expect(await inspectDocumentation(root, ["docs"], overrides)).toEqual([]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("repository docs and flows are integrity-clean", async () => {
+  expect(await inspectDocumentation(repositoryRoot)).toEqual([]);
+});
 test("assertions aggregate path and position diagnostics", () => {
   const issues = inspectDocumentationText(
     "docs/example.md",
