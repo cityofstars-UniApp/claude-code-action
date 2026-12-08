@@ -99,6 +99,8 @@ test("blockquote fences mask quoted code without hiding surrounding prose", () =
   const text = [
     "> >    ```ts title=example",
     "> > quoted \\n",
+    "> >",
+    "> > nested \\n",
     "> >   `````",
     "",
     "> ~~~text",
@@ -111,10 +113,40 @@ test("blockquote fences mask quoted code without hiding surrounding prose", () =
   const issues = inspectDocumentationText("docs/example.md", text);
   expect(issues).toHaveLength(1);
   expect(issues[0]).toMatchObject({
-    line: 9,
+    line: 11,
     column: 9,
     code: "literal-escape",
   });
+});
+
+test("a quoted fence cannot close after its container breaks", () => {
+  const text = [
+    "> ```text",
+    "> opening",
+    "",
+    "> outside \\n prose",
+    "> ```",
+  ].join("\n");
+
+  const issues = inspectDocumentationText("docs/example.md", text);
+  expect(issues).toEqual(
+    expect.arrayContaining([
+      {
+        path: "docs/example.md",
+        line: 1,
+        column: 3,
+        code: "unclosed-fence",
+        message: "unclosed ``` fenced code block",
+      },
+      {
+        path: "docs/example.md",
+        line: 4,
+        column: 11,
+        code: "literal-escape",
+        message: 'unexpected literal escape "\\\\n"',
+      },
+    ]),
+  );
 });
 
 test("an unclosed blockquote fence reports its container line", () => {
