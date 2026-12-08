@@ -604,6 +604,46 @@ async function connectAndListResultSocket(socketPath: string): Promise<Socket> {
   expect(JSON.stringify(response)).toContain(SUBMIT_RESULT_TOOL_NAME);
   return socket;
 }
+
+async function submitResultItems(
+  socketPath: string,
+  items: readonly unknown[],
+): Promise<void> {
+  const socket = createConnection(socketPath);
+  sockets.add(socket);
+  await new Promise<void>((resolveConnected, rejectConnected) => {
+    socket.once("connect", resolveConnected);
+    socket.once("error", rejectConnected);
+  });
+  socket.on("error", () => {});
+  for (const [index, item] of items.entries()) {
+    const response = readSocketLine(socket);
+    socket.write(
+      `${JSON.stringify({
+        jsonrpc: "2.0",
+        id: index + 1,
+        method: "tools/call",
+        params: {
+          name: SUBMIT_RESULT_TOOL_NAME,
+          arguments: {
+            requestId: `review-result-${index + 1}`,
+            item,
+          },
+        },
+      })}\n`,
+    );
+    const value = (await response) as {
+      result?: { isError?: boolean; content?: Array<{ text?: string }> };
+    };
+    if (value.result?.isError) {
+      throw new Error(
+        value.result.content?.[0]?.text ?? "result item was rejected",
+      );
+    }
+  }
+  socket.destroy();
+}
+
 function flowFixture() {
   const fixture = repository();
   const headSha = commitFiles(fixture.repo, {
@@ -734,6 +774,90 @@ function pullRequestFlowFixture() {
     octokit,
     pullReads: () => pullReads,
     listFiles: () => listFiles,
+  };
+}
+
+function legacyReviewFlowFixture() {
+  const fixture = repository();
+  const headSha = commitFiles(fixture.repo, {
+    "src/legacy-review.ts": "export const value = 1;\n",
+  });
+  const tempRoot = join(fixture.root, "run-temp");
+  mkdirSync(tempRoot);
+  const settings: RepositorySettings = {
+    backend: "codebuddy",
+    mainModel: null,
+    subagentModel: null,
+    timeoutSeconds: 30,
+    diagnosticMode: "summary",
+  };
+  const context = createMockContext({
+    eventName: "issue_comment",
+    eventAction: "created",
+    entityNumber: 2,
+    isPR: true,
+    payload: {
+      action: "created",
+      issue: { number: 2, pull_request: {} },
+      comment: {
+        id: 56,
+        body: "@agent review this pull request",
+        user: { id: 1, login: "test-actor" },
+      },
+      repository: {
+        full_name: "test-owner/test-repo",
+        name: "test-repo",
+        owner: { login: "test-owner" },
+      },
+    } as never,
+  });
+  const reviews: Array<Record<string, unknown>> = [];
+  const repositoryIdentity = {
+    id: 1,
+    full_name: "test-owner/test-repo",
+    name: "test-repo",
+    owner: { login: "test-owner" },
+  };
+  const pull = {
+    number: 2,
+    state: "open",
+    merged: false,
+    title: "Legacy review fixture",
+    body: "Body",
+    changed_files: 1,
+    isCrossRepository: false,
+    base: { sha: fixture.baseSha, repo: repositoryIdentity },
+    head: { sha: headSha, repo: repositoryIdentity },
+  };
+  const octokit = {
+    pulls: {
+      get: async () => ({ data: pull }),
+      listFiles: async () => ({
+        data: [
+          {
+            filename: "src/legacy-review.ts",
+            status: "added",
+            additions: 1,
+            deletions: 0,
+            patch: "@@ -0,0 +1 @@\n+export const value = 1;",
+          },
+        ],
+        headers: {},
+      }),
+      createReview: async (params: Record<string, unknown>) => {
+        reviews.push(params);
+        return { data: { id: 900 } };
+      },
+    },
+  } as never;
+  return {
+    ...fixture,
+    headSha,
+    tempRoot,
+    settings,
+    context,
+    reviews,
+    octokit,
   };
 }
 
@@ -890,6 +1014,7 @@ if (process.platform === "linux") {
       const fixture = flowFixture();
       let captured: ManagedFlowOptions | undefined;
       let turns = 0;
+      const runtimeEvents: string[] = [];
 
       const result = await runFlow({
         root: resolve(import.meta.dir, ".."),
@@ -902,6 +1027,19 @@ if (process.platform === "linux") {
         cwd: fixture.repo,
         tempRoot: fixture.tempRoot,
         signal: new AbortController().signal,
+        runtimeHooks: {
+          onPrepared: (prepared) => {
+            runtimeEvents.push(
+              `prepared:${prepared.singleTaskRoot !== undefined}`,
+            );
+          },
+          onStage: (stageId, execution) => {
+            runtimeEvents.push(`stage:${stageId}:${execution.outcome.runId}`);
+          },
+          onPublished: (outcome) => {
+            runtimeEvents.push(`published:${outcome.status}`);
+          },
+        },
         runManaged: async (request) => {
           turns += 1;
           captured = request.flow;
@@ -922,7 +1060,72 @@ if (process.platform === "linux") {
       expect(result.publicationStatus).toBe("published");
       expect(result.resumeCount).toBe(0);
       expect(result.agentOutcome.runId).toBe("single-turn-run");
+      expect(runtimeEvents).toEqual([
+        "prepared:true",
+        "stage:main:single-turn-run",
+        "published:published",
+      ]);
       expect(fixture.comments).toEqual(["Validated reply."]);
+      expect(captured).toBeDefined();
+      expect(existsSync(captured!.taskRoot)).toBe(false);
+    },
+    30_000,
+  );
+
+  test.skipIf(!isolationAvailable && !isolationRequired)(
+    "legacy pr-review uses the shared single-stage primitives",
+    async () => {
+      assertIsolationAvailable();
+      const fixture = legacyReviewFlowFixture();
+      let captured: ManagedFlowOptions | undefined;
+      const runtimeEvents: string[] = [];
+
+      const result = await runFlow({
+        root: resolve(import.meta.dir, ".."),
+        flowId: "pr-review",
+        settings: fixture.settings,
+        inputs: {},
+        context: fixture.context,
+        octokit: fixture.octokit,
+        githubToken: "host-token",
+        cwd: fixture.repo,
+        tempRoot: fixture.tempRoot,
+        signal: new AbortController().signal,
+        runtimeHooks: {
+          onPrepared: () => runtimeEvents.push("prepared"),
+          onStage: (stageId) => runtimeEvents.push(`stage:${stageId}`),
+          onPublished: (outcome) =>
+            runtimeEvents.push(`published:${outcome.status}`),
+        },
+        runManaged: async (request) => {
+          captured = request.flow;
+          if (!captured) throw new Error("flow options were not supplied");
+          const ipc = captured.mounts.find(
+            (mount) => mount.scope === RESULT_IPC_SCOPE,
+          );
+          if (ipc === undefined) throw new Error("missing result IPC mount");
+          await submitResultItems(join(ipc.source, RESULT_SOCKET_NAME), [
+            { kind: "summary", body: "Legacy review summary." },
+            {
+              kind: "finding",
+              path: "src/legacy-review.ts",
+              line: 1,
+              body: "The legacy flow still publishes through the shared stage.",
+            },
+          ]);
+          return successfulOutcome("legacy-review-run");
+        },
+      });
+
+      expect(runtimeEvents).toEqual([
+        "prepared",
+        "stage:main",
+        "published:published",
+      ]);
+      expect(result.flowId).toBe("pr-review");
+      expect(result.publicationStatus).toBe("published");
+      expect(fixture.reviews).toHaveLength(1);
+      expect(fixture.reviews[0]?.commit_id).toBe(fixture.headSha);
       expect(captured).toBeDefined();
       expect(existsSync(captured!.taskRoot)).toBe(false);
     },

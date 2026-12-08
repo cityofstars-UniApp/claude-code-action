@@ -4,58 +4,42 @@ import {
   chmod,
   lstat,
   mkdir,
-  mkdtemp,
   readFile,
   readdir,
-  rm,
   writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { Octokit } from "@octokit/rest";
-
-import type { ParsedGitHubContext } from "../github/context";
 import {
-  preparePrAgentReview,
   revalidatePrAgentReview,
   type PrAgentReviewSnapshot,
-  type PrAgentReviewSourceSnapshot,
 } from "../github/pr-agent-review";
-import {
-  materializePrReviewRepositoryArtifacts,
-  type PrReviewRepositoryArtifacts,
-} from "../github/pr-review-repository-context";
-import { isolateTargetConfiguration } from "./target-isolation";
 import { actionPath } from "./registry";
 import type { ExecutionPlan } from "./compiler";
-import type { RepositorySettings } from "./schema";
 import type { IsolatedCliMount } from "../../base-action/src/runtime/mount-plan";
 import {
   CONTEXT_MOUNT_SCOPE,
   CONTEXT_MOUNT_TARGET,
 } from "../../base-action/src/runtime/context-mount";
-import {
-  RESULT_MCP_SERVER_ID,
-  ResultJsonRpcHandler,
-  ResultUnixSocketBroker,
-  createResultCallerAuthorizer,
-} from "../mcp/result-broker";
 import { ResultDraft, type ResultDraftEntry } from "../mcp/result-draft";
 import type { ResultContract } from "../mcp/result-contracts";
 import type { PrReviewReportResult } from "../mcp/result-contracts";
 import {
   readManagedAgentDiagnostics,
-  runManagedAgent,
   type ManagedAgentDiagnostics,
   type ManagedAgentOutcome,
-  type ManagedFlowOptions,
 } from "../managed-agent";
 import {
-  resolveResultPublicationPlan,
-  type ResultPublicationRegistration,
-} from "./result-publication";
-import { createResultIpcLease } from "./result-ipc";
-import { executeDraft, type StageResume } from "./stage-result";
+  createStageDeadlineSignal,
+  disposeFlowRun,
+  flowNativeTools,
+  flowWorkspaceTools,
+  prepareFlowRun,
+  publishFlowRun,
+  runFlowStage,
+  type PreparedFlowRun,
+  type RunFlowOptions,
+} from "./flow-runtime";
 import { buildReviewDiffContext } from "./review-diff-context";
 import {
   REVIEW_SPECIALIST_ROLES,
@@ -70,9 +54,7 @@ import {
   type ReviewSpecialistRole,
 } from "./review-stage-contracts";
 
-const REVIEW_MULTI_RUN_PREFIX = "agent-pr-review-multi-";
 const REVIEW_STAGE_TIMEOUT_MS = 10 * 60 * 1000;
-const REVIEW_TOTAL_TIMEOUT_SECONDS = 30 * 60;
 const MAX_CANDIDATES_PER_SPECIALIST = 8;
 const MAX_JUDGE_CANDIDATES = 24;
 const MAX_CONTEXT_BYTES = 512 * 1024;
@@ -125,31 +107,8 @@ export class PrReviewMultiFailure extends Error {
   }
 }
 
-export interface RunPrReviewMultiOptions {
-  readonly root: string;
-  readonly plan: ExecutionPlan;
-  readonly settings: RepositorySettings;
-  readonly inputs: Readonly<Record<string, string | undefined>>;
-  readonly context: ParsedGitHubContext;
-  readonly octokit: Octokit;
-  readonly githubToken: string;
-  readonly cwd: string;
-  readonly tempRoot: string;
-  readonly signal: AbortSignal;
-  readonly runManaged?: typeof runManagedAgent;
-  readonly stageTimeoutMs?: number;
-  readonly totalTimeoutSeconds?: number;
-  readonly revalidateSnapshot?: typeof revalidatePrAgentReview;
-  readonly prepareState?: (input: {
-    readonly octokit: Octokit;
-    readonly context: ParsedGitHubContext;
-    readonly request: string;
-    readonly signal: AbortSignal;
-  }) => Promise<{
-    readonly sourceSnapshot: PrAgentReviewSourceSnapshot;
-    readonly reviewSnapshot: PrAgentReviewSnapshot | undefined;
-  }>;
-  readonly materializeArtifacts?: typeof materializePrReviewRepositoryArtifacts;
+export interface RunPrReviewMultiOptions extends RunFlowOptions {
+  readonly plan?: ExecutionPlan;
 }
 
 interface StageArtifact<T> {
@@ -209,22 +168,6 @@ interface StageRunInput<TItem, TResult> {
   readonly reuseRuntime: boolean;
 }
 
-interface PreparedReviewRun {
-  readonly options: RunPrReviewMultiOptions;
-  readonly publication: ResultPublicationRegistration;
-  readonly sourceSnapshot: PrAgentReviewSourceSnapshot;
-  readonly reviewSnapshot: PrAgentReviewSnapshot;
-  readonly reviewArtifacts: PrReviewRepositoryArtifacts;
-  readonly runRoot: string;
-  readonly snapshotRoot: string;
-  readonly contextRoot: string;
-  readonly runtimeRoot: string;
-  readonly sharedRoots: readonly string[];
-  readonly snapshotId: string;
-  readonly diffDigest: string;
-  readonly signal: AbortSignal;
-}
-
 function sha256(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
@@ -233,44 +176,33 @@ function stableJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
+function requiredReviewSnapshot(
+  prepared: PreparedFlowRun,
+): PrAgentReviewSnapshot {
+  if (prepared.reviewSnapshot === undefined) {
+    throw new Error("The multi-review pipeline requires a review snapshot");
+  }
+  return prepared.reviewSnapshot;
+}
+
+function requiredContextRoot(prepared: PreparedFlowRun): string {
+  if (prepared.contextRoot === undefined) {
+    throw new Error("The multi-review pipeline requires a context root");
+  }
+  return prepared.contextRoot;
+}
+
+function requiredSourceSnapshot(
+  prepared: PreparedFlowRun,
+): PrAgentReviewSnapshot {
+  if (prepared.sourceSnapshot === undefined) {
+    throw new Error("The multi-review pipeline requires a source snapshot");
+  }
+  return prepared.sourceSnapshot as PrAgentReviewSnapshot;
+}
+
 function stageSignal(parent: AbortSignal, timeoutMs: number): AbortSignal {
-  return AbortSignal.any([
-    parent,
-    AbortSignal.timeout(Math.min(timeoutMs, 2_147_483_647)),
-  ]);
-}
-
-function requestText(context: ParsedGitHubContext): string {
-  const payload = context.payload as {
-    comment?: { body?: unknown };
-    review?: { body?: unknown };
-  };
-  return typeof payload.comment?.body === "string"
-    ? payload.comment.body
-    : typeof payload.review?.body === "string"
-      ? payload.review.body
-      : "Review this pull request.";
-}
-
-function nativeTools(plan: ExecutionPlan): readonly string[] {
-  return Object.freeze(
-    [...new Set(plan.tools.flatMap(({ backendTools }) => backendTools))].filter(
-      (tool) => tool !== "exec_command",
-    ),
-  );
-}
-
-function workspaceTools(plan: ExecutionPlan): readonly string[] {
-  if (plan.backend !== "codex") return Object.freeze([]);
-  return Object.freeze([
-    ...new Set(
-      plan.tools
-        .filter(({ capability }) =>
-          ["list", "read", "search"].includes(capability),
-        )
-        .flatMap(({ backendTools }) => backendTools),
-    ),
-  ]);
+  return createStageDeadlineSignal(parent, timeoutMs);
 }
 
 function selectedModel(plan: ExecutionPlan): string {
@@ -470,152 +402,128 @@ async function freezeContextTree(root: string): Promise<void> {
   }
   await chmod(root, 0o500);
 }
-async function runResultStage<TItem, TResult>(
-  prepared: PreparedReviewRun,
-  input: StageRunInput<TItem, TResult>,
-): Promise<StageExecution<TResult>> {
-  const stageRoot = join(prepared.runRoot, "stages", input.stageId);
-  const stageTemp = join(prepared.runRoot, "temp", input.stageId);
-  await mkdir(stageRoot, { recursive: true, mode: 0o700 });
-  await mkdir(stageTemp, { recursive: true, mode: 0o700 });
-  const ipc = await createResultIpcLease(stageRoot);
-  const mounts: IsolatedCliMount[] = [
+function reviewStageMounts(
+  prepared: PreparedFlowRun,
+  includeDiff: boolean,
+  includeContext: boolean,
+): readonly IsolatedCliMount[] {
+  if (includeDiff && prepared.reviewPath === undefined) {
+    throw new Error("The multi-review stage requires a mounted diff");
+  }
+  if (includeContext && prepared.contextRoot === undefined) {
+    throw new Error("The Judge stage requires a mounted context root");
+  }
+  return [
     {
       scope: "head",
-      source: prepared.reviewArtifacts.headPath,
+      source: prepared.headPath,
       target: "/agent/workspace",
       readOnly: true,
     },
-    ...(input.includeDiff
+    ...(includeDiff
       ? [
           {
             scope: "review" as const,
-            source: prepared.reviewArtifacts.reviewPath!,
+            source: prepared.reviewPath!,
             target: "/agent/review",
             readOnly: true,
           },
         ]
       : []),
-    ...(input.includeContext
+    ...(includeContext
       ? [
           {
             scope: CONTEXT_MOUNT_SCOPE,
-            source: prepared.contextRoot,
+            source: requiredContextRoot(prepared),
             target: CONTEXT_MOUNT_TARGET,
             readOnly: true,
           },
         ]
       : []),
-    ipc.mount,
   ];
-  const draft = new ResultDraft<TItem, TResult, unknown, unknown>({
-    contract: input.contract,
-    itemContext: input.itemContext,
-    resultContext: input.resultContext,
-    limits: {
+}
+
+async function runResultStage<TItem, TResult>(
+  prepared: PreparedFlowRun,
+  input: StageRunInput<TItem, TResult>,
+): Promise<StageExecution<TResult>> {
+  const startedAt = new Date().toISOString();
+  const execution = await runFlowStage(prepared, {
+    stageId: input.stageId,
+    prompt: input.prompt,
+    mounts: reviewStageMounts(
+      prepared,
+      input.includeDiff,
+      input.includeContext,
+    ),
+    profile: "read-only",
+    managed: {
+      nativeTools: flowNativeTools(prepared.plan),
+      enableSubagents: false,
+      enableSkills: false,
+      shellEnabled: false,
+      applyPatchEnabled: false,
+      workspaceTools: flowWorkspaceTools(prepared.plan),
+      homeFiles: [],
+    },
+    createDraft: (options) =>
+      new ResultDraft<TItem, TResult, unknown, unknown>({
+        contract: input.contract,
+        itemContext: input.itemContext,
+        resultContext: input.resultContext,
+        limits: {
+          ...options.limits,
+          maxTotalBytes: MAX_CONTEXT_BYTES,
+        },
+        ...(options.resultIdFactory === undefined
+          ? {}
+          : { resultIdFactory: options.resultIdFactory }),
+      }),
+    signal: input.signal,
+    beforeModelRequest: async () => {
+      await (prepared.options.revalidateSnapshot ?? revalidatePrAgentReview)(
+        prepared.options.octokit,
+        requiredSourceSnapshot(prepared),
+        input.signal,
+      );
+    },
+    resumePrompt: RESULT_RESUME_PROMPT,
+    reuseRuntime: input.reuseRuntime,
+    retainRuntime: () => true,
+    resultLimits: {
       maxItems: input.limits.maxItems,
       maxTotalBytes: MAX_CONTEXT_BYTES,
     },
     ...(input.resultIdFactory === undefined
       ? {}
       : { resultIdFactory: input.resultIdFactory }),
+    cleanupStage: true,
   });
-  const broker = new ResultUnixSocketBroker({
-    socketPath: ipc.hostSocketPath,
-    handler: new ResultJsonRpcHandler(draft, {
-      authorize: createResultCallerAuthorizer(prepared.options.plan.backend),
-    }),
+  const completedAt = new Date().toISOString();
+  const value = execution.finalized.value as TResult;
+  const artifact: StageArtifact<TResult> = Object.freeze({
+    stageId: input.stageId,
+    agentId: "main" as const,
+    attemptId: execution.outcome.runId,
+    model: selectedModel(prepared.plan),
+    backend: prepared.plan.backend,
+    status: "valid" as const,
+    snapshotId: prepared.snapshotId,
+    startedAt,
+    completedAt,
+    inputDigest: sha256(
+      `${prepared.snapshotId}\0${input.stageId}\0${input.prompt}`,
+    ),
+    outputDigest: sha256(stableJson(value)),
+    value,
   });
-  let turnIndex = 0;
-  const runTurn = async (resume: StageResume): Promise<ManagedAgentOutcome> => {
-    if (resume !== undefined) {
-      const idle = await broker.waitForIdle();
-      if (!idle) {
-        throw new Error(
-          "The previous result MCP bridge did not disconnect before resume",
-        );
-      }
-    }
-    turnIndex += 1;
-    broker.openTrustedConnectionWindow(
-      `${input.stageId}-${resume === undefined ? "initial" : "resume"}-${turnIndex}`,
-    );
-    const flow: ManagedFlowOptions = {
-      taskRoot: stageRoot,
-      mounts,
-      sharedRoots: prepared.sharedRoots,
-      workingDirectory: "/agent/workspace",
-      runtimeRoot: prepared.runtimeRoot,
-      homeRoot: join(stageRoot, "home"),
-      reuseRuntime: input.reuseRuntime,
-      retainRuntime: true,
-      nativeTools: nativeTools(prepared.options.plan),
-      enableSubagents: false,
-      enableSkills: false,
-      shellEnabled: false,
-      applyPatchEnabled: false,
-      workspaceTools: workspaceTools(prepared.options.plan),
-      homeFiles: [],
-      resultMcp: {
-        serverId: RESULT_MCP_SERVER_ID,
-        socketPath: ipc.sandboxSocketPath,
-      },
-      ...(resume === undefined ? {} : { resume }),
-    };
-    return await (prepared.options.runManaged ?? runManagedAgent)({
-      backend: prepared.options.plan.backend,
-      inputs: prepared.options.inputs,
-      cwd: prepared.reviewArtifacts.headPath,
-      tempRoot: stageTemp,
-      prompt: resume === undefined ? input.prompt : RESULT_RESUME_PROMPT,
-      signal: input.signal,
-      profile: "read-only",
-      flow,
-      beforeModelRequest: async () => {
-        await (prepared.options.revalidateSnapshot ?? revalidatePrAgentReview)(
-          prepared.options.octokit,
-          prepared.sourceSnapshot,
-          input.signal,
-        );
-      },
-    });
-  };
-
-  const startedAt = new Date().toISOString();
-  try {
-    await broker.start();
-    const executed = await executeDraft(draft, runTurn, input.signal);
-    const completedAt = new Date().toISOString();
-    const value = executed.finalized.value as TResult;
-    const artifact: StageArtifact<TResult> = Object.freeze({
-      stageId: input.stageId,
-      agentId: "main" as const,
-      attemptId: executed.outcome.runId,
-      model: selectedModel(prepared.options.plan),
-      backend: prepared.options.plan.backend,
-      status: "valid" as const,
-      snapshotId: prepared.snapshotId,
-      startedAt,
-      completedAt,
-      inputDigest: sha256(
-        `${prepared.snapshotId}\0${input.stageId}\0${input.prompt}`,
-      ),
-      outputDigest: sha256(stableJson(value)),
-      value,
-    });
-    return Object.freeze({
-      artifact,
-      outcome: executed.outcome,
-      resumeCount: executed.resumeCount,
-      entries: executed.finalized
-        .entries as readonly ResultDraftEntry<unknown>[],
-    });
-  } finally {
-    await broker.close().catch(() => {});
-    await ipc.close().catch(() => {});
-    await rm(stageRoot, { recursive: true, force: true }).catch(() => {});
-    await rm(stageTemp, { recursive: true, force: true }).catch(() => {});
-  }
+  return Object.freeze({
+    artifact,
+    outcome: execution.outcome,
+    resumeCount: execution.resumeCount,
+    entries: execution.finalized
+      .entries as readonly ResultDraftEntry<unknown>[],
+  });
 }
 
 function fallbackPlan(reason: string): ReviewPlan {
@@ -667,7 +575,7 @@ function validateRouterPlan(plan: ReviewPlan): readonly ReviewPlanRole[] {
 }
 
 function degradedArtifact(input: {
-  readonly prepared: PreparedReviewRun;
+  readonly prepared: PreparedFlowRun;
   readonly previous?: StageArtifact<ReviewPlan>;
   readonly value: ReviewPlan;
   readonly reason: string;
@@ -677,8 +585,8 @@ function degradedArtifact(input: {
     stageId: "router",
     agentId: "main" as const,
     attemptId: input.previous?.attemptId ?? "router-fallback",
-    model: input.previous?.model ?? selectedModel(input.prepared.options.plan),
-    backend: input.previous?.backend ?? input.prepared.options.plan.backend,
+    model: input.previous?.model ?? selectedModel(input.prepared.plan),
+    backend: input.previous?.backend ?? input.prepared.plan.backend,
     status: "degraded" as const,
     snapshotId: input.prepared.snapshotId,
     startedAt: input.previous?.startedAt ?? timestamp,
@@ -690,7 +598,7 @@ function degradedArtifact(input: {
 }
 
 async function runRouter(
-  prepared: PreparedReviewRun,
+  prepared: PreparedFlowRun,
   basePrompt: string,
   reuseRuntime: boolean,
 ): Promise<RouterDecision> {
@@ -703,7 +611,7 @@ async function runRouter(
     stage = await runResultStage<unknown, ReviewPlan>(prepared, {
       stageId: "router",
       role: null,
-      prompt: routerPrompt(prepared.reviewSnapshot, basePrompt),
+      prompt: routerPrompt(requiredReviewSnapshot(prepared), basePrompt),
       contract: reviewPlanContract as ResultContract<
         unknown,
         ReviewPlan,
@@ -763,7 +671,7 @@ function resultIdEntries(
 }
 
 function normalizeSpecialistStage(
-  prepared: PreparedReviewRun,
+  prepared: PreparedFlowRun,
   role: ReviewSpecialistRole,
   stage: StageExecution<ReviewCandidatesResult>,
 ): NormalizedSpecialistResult {
@@ -774,7 +682,7 @@ function normalizeSpecialistStage(
     );
   }
   const diffContext = buildReviewDiffContext(
-    prepared.reviewSnapshot.lineRanges,
+    requiredReviewSnapshot(prepared).lineRanges,
   );
   const candidates = stage.artifact.value.findings.map((finding, index) => {
     const ranges = diffContext.diffLineIndex.get(finding.path);
@@ -884,7 +792,7 @@ function normalizeAllCandidates(
 }
 
 async function runSpecialists(
-  prepared: PreparedReviewRun,
+  prepared: PreparedFlowRun,
   selected: readonly ReviewPlanRole[],
   prompts: Readonly<Record<ReviewSpecialistRole, string>>,
   runtimeReady: boolean,
@@ -894,6 +802,8 @@ async function runSpecialists(
     reuseRuntime: boolean,
     stageController?: AbortController,
   ): Promise<NormalizedSpecialistResult> => {
+    const snapshot = requiredReviewSnapshot(prepared);
+    const diffContext = buildReviewDiffContext(snapshot.lineRanges);
     const signal = stageSignal(
       stageController === undefined
         ? prepared.signal
@@ -907,7 +817,7 @@ async function runSpecialists(
         role,
         prompt: specialistPrompt({
           role,
-          snapshot: prepared.reviewSnapshot,
+          snapshot,
           base: prompts[role],
         }),
         contract: reviewCandidatesContract as ResultContract<
@@ -916,19 +826,13 @@ async function runSpecialists(
           unknown,
           unknown
         >,
-        itemContext: buildReviewDiffContext(prepared.reviewSnapshot.lineRanges)
-          ? {
-              role,
-              diffLineIndex: buildReviewDiffContext(
-                prepared.reviewSnapshot.lineRanges,
-              ).diffLineIndex,
-            }
-          : undefined,
+        itemContext: {
+          role,
+          diffLineIndex: diffContext.diffLineIndex,
+        },
         resultContext: {
           role,
-          diffLineIndex: buildReviewDiffContext(
-            prepared.reviewSnapshot.lineRanges,
-          ).diffLineIndex,
+          diffLineIndex: diffContext.diffLineIndex,
         },
         includeDiff: true,
         includeContext: false,
@@ -978,11 +882,12 @@ interface ContextBundle {
 
 async function writeContextBundle(input: {
   readonly root: string;
-  readonly prepared: PreparedReviewRun;
+  readonly prepared: PreparedFlowRun;
   readonly router: RouterDecision;
   readonly specialists: readonly NormalizedSpecialistResult[];
   readonly candidates: readonly ReviewJudgeCandidate[];
 }): Promise<ContextBundle> {
+  const snapshot = requiredReviewSnapshot(input.prepared);
   const stageResultsDir = join(input.root, "stage-results");
   const candidatesDir = join(input.root, "candidates");
   await mkdir(stageResultsDir, { mode: 0o700 });
@@ -1016,9 +921,9 @@ async function writeContextBundle(input: {
   const manifest = {
     version: 1,
     snapshotId: input.prepared.snapshotId,
-    headSha: input.prepared.reviewSnapshot.headSha,
-    baseSha: input.prepared.reviewSnapshot.baseSha,
-    diffDigest: input.prepared.diffDigest,
+    headSha: snapshot.headSha,
+    baseSha: snapshot.baseSha,
+    diffDigest: input.prepared.diffDigest!,
     stages: [
       {
         stageId: "router",
@@ -1128,7 +1033,7 @@ function finalFindings(
 }
 
 async function runJudge(
-  prepared: PreparedReviewRun,
+  prepared: PreparedFlowRun,
   basePrompt: string,
   context: ContextBundle,
 ): Promise<{
@@ -1138,7 +1043,7 @@ async function runJudge(
   readonly resumeCount: 0 | 1;
 }> {
   const candidates = await readCandidatesForJudge(
-    prepared.contextRoot,
+    requiredContextRoot(prepared),
     context,
   );
   const signal = stageSignal(
@@ -1149,7 +1054,7 @@ async function runJudge(
     stageId: "judge",
     role: null,
     prompt: judgePrompt({
-      snapshot: prepared.reviewSnapshot,
+      snapshot: requiredReviewSnapshot(prepared),
       base: basePrompt,
       contextFiles: context.contextFiles,
       candidateCount: context.candidateCount,
@@ -1203,7 +1108,7 @@ async function readCandidatesForJudge(
 }
 
 async function publishReview(
-  prepared: PreparedReviewRun,
+  prepared: PreparedFlowRun,
   judge: ReviewJudgeReport,
   candidates: readonly ReviewJudgeCandidate[],
 ): Promise<{
@@ -1211,7 +1116,7 @@ async function publishReview(
   readonly message: string;
 }> {
   const draft = prepared.publication.createDraft({
-    reviewSnapshot: prepared.reviewSnapshot,
+    reviewSnapshot: requiredReviewSnapshot(prepared),
   });
   const summaryBody = judge.coverage.degraded
     ? `${judge.summary}\n\nCoverage note: ${judge.coverage.notes || "Router fallback was used."}`
@@ -1227,122 +1132,30 @@ async function publishReview(
     });
   }
   const finalized = await draft.finalize();
-  const outcome = await prepared.publication.publish({
-    octokit: prepared.options.octokit,
-    context: prepared.options.context,
-    finalized,
-    sourceSnapshot: prepared.sourceSnapshot,
-    reviewSnapshot: prepared.reviewSnapshot,
-    signal: prepared.signal,
-  });
+  const outcome = await publishFlowRun(prepared, finalized);
   return Object.freeze({ status: outcome.status, message: outcome.message });
-}
-
-function maxTotalTimeoutSeconds(options: RunPrReviewMultiOptions): number {
-  return Math.min(
-    options.totalTimeoutSeconds ?? options.plan.timeoutSeconds,
-    REVIEW_TOTAL_TIMEOUT_SECONDS,
-  );
-}
-
-async function defaultPrepareState(input: {
-  readonly octokit: Octokit;
-  readonly context: ParsedGitHubContext;
-  readonly request: string;
-  readonly signal: AbortSignal;
-}): Promise<{
-  readonly sourceSnapshot: PrAgentReviewSourceSnapshot;
-  readonly reviewSnapshot: PrAgentReviewSnapshot | undefined;
-}> {
-  const reviewSnapshot = await preparePrAgentReview(
-    input.octokit,
-    input.context,
-    "review",
-    input.request,
-    input.signal,
-    { contextMode: "repository" },
-  );
-  return { sourceSnapshot: reviewSnapshot, reviewSnapshot };
 }
 
 export async function runPrReviewMulti(
   options: RunPrReviewMultiOptions,
 ): Promise<PrReviewMultiResult> {
-  if (options.plan.flowId !== "pr-review-multi") {
-    throw new Error("The multi-review pipeline requires pr-review-multi");
-  }
-  if (!options.context.isPR) {
-    throw new Error("The multi-review pipeline requires a pull request");
-  }
-  const flowSignal = AbortSignal.any([
-    options.signal,
-    AbortSignal.timeout(maxTotalTimeoutSeconds(options) * 1_000),
-  ]);
-  const publication = resolveResultPublicationPlan(options.plan);
-  const runRoot = await mkdtemp(
-    join(options.tempRoot, REVIEW_MULTI_RUN_PREFIX),
-  );
-  const snapshotRoot = join(runRoot, "snapshot");
-  const contextRoot = join(runRoot, "context");
-  const runtimeRoot = join(runRoot, "runtime");
-  await mkdir(snapshotRoot, { recursive: true, mode: 0o700 });
-  await mkdir(contextRoot, { recursive: true, mode: 0o700 });
-  await mkdir(runtimeRoot, { recursive: true, mode: 0o700 });
-
+  let prepared: PreparedFlowRun | undefined;
   let latestOutcome: ManagedAgentOutcome | undefined;
   const stageSnapshots: ReviewStageSummary[] = [];
   try {
-    const preparedState = await (options.prepareState ?? defaultPrepareState)({
-      octokit: options.octokit,
-      context: options.context,
-      request: requestText(options.context),
-      signal: flowSignal,
-    });
-    if (preparedState.reviewSnapshot === undefined) {
-      throw new Error("The multi-review pipeline requires a review snapshot");
+    prepared = await prepareFlowRun(options, options.plan);
+    if (prepared.plan.flowId !== "pr-review-multi") {
+      throw new Error("The multi-review pipeline requires pr-review-multi");
     }
-    const reviewSnapshot = preparedState.reviewSnapshot;
-    const materialize =
-      options.materializeArtifacts ?? materializePrReviewRepositoryArtifacts;
-    const reviewArtifacts = await materialize({
-      sourceSnapshot: preparedState.sourceSnapshot,
-      reviewSnapshot,
-      scopes: ["head", "diff"],
-      repositoryCwd: options.cwd,
-      workspaceRoot: snapshotRoot,
-      githubToken: options.githubToken,
-      signal: flowSignal,
-    });
-    if (reviewArtifacts.reviewPath === null) {
-      throw new Error("The multi-review snapshot did not materialize its diff");
+    if (
+      prepared.reviewSnapshot === undefined ||
+      prepared.contextRoot === undefined ||
+      prepared.reviewPath === undefined
+    ) {
+      throw new Error(
+        "The multi-review pipeline requires an immutable PR diff and context root",
+      );
     }
-    await isolateTargetConfiguration(reviewArtifacts.headPath);
-
-    const diffDigest = sha256(reviewSnapshot.diff);
-    const snapshotId = sha256(
-      [
-        reviewSnapshot.repository.fullName,
-        reviewSnapshot.number,
-        reviewSnapshot.baseSha,
-        reviewSnapshot.headSha,
-        diffDigest,
-      ].join("\0"),
-    );
-    const prepared: PreparedReviewRun = Object.freeze({
-      options,
-      publication,
-      sourceSnapshot: preparedState.sourceSnapshot,
-      reviewSnapshot,
-      reviewArtifacts,
-      runRoot,
-      snapshotRoot,
-      contextRoot,
-      runtimeRoot,
-      sharedRoots: Object.freeze([snapshotRoot, contextRoot, runtimeRoot]),
-      snapshotId,
-      diffDigest,
-      signal: flowSignal,
-    });
 
     const [routerBase, judgeBase, specialistBases] = await Promise.all([
       readPrompt(options.root, "prompts/review/router.md"),
@@ -1375,7 +1188,7 @@ export async function runPrReviewMulti(
       });
     }
     const runtimeReady = existsSync(
-      join(runtimeRoot, "runtime", "bin", "node"),
+      join(prepared.runtimeRoot, "runtime", "bin", "node"),
     );
     const specialists = await runSpecialists(
       prepared,
@@ -1394,7 +1207,7 @@ export async function runPrReviewMulti(
     }
     const candidates = normalizeAllCandidates(specialists);
     const context = await writeContextBundle({
-      root: contextRoot,
+      root: requiredContextRoot(prepared),
       prepared,
       router,
       specialists,
@@ -1410,7 +1223,7 @@ export async function runPrReviewMulti(
       artifactFile: "stage-results/judge.json",
     });
     const finalJudgeCandidates = await readCandidatesForJudge(
-      contextRoot,
+      requiredContextRoot(prepared),
       context,
     );
     const published = await publishReview(
@@ -1425,7 +1238,7 @@ export async function runPrReviewMulti(
       publicationMessage: published.message,
       agentOutcome: judge.outcome,
       resumeCount: judge.resumeCount,
-      snapshotId,
+      snapshotId: prepared.snapshotId,
       stageSnapshots: Object.freeze([...stageSnapshots]),
     });
   } catch (error) {
@@ -1437,6 +1250,6 @@ export async function runPrReviewMulti(
       { cause: error },
     );
   } finally {
-    await rm(runRoot, { recursive: true, force: true }).catch(() => {});
+    if (prepared !== undefined) await disposeFlowRun(prepared);
   }
 }

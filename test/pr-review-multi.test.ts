@@ -226,6 +226,7 @@ function harness(options: HarnessOptions = {}) {
     reuseRuntime: boolean;
   }> = [];
   const calls: string[] = [];
+  const runtimeEvents: string[] = [];
   const writes: Array<Record<string, unknown>> = [];
   const contexts: string[] = [];
   const resumeCounts = new Map<string, number>();
@@ -470,10 +471,12 @@ function harness(options: HarnessOptions = {}) {
     calls,
     writes,
     contexts,
+    runtimeEvents,
     temp,
     async run(overrides: Partial<Parameters<typeof runPrReviewMulti>[0]> = {}) {
       return await runPrReviewMulti({
         root: resolve(import.meta.dir, ".."),
+        flowId: "pr-review-multi",
         plan: await planPromise,
         settings: parseRepositorySettings({
           INPUT_AGENT_BACKEND: "codebuddy",
@@ -492,6 +495,12 @@ function harness(options: HarnessOptions = {}) {
         cwd: temp,
         tempRoot: temp,
         signal: new AbortController().signal,
+        runtimeHooks: {
+          onPrepared: () => runtimeEvents.push("prepared"),
+          onStage: (stageId) => runtimeEvents.push(`stage:${stageId}`),
+          onPublished: (outcome) =>
+            runtimeEvents.push(`published:${outcome.status}`),
+        },
         prepareState: async () => {
           prepareCalls.value += 1;
           return { sourceSnapshot: source, reviewSnapshot: source };
@@ -543,6 +552,20 @@ describe.skipIf(!linux)("pr-review-multi host pipeline", () => {
     expect(fixture.prepareCalls.value).toBe(1);
     expect(fixture.materializeCalls.value).toBe(1);
     expect(fixture.calls).toEqual(["router", "correctness", "tests", "judge"]);
+    expect(fixture.runtimeEvents[0]).toBe("prepared");
+    expect(fixture.runtimeEvents.at(-1)).toBe("published:published");
+    expect(
+      new Set(
+        fixture.runtimeEvents.filter((event) => event.startsWith("stage:")),
+      ),
+    ).toEqual(
+      new Set([
+        "stage:router",
+        "stage:correctness",
+        "stage:tests",
+        "stage:judge",
+      ]),
+    );
     expect(new Set(fixture.shares.map((share) => share.taskRoot)).size).toBe(4);
     expect(new Set(fixture.shares.map((share) => share.homeRoot)).size).toBe(4);
     expect(new Set(fixture.shares.map((share) => share.socket)).size).toBe(4);
