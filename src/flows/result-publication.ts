@@ -422,7 +422,7 @@ const PR_REVIEW_REPORT_REGISTRATION = defineResultPublication<
   PrReviewValidationContext,
   PrReviewValidationContext
 >({
-  flowIds: ["pr-review"],
+  flowIds: ["pr-review", "pr-review-multi"],
   outputId: PR_REVIEW_REPORT_CONTRACT_ID,
   publishId: "github-pr-review",
   output: outputDescriptorFor(

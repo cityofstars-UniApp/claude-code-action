@@ -42,7 +42,7 @@ codex --ask-for-approval never exec --json --ignore-user-config --ignore-rules -
   -c 'features.multi_agent_v2=false'
   -c 'agents.enabled=false'
   -c 'mcp_servers.workspace.command="/<runtime-dir>/bin/bun"'
-  -c 'mcp_servers.workspace.args=["--no-env-file","--config=/<runtime-dir>/workspace-tools-bunfig.toml","--tsconfig-override=/<runtime-dir>/workspace-tools-tsconfig.json","/<runtime-dir>/workspace-tools-launcher.ts","/<runtime-dir>/workspace-tools-server.ts","/<runtime-dir>/workspace-tools-bunfig.toml","/<runtime-dir>/workspace-tools-tsconfig.json","/agent/workspace","","","/<managed-home>/workspace-tools-state.json","/<runtime-dir>/vendor/x86_64-unknown-linux-musl/codex-path/rg"]'
+  -c 'mcp_servers.workspace.args=["--no-env-file","--config=/<runtime-dir>/workspace-tools-bunfig.toml","--tsconfig-override=/<runtime-dir>/workspace-tools-tsconfig.json","/<runtime-dir>/workspace-tools-launcher.ts","/<runtime-dir>/workspace-tools-server.ts","/<runtime-dir>/workspace-tools-bunfig.toml","/<runtime-dir>/workspace-tools-tsconfig.json","/agent/workspace","","","","/<managed-home>/workspace-tools-state.json","/<runtime-dir>/vendor/x86_64-unknown-linux-musl/codex-path/rg"]'
   -c 'mcp_servers.workspace.cwd="/agent/workspace"'
   -c 'mcp_servers.workspace.enabled=true'
   -c 'mcp_servers.workspace.required=true'

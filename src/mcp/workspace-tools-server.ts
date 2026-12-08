@@ -32,7 +32,7 @@ export const WORKSPACE_ALLOWED_TOOLS = Object.freeze([
   "Grep",
 ] as const);
 
-type WorkspaceRootName = "workspace" | "base" | "review";
+type WorkspaceRootName = "workspace" | "base" | "review" | "context";
 
 type WorkspaceRoot = {
   readonly name: WorkspaceRootName;
@@ -453,6 +453,7 @@ export class WorkspaceTools {
     readonly workspaceRoot: string;
     readonly baseRoot?: string;
     readonly reviewRoot?: string;
+    readonly contextRoot?: string;
     readonly statePath: string;
     readonly ripgrepPath?: string;
   }): Promise<WorkspaceTools> {
@@ -472,6 +473,12 @@ export class WorkspaceTools {
       roots.push({
         name: "review",
         path: await canonicalDirectory(options.reviewRoot, "review root"),
+      });
+    }
+    if (options.contextRoot !== undefined) {
+      roots.push({
+        name: "context",
+        path: await canonicalDirectory(options.contextRoot, "context root"),
       });
     }
     if (!isAbsolute(options.statePath) || options.statePath.includes("\0")) {
@@ -1008,8 +1015,9 @@ async function runServer(): Promise<void> {
   const workspaceRoot = process.argv[2];
   const baseRoot = process.argv[3] || undefined;
   const reviewRoot = process.argv[4] || undefined;
-  const statePath = process.argv[5];
-  const ripgrepPath = process.argv[6] || undefined;
+  const contextRoot = process.argv[5] || undefined;
+  const statePath = process.argv[6];
+  const ripgrepPath = process.argv[7] || undefined;
   if (!workspaceRoot || !statePath) {
     fail("workspace tools server requires workspace and state paths");
   }
@@ -1017,6 +1025,7 @@ async function runServer(): Promise<void> {
     workspaceRoot,
     ...(baseRoot === undefined ? {} : { baseRoot }),
     ...(reviewRoot === undefined ? {} : { reviewRoot }),
+    ...(contextRoot === undefined ? {} : { contextRoot }),
     statePath,
     ...(ripgrepPath === undefined ? {} : { ripgrepPath }),
   });

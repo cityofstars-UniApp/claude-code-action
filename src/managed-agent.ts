@@ -162,8 +162,10 @@ export interface ManagedFlowResultMcp {
 export interface ManagedFlowOptions {
   readonly taskRoot: string;
   readonly mounts: readonly IsolatedCliMount[];
+  readonly sharedRoots?: readonly string[];
   readonly workingDirectory: string;
   readonly runtimeRoot: string;
+  readonly homeRoot?: string;
   readonly reuseRuntime: boolean;
   readonly retainRuntime: boolean;
   readonly nativeTools: readonly string[];
@@ -277,6 +279,7 @@ export function workspaceToolsMcpArguments(input: {
   readonly workspacePath?: string;
   readonly basePath?: string;
   readonly reviewPath?: string;
+  readonly contextPath?: string;
   readonly statePath: string;
   readonly ripgrepPath?: string;
 }): string[] {
@@ -291,6 +294,7 @@ export function workspaceToolsMcpArguments(input: {
     input.workspacePath ?? "/agent/workspace",
     input.basePath ?? "",
     input.reviewPath ?? "",
+    input.contextPath ?? "",
     input.statePath,
     input.ripgrepPath ?? "",
   ];
@@ -1353,6 +1357,7 @@ async function createRuntimeLayout(
   runDir: string,
   signal: AbortSignal,
   rootOverride?: string,
+  homeOverride?: string,
 ): Promise<{
   readonly root: string;
   readonly runtimeDir: string;
@@ -1361,7 +1366,7 @@ async function createRuntimeLayout(
 }> {
   const root = rootOverride ?? join(runDir, MANAGED_DIRECTORY);
   const runtimeDir = join(root, "runtime");
-  const home = join(root, "home");
+  const home = homeOverride ?? join(root, "home");
   const installDir = join(root, "install");
 
   try {
@@ -1384,6 +1389,7 @@ async function probeWorkspaceToolsServer(input: {
   readonly sandboxRoot?: string;
   readonly taskRoot?: string;
   readonly mounts?: readonly IsolatedCliMount[];
+  readonly sharedRoots?: readonly string[];
   readonly home: string;
   readonly runtimeDir: string;
   readonly command: string;
@@ -1394,6 +1400,9 @@ async function probeWorkspaceToolsServer(input: {
       ? {
           taskRoot: input.taskRoot,
           mounts: input.mounts,
+          ...(input.sharedRoots === undefined
+            ? {}
+            : { sharedRoots: input.sharedRoots }),
           cwdTarget: "/agent/workspace",
           home: input.home,
           runtimeDir: input.runtimeDir,
@@ -1567,6 +1576,7 @@ function createManagedBackend(
           context.runDir,
           context.signal,
           flow?.runtimeRoot,
+          flow?.homeRoot,
         );
       } catch (error) {
         diagnosticContext.session.host(
@@ -1776,6 +1786,9 @@ function createManagedBackend(
               : mountedTargets.has("/agent/review")
                 ? "/agent/review"
                 : undefined,
+          contextPath: mountedTargets.has("/agent/context")
+            ? "/agent/context"
+            : undefined,
           statePath,
           ...(bundledRipgrepPath === undefined
             ? {}
@@ -1823,6 +1836,9 @@ function createManagedBackend(
             ...(flow === undefined
               ? { sandboxRoot: sandboxRoot! }
               : { taskRoot: flow.taskRoot, mounts: flow.mounts }),
+            ...(flow?.sharedRoots === undefined
+              ? {}
+              : { sharedRoots: flow.sharedRoots }),
             home: layout.home,
             runtimeDir: layout.runtimeDir,
             command: mcpCommand,
@@ -2199,6 +2215,9 @@ function createManagedBackend(
               cli = spawnIsolatedCli({
                 taskRoot: flow.taskRoot,
                 mounts: flow.mounts,
+                ...(flow.sharedRoots === undefined
+                  ? {}
+                  : { sharedRoots: flow.sharedRoots }),
                 cwdTarget: flow.workingDirectory,
                 home: layout.home,
                 runtimeDir: layout.runtimeDir,

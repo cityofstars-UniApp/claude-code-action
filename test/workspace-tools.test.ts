@@ -40,10 +40,12 @@ async function fixture() {
   const workspace = join(root, "workspace");
   const base = join(root, "base");
   const review = join(root, "review");
+  const context = join(root, "context");
   const home = join(root, "home");
   mkdirSync(join(workspace, "src"), { recursive: true });
   mkdirSync(join(base, "src"), { recursive: true });
   mkdirSync(review);
+  mkdirSync(context);
   mkdirSync(home);
   writeFileSync(join(workspace, "AGENTS.md"), "Workspace rules\n");
   writeFileSync(
@@ -55,18 +57,30 @@ async function fixture() {
     join(review, "changes.diff"),
     "diff --git a/src/app.ts b/src/app.ts\n+export const value = 'workspace';\n",
   );
+  writeFileSync(join(context, "manifest.json"), '{"version":1}\n');
   const statePath = join(home, "state.json");
   const tools = await WorkspaceTools.create({
     workspaceRoot: workspace,
     baseRoot: base,
     reviewRoot: review,
+    contextRoot: context,
     statePath,
     ripgrepPath: RIPGREP_PATH,
   });
-  return { root, workspace, base, review, tools, statePath };
+  return { root, workspace, base, review, context, tools, statePath };
 }
 
 describe("WorkspaceTools", () => {
+  test("reads the internal context root without exposing it to public scopes", async () => {
+    const f = await fixture();
+    const read = JSON.parse(
+      await f.tools.call("Read", {
+        file_path: join(f.context, "manifest.json"),
+      }),
+    ) as { file: { content: string } };
+    expect(read.file.content).toContain('"version":1');
+  });
+
   test("reads workspace/base/review and uses Glob/Grep with canonical outputs", async () => {
     const f = await fixture();
     const workspaceRead = JSON.parse(

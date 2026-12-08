@@ -123,6 +123,7 @@ export interface SpawnIsolatedCliMountOptions
   extends SpawnIsolatedCliBaseOptions {
   readonly taskRoot: string;
   readonly mounts: readonly IsolatedCliMount[];
+  readonly sharedRoots?: readonly string[];
   /** Must exactly match one of the mount targets. */
   readonly cwdTarget: string;
   readonly workspace?: never;
@@ -157,6 +158,7 @@ interface InspectedOptions {
   readonly args: readonly string[];
   readonly env: Readonly<Record<string, string>>;
   readonly node: boolean;
+  readonly sharedRoots: readonly string[];
 }
 
 function invalidOptions(): Error {
@@ -249,6 +251,7 @@ function inspectOptions(value: unknown): InspectedOptions {
 
   let hostCwd: string;
   let mountPlan: MountPlan;
+  let sharedRoots: readonly string[] = [];
   if (usesMounts) {
     if (
       typeof options.taskRoot !== "string" ||
@@ -259,10 +262,14 @@ function inspectOptions(value: unknown): InspectedOptions {
       throw invalidOptions();
     }
     try {
+      sharedRoots = Object.freeze(
+        (options.sharedRoots ?? []).map((path) => canonicalDirectory(path)),
+      );
       mountPlan = resolveMountPlan({
         taskRoot: options.taskRoot,
         mounts: options.mounts as readonly IsolatedCliMount[],
         cwdTarget: options.cwdTarget,
+        ...(sharedRoots.length === 0 ? {} : { sharedRoots }),
       });
     } catch {
       throw invalidOptions();
@@ -312,7 +319,10 @@ function inspectOptions(value: unknown): InspectedOptions {
   if (
     usesMounts &&
     (!isWithin(mountPlan.taskRoot, home) ||
-      !isWithin(mountPlan.taskRoot, runtimeDir))
+      (!isWithin(mountPlan.taskRoot, runtimeDir) &&
+        !sharedRoots.some(
+          (root) => runtimeDir === root || isWithin(root, runtimeDir),
+        )))
   ) {
     throw invalidOptions();
   }
@@ -386,6 +396,7 @@ function inspectOptions(value: unknown): InspectedOptions {
     args: Object.freeze([...options.args]),
     env: Object.freeze(env),
     node: options.node === true,
+    sharedRoots,
   });
 }
 

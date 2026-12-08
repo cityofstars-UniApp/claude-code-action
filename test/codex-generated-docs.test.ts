@@ -52,6 +52,7 @@ test("Codex examples preserve launch order, sandbox, models, and routes", () => 
         "/agent/workspace",
         "",
         "",
+        "",
         "/<managed-home>/workspace-tools-state.json",
         `${runtimeDir}/vendor/x86_64-unknown-linux-musl/codex-path/rg`,
       ],
