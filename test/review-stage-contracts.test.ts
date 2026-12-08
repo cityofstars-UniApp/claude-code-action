@@ -25,7 +25,14 @@ const candidate: ReviewJudgeCandidate = {
   confidence: 0.9,
 };
 
-function plan(roles: Array<{ role: string; mandatory: boolean; reason: string; budget: string }>) {
+function plan(
+  roles: Array<{
+    role: string;
+    mandatory: boolean;
+    reason: string;
+    budget: string;
+  }>,
+) {
   return {
     kind: "plan",
     plan: {
@@ -54,9 +61,9 @@ describe("internal review stage contracts", () => {
         undefined,
       ).ok,
     ).toBe(false);
-    expect(reviewPlanContract.validateItem(plan([role, role]), undefined).ok).toBe(
-      false,
-    );
+    expect(
+      reviewPlanContract.validateItem(plan([role, role]), undefined).ok,
+    ).toBe(false);
   });
 
   test("validates candidate paths, right-side lines, and category ownership", () => {

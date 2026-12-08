@@ -1,6 +1,6 @@
 # PR Review 多 Reviewer 架构草案
 
-> **设计讨论稿。** 本文描述目标架构和迁移路径，不代表当前生产行为；现行实现以仓库代码和生成文档为准。
+> **实施状态。** 本文的 Phase 1 和 Phase 2 已由内部 `pr-review-multi` flow 实现；Hosted acceptance 仍待 Issue #6。现行行为以仓库代码、测试和生成文档为准。
 
 相关讨论：
 

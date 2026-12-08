@@ -23,12 +23,7 @@ export const REVIEW_SPECIALIST_ROLES = [
 ] as const;
 export type ReviewSpecialistRole = (typeof REVIEW_SPECIALIST_ROLES)[number];
 
-export const REVIEW_SEVERITIES = [
-  "critical",
-  "high",
-  "medium",
-  "low",
-] as const;
+export const REVIEW_SEVERITIES = ["critical", "high", "medium", "low"] as const;
 export type ReviewSeverity = (typeof REVIEW_SEVERITIES)[number];
 
 export const REVIEW_RISKS = ["low", "medium", "high"] as const;
@@ -49,8 +44,7 @@ export const REVIEW_REJECTION_REASONS = [
   "unverifiable",
   "out_of_scope",
 ] as const;
-export type ReviewRejectionReason =
-  (typeof REVIEW_REJECTION_REASONS)[number];
+export type ReviewRejectionReason = (typeof REVIEW_REJECTION_REASONS)[number];
 
 export const REVIEW_PLAN_CONTRACT_ID = "review-plan@1";
 export const REVIEW_CANDIDATES_CONTRACT_ID = "review-candidates@1";
@@ -180,10 +174,7 @@ const positiveLineSchema = z
     "expected a positive safe integer",
   );
 const confidenceSchema = z.number().min(0).max(1);
-const evidenceSchema = z
-  .array(z.string().min(1).max(512))
-  .min(1)
-  .max(12);
+const evidenceSchema = z.array(z.string().min(1).max(512)).min(1).max(12);
 
 const reviewPlanItemSchema = z
   .object({
@@ -281,7 +272,9 @@ const reviewJudgeReportItemSchema = z
         coverage: z
           .object({
             degraded: z.boolean(),
-            missingRoles: z.array(roleSchema).max(REVIEW_SPECIALIST_ROLES.length),
+            missingRoles: z
+              .array(roleSchema)
+              .max(REVIEW_SPECIALIST_ROLES.length),
             notes: z.string().max(2048),
           })
           .strict(),
@@ -403,7 +396,9 @@ export const reviewPlanContract: ResultContract<
     }
     return { ok: true, value: parsed.data };
   },
-  validateResult(items: readonly ReviewPlanItem[]): ValidationResult<ReviewPlan> {
+  validateResult(
+    items: readonly ReviewPlanItem[],
+  ): ValidationResult<ReviewPlan> {
     if (items.length !== 1) {
       return {
         ok: false,
@@ -465,7 +460,11 @@ export const reviewCandidatesContract: ResultContract<
     }
     const issues: ResultIssue[] = [];
     if (parsed.data.kind === "summary") {
-      const summary = normalizeText(parsed.data.summary, "item.summary", issues);
+      const summary = normalizeText(
+        parsed.data.summary,
+        "item.summary",
+        issues,
+      );
       if (issues.length > 0) {
         return invalidItem("The specialist summary is not valid.", issues);
       }
@@ -575,7 +574,10 @@ export const reviewJudgeReportContract: ResultContract<
   descriptor: Object.freeze({
     id: REVIEW_JUDGE_REPORT_CONTRACT_ID,
     itemKinds: Object.freeze([
-      itemKindDescriptor("report", { kind: z.literal("report"), report: z.any() }),
+      itemKindDescriptor("report", {
+        kind: z.literal("report"),
+        report: z.any(),
+      }),
     ]),
     wholeRule:
       "Requires exactly one report that adjudicates every supplied candidate.",
@@ -677,7 +679,11 @@ export const reviewJudgeReportContract: ResultContract<
         message: "missing roles must be unique",
       });
     }
-    const summary = normalizeText(report.summary, "item.report.summary", issues);
+    const summary = normalizeText(
+      report.summary,
+      "item.report.summary",
+      issues,
+    );
     if (issues.length > 0) {
       return invalidItem("The Judge report is not valid.", issues);
     }
