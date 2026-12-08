@@ -13,7 +13,6 @@ import {
 import {
   preparePrAgentReview,
   preparePrAgentReviewSource,
-  publishPrAgentReview,
   revalidatePrAgentReview,
   type PrAgentReviewSourceSnapshot,
   type PrAgentReviewSnapshot,
@@ -36,19 +35,18 @@ import {
 } from "../managed-agent";
 import { compileFlow, type ExecutionPlan } from "./compiler";
 import {
+  RESULT_MCP_SERVER_ID,
   ResultJsonRpcHandler,
   ResultUnixSocketBroker,
   createResultCallerAuthorizer,
 } from "../mcp/result-broker";
+import type { FinalizedResult } from "../mcp/result-draft";
 import {
-  commentReplyContract,
-  prReviewReportContract,
-  type CommentReplyResult,
-  type PrReviewReportResult,
-} from "../mcp/result-contracts";
-import { ResultDraft, type FinalizedResult } from "../mcp/result-draft";
+  resolveResultPublicationPlan,
+  type ResultPublicationCapabilities,
+  type ResultDraftHandle,
+} from "./result-publication";
 import { prepareResources, type ResourceInstallPlan } from "./resources";
-import { buildReviewDiffContext } from "./review-diff-context";
 import { createResultIpcLease, type ResultIpcLease } from "./result-ipc";
 import type { FlowId, RepositorySettings } from "./schema";
 
@@ -63,6 +61,8 @@ export interface RunFlowOptions {
   readonly cwd: string;
   readonly tempRoot: string;
   readonly signal: AbortSignal;
+  /** Test seam for fail-closed plan validation before any external work. */
+  readonly compilePlan?: typeof compileFlow;
   readonly runManaged?: typeof runManagedAgent;
 }
 
@@ -116,18 +116,33 @@ export function repositoryArtifactScopes(
 }
 
 export function assertFlowScopeRequirements(
-  flowId: FlowId,
+  capabilities: ResultPublicationCapabilities,
   scopes: readonly RepositoryArtifactScope[],
 ): void {
-  if (flowId === "pr-review" && !scopes.includes("diff")) {
-    throw new FlowRuntimeError("The pr-review flow requires diff scope");
+  for (const required of capabilities.requiredScopes) {
+    if (!scopes.includes(required as RepositoryArtifactScope)) {
+      throw new FlowRuntimeError(
+        `The selected result publication requires ${required} scope`,
+      );
+    }
   }
+}
+
+function requiresBeforeModelFreshness(
+  capabilities: ResultPublicationCapabilities,
+  snapshot: PrAgentReviewSourceSnapshot | undefined,
+): boolean {
+  return (
+    capabilities.freshness === "pull-request-required" ||
+    (capabilities.freshness === "pull-request-if-present" &&
+      snapshot !== undefined)
+  );
 }
 
 export interface PrepareFlowPrAgentReviewStateOptions {
   readonly octokit: Octokit;
   readonly context: ParsedGitHubContext;
-  readonly flowId: FlowId;
+  readonly capabilities: ResultPublicationCapabilities;
   readonly request: string;
   readonly scopes: readonly RepositoryArtifactScope[];
   readonly signal: AbortSignal;
@@ -141,8 +156,8 @@ export interface FlowPrAgentReviewState {
 export async function prepareFlowPrAgentReviewState(
   options: PrepareFlowPrAgentReviewStateOptions,
 ): Promise<FlowPrAgentReviewState> {
-  assertFlowScopeRequirements(options.flowId, options.scopes);
-  const kind = options.flowId === "pr-review" ? "review" : "mention";
+  assertFlowScopeRequirements(options.capabilities, options.scopes);
+  const kind = options.capabilities.sourceKind;
   if (!options.scopes.includes("diff")) {
     return {
       sourceSnapshot: await preparePrAgentReviewSource(
@@ -313,8 +328,8 @@ function homeFiles(
   }));
 }
 
-async function executeDraft<TItem, TResult>(
-  draft: ResultDraft<TItem, TResult, any, any>,
+async function executeDraft(
+  draft: ResultDraftHandle,
   runTurn: (
     resume:
       | {
@@ -325,7 +340,7 @@ async function executeDraft<TItem, TResult>(
   ) => Promise<ManagedAgentOutcome>,
   signal: AbortSignal,
 ): Promise<{
-  readonly finalized: FinalizedResult<TItem, TResult>;
+  readonly finalized: FinalizedResult<unknown, unknown>;
   readonly outcome: ManagedAgentOutcome;
   readonly resumeCount: 0 | 1;
 }> {
@@ -369,74 +384,6 @@ function isMissingOrInvalidDraft(error: unknown): boolean {
   return code === "missing-result" || code === "invalid-item";
 }
 
-async function publishComment(
-  octokit: Octokit,
-  context: ParsedGitHubContext,
-  result: CommentReplyResult,
-  snapshot: PrAgentReviewSourceSnapshot | undefined,
-  signal: AbortSignal,
-): Promise<"published" | "skipped-stale"> {
-  if (snapshot) {
-    try {
-      await revalidatePrAgentReview(octokit, snapshot, signal);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "";
-      if (/changed|no longer open|stale/i.test(message)) return "skipped-stale";
-      throw error;
-    }
-  }
-  const owner = context.repository.owner;
-  const repo = context.repository.repo;
-  if (isPullRequestReviewCommentEvent(context)) {
-    if (!context.isPR) {
-      throw new FlowRuntimeError("Inline comment target is not a pull request");
-    }
-    await octokit.pulls.createReplyForReviewComment({
-      owner,
-      repo,
-      pull_number: context.entityNumber,
-      comment_id: context.payload.comment.id,
-      body: result.reply.body,
-      request: { signal },
-    });
-    return "published";
-  }
-  await octokit.issues.createComment({
-    owner,
-    repo,
-    issue_number: context.entityNumber,
-    body: result.reply.body,
-    request: { signal },
-  });
-  return "published";
-}
-
-async function publishReview(
-  octokit: Octokit,
-  snapshot: PrAgentReviewSnapshot,
-  result: PrReviewReportResult,
-  signal: AbortSignal,
-): Promise<"published" | "skipped-stale"> {
-  const legacyReport = JSON.stringify({
-    summary: result.summary.body,
-    findings: result.findings.map(({ path, line, body }) => ({
-      path,
-      line,
-      body,
-    })),
-  });
-  const publication = await publishPrAgentReview(
-    octokit,
-    snapshot,
-    legacyReport,
-    signal,
-  );
-  if (publication.status === "published") return "published";
-  if (publication.status === "stale") return "skipped-stale";
-  if (publication.status === "aborted") signal.throwIfAborted();
-  throw new FlowRuntimeError(publication.message);
-}
-
 export function createFlowDeadlineSignal(
   parent: AbortSignal,
   timeoutSeconds: number,
@@ -446,7 +393,7 @@ export function createFlowDeadlineSignal(
 }
 
 export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
-  const plan = await compileFlow({
+  const plan = await (options.compilePlan ?? compileFlow)({
     root: options.root,
     flowId: options.flowId,
     settings: options.settings,
@@ -454,8 +401,12 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
   if (plan.scope.some(({ scope }) => scope === "worktree")) {
     throw new FlowRuntimeError("Code-changing flows are not enabled in v1");
   }
+  const publication = resolveResultPublicationPlan(plan);
   const artifactScopes = repositoryArtifactScopes(plan.scope);
-  assertFlowScopeRequirements(plan.flowId, artifactScopes);
+  assertFlowScopeRequirements(
+    publication.publisher.capabilities,
+    artifactScopes,
+  );
   const flowSignal = createFlowDeadlineSignal(
     options.signal,
     plan.timeoutSeconds,
@@ -485,13 +436,21 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
       const prepared = await prepareFlowPrAgentReviewState({
         octokit: options.octokit,
         context: options.context,
-        flowId: plan.flowId,
+        capabilities: publication.publisher.capabilities,
         request: requestText(options.context) || "Review this pull request.",
         scopes: artifactScopes,
         signal: flowSignal,
       });
       sourceSnapshot = prepared.sourceSnapshot;
       reviewSnapshot = prepared.reviewSnapshot;
+      if (
+        publication.publisher.capabilities.snapshot === "required" &&
+        reviewSnapshot === undefined
+      ) {
+        throw new FlowRuntimeError(
+          "The selected result publication requires a review snapshot",
+        );
+      }
       const scopeRoot = join(taskRoot, "scopes", "head");
       await mkdir(scopeRoot, { recursive: true, mode: 0o700 });
       const context = await materializePrReviewRepositoryArtifacts({
@@ -586,7 +545,7 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
       workspaceTools: workspaceTools(plan),
       homeFiles: homeFiles(resources),
       resultMcp: {
-        serverId: "result",
+        serverId: RESULT_MCP_SERVER_ID,
         socketPath: ipc.sandboxSocketPath,
       },
       ...(resume === undefined ? {} : { resume }),
@@ -626,67 +585,25 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
         signal: flowSignal,
         profile: plan.readOnly ? "read-only" : "workspace-write",
         flow: makeFlowOptions(resume),
-        beforeModelRequest:
-          sourceSnapshot === undefined
-            ? undefined
-            : async () => {
-                await revalidatePrAgentReview(
-                  options.octokit,
-                  sourceSnapshot!,
-                  flowSignal,
-                );
-              },
+        beforeModelRequest: requiresBeforeModelFreshness(
+          publication.publisher.capabilities,
+          sourceSnapshot,
+        )
+          ? async () => {
+              await revalidatePrAgentReview(
+                options.octokit,
+                sourceSnapshot!,
+                flowSignal,
+              );
+            }
+          : undefined,
       });
       latestManagedOutcome = outcome;
       return outcome;
     };
 
     try {
-      if (plan.flowId === "comment") {
-        const draft = new ResultDraft({
-          contract: commentReplyContract,
-          itemContext: undefined,
-          resultContext: undefined,
-        });
-        broker = new ResultUnixSocketBroker({
-          socketPath: ipc.hostSocketPath,
-          handler: new ResultJsonRpcHandler(draft, {
-            authorize: createResultCallerAuthorizer(plan.backend),
-          }),
-        });
-        await broker.start();
-        const executed = await executeDraft(draft, runTurn, flowSignal);
-        const publicationStatus = await publishComment(
-          options.octokit,
-          options.context,
-          executed.finalized.value,
-          sourceSnapshot,
-          flowSignal,
-        );
-        return {
-          flowId: plan.flowId,
-          resultStatus: "valid",
-          publicationStatus,
-          publicationMessage:
-            publicationStatus === "published"
-              ? "Published one validated comment reply."
-              : "The source snapshot changed and publication was skipped.",
-          agentOutcome: executed.outcome,
-          resumeCount: executed.resumeCount,
-        };
-      }
-
-      if (!reviewSnapshot) {
-        throw new FlowRuntimeError(
-          "PR review flow requires a pull request snapshot",
-        );
-      }
-      const diffContext = buildReviewDiffContext(reviewSnapshot.lineRanges);
-      const draft = new ResultDraft({
-        contract: prReviewReportContract,
-        itemContext: diffContext,
-        resultContext: diffContext,
-      });
+      const draft = publication.createDraft({ reviewSnapshot });
       broker = new ResultUnixSocketBroker({
         socketPath: ipc.hostSocketPath,
         handler: new ResultJsonRpcHandler(draft, {
@@ -695,20 +612,22 @@ export async function runFlow(options: RunFlowOptions): Promise<FlowRunResult> {
       });
       await broker.start();
       const executed = await executeDraft(draft, runTurn, flowSignal);
-      const publicationStatus = await publishReview(
-        options.octokit,
+      const outcome = await publication.publish({
+        octokit: options.octokit,
+        context: options.context,
+        finalized: executed.finalized,
+        sourceSnapshot,
         reviewSnapshot,
-        executed.finalized.value,
-        flowSignal,
-      );
+        signal: flowSignal,
+      });
       return {
         flowId: plan.flowId,
         resultStatus: "valid",
-        publicationStatus,
+        publicationStatus: outcome.status,
         publicationMessage:
-          publicationStatus === "published"
-            ? "Published one validated pull request review."
-            : "The pull request changed and publication was skipped.",
+          outcome.status === "published"
+            ? publication.publicationMessages.published
+            : publication.publicationMessages.skippedStale,
         agentOutcome: executed.outcome,
         resumeCount: executed.resumeCount,
       };

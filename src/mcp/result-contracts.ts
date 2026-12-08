@@ -1,6 +1,6 @@
 import { posix } from "node:path";
+import { z } from "zod";
 import { redactSecrets, sanitizeContent } from "../github/utils/sanitizer";
-import { rangesContainLine, type LineRangeIndex } from "../shared/line-ranges";
 import {
   MAX_FINDING_CHARS,
   MAX_PR_AGENT_REVIEW_FINDINGS,
@@ -61,8 +61,22 @@ export class ResultServiceError extends Error {
   }
 }
 
+export interface ResultItemKindDescriptor {
+  readonly kind: string;
+  readonly fields: readonly string[];
+}
+
+export interface ResultContractDescriptor {
+  readonly id: string;
+  readonly itemKinds: readonly ResultItemKindDescriptor[];
+  readonly wholeRule: string;
+  readonly description: string;
+}
+
 export interface ResultContract<TItem, TResult, TItemContext, TResultContext> {
   readonly id: string;
+  readonly descriptor: ResultContractDescriptor;
+  readonly schema: z.ZodType<TItem>;
   validateItem(item: unknown, context: TItemContext): ValidationResult<TItem>;
   validateResult(
     items: readonly TItem[],
@@ -72,6 +86,35 @@ export interface ResultContract<TItem, TResult, TItemContext, TResultContext> {
 
 export const COMMENT_REPLY_CONTRACT_ID = "comment-reply@1";
 const MAX_COMMENT_REPLY_CHARS = 65_536;
+const COMMENT_REPLY_KIND = "reply" as const;
+
+const commentReplyBodySchema = z.string().min(1).max(MAX_COMMENT_REPLY_CHARS);
+
+const commentReplyItemShape = {
+  kind: z.literal(COMMENT_REPLY_KIND),
+  body: commentReplyBodySchema,
+} as const;
+
+const commentReplyItemSchema = z.object(commentReplyItemShape).strict();
+
+function itemKindDescriptor(
+  kind: string,
+  shape: Readonly<Record<string, z.ZodTypeAny>>,
+): ResultItemKindDescriptor {
+  return Object.freeze({
+    kind,
+    fields: Object.freeze(
+      Object.keys(shape).filter((field) => field !== "kind"),
+    ),
+  });
+}
+
+function zodIssues(error: z.ZodError, prefix: string): ResultIssue[] {
+  return error.issues.map((issue) => ({
+    path: [prefix, ...issue.path.map(String)].join("."),
+    message: issue.message,
+  }));
+}
 
 export interface CommentReplyItem {
   readonly kind: "reply";
@@ -89,25 +132,36 @@ export const commentReplyContract: ResultContract<
   undefined
 > = Object.freeze({
   id: COMMENT_REPLY_CONTRACT_ID,
+  descriptor: Object.freeze({
+    id: COMMENT_REPLY_CONTRACT_ID,
+    itemKinds: Object.freeze([
+      itemKindDescriptor(COMMENT_REPLY_KIND, commentReplyItemShape),
+    ]),
+    wholeRule: "Requires exactly one valid reply item.",
+    description:
+      "A single reply body for the original Issue, pull request conversation, or review thread.",
+  }),
+  schema: commentReplyItemSchema,
   validateItem(item: unknown): ValidationResult<CommentReplyItem> {
+    const parsed = commentReplyItemSchema.safeParse(item);
+    if (!parsed.success) {
+      return invalidItem(
+        "The comment reply is not valid.",
+        zodIssues(parsed.error, "item"),
+      );
+    }
     const issues: ResultIssue[] = [];
-    const record = asRecord(item, "item", issues);
-    assertExactKeys(record, ["kind", "body"], "item", issues);
-    assertLiteral(record.kind, "reply", "item.kind", issues);
-    assertNonEmptyString(record.body, "item.body", issues);
-    assertMaxStringLength(
-      record.body,
-      MAX_COMMENT_REPLY_CHARS,
+    const body = normalizePublicationBody(
+      parsed.data.body,
       "item.body",
       issues,
     );
-    const body = normalizePublicationBody(record.body, "item.body", issues);
     if (issues.length > 0) {
       return invalidItem("The comment reply is not valid.", issues);
     }
     return {
       ok: true,
-      value: Object.freeze({ kind: "reply", body: body as string }),
+      value: Object.freeze({ kind: COMMENT_REPLY_KIND, body: body as string }),
     };
   },
   validateResult(
@@ -154,39 +208,71 @@ export interface PrReviewReportResult {
   readonly findings: readonly PrReviewFindingItem[];
 }
 
-export type { LineRange } from "../shared/line-ranges";
+const PR_REVIEW_SUMMARY_KIND = "summary" as const;
+const PR_REVIEW_FINDING_KIND = "finding" as const;
 
-/** Repository-relative paths mapped to commentable RIGHT-side diff ranges. */
-export type DiffLineIndex = LineRangeIndex;
+const prReviewSummaryItemShape = {
+  kind: z.literal(PR_REVIEW_SUMMARY_KIND),
+  body: z.string().min(1).max(MAX_SUMMARY_CHARS),
+} as const;
 
-export interface PrReviewValidationContext {
-  /** When supplied, every finding must point at a known RIGHT-side line. */
-  readonly diffLineIndex?: DiffLineIndex;
-}
+const prReviewFindingItemShape = {
+  kind: z.literal(PR_REVIEW_FINDING_KIND),
+  path: z.string().min(1),
+  line: z
+    .number()
+    .refine(
+      (value) => Number.isSafeInteger(value) && value > 0,
+      "expected a positive safe integer",
+    ),
+  body: z.string().min(1).max(MAX_FINDING_CHARS),
+} as const;
+
+const prReviewSummaryItemSchema = z.object(prReviewSummaryItemShape).strict();
+const prReviewFindingItemSchema = z.object(prReviewFindingItemShape).strict();
+const prReviewReportItemSchema = z.discriminatedUnion("kind", [
+  prReviewSummaryItemSchema,
+  prReviewFindingItemSchema,
+]);
+
+const legacyPrReviewReportEnvelopeSchema = z
+  .object({
+    summary: z.unknown(),
+    findings: z.array(z.unknown()),
+  })
+  .strict();
+
 export const prReviewReportContract: ResultContract<
   PrReviewReportItem,
   PrReviewReportResult,
-  PrReviewValidationContext,
-  PrReviewValidationContext
+  undefined,
+  undefined
 > = Object.freeze({
   id: PR_REVIEW_REPORT_CONTRACT_ID,
-  validateItem(
-    item: unknown,
-    context: PrReviewValidationContext = {},
-  ): ValidationResult<PrReviewReportItem> {
-    const issues: ResultIssue[] = [];
-    const record = asRecord(item, "item", issues);
-    if (record.kind === "summary") {
-      assertExactKeys(record, ["kind", "body"], "item", issues);
-      assertNonEmptyString(record.body, "item.body", issues);
-      assertMaxStringLength(
-        record.body,
-        MAX_SUMMARY_CHARS,
-        "item.body",
-        issues,
+  descriptor: Object.freeze({
+    id: PR_REVIEW_REPORT_CONTRACT_ID,
+    itemKinds: Object.freeze([
+      itemKindDescriptor(PR_REVIEW_SUMMARY_KIND, prReviewSummaryItemShape),
+      itemKindDescriptor(PR_REVIEW_FINDING_KIND, prReviewFindingItemShape),
+    ]),
+    wholeRule:
+      "Requires one summary and zero or more findings with valid right-side diff anchors.",
+    description:
+      "A review summary and line-anchored findings for a pull request COMMENT review.",
+  }),
+  schema: prReviewReportItemSchema,
+  validateItem(item: unknown): ValidationResult<PrReviewReportItem> {
+    const parsed = prReviewReportItemSchema.safeParse(item);
+    if (!parsed.success) {
+      return invalidItem(
+        "The review item is not valid.",
+        zodIssues(parsed.error, "item"),
       );
+    }
+    const issues: ResultIssue[] = [];
+    if (parsed.data.kind === PR_REVIEW_SUMMARY_KIND) {
       const summaryBody = normalizePublicationBody(
-        record.body,
+        parsed.data.body,
         "item.body",
         issues,
       );
@@ -196,56 +282,28 @@ export const prReviewReportContract: ResultContract<
       return {
         ok: true,
         value: Object.freeze({
-          kind: "summary",
+          kind: PR_REVIEW_SUMMARY_KIND,
           body: summaryBody as string,
         }),
       };
     }
 
-    if (record.kind === "finding") {
-      assertExactKeys(record, ["kind", "path", "line", "body"], "item", issues);
-      assertRepositoryPath(record.path, "item.path", issues);
-      assertPositiveInteger(record.line, "item.line", issues);
-      assertNonEmptyString(record.body, "item.body", issues);
-      assertMaxStringLength(
-        record.body,
-        MAX_FINDING_CHARS,
-        "item.body",
-        issues,
-      );
+    if (parsed.data.kind === PR_REVIEW_FINDING_KIND) {
+      assertRepositoryPath(parsed.data.path, "item.path", issues);
       const findingBody = normalizePublicationBody(
-        record.body,
+        parsed.data.body,
         "item.body",
         issues,
       );
-      if (
-        issues.length === 0 &&
-        context.diffLineIndex !== undefined &&
-        typeof record.path === "string"
-      ) {
-        const ranges = context.diffLineIndex.get(record.path);
-        if (ranges === undefined) {
-          issues.push({
-            path: "item.path",
-            message: "the finding path is not present in the review diff",
-          });
-        } else if (!rangesContainLine(ranges, record.line as number)) {
-          issues.push({
-            path: "item.line",
-            message:
-              "the finding line is not a RIGHT-side line in the review diff",
-          });
-        }
-      }
       if (issues.length > 0) {
         return invalidItem("The review finding is not valid.", issues);
       }
       return {
         ok: true,
         value: Object.freeze({
-          kind: "finding",
-          path: record.path as string,
-          line: record.line as number,
+          kind: PR_REVIEW_FINDING_KIND,
+          path: parsed.data.path,
+          line: parsed.data.line,
           body: findingBody as string,
         }),
       };
@@ -307,6 +365,68 @@ export const prReviewReportContract: ResultContract<
   },
 });
 
+/**
+ * Parses the legacy final-text report envelope and delegates all field,
+ * sanitization, aggregate length, path, and line validation to the one PR
+ * review contract. The envelope only extracts item candidates.
+ */
+export async function parseLegacyPrReviewReport(
+  finalText: string,
+): Promise<ValidationResult<PrReviewReportResult>> {
+  if (finalText.trim() === "") {
+    return invalidResult(
+      "The final review report is empty.",
+      "report",
+      "expected one complete JSON object",
+    );
+  }
+
+  let value: unknown;
+  try {
+    value = JSON.parse(finalText) as unknown;
+  } catch {
+    return invalidResult(
+      "The final review report must be one complete JSON object.",
+      "report",
+      "expected valid JSON",
+    );
+  }
+
+  const envelope = legacyPrReviewReportEnvelopeSchema.safeParse(value);
+  if (!envelope.success) {
+    return invalidItem(
+      "The final review report is not valid.",
+      zodIssues(envelope.error, "report"),
+    );
+  }
+
+  const findings = envelope.data.findings.map((finding) => {
+    const record = isRecord(finding) ? finding : {};
+    return { ...record, kind: PR_REVIEW_FINDING_KIND };
+  });
+  const candidates: unknown[] = [
+    { kind: PR_REVIEW_SUMMARY_KIND, body: envelope.data.summary },
+    ...findings,
+  ];
+  const validated: PrReviewReportItem[] = [];
+  for (const [index, candidate] of candidates.entries()) {
+    const result = prReviewReportContract.validateItem(candidate, undefined);
+    if (!result.ok) {
+      const prefix =
+        index === 0 ? "report.summary" : `report.findings.${index - 1}`;
+      return invalidItem(
+        result.message,
+        result.issues.map((issue) => ({
+          path: `${prefix}.${issue.path}`,
+          message: issue.message,
+        })),
+      );
+    }
+    validated.push(result.value);
+  }
+  return await prReviewReportContract.validateResult(validated, undefined);
+}
+
 function normalizePublicationBody(
   value: unknown,
   path: string,
@@ -337,17 +457,6 @@ function invalidResult(
   };
 }
 
-function assertMaxStringLength(
-  value: unknown,
-  max: number,
-  path: string,
-  issues: ResultIssue[],
-): void {
-  if (typeof value === "string" && value.length > max) {
-    issues.push({ path, message: `expected at most ${max} characters` });
-  }
-}
-
 function invalidItem(
   message: string,
   issues: readonly ResultIssue[],
@@ -360,61 +469,8 @@ function invalidItem(
   };
 }
 
-function asRecord(
-  value: unknown,
-  path: string,
-  issues: ResultIssue[],
-): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    issues.push({ path, message: "expected an object" });
-    return {};
-  }
-  return value as Record<string, unknown>;
-}
-
-function assertExactKeys(
-  record: Record<string, unknown>,
-  allowed: readonly string[],
-  path: string,
-  issues: ResultIssue[],
-): void {
-  const allowedSet = new Set(allowed);
-  for (const key of Object.keys(record)) {
-    if (!allowedSet.has(key)) {
-      issues.push({ path: `${path}.${key}`, message: "unknown field" });
-    }
-  }
-}
-
-function assertLiteral(
-  value: unknown,
-  expected: string,
-  path: string,
-  issues: ResultIssue[],
-): void {
-  if (value !== expected) {
-    issues.push({ path, message: `expected '${expected}'` });
-  }
-}
-
-function assertNonEmptyString(
-  value: unknown,
-  path: string,
-  issues: ResultIssue[],
-): void {
-  if (typeof value !== "string" || value.trim() === "") {
-    issues.push({ path, message: "expected a non-empty string" });
-  }
-}
-
-function assertPositiveInteger(
-  value: unknown,
-  path: string,
-  issues: ResultIssue[],
-): void {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
-    issues.push({ path, message: "expected a positive safe integer" });
-  }
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function assertRepositoryPath(

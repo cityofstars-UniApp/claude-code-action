@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
 import { buildReviewDiffContext } from "../src/flows/review-diff-context";
-import { prReviewReportContract } from "../src/mcp/result-contracts";
 import {
   normalizeLineRanges,
   rangesContainLine,
@@ -89,50 +88,13 @@ describe("compact line ranges", () => {
     expect([...index.keys()]).toEqual(["src/large.ts", "src/empty.ts"]);
     expect(index.get("src/large.ts")).toEqual([{ start: 1, end: 10_000_000 }]);
     expect(index.get("src/empty.ts")).toEqual([]);
-    expect(
-      prReviewReportContract.validateItem(
-        {
-          kind: "finding",
-          path: "src/empty.ts",
-          line: 1,
-          body: "invalid",
-        },
-        context,
-      ),
-    ).toEqual({
-      ok: false,
-      code: "invalid-item",
-      message: "The review finding is not valid.",
-      issues: [
-        {
-          path: "item.line",
-          message:
-            "the finding line is not a RIGHT-side line in the review diff",
-        },
-      ],
-    });
-    expect(
-      prReviewReportContract.validateItem(
-        {
-          kind: "finding",
-          path: "src/large.ts",
-          line: 10_000_000,
-          body: "valid",
-        },
-        context,
-      ).ok,
-    ).toBe(true);
-    expect(
-      prReviewReportContract.validateItem(
-        {
-          kind: "finding",
-          path: "src/large.ts",
-          line: 10_000_001,
-          body: "invalid",
-        },
-        context,
-      ).ok,
-    ).toBe(false);
+    expect(rangesContainLine(index.get("src/empty.ts") ?? [], 1)).toBe(false);
+    expect(rangesContainLine(index.get("src/large.ts") ?? [], 10_000_000)).toBe(
+      true,
+    );
+    expect(rangesContainLine(index.get("src/large.ts") ?? [], 10_000_001)).toBe(
+      false,
+    );
   });
 
   test("preserves __proto__ paths from null-prototype snapshots", () => {
@@ -145,10 +107,7 @@ describe("compact line ranges", () => {
       { start: 1, end: 2 },
     ]);
     expect(
-      prReviewReportContract.validateItem(
-        { kind: "finding", path: "__proto__", line: 2, body: "valid" },
-        presentContext,
-      ).ok,
+      rangesContainLine(presentContext.diffLineIndex.get("__proto__") ?? [], 2),
     ).toBe(true);
 
     const empty = Object.create(null) as Record<string, readonly LineRange[]>;
@@ -157,21 +116,7 @@ describe("compact line ranges", () => {
 
     expect(emptyContext.diffLineIndex.has("__proto__")).toBe(true);
     expect(
-      prReviewReportContract.validateItem(
-        { kind: "finding", path: "__proto__", line: 1, body: "invalid" },
-        emptyContext,
-      ),
-    ).toEqual({
-      ok: false,
-      code: "invalid-item",
-      message: "The review finding is not valid.",
-      issues: [
-        {
-          path: "item.line",
-          message:
-            "the finding line is not a RIGHT-side line in the review diff",
-        },
-      ],
-    });
+      rangesContainLine(emptyContext.diffLineIndex.get("__proto__") ?? [], 1),
+    ).toBe(false);
   });
 });

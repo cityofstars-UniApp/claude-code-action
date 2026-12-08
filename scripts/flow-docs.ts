@@ -3,14 +3,17 @@ import {
   AGENT_REGISTRATIONS,
   BACKEND_REGISTRATIONS,
   FLOW_REGISTRATIONS,
-  OUTPUT_REGISTRATIONS,
   PROMPT_REGISTRATIONS,
-  PUBLISH_REGISTRATIONS,
   SKILL_REGISTRATIONS,
   actionPath,
   assertRegisteredResources,
   loadFlowConfig,
 } from "../src/flows/registry";
+import {
+  FLOW_RESULT_PUBLICATION_REGISTRATIONS,
+  OUTPUT_REGISTRATIONS,
+  PUBLISH_REGISTRATIONS,
+} from "../src/flows/result-publication";
 import {
   FLOW_CONFIG_FIELD_METADATA,
   REPOSITORY_SETTINGS_FIELD_METADATA,
@@ -19,7 +22,13 @@ import {
 import { RESULT_SOCKET_TARGET } from "../base-action/src/runtime/result-ipc-contract";
 import { REPOSITORY_SETTING_INPUTS } from "../src/flows/settings";
 import { agentCliArguments } from "../base-action/src/backends/cli-stream";
-import { resultToolDefinitions } from "../src/mcp/result-broker";
+import {
+  RESULT_MCP_SERVER_ID,
+  qualifiedResultToolNames,
+  resultToolDefinitions,
+  SUBMIT_RESULT_TOOL_NAME,
+  UPDATE_RESULT_TOOL_NAME,
+} from "../src/mcp/result-broker";
 import { RESULT_ERROR_CODES } from "../src/mcp/result-contracts";
 
 function cell(value: string): string {
@@ -129,12 +138,23 @@ export function renderOutputAndPublishMappings(): string {
     "| Output | Flows | Compatible publishers | Item kinds | Whole-result rule |",
     "| --- | --- | --- | --- | --- |",
     ...OUTPUT_REGISTRATIONS.map((output) => {
+      const registrations = FLOW_RESULT_PUBLICATION_REGISTRATIONS.filter(
+        (registration) => registration.outputId === output.id,
+      );
+      const flows = [
+        ...new Set(
+          registrations.flatMap((registration) => registration.flowIds),
+        ),
+      ];
+      const publishers = [
+        ...new Set(registrations.map((registration) => registration.publishId)),
+      ];
       const itemKinds = output.itemKinds
         .map(
           (item) => `${code(item.kind)} (${item.fields.map(code).join(", ")})`,
         )
         .join("<br>");
-      return `| ${code(output.id)} | ${output.flowIds.map(code).join(", ")} | ${output.publishIds.map(code).join(", ")} | ${itemKinds} | ${cell(output.wholeRule)} |`;
+      return `| ${code(output.id)} | ${flows.map(code).join(", ")} | ${publishers.map(code).join(", ")} | ${itemKinds} | ${cell(output.wholeRule)} |`;
     }),
   ];
   const publishSections = [
@@ -142,10 +162,17 @@ export function renderOutputAndPublishMappings(): string {
     "",
     "| Publisher | Flows | Target kinds | Description |",
     "| --- | --- | --- | --- |",
-    ...PUBLISH_REGISTRATIONS.map(
-      (publish) =>
-        `| ${code(publish.id)} | ${publish.flowIds.map(code).join(", ")} | ${publish.targetKinds.map(code).join(", ")} | ${cell(publish.description)} |`,
-    ),
+    ...PUBLISH_REGISTRATIONS.map((publish) => {
+      const registrations = FLOW_RESULT_PUBLICATION_REGISTRATIONS.filter(
+        (registration) => registration.publishId === publish.id,
+      );
+      const flows = [
+        ...new Set(
+          registrations.flatMap((registration) => registration.flowIds),
+        ),
+      ];
+      return `| ${code(publish.id)} | ${flows.map(code).join(", ")} | ${publish.targetKinds.map(code).join(", ")} | ${cell(publish.description)} |`;
+    }),
   ];
   return [...outputSections, "", ...publishSections].join("\n");
 }
@@ -174,10 +201,10 @@ export const flowDocsBlocks = {
 };
 export function renderFlowCliCommands(): string {
   const resultMcp = {
-    serverId: "result",
+    serverId: RESULT_MCP_SERVER_ID,
     command: "/agent/runtime/bin/bun",
     args: ["/agent/runtime/result-stdio-main.ts", RESULT_SOCKET_TARGET],
-    approvedTools: ["mcp__result__submit_result", "mcp__result__update_result"],
+    approvedTools: qualifiedResultToolNames(RESULT_MCP_SERVER_ID),
   } as const;
   const flow = {
     tools: ["Read", "Glob", "Grep"],
@@ -220,6 +247,6 @@ export function renderResultMcpContract(): string {
     "",
     `Stable tool error codes: ${RESULT_ERROR_CODES.map(code).join(", ")}.`,
     "",
-    "`submit_result` accepts `requestId` and one `item`. `update_result` accepts `requestId`, `resultId`, `operation` (`replace` or `withdraw`), and an `item` only for `replace`. Reusing a `requestId` with different content returns `request-conflict`.",
+    `${code(SUBMIT_RESULT_TOOL_NAME)} accepts \`requestId\` and one \`item\`. ${code(UPDATE_RESULT_TOOL_NAME)} accepts \`requestId\`, \`resultId\`, \`operation\` (\`replace\` or \`withdraw\`), and an \`item\` only for \`replace\`. Reusing a \`requestId\` with different content returns \`request-conflict\`.`,
   ].join("\n");
 }

@@ -7,12 +7,12 @@ test("validates a large compact range in a bounded child process", () => {
   const contextUrl = pathToFileURL(
     resolve(import.meta.dir, "../src/flows/review-diff-context.ts"),
   ).href;
-  const contractUrl = pathToFileURL(
-    resolve(import.meta.dir, "../src/mcp/result-contracts.ts"),
+  const rangesUrl = pathToFileURL(
+    resolve(import.meta.dir, "../src/shared/line-ranges.ts"),
   ).href;
   const script = `
     const { buildReviewDiffContext } = await import(${JSON.stringify(contextUrl)});
-    const { prReviewReportContract } = await import(${JSON.stringify(contractUrl)});
+    const { rangesContainLine } = await import(${JSON.stringify(rangesUrl)});
     const context = buildReviewDiffContext({
       "src/large.ts": [{ start: 1, end: 1_000_000_000 }],
     });
@@ -20,16 +20,8 @@ test("validates a large compact range in a bounded child process", () => {
     if (!ranges || ranges.length !== 1 || ranges[0].start !== 1 || ranges[0].end !== 1_000_000_000) {
       process.exit(2);
     }
-    const valid = prReviewReportContract.validateItem(
-      { kind: "finding", path: "src/large.ts", line: 999_999_999, body: "valid" },
-      context,
-    );
-    if (!valid.ok) process.exit(3);
-    const invalid = prReviewReportContract.validateItem(
-      { kind: "finding", path: "src/large.ts", line: 1_000_000_001, body: "invalid" },
-      context,
-    );
-    if (invalid.ok) process.exit(4);
+    if (!rangesContainLine(ranges, 999_999_999)) process.exit(3);
+    if (rangesContainLine(ranges, 1_000_000_001)) process.exit(4);
     console.log("COMPACT_RANGE_OK");
   `;
   const result = spawnSync(process.execPath, ["-e", script], {

@@ -9,6 +9,7 @@ import {
   repositoryArtifactScopes,
 } from "../src/flows/run-flow";
 import { parseRepositorySettings } from "../src/flows/settings";
+import { findResultPublicationRegistration } from "../src/flows/result-publication";
 import { createMockContext } from "./mockContext";
 
 const OWNER = "test-owner";
@@ -20,6 +21,16 @@ const REPOSITORY = {
   name: REPO,
   owner: { login: OWNER },
 };
+const commentCapabilities = findResultPublicationRegistration(
+  "comment",
+  "comment-reply@1",
+  "github-reply",
+).publisher.capabilities;
+const reviewCapabilities = findResultPublicationRegistration(
+  "pr-review",
+  "pr-review-report@1",
+  "github-pr-review",
+).publisher.capabilities;
 
 function pullRequest() {
   return {
@@ -136,7 +147,7 @@ describe("flow repository artifact scopes", () => {
       prepareFlowPrAgentReviewState({
         octokit: fake.octokit,
         context: context(),
-        flowId: "pr-review",
+        capabilities: reviewCapabilities,
         request: "Review this pull request.",
         scopes: ["head"],
         signal: new AbortController().signal,
@@ -144,9 +155,9 @@ describe("flow repository artifact scopes", () => {
     ).rejects.toThrow(/requires diff scope/i);
     expect(fake.getCalls()).toBe(0);
     expect(fake.listFileCalls).toHaveLength(0);
-    expect(() => assertFlowScopeRequirements("pr-review", ["head"])).toThrow(
-      /requires diff scope/i,
-    );
+    expect(() =>
+      assertFlowScopeRequirements(reviewCapabilities, ["head"]),
+    ).toThrow(/requires diff scope/i);
   });
 
   test("head-only comment captures metadata without changed-file pages", async () => {
@@ -154,7 +165,7 @@ describe("flow repository artifact scopes", () => {
     const prepared = await prepareFlowPrAgentReviewState({
       octokit: fake.octokit,
       context: context(),
-      flowId: "comment",
+      capabilities: commentCapabilities,
       request: "Reply to this pull request.",
       scopes: ["head"],
       signal: new AbortController().signal,
@@ -171,7 +182,7 @@ describe("flow repository artifact scopes", () => {
     const prepared = await prepareFlowPrAgentReviewState({
       octokit: fake.octokit,
       context: context(),
-      flowId: "pr-review",
+      capabilities: reviewCapabilities,
       request: "Review this pull request.",
       scopes: ["head", "diff"],
       signal: new AbortController().signal,
@@ -194,7 +205,7 @@ describe("flow repository artifact scopes", () => {
       prepareFlowPrAgentReviewState({
         octokit: fake.octokit,
         context: context(),
-        flowId: "pr-review",
+        capabilities: reviewCapabilities,
         request: "Review this pull request.",
         scopes: ["head", "diff"],
         signal: new AbortController().signal,

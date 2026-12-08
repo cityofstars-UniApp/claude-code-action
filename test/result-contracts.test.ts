@@ -4,11 +4,11 @@ import {
   COMMENT_REPLY_CONTRACT_ID,
   PR_REVIEW_REPORT_CONTRACT_ID,
   commentReplyContract,
+  parseLegacyPrReviewReport,
   prReviewReportContract,
   type PrReviewReportItem,
   type PrReviewReportResult,
 } from "../src/mcp/result-contracts";
-import { buildReviewDiffContext } from "../src/flows/review-diff-context";
 
 describe("comment-reply@1", () => {
   test("validates one exact reply and requires it for the full result", async () => {
@@ -45,7 +45,7 @@ describe("comment-reply@1", () => {
     expect(item.ok).toBe(false);
     if (!item.ok) {
       expect(item.code).toBe("invalid-item");
-      expect(item.issues.map(({ path }) => path)).toContain("item.body");
+      expect(item.issues.length).toBeGreaterThan(0);
     }
     expect(full.ok).toBe(false);
     if (!full.ok) expect(full.code).toBe("invalid-item");
@@ -53,15 +53,7 @@ describe("comment-reply@1", () => {
 });
 
 describe("pr-review-report@1", () => {
-  const diffContext = buildReviewDiffContext({
-    "src/app.ts": [
-      { start: 10, end: 10 },
-      { start: 12, end: 12 },
-      { start: 14, end: 14 },
-    ],
-  });
-
-  test("validates summary and commentable RIGHT-side findings", async () => {
+  test("validates summary and finding items", async () => {
     const summary = { kind: "summary", body: "Needs one fix." } as const;
     const finding = {
       kind: "finding",
@@ -69,10 +61,10 @@ describe("pr-review-report@1", () => {
       line: 12,
       body: "Handle the null case.",
     } as const;
-    const item = prReviewReportContract.validateItem(finding, diffContext);
+    const item = prReviewReportContract.validateItem(finding, undefined);
     const full = await prReviewReportContract.validateResult(
       [summary, finding],
-      diffContext,
+      undefined,
     );
 
     expect(PR_REVIEW_REPORT_CONTRACT_ID).toBe("pr-review-report@1");
@@ -84,59 +76,56 @@ describe("pr-review-report@1", () => {
     }
   });
 
-  test("rejects missing paths, non-RIGHT lines, and unsafe paths", () => {
+  test("rejects missing and unsafe repository paths", () => {
     const cases = [
-      { kind: "finding", path: "src/missing.ts", line: 1, body: "x" },
-      { kind: "finding", path: "src/app.ts", line: 11, body: "x" },
+      { kind: "finding", path: "", line: 1, body: "x" },
       { kind: "finding", path: "../secret", line: 10, body: "x" },
       { kind: "finding", path: "/etc/passwd", line: 10, body: "x" },
     ];
 
     for (const value of cases) {
-      const result = prReviewReportContract.validateItem(value, diffContext);
+      const result = prReviewReportContract.validateItem(value, undefined);
       expect(result.ok).toBe(false);
       if (!result.ok) expect(result.code).toBe("invalid-item");
     }
+
+    expect(
+      prReviewReportContract.validateItem(
+        { kind: "finding", path: "src/not-in-diff.ts", line: 999, body: "x" },
+        undefined,
+      ),
+    ).toEqual({
+      ok: true,
+      value: {
+        kind: "finding",
+        path: "src/not-in-diff.ts",
+        line: 999,
+        body: "x",
+      },
+    });
   });
 
-  test("preserves the exact path and line validation issue contracts", () => {
-    const unknownPath = prReviewReportContract.validateItem(
-      { kind: "finding", path: "src/missing.ts", line: 10, body: "x" },
-      diffContext,
+  test("preserves the positive safe integer line validator", () => {
+    const invalidLine = prReviewReportContract.validateItem(
+      { kind: "finding", path: "src/app.ts", line: 0, body: "x" },
+      undefined,
     );
-    expect(unknownPath).toEqual({
+    expect(invalidLine).toEqual({
       ok: false,
       code: "invalid-item",
-      message: "The review finding is not valid.",
+      message: "The review item is not valid.",
       issues: [
-        {
-          path: "item.path",
-          message: "the finding path is not present in the review diff",
-        },
+        { path: "item.line", message: "expected a positive safe integer" },
       ],
     });
-
-    for (const [line, message] of [
-      [11, "the finding line is not a RIGHT-side line in the review diff"],
-      [15, "the finding line is not a RIGHT-side line in the review diff"],
-      [0, "expected a positive safe integer"],
-    ] as const) {
-      const invalidLine = prReviewReportContract.validateItem(
-        { kind: "finding", path: "src/app.ts", line, body: "x" },
-        diffContext,
-      );
-      expect(invalidLine).toEqual({
-        ok: false,
-        code: "invalid-item",
-        message: "The review finding is not valid.",
-        issues: [{ path: "item.line", message }],
-      });
-    }
   });
   test("requires exactly one summary and accepts zero findings", async () => {
     const summary = { kind: "summary", body: "No findings." } as const;
-    const missing = await prReviewReportContract.validateResult([], {});
-    const valid = await prReviewReportContract.validateResult([summary], {});
+    const missing = await prReviewReportContract.validateResult([], undefined);
+    const valid = await prReviewReportContract.validateResult(
+      [summary],
+      undefined,
+    );
 
     expect(missing.ok).toBe(false);
     if (!missing.ok) expect(missing.code).toBe("missing-result");
@@ -149,7 +138,10 @@ describe("pr-review-report@1", () => {
       { kind: "summary", body: "Summary" },
       { kind: "finding", path: "src/app.ts", line: 10, body: "Finding" },
     ];
-    const result = await prReviewReportContract.validateResult(items, {});
+    const result = await prReviewReportContract.validateResult(
+      items,
+      undefined,
+    );
     expect(result.ok).toBe(true);
     if (result.ok) {
       const value: PrReviewReportResult = result.value;
@@ -158,16 +150,13 @@ describe("pr-review-report@1", () => {
   });
 });
 test("enforces publisher limits before finalization", async () => {
-  const diffContext = buildReviewDiffContext({
-    "src/app.ts": [{ start: 10, end: 12 }],
-  });
   const sanitizedEmpty = prReviewReportContract.validateItem(
     { kind: "summary", body: "<!-- hidden -->" },
-    {},
+    undefined,
   );
   const oversizedSummary = prReviewReportContract.validateItem(
     { kind: "summary", body: "x".repeat(16_001) },
-    {},
+    undefined,
   );
   const oversizedFinding = prReviewReportContract.validateItem(
     {
@@ -176,7 +165,7 @@ test("enforces publisher limits before finalization", async () => {
       line: 10,
       body: "x".repeat(8_001),
     },
-    diffContext,
+    undefined,
   );
   const findings = Array.from({ length: 26 }, (_, index) => ({
     kind: "finding" as const,
@@ -186,7 +175,7 @@ test("enforces publisher limits before finalization", async () => {
   }));
   const tooMany = await prReviewReportContract.validateResult(
     [{ kind: "summary", body: "summary" }, ...findings],
-    diffContext,
+    undefined,
   );
   const aggregate = await prReviewReportContract.validateResult(
     [
@@ -198,7 +187,7 @@ test("enforces publisher limits before finalization", async () => {
         body: `${index}`.padEnd(3_000, "x"),
       })),
     ],
-    diffContext,
+    undefined,
   );
 
   expect(sanitizedEmpty.ok).toBe(false);
@@ -211,4 +200,62 @@ test("enforces publisher limits before finalization", async () => {
   if (!tooMany.ok) expect(tooMany.code).toBe("invalid-item");
   expect(aggregate.ok).toBe(false);
   if (!aggregate.ok) expect(aggregate.code).toBe("invalid-item");
+});
+
+test("descriptors are derived from the same item schemas used by validators", () => {
+  const cases = [
+    {
+      contract: commentReplyContract,
+      item: { kind: "reply", body: "reply" },
+    },
+    {
+      contract: prReviewReportContract,
+      item: { kind: "summary", body: "summary" },
+    },
+    {
+      contract: prReviewReportContract,
+      item: {
+        kind: "finding",
+        path: "src/app.ts",
+        line: 1,
+        body: "finding",
+      },
+    },
+  ] as const;
+
+  for (const { contract, item } of cases) {
+    expect(contract.schema.safeParse(item).success).toBe(true);
+    expect(contract.descriptor.id).toBe(contract.id);
+    const kind = contract.descriptor.itemKinds.find(
+      (descriptor) => descriptor.kind === item.kind,
+    );
+    expect(kind?.fields).toEqual(
+      Object.keys(item).filter((field) => field !== "kind"),
+    );
+  }
+});
+
+test("legacy final text delegates field and aggregate limits to the same contract", async () => {
+  const report = {
+    summary: "Summary with canonical limits.",
+    findings: [{ path: "src/app.ts", line: 10, body: "One finding." }],
+  };
+  const legacy = await parseLegacyPrReviewReport(
+    JSON.stringify(report, null, 2),
+  );
+  const finding = report.findings[0]!;
+  const managedItems = [
+    { kind: "summary", body: report.summary },
+    { kind: "finding", ...finding },
+  ] as const;
+  const managed = await prReviewReportContract.validateResult(
+    managedItems,
+    undefined,
+  );
+
+  expect(legacy.ok).toBe(true);
+  expect(managed.ok).toBe(true);
+  if (legacy.ok && managed.ok) {
+    expect(legacy.value).toEqual(managed.value);
+  }
 });

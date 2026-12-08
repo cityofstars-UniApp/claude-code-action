@@ -709,7 +709,7 @@ describe("publishPrAgentReview", () => {
     });
     expect(fake.writes).toHaveLength(0);
   });
-  test("publishes one COMMENT review with validated right-side inline findings", async () => {
+  test("legacy managed_pr final text validates through the shared contract before typed publication", async () => {
     const { snapshot, fake } = await prepared();
 
     const result = await publishPrAgentReview(

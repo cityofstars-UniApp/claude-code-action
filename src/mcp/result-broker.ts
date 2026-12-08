@@ -15,8 +15,27 @@ import type {
   UpdateResultReceipt,
 } from "./result-draft";
 
+export const RESULT_MCP_SERVER_ID = "result";
 export const SUBMIT_RESULT_TOOL_NAME = "submit_result";
 export const UPDATE_RESULT_TOOL_NAME = "update_result";
+export const RESULT_TOOL_NAMES = Object.freeze([
+  SUBMIT_RESULT_TOOL_NAME,
+  UPDATE_RESULT_TOOL_NAME,
+] as const);
+export function qualifiedResultToolName(
+  serverId: string,
+  toolName: string,
+): string {
+  return `mcp__${serverId}__${toolName}`;
+}
+export function qualifiedResultToolNames(
+  serverId: string,
+  toolNames: readonly string[] = RESULT_TOOL_NAMES,
+): readonly string[] {
+  return Object.freeze(
+    toolNames.map((toolName) => qualifiedResultToolName(serverId, toolName)),
+  );
+}
 export const DEFAULT_MAX_JSONRPC_FRAME_BYTES = 2 * 1024 * 1024;
 
 export interface ResultDraftLike {

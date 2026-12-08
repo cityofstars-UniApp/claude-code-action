@@ -20,6 +20,7 @@ import {
   type ResolvedFlowDefinition,
   type ToolMapping,
 } from "./registry";
+import { executionPlanSchema } from "./plan-schema";
 
 export interface ExecutionScopePlan {
   readonly scope: FlowScope;
@@ -327,5 +328,5 @@ export async function compileFlow(options: {
     output: definitions.output,
     publish: definitions.publish,
   };
-  return deepFreeze(plan);
+  return deepFreeze(executionPlanSchema.parse(plan) as ExecutionPlan);
 }
