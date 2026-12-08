@@ -30,10 +30,10 @@ test("flow documentation preserves complete flow IDs and repaired structure", as
   ];
   const pages = new Map(
     await Promise.all(
-      targetFiles.map(async (file) => [
-        file,
-        await readFile(join(repositoryRoot, file), "utf8"),
-      ]),
+      targetFiles.map(
+        async (file) =>
+          [file, await readFile(join(repositoryRoot, file), "utf8")] as const,
+      ),
     ),
   );
 
