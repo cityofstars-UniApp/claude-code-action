@@ -7,6 +7,7 @@ import {
   renderDiagnosticActionMapping,
   renderDiagnosticArtifacts,
   renderDiagnosticCommandFields,
+  renderDiagnosticHostProcessFields,
   renderDiagnosticGatewayFields,
   renderDiagnosticLimits,
   renderDiagnosticModes,
@@ -127,11 +128,32 @@ test("generated repository-context diagnostics include metadata, budgets, and ph
 test("generated diagnostic limits use the canonical bounds", () => {
   const limits = renderDiagnosticLimits();
   expect(limits).toContain("16 KiB (16,384 bytes)");
+  expect(limits.match(/16 KiB \(16,384 bytes\)/g)).toHaveLength(1);
+  expect(limits).toContain("64 KiB (65,536 bytes)");
+  expect(limits).toContain("stderr text is never persisted");
   expect(limits).toContain("5 MiB (5,242,880 bytes)");
   expect(limits).toContain("1,000");
   expect(limits).toContain("1 MiB (1,048,576 bytes)");
   expect(limits).toContain("100");
   expect(limits).toContain("256 KiB (262,144 bytes)");
+});
+
+test("generated host-process fields include bounded failure evidence", () => {
+  const fields = renderDiagnosticHostProcessFields();
+  for (const name of [
+    "phase",
+    "operation",
+    "exitCode",
+    "signal",
+    "timedOut",
+    "cancelled",
+    "stdioError",
+    "closeTimedOut",
+    "stderrBytes",
+    "stderrOverflow",
+  ]) {
+    expect(fields).toContain("| `" + name + "` |");
+  }
 });
 
 test("generated command fields include the normalized command essentials", () => {

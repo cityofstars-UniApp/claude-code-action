@@ -227,7 +227,7 @@ export function renderFlowCliCommands(): string {
       tsconfigPath: `${runtime}/workspace-tools-tsconfig.json`,
       workspacePath: "/agent/workspace",
       statePath: "/agent/home/workspace-tools-state.json",
-      ripgrepPath: `${runtime}/codex-path/rg`,
+      ripgrepPath: `${runtime}/vendor/x86_64-unknown-linux-musl/codex-path/rg`,
     }),
     approvedTools: [
       "mcp__workspace__Glob",

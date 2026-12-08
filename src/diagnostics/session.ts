@@ -113,6 +113,16 @@ export interface DiagnosticSession {
   addSecret(secret: string): void;
   /** Append a host-owned message to the bounded host.log. */
   host(message: string): void;
+  /** Start structured host-process failure diagnostics. */
+  beginHostProcessFailure(input: HostProcessFailureStart): void;
+  /** Count raw stderr bytes without retaining their content. */
+  observeHostProcessStderrBytes(bytes: number): void;
+  /** Store the structured failure before cleanup starts. */
+  recordHostProcessFailure(input: HostProcessFailureResult): void;
+  /** Persist the stored failure after cleanup with its final close outcome. */
+  finishHostProcessFailure(closeTimedOut: boolean): void;
+  /** Discard host-process diagnostics when the process succeeds. */
+  discardHostProcessFailure(): void;
   /** Feed one already-parsed backend-native event into the command collector. */
   observeNativeRecord(record: unknown): void;
   /** Record one upstream gateway request without request/response content. */
@@ -122,12 +132,27 @@ export interface DiagnosticSession {
 }
 
 export const HOST_LOG_LIMIT_BYTES = 1024 * 1024;
+export const HOST_PROCESS_STDERR_CAPTURE_LIMIT_BYTES = 64 * 1024;
 export const GATEWAY_DIAGNOSTIC_RECORD_LIMIT = 100;
 export const GATEWAY_DIAGNOSTIC_BUDGET_BYTES = 256 * 1024;
 const MAX_SUMMARY_TEST_COMMANDS = 5;
 const REDACTED = "[REDACTED]";
 const TICK = String.fromCharCode(96);
 const BACKENDS = new Set<DiagnosticBackend>(["codex", "claude", "codebuddy"]);
+
+export interface HostProcessFailureStart {
+  readonly phase: string;
+  readonly operation: string;
+}
+
+export interface HostProcessFailureResult {
+  readonly exitCode: number | null;
+  readonly signal: string | null;
+  readonly timedOut: boolean;
+  readonly cancelled: boolean;
+  readonly stdioError: boolean;
+  readonly closeTimedOut: boolean;
+}
 
 export function createDiagnosticSession(
   options: DiagnosticSessionOptions,
@@ -153,10 +178,18 @@ export function redactDiagnosticText(value: string): string {
     (_match, prefix: string, scheme: string | undefined) =>
       prefix + (scheme ?? "") + "[REDACTED]",
   );
-  return redacted.replace(
-    /\b(bearer|basic)\s+[A-Za-z0-9._~+\/=-]{8,}/gi,
-    "$1 [REDACTED]",
-  );
+  return redacted
+    .replace(/\b(bearer|basic)\s+[A-Za-z0-9._~+\/=-]{8,}/gi, "$1 [REDACTED]")
+    .replace(/\b(_authToken|_auth)\s*=\s*[^\s,;]+/gi, "$1=[REDACTED]")
+    .replace(
+      /(\/\/[^\s:/]+\/:_(?:authToken|auth)\s*=\s*)[^\s,;]+/gi,
+      "$1[REDACTED]",
+    )
+    .replace(
+      /\b(npm_config_[A-Za-z0-9_./:@-]*(?:auth|token)[A-Za-z0-9_./:@-]*\s*=\s*)[^\s,;]+/gi,
+      "$1[REDACTED]",
+    )
+    .replace(/(https?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, "$1[REDACTED]@");
 }
 
 class Session implements DiagnosticSession {
@@ -177,6 +210,7 @@ class Session implements DiagnosticSession {
   readonly #gatewayRecords: GatewayRequestDiagnosticRecord[] = [];
   #gatewayDropped = 0;
   #gatewayBytes = 0;
+  #hostProcessFailure?: HostProcessFailureCollector;
   #finished?: DiagnosticFinishResult;
 
   constructor(options: DiagnosticSessionOptions) {
@@ -235,6 +269,62 @@ class Session implements DiagnosticSession {
     this.#assertOpen();
     appendFileSync(this.#hostPath, this.#redact(message) + "\n", "utf8");
     this.#trimHostLog();
+  }
+
+  beginHostProcessFailure(input: HostProcessFailureStart): void {
+    this.#assertOpen();
+    if (this.#hostProcessFailure !== undefined) {
+      throw new Error("A host-process diagnostic is already active");
+    }
+    this.#hostProcessFailure = new HostProcessFailureCollector(input);
+  }
+
+  observeHostProcessStderrBytes(bytes: number): void {
+    this.#assertOpen();
+    if (this.#hostProcessFailure === undefined) {
+      throw new Error("No host-process diagnostic is active");
+    }
+    this.#hostProcessFailure.observeBytes(bytes);
+  }
+
+  recordHostProcessFailure(input: HostProcessFailureResult): void {
+    this.#assertOpen();
+    if (this.#hostProcessFailure === undefined) {
+      throw new Error("No host-process diagnostic is active");
+    }
+    this.#hostProcessFailure.record(input);
+  }
+
+  finishHostProcessFailure(closeTimedOut: boolean): void {
+    this.#assertOpen();
+    const collector = this.#hostProcessFailure;
+    if (collector === undefined) {
+      throw new Error("No host-process diagnostic is active");
+    }
+    this.#hostProcessFailure = undefined;
+    const failure = collector.finish(closeTimedOut);
+    const record = [
+      "host-process-failure",
+      "phase: " + singleLine(failure.phase),
+      "operation: " + singleLine(failure.operation),
+      "exitCode: " + (failure.exitCode === null ? "null" : failure.exitCode),
+      "signal: " +
+        (failure.signal === null ? "null" : singleLine(failure.signal)),
+      "timedOut: " + failure.timedOut,
+      "cancelled: " + failure.cancelled,
+      "stdioError: " + failure.stdioError,
+      "closeTimedOut: " + failure.closeTimedOut,
+      "stderrBytes: " + failure.stderrBytes,
+      "stderrOverflow: " + failure.stderrOverflow,
+      "end-host-process-failure",
+    ].join("\n");
+    appendFileSync(this.#hostPath, this.#redact(record) + "\n", "utf8");
+    this.#trimHostLog();
+  }
+
+  discardHostProcessFailure(): void {
+    this.#assertOpen();
+    this.#hostProcessFailure = undefined;
   }
 
   recordGatewayRequest(request: GatewayRequestDiagnostic): void {
@@ -448,6 +538,26 @@ class BestEffortSession implements DiagnosticSession {
     this.#call((session) => session.host(message));
   }
 
+  beginHostProcessFailure(input: HostProcessFailureStart): void {
+    this.#call((session) => session.beginHostProcessFailure(input));
+  }
+
+  observeHostProcessStderrBytes(bytes: number): void {
+    this.#call((session) => session.observeHostProcessStderrBytes(bytes));
+  }
+
+  recordHostProcessFailure(input: HostProcessFailureResult): void {
+    this.#call((session) => session.recordHostProcessFailure(input));
+  }
+
+  finishHostProcessFailure(closeTimedOut: boolean): void {
+    this.#call((session) => session.finishHostProcessFailure(closeTimedOut));
+  }
+
+  discardHostProcessFailure(): void {
+    this.#call((session) => session.discardHostProcessFailure());
+  }
+
   observeNativeRecord(record: unknown): void {
     this.#call((session) => session.observeNativeRecord(record));
   }
@@ -479,6 +589,73 @@ class BestEffortSession implements DiagnosticSession {
       this.#disabled = true;
     }
   }
+}
+
+class HostProcessFailureCollector {
+  readonly #phase: string;
+  readonly #operation: string;
+  #stderrBytes = 0;
+  #failure?: HostProcessFailureResult;
+
+  constructor(input: HostProcessFailureStart) {
+    this.#phase = input.phase;
+    this.#operation = input.operation;
+  }
+
+  observeBytes(bytes: number): void {
+    if (!Number.isSafeInteger(bytes) || bytes < 0) {
+      throw new RangeError(
+        "Host-process stderr byte count must be non-negative",
+      );
+    }
+    if (this.#stderrBytes > Number.MAX_SAFE_INTEGER - bytes) {
+      this.#stderrBytes = Number.MAX_SAFE_INTEGER;
+      return;
+    }
+    this.#stderrBytes += bytes;
+  }
+
+  record(input: HostProcessFailureResult): void {
+    this.#failure = input;
+  }
+
+  finish(closeTimedOut: boolean): {
+    readonly phase: string;
+    readonly operation: string;
+    readonly exitCode: number | null;
+    readonly signal: string | null;
+    readonly timedOut: boolean;
+    readonly cancelled: boolean;
+    readonly stdioError: boolean;
+    readonly closeTimedOut: boolean;
+    readonly stderrBytes: number;
+    readonly stderrOverflow: boolean;
+  } {
+    const failure = this.#failure;
+    if (failure === undefined) {
+      throw new Error("Host-process failure was not recorded before cleanup");
+    }
+    return {
+      phase: this.#phase,
+      operation: this.#operation,
+      exitCode: failure.exitCode,
+      signal: failure.signal,
+      timedOut: failure.timedOut,
+      cancelled: failure.cancelled,
+      stdioError: failure.stdioError,
+      closeTimedOut,
+      stderrBytes: this.#stderrBytes,
+      stderrOverflow:
+        this.#stderrBytes > HOST_PROCESS_STDERR_CAPTURE_LIMIT_BYTES,
+    };
+  }
+}
+
+function singleLine(value: string): string {
+  return value
+    .replace(/[\r\n]+/g, " ")
+    .trim()
+    .slice(0, 256);
 }
 
 function diagnosticFallback(directory: string): DiagnosticFinishResult {

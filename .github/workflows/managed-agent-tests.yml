@@ -46,6 +46,7 @@ jobs:
             test/codex-responses-gateway.test.ts \
             test/claude-messages-gateway.test.ts \
             test/diagnostic-session.test.ts \
+            test/managed-host-process.test.ts \
             test/command-diagnostics.test.ts \
             test/delegation-diagnostics.test.ts \
             test/structured-output-interpolation.test.ts \

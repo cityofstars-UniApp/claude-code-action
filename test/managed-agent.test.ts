@@ -51,6 +51,7 @@ function workerSource(fixture: {
     | "gateway missing key"
     | "pre-model stale"
     | "codex flow"
+    | "codex root rg flow"
     | "claude flow"
     | "codebuddy flow";
 }): string {
@@ -65,6 +66,7 @@ const fixture = ${JSON.stringify(fixture)};
 const isolatedCalls = [];
 const useGateway = fixture.scenario.startsWith("gateway");
 const isolatedFlow = fixture.scenario.endsWith(" flow");
+const rootOnlyRipgrep = fixture.scenario === "codex root rg flow";
 const backend = fixture.scenario.startsWith("claude")
   ? "claude"
   : fixture.scenario.startsWith("codebuddy")
@@ -211,7 +213,7 @@ mock.module("node:child_process", () => ({
     child.signalCode = null;
     child.kill = () => {
       child.exitCode = 1;
-      child.emit("exit", 1, null);
+      child.emit("exit", 1, null); child.emit("close", 1, null);
       return true;
     };
 
@@ -221,19 +223,18 @@ mock.module("node:child_process", () => ({
       const spec = args.at(-1);
       if (prefixIndex < 0 || runtimeDir === undefined || spec === undefined) {
         child.exitCode = 1;
-        child.emit("exit", 1, null);
+        child.emit("exit", 1, null); child.emit("close", 1, null);
         return;
       }
 
       if (spec.startsWith("@openai/codex@")) {
         const packageRoot = join(runtimeDir, "node_modules", "@openai", "codex");
-        const binary = join(
+        const platformRoot = join(
           packageRoot,
           "vendor",
           "x86_64-unknown-linux-musl",
-          "bin",
-          "codex",
         );
+        const binary = join(platformRoot, "bin", "codex");
         mkdirSync(join(binary, ".."), { recursive: true });
         writeFileSync(
           join(packageRoot, "package.json"),
@@ -242,8 +243,19 @@ mock.module("node:child_process", () => ({
             version: "0.173.0-linux-x64",
           }),
         );
+        writeFileSync(
+          join(platformRoot, "codex-package.json"),
+          JSON.stringify({
+            layoutVersion: 1,
+            version: "0.173.0",
+            target: "x86_64-unknown-linux-musl",
+            pathDir: "codex-path",
+          }),
+        );
         executable(binary, "fake-native-codex");
-        const ripgrep = join(packageRoot, "codex-path", "rg");
+        const ripgrep = rootOnlyRipgrep
+          ? join(packageRoot, "codex-path", "rg")
+          : join(platformRoot, "codex-path", "rg");
         mkdirSync(join(ripgrep, ".."), { recursive: true });
         executable(ripgrep, "fake-ripgrep");
       } else if (spec === "@anthropic-ai/claude-code-linux-x64@2.1.332") {
@@ -264,12 +276,12 @@ mock.module("node:child_process", () => ({
         executable(binary, "#!/usr/bin/env node\\n");
       } else {
         child.exitCode = 1;
-        child.emit("exit", 1, null);
+        child.emit("exit", 1, null); child.emit("close", 1, null);
         return;
       }
 
       child.exitCode = 0;
-      child.emit("exit", 0, null);
+      child.emit("exit", 0, null); child.emit("close", 0, null);
     });
     return child;
   },
@@ -392,6 +404,20 @@ test("managed worker fixture", async () => {
       : {}),
   });
   const outcome = await run;
+
+  if (fixture.scenario === "codex root rg flow") {
+    expect(outcome.status).toBe("failure");
+    expect(outcome.error?.code).toBe("INSTALL_ERROR");
+    const hostLog = outcome.diagnostics?.summaryFile
+      ? readFileSync(join(dirname(outcome.diagnostics.summaryFile), "host.log"), "utf8")
+      : "";
+    expect(hostLog).toContain("failure phase=bundle-validation");
+    expect(hostLog).toContain(
+      "Pinned Codex package is missing its bundled ripgrep executable",
+    );
+    writeFileSync(fixture.resultFile, JSON.stringify({ outcome, isolatedCalls }));
+    return;
+  }
 
   if (fixture.scenario === "missing key" || fixture.scenario === "gateway missing key") {
     expect(outcome.error?.code).toBe("AUTH_ERROR");
@@ -607,6 +633,7 @@ describe("managed agent", () => {
     "gateway missing key",
     "pre-model stale",
     "codex flow",
+    "codex root rg flow",
     "claude flow",
     "codebuddy flow",
   ] as const)(
@@ -728,7 +755,7 @@ describe("managed agent", () => {
               ) && call.command.endsWith("bun"),
           );
           expect(workspaceProbe?.args.at(-1)).toMatch(
-            /[\\/]codex-path[\\/]rg$/,
+            /[\\/]vendor[\\/]x86_64-unknown-linux-musl[\\/]codex-path[\\/]rg$/,
           );
         } else {
           expect(executionCall?.args).toContain("workspace-write");
