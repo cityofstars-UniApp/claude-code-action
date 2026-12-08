@@ -44,7 +44,7 @@ The caller owns the event that reaches `workflow_call`, but the job only continu
 4. Check out the calling repository at depth 1 with credential persistence disabled.
 5. Run the selected literal backend step from a read-only snapshot. All three Action steps pin the same full commit.
 
-This reusable task contract is not a PR review entry point. It does not expose `managed_pr`, `managed_pr_context`, the workspace tools server, or snapshot budget controls; those remain private to the Issue/PR and automatic-review paths.
+This reusable task contract is not a PR review entry point. It does not expose `managed_pr`, the legacy-only `managed_pr_context` input, the workspace tools server, or snapshot budget controls; current declarative context is selected by the Issue/PR and automatic-review `flow_id` configurations.
 
 The host derives direct or gateway routing from the model catalog and role credentials. A same-provider pair with a shared effective key uses the provider directly when the provider requires no custom per-request header. Different providers, different same-provider keys, or session-header providers use the loopback gateway. CodeBuddy remains native and single-model.
 
@@ -82,17 +82,17 @@ Generated from `on.workflow_call`.
 
 ### Outputs
 
-| Output        | Description                                                                                                    | Value                                       |
-| ------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| `backend`     | Backend the run selected: 'claude', 'codex' or 'codebuddy'.                                                    | `${{ jobs.agent-run.outputs.backend }}`     |
-| `conclusion`  | Conclusion of the selected backend's step: 'success' or 'failure'.                                             | `${{ jobs.agent-run.outputs.conclusion }}`  |
-| `run_status`  | Normalized run status when the backend contract reports one: 'success', 'failure', 'cancelled' or 'timed_out'. | `${{ jobs.agent-run.outputs.run_status }}`  |
-| `session_id`  | Session ID for the run, when the backend reports one.                                                          | `${{ jobs.agent-run.outputs.session_id }}`  |
-| `branch_name` | Branch the run created, when it created one.                                                                   | `${{ jobs.agent-run.outputs.branch_name }}` |
+| Output        | Description                                                                                                                    | Value                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- |
+| `backend`     | Backend the run selected: 'claude', 'codex' or 'codebuddy'.                                                                    | `${{ jobs.agent-run.outputs.backend }}`     |
+| `conclusion`  | Conclusion of the selected backend's step: 'success' or 'failure'.                                                             | `${{ jobs.agent-run.outputs.conclusion }}`  |
+| `run_status`  | Normalized run status when the backend contract reports one: 'success', 'failure', 'cancelled' or 'timed_out'.                 | `${{ jobs.agent-run.outputs.run_status }}`  |
+| `session_id`  | Session ID for the run, when the backend reports one.                                                                          | `${{ jobs.agent-run.outputs.session_id }}`  |
+| `branch_name` | Branch the run created, when it created one. Legacy root Action compatibility output; read-only reusable tasks leave it empty. | `${{ jobs.agent-run.outputs.branch_name }}` |
 
 <!-- END GENERATED: workflow-call-contract -->
 
-The generated input descriptions and defaults are normative. Codex and Claude model inputs are `provider/model` references, not arbitrary CLI model strings. The managed selector rejects arbitrary `agent_config` and `agent_args`. PR-only repository context does not add a reusable workflow input or public MCP/settings surface.
+The generated input descriptions and defaults are normative. Codex and Claude model inputs are `provider/model` references, not arbitrary CLI model strings. The managed selector rejects arbitrary `agent_config` and `agent_args`. The legacy repository-context mode does not add a reusable workflow input or public MCP/settings surface.
 
 ## Credential routing
 
@@ -110,6 +110,6 @@ When the host starts a gateway, provider keys remain in the host process. The CL
 
 ## Results and caller pin
 
-The workflow returns scalar backend and run status outputs. Managed tasks publish a step summary and leave the caller repository and Issue comments untouched.
+The workflow returns scalar backend and run status outputs. Managed tasks publish a step summary and leave the caller repository and Issue comments untouched. The generated `branch_name` output remains for root Action compatibility; a reusable read-only task does not create a branch.
 
 The caller template currently pins reusable workflow commit `b70f06a1a7b874ed10522ecc597390cc90eb84fc`. Upgrade the pin only after the target revision's input names and workflow hardening checks have been reviewed. The workflow's three Action steps are separately pinned to the runtime commit described by the generated Action-call table. [Verification status](../README.md#verification-status)

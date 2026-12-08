@@ -313,10 +313,14 @@ export async function renderWorkflowJobs(
 function contractRows(value: unknown, kind: "input" | "secret" | "output") {
   return Object.entries(mapping(value)).map(([name, value]) => {
     const contract = mapping(value);
-    const description =
+    const sourceDescription =
       typeof contract.description === "string"
         ? cell(contract.description)
         : "—";
+    const description =
+      kind === "output" && name === "branch_name"
+        ? `${sourceDescription} Legacy root Action compatibility output; read-only reusable tasks leave it empty.`
+        : sourceDescription;
     if (kind === "input") {
       const type =
         typeof contract.type === "string" ? code(contract.type) : "—";

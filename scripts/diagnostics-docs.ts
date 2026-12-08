@@ -97,7 +97,7 @@ const DIAGNOSTIC_ARTIFACTS = [
   },
   {
     name: "repository-context.json",
-    produced: "When repository review context is enabled",
+    produced: "When legacy internal repository review context is enabled",
     contents:
       "Bounded context mode, exact SHAs, snapshot and diff sizes, Read/Glob/Grep allowlist and counters, truncation, and tool errors; never repository or diff content.",
   },
@@ -369,7 +369,7 @@ export function renderRepositoryContextBudgets(): string {
   return [
     "| Budget | Fixed value | Behavior |",
     "| --- | --- | --- |",
-    `| Changed files | ${inlineCode(MAX_REPOSITORY_PR_FILES.toLocaleString("en-US"))} | Repository mode fails instead of truncating a larger changed-file set. |`,
+    `| Changed files | ${inlineCode(MAX_REPOSITORY_PR_FILES.toLocaleString("en-US"))} | Legacy repository mode fails instead of truncating a larger changed-file set. |`,
     `| Aggregate diff | ${inlineCode(formatBytes(MAX_REPOSITORY_PR_DIFF_BYTES))} | The complete base-to-head diff fails the run when it exceeds this limit. |`,
     `| Snapshot files | ${inlineCode(MAX_REPOSITORY_CONTEXT_ENTRIES.toLocaleString("en-US"))} | Head and base regular-file counts are combined. |`,
     `| Snapshot bytes | ${inlineCode(formatBytes(MAX_REPOSITORY_CONTEXT_BYTES))} | Head and base file sizes are combined. |`,

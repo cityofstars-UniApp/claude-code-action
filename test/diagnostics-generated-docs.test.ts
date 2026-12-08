@@ -70,7 +70,7 @@ test("generated diagnostic mode and artifact contracts include conditional nativ
     "| `publication.json` | When host publication fails |",
   );
   expect(artifacts).toContain(
-    "| `repository-context.json` | When repository review context is enabled |",
+    "| `repository-context.json` | When legacy internal repository review context is enabled |",
   );
   expect(artifacts).toContain("| `host.log` | Always |");
   expect(artifacts).toContain(

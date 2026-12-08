@@ -105,6 +105,9 @@ test("the generated reusable contract covers every workflow_call port", async ()
       expect(contract).toContain(`| \`${name}\` |`);
     }
   }
+  expect(contract).toContain(
+    "Legacy root Action compatibility output; read-only reusable tasks leave it empty.",
+  );
 });
 
 test("the generated workflow index links every registered page", async () => {
