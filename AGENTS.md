@@ -24,7 +24,7 @@ All Agent entry points use the managed runner. `agent_backend` defaults to `code
 | Managed installation, isolation, timeout, cancellation | `src/managed-agent.ts`, `base-action/src/run-agent.ts`, `base-action/src/runtime/`                                       |
 | Model catalog, role routing, gateways                  | `src/providers/model-routing.ts`, `src/providers/model-catalog.json`, `src/codex/`, `src/claude/`                        |
 | Diagnostics                                            | `src/diagnostics/`, [diagnostics reference](docs/base-action/diagnostics.md)                                             |
-| PR review, comments, tracking, task branches           | `src/github/pr-agent-review.ts`, `src/entrypoints/update-comment-link.ts`, `src/github/operations/agent-task-changes.ts` |
+| PR review, comments, tracking, legacy task changes     | `src/github/pr-agent-review.ts`, `src/entrypoints/update-comment-link.ts`, `src/github/operations/agent-task-changes.ts` |
 | Deterministic tests and CI                             | `test/`, `base-action/test/`, `.github/workflows/managed-agent-tests.yml`, `.github/workflows/ci.yml`                    |
 | Operator configuration                                 | `docs/guides/configuration.md`, `docs/setup.md`, `docs/security.md`                                                      |
 | Documentation generation                               | `scripts/generate-docs.ts`, `docs/workflows/`, `docs/guides/configuration.md#github-variables`                           |
@@ -35,7 +35,7 @@ All Agent entry points use the managed runner. `agent_backend` defaults to `code
 ## Implementation boundaries
 
 - Root GitHub access uses the current job's built-in token. Model credentials are separate; never send the GitHub token, another backend's keys, or gateway upstream keys to the managed CLI.
-- Managed Issue tasks may publish a task branch after a successful changed run. PR mention and automatic-review paths are read-only and publish only host-validated results. Reusable managed tasks use a read-only snapshot.
+- Ordinary Issue comments and PR mentions run the read-only `comment` flow: head-only list/read/search, one validated Result MCP reply, and host publication. They do not create, commit, or push a task branch. Automatic reviews use the read-only `pr-review` flow; reusable managed tasks use a read-only snapshot. The source for legacy task-change publication remains internal compatibility code and is not selected by a current `flow_id` run.
 - Managed input and publication contracts are owned by `action.yml` and `src/entrypoints/run.ts`; keep outputs aligned with composite step IDs. The shared runner owns backend initialization, artifacts, cancellation, timeout, and cleanup.
 - Use Bun, keep TypeScript strict, narrow GitHub context with `isEntityContext()` before accessing entity-specific fields, and use the repository retry helper where appropriate for GitHub API calls.
 - Do not add direct-provider compatibility inputs, custom managed MCP/settings/schema surfaces, or standalone Base Action metadata without an approved design. Future managed structured output, settings, and MCP support is tracked separately in Issue #10.

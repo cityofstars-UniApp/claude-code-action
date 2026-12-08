@@ -78,7 +78,7 @@ Codex 首版省略 `--ephemeral`。恢复使用原会话 ID、隔离目录和同
 
 ## 8. 实现与验收
 
-1. 用新版流程执行配置声明 `scope`。现有 `AGENT_PR_REVIEW_CONTEXT` 和 `managed_pr_context` 从新入口移除。
+1. 用新版流程执行配置声明 `scope`。`AGENT_PR_REVIEW_CONTEXT` 已 obsolete；仅保留 pre-flow `managed_pr` 路径使用的 legacy-only `managed_pr_context`，两者都不参与 `flow_id` 选择。
 2. 验证 `scope` 组合、挂载与默认工作目录，核对初始化文件加载及待交付变更。按锁定 CLI 验证原生子 agent、主／子模型分配和工具映射。
 3. 验证结果 MCP 的逐条回执、修改与撤回、CLI 正常退出后收尾、漏交时复用草稿，以及 MCP 进程终止时的失败行为。
 4. 把配置、工具映射和结果契约接入自动文档生成，按仓库本地检查要求验证。 [本地检查](guides/development-environment.md#local-checks)

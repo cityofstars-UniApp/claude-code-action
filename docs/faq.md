@@ -10,13 +10,21 @@
 
 `AGENT_BACKEND` selects `claude`, `codex`, or `codebuddy`. Empty defaults to `codex`. The `comment` flow answers from a read-only head snapshot. The `pr-review` flow uses read-only head and diff scopes and submits validated findings through the result MCP.
 
-### Where do managed Issue changes go?
+### Where does a managed Issue reply go?
 
-A successful managed Issue task with changes publishes a task branch. The maintainer opens the PR.
+The read-only `comment` flow publishes one host-validated reply to the original Issue. It does not create, commit, or push a task branch.
+
+### What happened to writable Issue tasks?
+
+Writable Issue delivery is not part of the current v1 entry points. A future write path must be designed separately instead of changing the read-only `comment` flow in place. The legacy task-change implementation remains internal compatibility code.
+
+### Is `AGENT_PR_REVIEW_CONTEXT` obsolete?
+
+Yes. It is obsolete and is not read by active workflows. Flow scope comes only from `config/flows/*.yml`. `managed_pr_context` is different: it remains a legacy-only compatibility input for the pre-flow `managed_pr` path and must not be set when using `flow_id`.
 
 ### Why is hosted acceptance still pending?
 
-Hosted acceptance is tracked separately in the repository issues. Local tests do not prove a real hosted provider run.
+Deterministic local and Linux checks cover the declarative flows, but hosted acceptance for the current `comment` and `pr-review` flows and Result MCP remains pending in Issue #6. Older branch, diff, and repository-context runs are component evidence, not current-flow acceptance.
 
 ## Authentication and permissions
 

@@ -4,12 +4,12 @@ Run managed Claude, Codex, or CodeBuddy on GitHub-hosted runners. The repository
 
 Agent execution is restricted to `Cityofstarso-O` (GitHub actor ID `147187107`). A workflow rerun must also be initiated by the same actor. Other users, collaborators, bots, and GitHub Apps are skipped before Runner allocation and model execution. For an owner-triggered mention on a fork PR, a read-only `fork-check` preflight may start to inspect the PR, but the sensitive Agent runner and model execution are skipped. Pull requests remain enabled with a collaborator-only creation policy.
 
-- **Ask on a focused Issue.** Describe the expected behavior, question, or suggested change and comment with `@agent`. The read-only `comment` flow inspects the repository and posts one validated reply. [Usage](docs/guides/usage.md#repository-workflows)
+- **Ask on a focused Issue.** Describe the expected behavior, question, or suggested change and comment with `@agent`. The read-only `comment` flow inspects a head snapshot and posts one validated reply. It does not create or push a task branch; a writable Issue path would require a separately designed flow. [Usage](docs/guides/usage.md#repository-workflows)
 - **Review a PR.** Mention `@agent` on a same-repository PR or use automatic review. The declarative `comment` flow answers from a read-only head snapshot, while `pr-review` uses head and diff with validated inline findings. The host owns result validation and publication. No branch is pushed. [Declarative flows](flows/README.md)
 - **Run a reusable task.** Call the pinned workflow with a prompt and an optional backend choice. Managed runs use a read-only snapshot and report results through the job summary and workflow outputs. [Caller example](examples/agent-run.yml) · [Workflow inputs](docs/workflows/agent-run.md#inputs)
 - **Develop locally.** Use one Git worktree and branch per change, then push the branch when it is ready for a PR. [Contributing](CONTRIBUTING.md)
 
-Configure provider/model role variables and matching secrets. The current implementation passes local deterministic tests. Hosted acceptance for the new declarative flows and result MCP is pending. [Configuration checklist](docs/guides/configuration.md#what-to-configure) · [Verification status](docs/README.md#verification-status)
+Configure provider/model role variables and matching secrets. Deterministic local and Linux checks cover the current declarative flows and Result MCP. Hosted acceptance for those flows is still pending and tracked in Issue #6. [Configuration checklist](docs/guides/configuration.md#what-to-configure) · [Verification status](docs/README.md#verification-status)
 
 ## Documentation
 

@@ -51,7 +51,11 @@ Set these in **Settings > Secrets and variables > Actions**. The built-in GitHub
 
 Each trigger selects a host-owned `flow_id`. `comment` materializes a read-only head snapshot and requires one reply item. `pr-review` materializes read-only head and diff scopes, may invoke the registered test-coverage subagent, and requires one summary plus zero or more anchored findings. Flow YAML owns scope, prompt, agents, skills, output, and publisher. The generated [flow declarations](../../flows/README.md) are the exact reference.
 
-The result MCP stays in the host process and shares one in-memory draft across the initial CLI run and at most one resume turn. Scope, tools, mounts, output validation, freshness checks, and publication remain host-fixed.### Set variables with the helper
+The result MCP stays in the host process and shares one in-memory draft across the initial CLI run and at most one resume turn. Scope, tools, mounts, output validation, freshness checks, and publication remain host-fixed.
+
+`AGENT_PR_REVIEW_CONTEXT` is obsolete and is not read by active workflows. It does not select the context of a `flow_id` run; scope comes only from the selected YAML under `config/flows/`. `managed_pr_context` is a legacy-only compatibility Action input for the pre-flow `managed_pr` path and must not be set when using `flow_id`.
+
+### Set variables with the helper
 
 Run `bun run vars:configure` from the repository root after authenticating GitHub CLI with `gh auth login`. The helper discovers repository variables referenced by `.github/workflows`, shows their purpose and current values, and writes the values you confirm with `gh variable set`.
 

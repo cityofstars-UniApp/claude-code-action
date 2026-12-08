@@ -27,6 +27,10 @@ The reusable caller maps values explicitly. See [Reusable workflow inputs](workf
 
 The repository workflows select `flow_id: comment` or `flow_id: pr-review`. Each checked-in flow configuration declares its read-only scope, prompt, resources, structured output, and publisher. Repository variables continue to select the backend, model roles, deadline, and diagnostics. See [Flow declarations](../flows/README.md).
 
+The `comment` flow is head-only and publishes one validated Issue, PR, or review-thread reply. It does not create or push a task branch. A writable Issue path is not part of v1 and requires a separately designed write flow.
+
+Flow scope comes only from `config/flows/*.yml`. `AGENT_PR_REVIEW_CONTEXT` is obsolete and is not read by active workflows. `managed_pr_context` remains a legacy-only compatibility input for the pre-flow `managed_pr` path and must not be set with `flow_id`.
+
 ## Security
 
 Never commit provider keys. Store model credentials in repository secrets and rotate them after exposure. The gateway keeps upstream keys in the host and gives the managed CLI only a direct provider token or a per-run loopback token. See [Security](./security.md).
