@@ -44,6 +44,111 @@ test("literal escapes are ignored only in frontmatter and code", () => {
   ]);
 });
 
+test("control characters are never masked by frontmatter or code", () => {
+  const control = String.fromCharCode(0x0b);
+  const text = [
+    "---",
+    `note: "${control}"`,
+    "---",
+    "Inline `" + control + "`.",
+    "```text",
+    control,
+    "```",
+  ].join("\n");
+
+  const issues = inspectDocumentationText("docs/example.md", text);
+  expect(issues.map(({ line, code }) => ({ line, code }))).toEqual([
+    { line: 2, code: "control-character" },
+    { line: 4, code: "control-character" },
+    { line: 6, code: "control-character" },
+  ]);
+});
+
+test("inline code does not pair across Markdown blocks", () => {
+  const text = [
+    "First `unfinished",
+    "",
+    "Middle \\n must be reported.",
+    "",
+    "Third `value`.",
+  ].join("\n");
+
+  const issues = inspectDocumentationText("docs/example.md", text);
+  expect(issues).toHaveLength(1);
+  expect(issues[0]).toMatchObject({
+    line: 3,
+    column: 8,
+    code: "literal-escape",
+  });
+});
+
+test("escaped backticks do not open inline code", () => {
+  const issues = inspectDocumentationText(
+    "docs/example.md",
+    "Literal \\` ... \\n ... \\`.",
+  );
+  expect(issues).toHaveLength(1);
+  expect(issues[0]).toMatchObject({
+    line: 1,
+    column: 16,
+    code: "literal-escape",
+  });
+});
+
+test("blockquote fences mask quoted code without hiding surrounding prose", () => {
+  const text = [
+    "> >    ```ts title=example",
+    "> > quoted \\n",
+    "> >   `````",
+    "",
+    "> ~~~text",
+    "> quoted \\r",
+    "> ~~~~",
+    "",
+    "Outside \\v.",
+  ].join("\n");
+
+  const issues = inspectDocumentationText("docs/example.md", text);
+  expect(issues).toHaveLength(1);
+  expect(issues[0]).toMatchObject({
+    line: 9,
+    column: 9,
+    code: "literal-escape",
+  });
+});
+
+test("an unclosed blockquote fence reports its container line", () => {
+  const issues = inspectDocumentationText(
+    "docs/example.md",
+    ["> ```ts", "> quoted code"].join("\n"),
+  );
+  expect(issues).toContainEqual({
+    path: "docs/example.md",
+    line: 1,
+    column: 3,
+    code: "unclosed-fence",
+    message: "unclosed ``` fenced code block",
+  });
+});
+
+test("a BOM does not hide a first-line fenced block", () => {
+  const bom = String.fromCharCode(0xfeff);
+  const text = [
+    bom + "```ts",
+    'const value = "\\n";',
+    "```",
+    "Outside \\t.",
+  ].join("\n");
+
+  const issues = inspectDocumentationText("docs/example.md", text);
+  expect(issues).toHaveLength(1);
+  expect(issues[0]).toMatchObject({
+    line: 4,
+    column: 9,
+    code: "literal-escape",
+  });
+});
+
 test.each([
   ["LF", "\n"],
   ["CRLF", "\r\n"],
@@ -52,7 +157,7 @@ test.each([
   (_label, eol) => {
     const text = [
       "alpha",
-      `é😀${String.fromCharCode(0x0c)}X${String.fromCharCode(0x07)}Y\\n\\r`,
+      `é😀${String.fromCharCode(0x0c)}X${String.fromCharCode(0x07)}Y\\n\\rZ${String.fromCharCode(0x85)}`,
     ].join(eol);
 
     const issues = inspectDocumentationText("docs/example.md", text);
@@ -63,6 +168,7 @@ test.each([
       { line: 2, column: 5, code: "control-character" },
       { line: 2, column: 7, code: "literal-escape" },
       { line: 2, column: 9, code: "literal-escape" },
+      { line: 2, column: 12, code: "control-character" },
     ]);
     expect(formatDocumentationIntegrityIssues(issues).split("\n")[0]).toBe(
       "docs/example.md:2:3: forbidden control character U+000C",
@@ -143,6 +249,7 @@ test("inspection can evaluate prospective generator contents", async () => {
 test("repository docs and flows are integrity-clean", async () => {
   expect(await inspectDocumentation(repositoryRoot)).toEqual([]);
 });
+
 test("assertions aggregate path and position diagnostics", () => {
   const issues = inspectDocumentationText(
     "docs/example.md",
