@@ -19,6 +19,7 @@ import {
   type CommentReplyResult,
   type PrReviewReportItem,
   type PrReviewReportResult,
+  type PrReviewValidationContext,
   type ResultContract,
   type ResultContractDescriptor,
   type ResultItemKindDescriptor,
@@ -34,6 +35,7 @@ import {
   type UpdateResultInput,
   type UpdateResultReceipt,
 } from "../mcp/result-draft";
+import { buildReviewDiffContext } from "./review-diff-context";
 import { FLOW_IDS, type FlowId, type FlowScope } from "./schema";
 
 export const OUTPUT_CONTRACT_IDS = Object.freeze([
@@ -413,8 +415,8 @@ const COMMENT_REPLY_REGISTRATION = defineResultPublication({
 const PR_REVIEW_REPORT_REGISTRATION = defineResultPublication<
   PrReviewReportItem,
   PrReviewReportResult,
-  undefined,
-  undefined
+  PrReviewValidationContext,
+  PrReviewValidationContext
 >({
   flowIds: ["pr-review"],
   outputId: PR_REVIEW_REPORT_CONTRACT_ID,
@@ -434,8 +436,14 @@ const PR_REVIEW_REPORT_REGISTRATION = defineResultPublication<
     skippedStale: "The pull request changed and publication was skipped.",
   },
   contract: prReviewReportContract,
-  createContext() {
-    return { itemContext: undefined, resultContext: undefined };
+  createContext(input) {
+    if (input.reviewSnapshot === undefined) {
+      throw new ResultPublicationResolutionError(
+        "PR review result context requires a review snapshot",
+      );
+    }
+    const context = buildReviewDiffContext(input.reviewSnapshot.lineRanges);
+    return { itemContext: context, resultContext: context };
   },
   adapter: publishReviewReport,
 });

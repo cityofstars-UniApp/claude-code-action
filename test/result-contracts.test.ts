@@ -9,6 +9,7 @@ import {
   type PrReviewReportItem,
   type PrReviewReportResult,
 } from "../src/mcp/result-contracts";
+import { buildReviewDiffContext } from "../src/flows/review-diff-context";
 
 describe("comment-reply@1", () => {
   test("validates one exact reply and requires it for the full result", async () => {
@@ -53,18 +54,22 @@ describe("comment-reply@1", () => {
 });
 
 describe("pr-review-report@1", () => {
+  const diffContext = buildReviewDiffContext({
+    "src/app.ts": [{ start: 1, end: 3 }],
+  });
+
   test("validates summary and finding items", async () => {
     const summary = { kind: "summary", body: "Needs one fix." } as const;
     const finding = {
       kind: "finding",
       path: "src/app.ts",
-      line: 12,
+      line: 2,
       body: "Handle the null case.",
     } as const;
-    const item = prReviewReportContract.validateItem(finding, undefined);
+    const item = prReviewReportContract.validateItem(finding, diffContext);
     const full = await prReviewReportContract.validateResult(
       [summary, finding],
-      undefined,
+      diffContext,
     );
 
     expect(PR_REVIEW_REPORT_CONTRACT_ID).toBe("pr-review-report@1");
@@ -102,6 +107,26 @@ describe("pr-review-report@1", () => {
         line: 999,
         body: "x",
       },
+    });
+  });
+
+  test("rejects a finding line outside the supplied review diff", () => {
+    const finding = prReviewReportContract.validateItem(
+      { kind: "finding", path: "src/app.ts", line: 4, body: "x" },
+      diffContext,
+    );
+
+    expect(finding).toEqual({
+      ok: false,
+      code: "invalid-item",
+      message: "The review finding is not valid.",
+      issues: [
+        {
+          path: "item.line",
+          message:
+            "the finding line is not a RIGHT-side line in the review diff",
+        },
+      ],
     });
   });
 
@@ -257,5 +282,15 @@ test("legacy final text delegates field and aggregate limits to the same contrac
   expect(managed.ok).toBe(true);
   if (legacy.ok && managed.ok) {
     expect(legacy.value).toEqual(managed.value);
+  }
+});
+
+test("legacy final text keeps a bounded raw JSON transport size", async () => {
+  const result = await parseLegacyPrReviewReport("x".repeat(100_001));
+
+  expect(result.ok).toBe(false);
+  if (!result.ok) {
+    expect(result.code).toBe("invalid-item");
+    expect(result.message).toBe("The final review report is too large.");
   }
 });
