@@ -44,7 +44,7 @@ The repository workflows set `flow_id` to `comment` for `@agent` Issue and PR co
 
 ### `comment`
 
-The host materializes an exact read-only head snapshot. The main agent uses native list, read, and search tools, submits one `reply` item through `submit_result`, and cannot write files or call an arbitrary MCP server. The host replies to the original Issue, PR conversation, or inline review thread after validating the result and, for PRs, rechecking freshness.
+The host materializes an exact read-only head snapshot. Codex uses the host-owned workspace MCP for `Glob`, `Read`, and `Grep`; Claude and CodeBuddy use their native `Glob`, `Read`, and `Grep` tools. Every backend submits one `reply` item through the result MCP and cannot write files or call an arbitrary MCP server. The host replies to the original Issue, PR conversation, or inline review thread after validating the result and, for PRs, rechecking freshness.
 
 ### `pr-review`
 
