@@ -38,7 +38,9 @@ The job-level condition restricts automatic review to GitHub actor ID `147187107
 
 ## Configuration and execution
 
-1. Select the backend with AGENT_BACKEND. An empty value selects codex.\n2. Check out the default branch at depth 1 with credential persistence disabled.\n3. Call the root Action with low_id: pr-review and the selected literal backend. The checked-in flow materializes read-only head and diff scopes, loads the registered test-coverage subagent and checklist, and publishes only a host-validated result.
+1. Select the backend with AGENT_BACKEND. An empty value selects codex.
+2. Check out the default branch at depth 1 with credential persistence disabled.
+3. Call the root Action with `flow_id: pr-review` and the selected literal backend. The checked-in flow materializes read-only head and diff scopes, loads the registered test-coverage subagent and checklist, and publishes only a host-validated result.
 
 ## Results
 

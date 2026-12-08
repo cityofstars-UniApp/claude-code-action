@@ -16,7 +16,9 @@ The repository trigger is `@agent`. `agent_backend` defaults to `codex`. The roo
 
 The checked-in entry points are [the Issue and PR workflow](../workflows/claude.md), [automatic PR review](../workflows/claude-review.md), and [the reusable agent workflow](../workflows/agent-run.md). The copyable caller is [`examples/agent-run.yml`](../../examples/agent-run.yml). Keep each `uses:` reference pinned to a reviewed full commit when calling across repositories.
 
-For a focused Issue or PR question, post a comment such as @agent Explain why the parser regression in #42 happens and suggest the smallest fix. The comment flow reads the repository and responds with a host-validated reply. Code-changing flows are not enabled in v1.\n\nPR comments use low_id: comment. Automatic review uses low_id: pr-review with read-only head and diff scopes. Both submit structured items through the result MCP and cannot access a GitHub credential or an arbitrary MCP server.
+For a focused Issue or PR question, post a comment such as @agent Explain why the parser regression in #42 happens and suggest the smallest fix. The comment flow reads the repository and responds with a host-validated reply. Code-changing flows are not enabled in v1.
+
+PR comments use `flow_id: comment`. Automatic review uses `flow_id: pr-review` with read-only head and diff scopes. Both submit structured items through the result MCP and cannot access a GitHub credential or an arbitrary MCP server.
 
 ## Local development
 

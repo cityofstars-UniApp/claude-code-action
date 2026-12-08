@@ -49,7 +49,7 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 <!-- END GENERATED: workflow-jobs -->
 
-The claude job handles ordinary Issue comments and selects low_id: comment. The pr-mention job also selects low_id: comment with read-only head access. The Action answers the original Issue, PR conversation, or inline thread after the result MCP validates one reply. PR tasks recheck freshness before publication. No branch is pushed.
+The claude job handles ordinary Issue comments and selects `flow_id: comment`. The pr-mention job also selects `flow_id: comment` with read-only head access. The Action answers the original Issue, PR conversation, or inline thread after the result MCP validates one reply. PR tasks recheck freshness before publication. No branch is pushed.
 
 ## Settings and Action calls
 
@@ -57,7 +57,7 @@ For ordinary Issue comments, the selector accepts `claude`, `codex`, and `codebu
 
 Codex and Claude accept provider/model role references. Both main and subagent roles are required. The host chooses direct or loopback gateway routing from the catalog provider and effective role keys. There is no gateway switch.
 
-All comment steps pass low_id: comment. Automatic review passes low_id: pr-review. The selected flow YAML owns scope, prompt, agents, skills, output, and publisher. Repository variables select only backend, model roles, deadline, and diagnostics.
+All comment steps pass `flow_id: comment`. Automatic review passes `flow_id: pr-review`. The selected flow YAML owns scope, prompt, agents, skills, output, and publisher. Repository variables select only backend, model roles, deadline, and diagnostics.
 
 Workspace `Read` is UTF-8 text-only and exposes only `file_path`, `offset`, `limit`, and `allow_large`. PDF, image, and notebook support is tracked by Issue #71.
 

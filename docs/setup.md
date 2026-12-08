@@ -23,6 +23,10 @@ Codex and Claude use strict `provider/model` references from [`src/providers/mod
 
 The reusable caller maps values explicitly. See [Reusable workflow inputs](workflows/agent-run.md) and [Configuration](guides/configuration.md).
 
-## Declarative flows\n\nThe repository workflows select `flow_id: comment` or `flow_id: pr-review`. Each checked-in flow configuration declares its read-only scope, prompt, resources, structured output, and publisher. Repository variables continue to select the backend, model roles, deadline, and diagnostics. See [Flow declarations](../flows/README.md).\n\n## Security
+## Declarative flows
+
+The repository workflows select `flow_id: comment` or `flow_id: pr-review`. Each checked-in flow configuration declares its read-only scope, prompt, resources, structured output, and publisher. Repository variables continue to select the backend, model roles, deadline, and diagnostics. See [Flow declarations](../flows/README.md).
+
+## Security
 
 Never commit provider keys. Store model credentials in repository secrets and rotate them after exposure. The gateway keeps upstream keys in the host and gives the managed CLI only a direct provider token or a per-run loopback token. See [Security](./security.md).

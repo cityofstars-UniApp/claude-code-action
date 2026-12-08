@@ -19,6 +19,63 @@ test("checked-in generated documentation is current", async () => {
   ).toEqual([]);
 });
 
+test("flow documentation preserves complete flow IDs and repaired structure", async () => {
+  const targetFiles = [
+    "docs/architecture.md",
+    "docs/guides/usage.md",
+    "docs/setup.md",
+    "docs/workflows/claude.md",
+    "docs/workflows/claude-review.md",
+    "docs/actions/root-action.md",
+  ];
+  const pages = new Map(
+    await Promise.all(
+      targetFiles.map(async (file) => [
+        file,
+        await readFile(join(repositoryRoot, file), "utf8"),
+      ]),
+    ),
+  );
+
+  for (const page of pages.values()) {
+    expect(page).not.toMatch(/\blow_id\b/);
+    expect(page).not.toMatch(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/);
+  }
+
+  for (const [file, values] of [
+    ["docs/architecture.md", ["comment", "pr-review"]],
+    ["docs/guides/usage.md", ["comment", "pr-review"]],
+    ["docs/setup.md", ["comment", "pr-review"]],
+    ["docs/workflows/claude.md", ["comment", "pr-review"]],
+    ["docs/workflows/claude-review.md", ["pr-review"]],
+  ] as const) {
+    for (const value of values) {
+      expect(pages.get(file)).toContain(`flow_id: ${value}`);
+    }
+  }
+
+  expect(pages.get("docs/architecture.md")).toContain(
+    "tracked separately.\n\n[Historical design and validation records]",
+  );
+  expect(pages.get("docs/guides/usage.md")).toContain(
+    "enabled in v1.\n\nPR comments use `flow_id: comment`.",
+  );
+  expect(pages.get("docs/setup.md")).toContain(
+    "## Declarative flows\n\nThe repository workflows select `flow_id: comment`",
+  );
+  expect(pages.get("docs/setup.md")).toContain(
+    "See [Flow declarations](../flows/README.md).\n\n## Security\n\nNever commit provider keys.",
+  );
+  expect(pages.get("docs/workflows/claude-review.md")).toContain(
+    "1. Select the backend with AGENT_BACKEND. An empty value selects codex.\n2. Check out the default branch at depth 1 with credential persistence disabled.\n3. Call the root Action with `flow_id: pr-review`",
+  );
+  expect(pages.get("docs/actions/root-action.md")).toContain(
+    "## Rollout\n\nThe v1 declarative flows pass local deterministic tests.",
+  );
+  expect(pages.get("docs/actions/root-action.md")).toContain(
+    "not hosted acceptance.\n\nSee [Configuration](../guides/configuration.md)",
+  );
+});
 test("the variable table combines references into one numbered row per variable", async () => {
   const guide = await readFile(
     join(repositoryRoot, "docs/guides/configuration.md"),
