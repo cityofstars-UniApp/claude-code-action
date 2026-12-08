@@ -11,17 +11,64 @@ const actionWorkflows = [
   ".github/workflows/agent-run.yml",
 ] as const;
 const callerFiles = ["examples/agent-run.yml"] as const;
-const actionPinPattern =
-  /cityofstars-UniApp\/claude-code-action@([0-9a-f]{40})/g;
-const callerPinPattern =
-  /cityofstars-UniApp\/claude-code-action\/\.github\/workflows\/agent-run\.yml@([0-9a-f]{40})/g;
+const repositoryReference = "cityofstars-UniApp/claude-code-action";
+const actionRefPattern =
+  /^cityofstars-UniApp\/claude-code-action@([0-9a-f]{40})$/;
+const callerRefPattern =
+  /^cityofstars-UniApp\/claude-code-action\/\.github\/workflows\/agent-run\.yml@([0-9a-f]{40})$/;
+const pinOnlyFiles = new Set([
+  ".github/workflows/agent-run.yml",
+  ".github/workflows/claude-review.yml",
+  ".github/workflows/claude.yml",
+  "docs/workflows/agent-run.md",
+  "docs/workflows/claude-review.md",
+  "docs/workflows/claude.md",
+]);
 
 function read(relativePath: string): string {
   return readFileSync(join(root, relativePath), "utf8");
 }
 
-function pins(source: string, pattern: RegExp): string[] {
-  return Array.from(source.matchAll(pattern), ([, pin]) => pin!);
+function usesValues(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(usesValues);
+  if (typeof value !== "object" || value === null) return [];
+  const record = value as Record<string, unknown>;
+  return [
+    ...(typeof record.uses === "string" ? [record.uses] : []),
+    ...Object.values(record).flatMap(usesValues),
+  ];
+}
+
+function repositoryRefs(source: string): string[] {
+  return usesValues(YAML.parse(source)).filter((value) =>
+    value.startsWith(repositoryReference),
+  );
+}
+
+function actionPins(source: string): string[] {
+  const refs = repositoryRefs(source);
+  expect(refs.length).toBeGreaterThan(0);
+  return refs.map((value) => {
+    const match = actionRefPattern.exec(value);
+    if (match === null) {
+      throw new Error(`mutable or invalid Action reference: ${value}`);
+    }
+    return match[1]!;
+  });
+}
+
+function callerPins(source: string): string[] {
+  const refs = repositoryRefs(source);
+  expect(refs.length).toBeGreaterThan(0);
+  return refs.map((value) => {
+    const match = callerRefPattern.exec(value);
+    if (match === null) {
+      throw new Error(
+        `mutable or invalid reusable workflow reference: ${value}`,
+      );
+    }
+    return match[1]!;
+  });
 }
 
 function git(args: string[]): string {
@@ -33,20 +80,27 @@ function git(args: string[]): string {
 }
 
 function oneActionPin(): string {
-  const all = actionWorkflows.flatMap((file) =>
-    pins(read(file), actionPinPattern),
-  );
-  expect(all.length).toBeGreaterThan(0);
+  const all = actionWorkflows.flatMap((file) => actionPins(read(file)));
   expect(new Set(all).size).toBe(1);
   return all[0]!;
 }
 
+test("rejects mutable Action and reusable workflow references", () => {
+  expect(() =>
+    actionPins(
+      "steps:\n  - uses: cityofstars-UniApp/claude-code-action@codex\n",
+    ),
+  ).toThrow("mutable or invalid Action reference");
+  expect(() =>
+    callerPins(
+      "jobs:\n  agent:\n    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@codex\n",
+    ),
+  ).toThrow("mutable or invalid reusable workflow reference");
+});
+
 test("all published Action entry points use one full runtime commit", () => {
   const runtimePin = oneActionPin();
   expect(runtimePin).toMatch(/^[0-9a-f]{40}$/);
-  for (const file of actionWorkflows) {
-    expect(pins(read(file), actionPinPattern)).not.toHaveLength(0);
-  }
   expect(() => git(["cat-file", "-e", `${runtimePin}^{commit}`])).not.toThrow();
   for (const required of [
     "action.yml",
@@ -65,45 +119,32 @@ test("all published Action entry points use one full runtime commit", () => {
 
 test("the reusable workflow revision binds its Action steps to the runtime", () => {
   const runtimePin = oneActionPin();
-  const workflowPins = callerFiles.flatMap((file) =>
-    pins(read(file), callerPinPattern),
-  );
-  expect(workflowPins.length).toBeGreaterThan(0);
+  const workflowPins = callerFiles.flatMap((file) => callerPins(read(file)));
   expect(new Set(workflowPins).size).toBe(1);
   const workflowPin = workflowPins[0]!;
   expect(workflowPin).toMatch(/^[0-9a-f]{40}$/);
   expect(() =>
     git(["cat-file", "-e", `${workflowPin}^{commit}`]),
   ).not.toThrow();
-  expect(() =>
-    git(["merge-base", "--is-ancestor", runtimePin, workflowPin]),
-  ).not.toThrow();
+  expect(git(["rev-list", "--parents", "-n", "1", workflowPin])).toBe(
+    `${workflowPin} ${runtimePin}`,
+  );
 
   const reusable = git([
     "show",
     `${workflowPin}:.github/workflows/agent-run.yml`,
   ]);
-  expect(new Set(pins(reusable, actionPinPattern))).toEqual(
-    new Set([runtimePin]),
-  );
+  expect(new Set(actionPins(reusable))).toEqual(new Set([runtimePin]));
 
   const changed = git(["diff", "--name-only", `${runtimePin}..${workflowPin}`])
     .split("\n")
-    .filter(Boolean);
-  expect(changed.length).toBeGreaterThan(0);
-  for (const path of changed) {
-    expect(
-      path.startsWith(".github/workflows/") ||
-        path.startsWith("docs/workflows/"),
-      `runtime-to-workflow pin commit unexpectedly changes ${path}`,
-    ).toBe(true);
-  }
+    .filter(Boolean)
+    .sort();
+  expect(changed).toEqual([...pinOnlyFiles].sort());
 });
 
 test("every reusable caller uses the reviewed workflow revision", () => {
-  const workflowPins = callerFiles.flatMap((file) =>
-    pins(read(file), callerPinPattern),
-  );
+  const workflowPins = callerFiles.flatMap((file) => callerPins(read(file)));
   expect(new Set(workflowPins).size).toBe(1);
   expect(workflowPins[0]).toMatch(/^[0-9a-f]{40}$/);
 });
@@ -121,7 +162,7 @@ test("pin-object checks run with full Git history", () => {
         { steps?: Array<{ uses?: string; with?: Record<string, unknown> }> }
       >;
     };
-    const checkout = workflow.jobs?.[jobId]?.steps?.find?.((step) =>
+    const checkout = workflow.jobs?.[jobId]?.steps?.find((step) =>
       step.uses?.startsWith("actions/checkout@"),
     );
     expect(checkout?.with?.["fetch-depth"], file).toBe(0);
