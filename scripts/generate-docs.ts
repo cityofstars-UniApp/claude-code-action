@@ -5,6 +5,13 @@ import { actionDocsBlocks } from "./action-docs";
 import { codebuddyDocsBlocks } from "./codebuddy-docs";
 import { codexDocsBlocks } from "./codex-docs";
 import { diagnosticsDocsBlocks } from "./diagnostics-docs";
+import {
+  assertDocumentationIntegrity,
+  defaultDocumentationRoots,
+  inspectDocumentation,
+  inspectDocumentationText,
+  type DocumentationIntegrityIssue,
+} from "./documentation-integrity";
 import { flowDocsBlocks } from "./flow-docs";
 import { workflowDocsPages } from "./workflow-docs";
 import { workflowVariablesDocsBlocks } from "./workflow-variables";
@@ -15,6 +22,10 @@ export const regenerationCommand = "bun run docs:generate";
 export interface GeneratedPage {
   path: string;
   blocks: Record<string, (root: string) => string | Promise<string>>;
+}
+
+export interface SyncGeneratedDocsOptions {
+  documentationRoots?: readonly string[];
 }
 
 const generatedPages: readonly GeneratedPage[] = [
@@ -102,10 +113,29 @@ function findBlocks(page: GeneratedPage, contents: string): BlockRange[] {
   return blocks;
 }
 
+function uniqueIntegrityIssues(
+  issues: readonly DocumentationIntegrityIssue[],
+): DocumentationIntegrityIssue[] {
+  const seen = new Set<string>();
+  return issues.filter((issue) => {
+    const key = [
+      issue.path,
+      issue.line,
+      issue.column,
+      issue.code,
+      issue.message,
+    ].join(":");
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export async function syncGeneratedDocs(
   root: string,
   mode: "check" | "write",
   pages = generatedPages,
+  options: SyncGeneratedDocsOptions = {},
 ): Promise<string[]> {
   // Validate markers across all pages before rendering or writing any changes.
   const sources = await Promise.all(
@@ -135,6 +165,23 @@ export async function syncGeneratedDocs(
       return { path, relativePath: page.path, contents, rendered };
     }),
   );
+  const renderedDocumentation = new Map(
+    updates.map(({ relativePath, rendered }) => [relativePath, rendered]),
+  );
+  const integrityIssues = [
+    ...updates.flatMap(({ relativePath, rendered }) =>
+      inspectDocumentationText(relativePath, rendered),
+    ),
+    ...(options.documentationRoots
+      ? await inspectDocumentation(
+          root,
+          options.documentationRoots,
+          renderedDocumentation,
+        )
+      : []),
+  ];
+  assertDocumentationIntegrity(uniqueIntegrityIssues(integrityIssues));
+
   const stale = updates.filter(
     ({ contents, rendered }) => contents !== rendered,
   );
@@ -152,7 +199,12 @@ if (import.meta.main) {
     if (mode !== "check" && mode !== "write") {
       throw new Error("Usage: bun scripts/generate-docs.ts [write|check]");
     }
-    const stale = await syncGeneratedDocs(repositoryRoot, mode);
+    const stale = await syncGeneratedDocs(
+      repositoryRoot,
+      mode,
+      generatedPages,
+      { documentationRoots: defaultDocumentationRoots },
+    );
     if (mode === "check" && stale.length > 0) {
       console.error(
         `Stale generated documentation:\n${stale.join("\n")}\nRun ${regenerationCommand}`,

@@ -295,6 +295,45 @@ test.each([
   },
 );
 
+test("integrity failures prevent every generated-doc write", async () => {
+  const root = await mkdtemp(join(tmpdir(), "generated-docs-"));
+  try {
+    const firstPage = join(root, "first.md");
+    const secondPage = join(root, "second.md");
+    const originalFirst = oldFirst.join("\n");
+    const originalSecond = [
+      begin("second"),
+      "",
+      "Old output.",
+      "",
+      end("second"),
+    ].join("\n");
+    await writeFile(firstPage, originalFirst);
+    await writeFile(secondPage, originalSecond);
+
+    const unsafePages: GeneratedPage[] = [
+      {
+        path: "first.md",
+        blocks: { first: () => "| A | B |\n|---|---|\n|changed|value|" },
+      },
+      {
+        path: "second.md",
+        blocks: {
+          second: () => `New ${String.fromCharCode(0x0c)} output.`,
+        },
+      },
+    ];
+    await expect(syncGeneratedDocs(root, "write", unsafePages)).rejects.toThrow(
+      /second\.md:.*forbidden control character U\+000C/,
+    );
+
+    expect(await readFile(firstPage, "utf8")).toBe(originalFirst);
+    expect(await readFile(secondPage, "utf8")).toBe(originalSecond);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test.each([
   [begin("second"), "missing END GENERATED"],
   [end("second"), "unmatched END GENERATED"],
