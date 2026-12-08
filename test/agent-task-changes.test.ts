@@ -13,6 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, normalize } from "node:path";
+import { tmpdir } from "node:os";
 import {
   createAgentTaskWorkspace,
   createReadOnlyAgentTaskWorkspace,
@@ -91,7 +92,12 @@ function remoteHasFile(branch: string, path: string): boolean {
 }
 
 beforeEach(() => {
-  root = mkdtempSync(join(process.cwd(), ".agent-task-changes-test-"));
+  root = mkdtempSync(
+    join(
+      process.platform === "win32" ? process.cwd() : tmpdir(),
+      ".agent-task-changes-test-",
+    ),
+  );
   repository = join(root, "repository");
   remote = join(root, "remote.git");
   workspace = join(root, "workspace");
@@ -290,6 +296,25 @@ describe("publishAgentTaskChanges", () => {
     expect(remoteBranch(branch)).toBeUndefined();
     expect(git(repository, ["rev-parse", "HEAD"])).toBe(headBefore);
   });
+
+  test.skipIf(process.platform === "win32")(
+    "ignores executable bits when Git core.filemode is disabled",
+    async () => {
+      git(repository, ["config", "core.filemode", "false"]);
+      await createAgentTaskWorkspace(repository, workspace, baseSha);
+      chmodSync(join(workspace, "src/app.ts"), 0o755);
+
+      await expect(
+        publishAgentTaskChanges({
+          cwd: repository,
+          workspace,
+          baseSha,
+          branch,
+        }),
+      ).resolves.toBe(false);
+      expect(remoteBranch(branch)).toBeUndefined();
+    },
+  );
 
   test("does not run clean filters or the pre-push hook", async () => {
     write(".gitattributes", "*.txt filter=evil\n");
