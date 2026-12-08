@@ -5,9 +5,8 @@ import { join } from "node:path";
 import { YAML } from "bun";
 
 const root = join(import.meta.dir, "..");
-const acceptedBaseRef = process.env.GITHUB_BASE_REF?.trim()
-  ? `origin/${process.env.GITHUB_BASE_REF.trim()}`
-  : "origin/codex";
+const configuredBaseRef = process.env.PIN_LIFECYCLE_BASE_REF?.trim();
+const githubBaseRef = process.env.GITHUB_BASE_REF?.trim();
 const requiredActionWorkflows = [
   ".github/workflows/claude.yml",
   ".github/workflows/claude-review.yml",
@@ -41,7 +40,41 @@ function git(args: string[], encoding: "utf8" | "buffer" = "utf8"): string {
   }).toString();
 }
 
+function refExists(ref: string): boolean {
+  try {
+    git(["rev-parse", "--verify", `${ref}^{commit}`]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveAcceptedBaseRef(
+  candidates: readonly string[],
+  verify = refExists,
+): string {
+  const tried = candidates.filter(Boolean);
+  for (const candidate of tried) {
+    if (verify(candidate)) return candidate;
+  }
+  throw new Error(
+    `Unable to resolve accepted codex lineage; set PIN_LIFECYCLE_BASE_REF to a ref containing codex history. Tried: ${tried.join(", ")}`,
+  );
+}
+
+const acceptedBaseRef = resolveAcceptedBaseRef([
+  ...(configuredBaseRef ? [configuredBaseRef] : []),
+  ...(githubBaseRef ? [`origin/${githubBaseRef}`] : []),
+  "origin/codex",
+  "upstream/codex",
+]);
+
 function isAncestor(pin: string, ref = acceptedBaseRef): boolean {
+  if (!refExists(ref)) {
+    throw new Error(
+      `Accepted codex lineage ref is unavailable: ${ref}; set PIN_LIFECYCLE_BASE_REF`,
+    );
+  }
   try {
     git(["merge-base", "--is-ancestor", pin, ref]);
     return true;
@@ -49,6 +82,18 @@ function isAncestor(pin: string, ref = acceptedBaseRef): boolean {
     return false;
   }
 }
+
+test("resolves an explicit accepted base ref and reports unresolved refs", () => {
+  expect(
+    resolveAcceptedBaseRef(
+      ["upstream/codex"],
+      (ref) => ref === "upstream/codex",
+    ),
+  ).toBe("upstream/codex");
+  expect(() =>
+    resolveAcceptedBaseRef(["origin/codex", "upstream/codex"], () => false),
+  ).toThrow("set PIN_LIFECYCLE_BASE_REF");
+});
 
 function expectPinnedCommit(pin: string, label: string): void {
   expect(pin, label).toMatch(/^[0-9a-f]{40}$/);
