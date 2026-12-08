@@ -159,6 +159,7 @@ jobs:
         shell: bash
         env:
           AGENT_BACKEND: ${{ vars.AGENT_BACKEND }}
+          COMMENT_BODY: ${{ github.event.comment.body || github.event.review.body || '' }}
         run: |
           set -euo pipefail
           backend="${AGENT_BACKEND:-codex}"
@@ -170,6 +171,12 @@ jobs:
               ;;
           esac
           echo "backend=${backend}" >> "$GITHUB_OUTPUT"
+          shopt -s nocasematch
+          if [[ "$COMMENT_BODY" =~ (^|[[:space:]])@agent[[:space:]]+/?(review-pr)([[:space:]]|$) ]]; then
+            echo "flow_id=pr-review-multi" >> "$GITHUB_OUTPUT"
+          else
+            echo "flow_id=comment" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Checkout the default branch
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -183,7 +190,7 @@ jobs:
         if: steps.select.outputs.backend == 'claude'
         uses: cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc
         with:
-          flow_id: comment
+          flow_id: ${{ steps.select.outputs.flow_id }}
           agent_backend: claude
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
@@ -198,7 +205,7 @@ jobs:
         if: steps.select.outputs.backend == 'codex'
         uses: cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc
         with:
-          flow_id: comment
+          flow_id: ${{ steps.select.outputs.flow_id }}
           agent_backend: codex
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
@@ -213,7 +220,7 @@ jobs:
         if: steps.select.outputs.backend == 'codebuddy'
         uses: cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc
         with:
-          flow_id: comment
+          flow_id: ${{ steps.select.outputs.flow_id }}
           agent_backend: codebuddy
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}

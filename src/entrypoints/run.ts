@@ -320,7 +320,13 @@ export function hasManagedTrigger(
   modeName: string,
   context: GitHubContext,
 ): boolean {
-  if (flowId === "pr-review" || managedPr === "review") return true;
+  if (
+    flowId === "pr-review" ||
+    flowId === "pr-review-multi" ||
+    managedPr === "review"
+  ) {
+    return true;
+  }
   if (flowId === "comment" || managedPr === "mention" || modeName === "tag") {
     return isEntityContext(context) && checkContainsTrigger(context);
   }
