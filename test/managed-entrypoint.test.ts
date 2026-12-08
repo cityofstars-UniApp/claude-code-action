@@ -123,8 +123,11 @@ test("selects only the registered declarative flow IDs", () => {
   expect(selectedFlowId({})).toBeUndefined();
   expect(selectedFlowId({ INPUT_FLOW_ID: "comment" })).toBe("comment");
   expect(selectedFlowId({ INPUT_FLOW_ID: "pr-review" })).toBe("pr-review");
+  expect(selectedFlowId({ INPUT_FLOW_ID: "pr-review-multi" })).toBe(
+    "pr-review-multi",
+  );
   expect(() => selectedFlowId({ INPUT_FLOW_ID: "workflow" })).toThrow(
-    "flow_id must be comment or pr-review",
+    "flow_id must be comment or pr-review or pr-review-multi",
   );
 });
 test("declarative flows use their own trigger paths", () => {
@@ -167,6 +170,9 @@ test("declarative flows use their own trigger paths", () => {
   });
   expect(
     hasManagedTrigger("pr-review", undefined, "agent", reviewContext),
+  ).toBe(true);
+  expect(
+    hasManagedTrigger("pr-review-multi", undefined, "agent", reviewContext),
   ).toBe(true);
 });
 test("collects flow_id from the composite Action environment", () => {
