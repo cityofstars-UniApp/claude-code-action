@@ -44,4 +44,4 @@ The job-level condition restricts automatic review to GitHub actor ID `147187107
 
 ## Results
 
-The Action host materializes exact head and diff scopes, starts the result MCP, and publishes one freshness-checked COMMENT review with validated inline findings. Stale, invalid, missing, cancelled, and timed-out results create no review. GitHub has no atomic compare-and-write API, so a narrow race between the final freshness check and the write remains. · [Runner diagnostics](../base-action/diagnostics.md#repository-review-context)
+The Action host materializes exact head and diff scopes and starts the result MCP. Codex also receives the host-owned workspace MCP; Claude and CodeBuddy use native `Glob`/`Read`/`Grep` plus the result MCP. The host publishes one freshness-checked COMMENT review with validated inline findings. Stale, invalid, missing, cancelled, and timed-out results create no review. GitHub has no atomic compare-and-write API, so a narrow race between the final freshness check and the write remains. · [Runner diagnostics](../base-action/diagnostics.md#legacy-repository-review-context)

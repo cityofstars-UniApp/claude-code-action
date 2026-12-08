@@ -22,16 +22,21 @@ The generated table is the documentation source for the managed CodeBuddy proces
 
 ```text
 codebuddy --print --verbose --output-format stream-json --input-format stream-json
-  --no-session-persistence --strict-mcp-config --setting-sources user
+  [--no-session-persistence] --strict-mcp-config --setting-sources user
   --settings '{"sandbox":{"enabled":false}}'
   --permission-mode MODE --tools TOOLS --allowedTools TOOLS [--model MODEL]
 ```
 
-The host sends a JSON user message on stdin and reduces the streamed responses. Current declarative `comment` and `pr-review` flows use read-only scopes, `dontAsk`, and fixed native plus workspace/result tools. The legacy pre-flow managed Issue path may use `acceptEdits` with `Read,Glob,Grep,Edit,Write,Bash`, but it is internal compatibility code and is not selected by a current `flow_id` run. CodeBuddy may still emit `control_request(can_use_tool)` in headless stream mode; the host answers each request and allows only a tool named in the fixed allowlist for that profile. The outer Bubblewrap policy remains the write and filesystem boundary. The input `model` adds `--model` when supplied. The host handles process cleanup and terminal status. [CLI argument builder](../../../base-action/src/backends/cli-stream.ts) · [Verification status](../../README.md#verification-status)
+The host sends a JSON user message on stdin and reduces the streamed responses. Current declarative `comment` and `pr-review` flows use read-only scopes, `dontAsk`, native `Glob`/`Read`/`Grep`, and the required result MCP; they do not configure the workspace MCP. Current flows retain a verified session for at most one Result MCP resume turn, so `--no-session-persistence` is omitted. Non-flow runs use `--no-session-persistence`. The legacy pre-flow managed Issue path may use `acceptEdits` with `Read,Glob,Grep,Edit,Write,Bash`, but it is internal compatibility code and is not selected by a current `flow_id` run. CodeBuddy may still emit `control_request(can_use_tool)` in headless stream mode; the host answers each request and allows only a tool named in the fixed allowlist for that profile. The outer Bubblewrap policy remains the write and filesystem boundary. The input `model` adds `--model` when supplied. The host handles process cleanup and terminal status. [CLI argument builder](../../../base-action/src/backends/cli-stream.ts) · [Verification status](../../README.md#verification-status)
 
-## Workspace tools and legacy repository context
+## Tools and legacy repository context
 
-Current read-only flows and the legacy repository-context mode use `dontAsk`, strict inline MCP configuration, and only these workspace tools:
+Current declarative flows use native `Glob`, `Read`, and `Grep` tools plus the required result MCP:
+
+- `mcp__result__submit_result`
+- `mcp__result__update_result`
+
+The legacy repository-context mode instead uses `dontAsk` with strict inline MCP configuration and only these workspace tools:
 
 - `mcp__workspace__Read`
 - `mcp__workspace__Glob`
@@ -41,4 +46,4 @@ CodeBuddy reaches MCP tools through its fixed `ToolSearch` and `DeferExecuteTool
 
 Workspace `Read` is a UTF-8 text-only subset with `file_path`, `offset`, `limit`, and `allow_large`. PDF, image, and notebook support is tracked by Issue #71.
 
-The server is started through a host-owned launcher. The launcher itself inherits the backend process environment, but it starts a new MCP server process with a minimal replacement environment rather than forwarding that environment. The server therefore receives no GitHub or model credentials and still fails closed if a sensitive variable reaches it. If the pinned CLI cannot preserve this policy, the read-only profile or legacy repository mode fails before the model request rather than falling back to the normal read/write tool set.
+The workspace server is started through a host-owned launcher. The launcher itself inherits the backend process environment, but it starts a new MCP server process with a minimal replacement environment rather than forwarding that environment. The server therefore receives no GitHub or model credentials and still fails closed if a sensitive variable reaches it. If the pinned CLI cannot preserve this policy, current flow or legacy repository mode fails before the model request rather than falling back to the normal read/write tool set.
