@@ -23,3 +23,7 @@ This page records the controlled GitHub-hosted acceptance for the current manage
 - Codex covers connectivity, native subagent delegation, Issue comment, automatic review, PR conversation mention, inline review-thread reply, and reusable read-only task.
 - CodeBuddy covers connectivity and the Issue #6 public comment. CodeBuddy automatic opened-review cannot be produced a second time in the same PR event path; it is recorded as not covered by this acceptance PR rather than fabricated.
 - The same-PR automatic review is Codex; Claude remains paused under Issue #84. Issue #81 permissions are out of scope.
+
+## Execution notes
+
+The first two stale-head probes advanced the branch before the host fixed its source snapshot and were not counted as negative evidence. This run advances the head only after the Codex host process has started.
