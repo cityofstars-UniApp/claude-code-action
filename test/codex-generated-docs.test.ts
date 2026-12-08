@@ -53,7 +53,7 @@ test("Codex examples preserve launch order, sandbox, models, and routes", () => 
         "",
         "",
         "/<managed-home>/workspace-tools-state.json",
-        `${runtimeDir}/codex-path/rg`,
+        `${runtimeDir}/vendor/x86_64-unknown-linux-musl/codex-path/rg`,
       ],
       approvedTools: [
         "mcp__workspace__Glob",

@@ -29,7 +29,8 @@ function commentFlowOptions() {
         tsconfigPath: `${RUNTIME_DIR}/workspace-tools-tsconfig.json`,
         workspacePath: "/agent/workspace",
         statePath: "/<managed-home>/workspace-tools-state.json",
-        ripgrepPath: "/<runtime-dir>/codex-path/rg",
+        ripgrepPath:
+          "/<runtime-dir>/vendor/x86_64-unknown-linux-musl/codex-path/rg",
       }),
       approvedTools: [
         "mcp__workspace__Glob",

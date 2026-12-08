@@ -243,6 +243,7 @@ const DEFAULT_TIMEOUT_SECONDS = 1_800;
 const INSTALL_TIMEOUT_MS = 5 * 60_000;
 const VERSION_PROBE_TIMEOUT_MS = 20_000;
 const TERMINATE_GRACE_MS = 1_000;
+const EXITED_CLOSE_GRACE_MS = 250;
 const KILL_WAIT_MS = 2_000;
 const MAX_VERSION_OUTPUT_BYTES = 64 * 1024;
 const MANAGED_DIRECTORY = "managed-cli";
@@ -322,6 +323,7 @@ interface ChildResult {
   readonly code: number | null;
   readonly signal: NodeJS.Signals | null;
   readonly failed: boolean;
+  readonly closeTimedOut: boolean;
 }
 
 class ManagedRunError extends Error {
@@ -796,51 +798,82 @@ async function stageRuntimeExecutable(
 function observeChild(child: ChildProcess): Promise<ChildResult> {
   return new Promise((resolveExit) => {
     let settled = false;
+    let closeTimer: ReturnType<typeof setTimeout> | undefined;
     const finish = (
       code: number | null,
       signal: NodeJS.Signals | null,
       failed: boolean,
+      closeTimedOut: boolean,
     ): void => {
       if (settled) return;
       settled = true;
+      clearTimeout(closeTimer);
       child.off("exit", onExit);
       child.off("error", onError);
       child.off("close", onClose);
-      resolveExit({ code, signal, failed });
+      resolveExit({ code, signal, failed, closeTimedOut });
     };
-    const onExit = (code: number | null, signal: NodeJS.Signals | null) =>
-      finish(code, signal, false);
-    const onError = () => finish(null, null, true);
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+      if (settled) return;
+      closeTimer = setTimeout(() => {
+        releaseChildHandles(child);
+        finish(code, signal, false, true);
+      }, EXITED_CLOSE_GRACE_MS);
+      closeTimer.unref?.();
+    };
+    const onError = () => finish(null, null, true, false);
     const onClose = (code: number | null, signal: NodeJS.Signals | null) =>
-      finish(code, signal, false);
+      finish(code, signal, false, false);
     child.once("exit", onExit);
     child.once("error", onError);
     child.once("close", onClose);
   });
 }
 
+function releaseChildHandles(child: ChildProcess): void {
+  for (const stream of [child.stdin, child.stdout, child.stderr]) {
+    try {
+      stream?.destroy();
+    } catch {
+      // Continue releasing the remaining handles.
+    }
+  }
+  try {
+    child.unref();
+  } catch {
+    // A child without a process handle is already detached.
+  }
+}
+
 async function terminateChild(
   child: ChildProcess,
   exited: Promise<ChildResult>,
 ): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null) return;
   try {
-    child.kill("SIGTERM");
-  } catch {
-    // The bounded wait below still determines whether the child was reaped.
-  }
-  if (await settleWithin(exited, TERMINATE_GRACE_MS)) return;
-  try {
-    child.kill("SIGKILL");
-  } catch {
-    // Report only the fixed failure if the child remains observable.
-  }
-  if (!(await settleWithin(exited, KILL_WAIT_MS))) {
-    throw new Error("Managed child did not terminate");
+    if (child.exitCode !== null || child.signalCode !== null) {
+      await settleWithin(exited, EXITED_CLOSE_GRACE_MS);
+      return;
+    }
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      // Continue to SIGKILL after the bounded grace period.
+    }
+    if (await settleWithin(exited, TERMINATE_GRACE_MS)) return;
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // The bounded wait below still determines whether cleanup can finish.
+    }
+    if (!(await settleWithin(exited, KILL_WAIT_MS))) {
+      throw new Error("Managed child did not terminate");
+    }
+  } finally {
+    releaseChildHandles(child);
   }
 }
 
-async function runHostProcess(
+export async function runHostProcess(
   command: string,
   args: readonly string[],
   options: {
@@ -849,63 +882,154 @@ async function runHostProcess(
     readonly signal: AbortSignal;
     readonly timeoutMs: number;
     readonly failureMessage: string;
+    readonly phase: string;
+    readonly operation: string;
+    readonly diagnosticSession: DiagnosticSession;
+    readonly spawnProcess?: typeof spawn;
   },
 ): Promise<void> {
   assertActive(options.signal);
-  let child: ChildProcess;
-  let stderrBytes = 0;
-  const stderrChunks: Buffer[] = [];
+  let diagnosticActive = false;
+  let failureRecorded = false;
   try {
-    child = spawn(command, [...args], {
+    options.diagnosticSession.beginHostProcessFailure({
+      phase: options.phase,
+      operation: options.operation,
+    });
+    diagnosticActive = true;
+  } catch {
+    // Diagnostics are best effort and must not change process control flow.
+  }
+  let stdioError = false;
+  const recordFailure = (
+    exitCode: number | null,
+    signal: NodeJS.Signals | null,
+    timedOut: boolean,
+    cancelled = false,
+  ): void => {
+    if (!diagnosticActive) return;
+    try {
+      options.diagnosticSession.recordHostProcessFailure({
+        exitCode,
+        signal,
+        timedOut,
+        cancelled,
+        stdioError,
+        closeTimedOut: false,
+      });
+      failureRecorded = true;
+    } catch {
+      diagnosticActive = false;
+    }
+  };
+  const persistFailure = (closeTimedOut: boolean): void => {
+    if (!diagnosticActive || !failureRecorded) return;
+    diagnosticActive = false;
+    try {
+      options.diagnosticSession.finishHostProcessFailure(closeTimedOut);
+    } catch {
+      // Keep the fixed process failure if diagnostic persistence fails.
+    }
+  };
+
+  let child: ChildProcess;
+  try {
+    child = (options.spawnProcess ?? spawn)(command, [...args], {
       cwd: options.cwd,
       env: { ...options.env },
       stdio: ["ignore", "ignore", "pipe"],
     });
   } catch {
-    throw installError(
-      hostProcessFailureMessage(
-        options.failureMessage,
-        Buffer.concat(stderrChunks).toString("utf8"),
-      ),
-    );
+    recordFailure(null, null, false);
+    persistFailure(false);
+    throw installError(options.failureMessage);
   }
   child.stderr?.on("data", (chunk: Buffer | string) => {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    stderrChunks.push(buffer);
-    stderrBytes += buffer.byteLength;
-    while (stderrBytes > 32 * 1024 && stderrChunks.length > 1) {
-      const removed = stderrChunks.shift();
-      stderrBytes -= removed?.byteLength ?? 0;
+    if (!diagnosticActive) return;
+    try {
+      options.diagnosticSession.observeHostProcessStderrBytes(
+        Buffer.isBuffer(chunk) ? chunk.byteLength : Buffer.byteLength(chunk),
+      );
+    } catch {
+      stdioError = true;
     }
   });
-  child.stderr?.on("error", () => {});
+  child.stderr?.on("error", () => {
+    stdioError = true;
+  });
   const exited = observeChild(child);
+  let observedResult: ChildResult | undefined;
+  const observed = exited.then((result) => {
+    observedResult = result;
+    return result;
+  });
+  type Completion =
+    | { readonly kind: "exit"; readonly result: ChildResult }
+    | { readonly kind: "abort" };
+  let resolveAbort!: (completion: Completion) => void;
+  const aborted = new Promise<Completion>((resolve) => {
+    resolveAbort = resolve;
+  });
+  let completion: Completion | undefined;
+  const completionPromise = Promise.race<Completion>([
+    observed.then((result) => ({ kind: "exit" as const, result })),
+    aborted,
+  ]).then((value) => {
+    completion = value;
+  });
   const onAbort = () => {
-    void terminateChild(child, exited).catch(() => {});
+    recordFailure(child.exitCode, child.signalCode, false, true);
+    resolveAbort({ kind: "abort" });
   };
   options.signal.addEventListener("abort", onAbort, { once: true });
   try {
-    if (!(await settleWithin(exited, options.timeoutMs))) {
-      await terminateChild(child, exited);
-      throw installError(
-        hostProcessFailureMessage(
-          options.failureMessage,
-          Buffer.concat(stderrChunks).toString("utf8"),
-        ),
-      );
+    if (!(await settleWithin(completionPromise, options.timeoutMs))) {
+      recordFailure(child.exitCode, child.signalCode, true);
+      await terminateChild(child, observed).catch(() => {});
+      persistFailure(observedResult?.closeTimedOut ?? true);
+      throw installError(options.failureMessage);
     }
-    const result = await exited;
-    assertActive(options.signal);
-    if (result.failed || result.code !== 0) {
-      throw installError(
-        hostProcessFailureMessage(
-          options.failureMessage,
-          Buffer.concat(stderrChunks).toString("utf8"),
-        ),
-      );
+    if (completion?.kind === "abort") {
+      await terminateChild(child, observed).catch(() => {});
+      persistFailure(observedResult?.closeTimedOut ?? true);
+      assertActive(options.signal);
+    }
+    if (completion?.kind !== "exit") {
+      throw installError(options.failureMessage);
+    }
+    const result = completion.result;
+    if (options.signal.aborted) {
+      recordFailure(result.code, result.signal, false, true);
+      persistFailure(result.closeTimedOut);
+      assertActive(options.signal);
+    }
+    if (
+      result.failed ||
+      result.code !== 0 ||
+      result.closeTimedOut ||
+      stdioError
+    ) {
+      recordFailure(result.code, result.signal, false);
+      persistFailure(result.closeTimedOut);
+      throw installError(options.failureMessage);
+    }
+    if (diagnosticActive) {
+      diagnosticActive = false;
+      try {
+        options.diagnosticSession.discardHostProcessFailure();
+      } catch {
+        // Successful process control flow does not depend on diagnostics.
+      }
     }
   } finally {
     options.signal.removeEventListener("abort", onAbort);
+    if (diagnosticActive) {
+      try {
+        options.diagnosticSession.discardHostProcessFailure();
+      } catch {
+        // Successful or cancelled control flow does not depend on diagnostics.
+      }
+    }
   }
 }
 
@@ -917,6 +1041,7 @@ async function installPinnedPackage(
   npmPath: string,
   nodePath: string,
   signal: AbortSignal,
+  diagnosticSession: DiagnosticSession,
 ): Promise<void> {
   const env: Record<string, string> = {
     HOME: home,
@@ -958,6 +1083,9 @@ async function installPinnedPackage(
       signal,
       timeoutMs: INSTALL_TIMEOUT_MS,
       failureMessage: "Managed CLI installation failed",
+      phase: "install",
+      operation: `npm install ${pin.packageName}@${pin.packageVersion}`,
+      diagnosticSession,
     },
   );
 }
@@ -1071,16 +1199,22 @@ async function resolvePackageEntry(
 }
 
 async function resolveCodexBundledRipgrep(
-  packageRoot: string,
+  entry: PackageEntry,
 ): Promise<string> {
-  const candidate = join(packageRoot, "codex-path", "rg");
+  const platformRoot = dirname(dirname(entry.executablePath));
+  const candidate = join(platformRoot, "codex-path", "rg");
   try {
     const info = await lstat(candidate);
     if (info.isSymbolicLink() || !info.isFile()) throw new Error();
     const canonical = await realpath(candidate);
-    if (!isWithin(packageRoot, canonical)) throw new Error();
-    await access(candidate, constants.X_OK);
-    return candidate;
+    if (
+      !isWithin(entry.packageRoot, canonical) ||
+      !isWithin(platformRoot, canonical)
+    ) {
+      throw new Error();
+    }
+    await access(canonical, constants.X_OK);
+    return canonical;
   } catch {
     throw installError(
       "Pinned Codex package is missing its bundled ripgrep executable",
@@ -1422,11 +1556,19 @@ function createManagedBackend(
       assertActive(context.signal);
 
       diagnosticContext.phase = "install";
-      const layout = await createRuntimeLayout(
-        context.runDir,
-        context.signal,
-        flow?.runtimeRoot,
-      );
+      let layout: Awaited<ReturnType<typeof createRuntimeLayout>>;
+      try {
+        layout = await createRuntimeLayout(
+          context.runDir,
+          context.signal,
+          flow?.runtimeRoot,
+        );
+      } catch (error) {
+        diagnosticContext.session.host(
+          `failure phase=${diagnosticContext.phase} error=${errorMessage(error)}`,
+        );
+        throw error;
+      }
       let activeCli: IsolatedCliProcess | undefined;
       let repositoryStateSource: string | undefined;
       let repositoryStateCopy: string | undefined;
@@ -1482,7 +1624,10 @@ function createManagedBackend(
           request.cwd,
           "bun",
         );
-      } catch {
+      } catch (error) {
+        diagnosticContext.session.host(
+          `failure phase=${diagnosticContext.phase} error=${errorMessage(error)}`,
+        );
         throw installError("Managed CLI host runtimes are unavailable");
       }
       assertActive(context.signal);
@@ -1497,6 +1642,7 @@ function createManagedBackend(
             npmPath,
             nodePath,
             context.signal,
+            diagnosticContext.session,
           );
         } catch (error) {
           diagnosticContext.session.host(
@@ -1519,7 +1665,10 @@ function createManagedBackend(
             bunPath,
             join(layout.runtimeDir, "bin", "bun"),
           );
-        } catch {
+        } catch (error) {
+          diagnosticContext.session.host(
+            `failure phase=${diagnosticContext.phase} error=${errorMessage(error)}`,
+          );
           throw installError(
             "Managed CLI runtime executables could not be staged",
           );
@@ -1541,13 +1690,25 @@ function createManagedBackend(
                 mode: file.mode ?? 0o600,
               });
             }
-          } catch {
+          } catch (error) {
+            diagnosticContext.session.host(
+              `failure phase=${diagnosticContext.phase} error=${errorMessage(error)}`,
+            );
             throw installError("Managed flow resources could not be installed");
           }
         }
       }
 
-      const entry = await resolvePackageEntry(pin, layout.runtimeDir);
+      diagnosticContext.phase = "package-validation";
+      let entry: PackageEntry;
+      try {
+        entry = await resolvePackageEntry(pin, layout.runtimeDir);
+      } catch (error) {
+        diagnosticContext.session.host(
+          `failure phase=${diagnosticContext.phase} error=${errorMessage(error)}`,
+        );
+        throw error;
+      }
       let cliWorkspaceTools: AgentWorkspaceToolsCliOptions | undefined;
       let cliFlow: AgentFlowCliOptions | undefined;
       const workspaceToolNames =
@@ -1577,10 +1738,19 @@ function createManagedBackend(
         const mountedTargets = new Set(
           flow?.mounts.map((mount) => mount.target),
         );
-        const bundledRipgrepPath =
-          pin.backend === "codex"
-            ? await resolveCodexBundledRipgrep(entry.packageRoot)
-            : undefined;
+        diagnosticContext.phase = "bundle-validation";
+        let bundledRipgrepPath: string | undefined;
+        try {
+          bundledRipgrepPath =
+            pin.backend === "codex"
+              ? await resolveCodexBundledRipgrep(entry)
+              : undefined;
+        } catch (error) {
+          diagnosticContext.session.host(
+            `failure phase=${diagnosticContext.phase} error=${errorMessage(error)}`,
+          );
+          throw error;
+        }
         const mcpCommand = join(layout.runtimeDir, "bin", "bun");
         const mcpArgs = workspaceToolsMcpArguments({
           launcherPath,
@@ -1628,7 +1798,10 @@ function createManagedBackend(
               mode: 0o600,
             }),
           ]);
-        } catch {
+        } catch (error) {
+          diagnosticContext.session.host(
+            `failure phase=${diagnosticContext.phase} error=${errorMessage(error)}`,
+          );
           throw installError("workspace tools could not be staged");
         }
         cliWorkspaceTools = {
@@ -1687,7 +1860,10 @@ function createManagedBackend(
               mode: 0o600,
             }),
           ]);
-        } catch {
+        } catch (error) {
+          diagnosticContext.session.host(
+            `failure phase=${diagnosticContext.phase} error=${errorMessage(error)}`,
+          );
           throw installError("result MCP bridge could not be staged");
         }
         const approvedTools = qualifiedResultToolNames(flow.resultMcp.serverId);
@@ -1726,15 +1902,23 @@ function createManagedBackend(
             : { resumeSessionId: flow.resume.id }),
         };
       }
-      await probeExecutableVersion(
-        entry.executablePath,
-        entry.nodeEntry,
-        request.cwd,
-        layout.home,
-        layout.runtimeDir,
-        pin.cliVersion,
-        context.signal,
-      );
+      diagnosticContext.phase = "version-probe";
+      try {
+        await probeExecutableVersion(
+          entry.executablePath,
+          entry.nodeEntry,
+          request.cwd,
+          layout.home,
+          layout.runtimeDir,
+          pin.cliVersion,
+          context.signal,
+        );
+      } catch (error) {
+        diagnosticContext.session.host(
+          `failure phase=${diagnosticContext.phase} error=${errorMessage(error)}`,
+        );
+        throw error;
+      }
       assertActive(context.signal);
 
       const descriptor: BackendDescriptor = {
@@ -2307,11 +2491,4 @@ function runErrorCode(error: unknown): RunErrorCode {
   if (error instanceof ManagedRunError) return error.code;
   if (error instanceof ContractValidationError) return error.code;
   return "BACKEND_ERROR";
-}
-
-function hostProcessFailureMessage(base: string, stderr: string): string {
-  const normalized = stderr.replace(/\s+/g, " ").trim();
-  if (normalized.length === 0) return base;
-  const tail = normalized.length <= 4096 ? normalized : normalized.slice(-4096);
-  return base + ": " + tail;
 }

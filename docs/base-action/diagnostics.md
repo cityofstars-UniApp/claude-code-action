@@ -125,6 +125,27 @@ Command extraction normalizes backend-specific command and tool-result events in
 
 <!-- END GENERATED: diagnostic-command-fields -->
 
+### Host-process failures
+
+A failed managed host process, including npm installation, is recorded as a structured multi-line block in `host.log`. The public normalized error remains fixed and short. Host-process stderr text is never persisted: the record contains only bounded lifecycle metadata, observed byte count, and overflow state.
+
+<!-- BEGIN GENERATED: diagnostic-host-process-fields -->
+
+| Field            | Meaning                                                                              |
+| ---------------- | ------------------------------------------------------------------------------------ |
+| `phase`          | Host-managed phase, such as `install`, `package-validation`, or `bundle-validation`. |
+| `operation`      | Fixed operation label without the full environment or credentials.                   |
+| `exitCode`       | Child exit code, or `null` when unavailable.                                         |
+| `signal`         | Terminating signal, or `null` when unavailable.                                      |
+| `timedOut`       | Whether the host-terminated child exceeded its deadline.                             |
+| `cancelled`      | Whether cancellation was recorded before cleanup.                                    |
+| `stdioError`     | Whether the stderr stream reported an error.                                         |
+| `closeTimedOut`  | Whether the child exited but its stdio close did not arrive during the grace period. |
+| `stderrBytes`    | Total stderr bytes observed; text is never retained.                                 |
+| `stderrOverflow` | Whether observed stderr exceeded the bounded capture limit.                          |
+
+<!-- END GENERATED: diagnostic-host-process-fields -->
+
 ## Gateway and delegation evidence
 
 Loopback gateway requests are recorded as bounded structured metadata. Codex runs also write normalized native delegation evidence so the host can prove that a main request and a native child request reached their configured upstream routes. Request bodies, prompts, headers, keys, and responses are never written to these records.
@@ -152,15 +173,17 @@ The limits below bound artifact growth. They do not replace workflow artifact re
 
 <!-- BEGIN GENERATED: diagnostic-limits -->
 
-| Limit                     | Value                                 | Behavior                                                                                                                       |
-| ------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Per-stream tail           | `16 KiB (16,384 bytes)`               | Each command retains at most this many stdout bytes and this many stderr bytes; truncation keeps the tail on a UTF-8 boundary. |
-| Serialized command budget | `5 MiB (5,242,880 bytes)`             | Older command records are dropped when retained JSON would exceed the budget.                                                  |
-| Command records           | `1,000`                               | At most this many command records are retained per run.                                                                        |
-| Host log                  | `1 MiB (1,048,576 bytes)`             | Older `host.log` content is removed when the log exceeds the cap.                                                              |
-| Gateway request records   | `100`                                 | At most this many gateway observations are retained.                                                                           |
-| Gateway request budget    | `256 KiB (262,144 bytes)`             | Gateway observations stop before exceeding the serialized byte budget.                                                         |
-| Redaction                 | Exact secrets plus credential formats | Every persisted artifact receives exact-secret, Authorization, and known credential-format redaction before write.             |
+| Limit                         | Value                                 | Behavior                                                                                                                               |
+| ----------------------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Per-stream tail               | `16 KiB (16,384 bytes)`               | Each command retains at most this many stdout bytes and this many stderr bytes; truncation keeps the tail on a UTF-8 boundary.         |
+| Host-process stderr retention | `None`                                | Host-process stderr text is never persisted. Only byte count, overflow state, exit metadata, and bounded lifecycle flags are recorded. |
+| Host-process stderr threshold | `64 KiB (65,536 bytes)`               | Exceeding this threshold is reported as `stderrOverflow: true` without retaining any text.                                             |
+| Serialized command budget     | `5 MiB (5,242,880 bytes)`             | Older command records are dropped when retained JSON would exceed the budget.                                                          |
+| Command records               | `1,000`                               | At most this many command records are retained per run.                                                                                |
+| Host log                      | `1 MiB (1,048,576 bytes)`             | Older `host.log` content is removed when the log exceeds the cap.                                                                      |
+| Gateway request records       | `100`                                 | At most this many gateway observations are retained.                                                                                   |
+| Gateway request budget        | `256 KiB (262,144 bytes)`             | Gateway observations stop before exceeding the serialized byte budget.                                                                 |
+| Redaction                     | Exact secrets plus credential formats | Every persisted artifact receives exact-secret, Authorization, and known credential-format redaction before write.                     |
 
 <!-- END GENERATED: diagnostic-limits -->
 

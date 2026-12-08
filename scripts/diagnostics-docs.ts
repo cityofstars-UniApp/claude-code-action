@@ -12,6 +12,7 @@ import {
   GATEWAY_DIAGNOSTIC_RECORD_LIMIT,
   GATEWAY_DIAGNOSTIC_BUDGET_BYTES,
   HOST_LOG_LIMIT_BYTES,
+  HOST_PROCESS_STDERR_CAPTURE_LIMIT_BYTES,
   type DiagnosticMode,
 } from "../src/diagnostics/session";
 import {
@@ -311,6 +312,23 @@ export function renderDiagnosticCommandFields(): string {
   ].join("\n");
 }
 
+export function renderDiagnosticHostProcessFields(): string {
+  return [
+    "| Field | Meaning |",
+    "| --- | --- |",
+    "| `phase` | Host-managed phase, such as `install`, `package-validation`, or `bundle-validation`. |",
+    "| `operation` | Fixed operation label without the full environment or credentials. |",
+    "| `exitCode` | Child exit code, or `null` when unavailable. |",
+    "| `signal` | Terminating signal, or `null` when unavailable. |",
+    "| `timedOut` | Whether the host-terminated child exceeded its deadline. |",
+    "| `cancelled` | Whether cancellation was recorded before cleanup. |",
+    "| `stdioError` | Whether the stderr stream reported an error. |",
+    "| `closeTimedOut` | Whether the child exited but its stdio close did not arrive during the grace period. |",
+    "| `stderrBytes` | Total stderr bytes observed; text is never retained. |",
+    "| `stderrOverflow` | Whether observed stderr exceeded the bounded capture limit. |",
+  ].join("\n");
+}
+
 export function renderDiagnosticLimits(): string {
   return [
     "| Limit | Value | Behavior |",
@@ -318,6 +336,12 @@ export function renderDiagnosticLimits(): string {
     "| Per-stream tail | " +
       inlineCode(formatBytes(LIMIT_VALUES.outputTailBytes)) +
       " | Each command retains at most this many stdout bytes and this many stderr bytes; truncation keeps the tail on a UTF-8 boundary. |",
+    "| Host-process stderr retention | " +
+      inlineCode("None") +
+      " | Host-process stderr text is never persisted. Only byte count, overflow state, exit metadata, and bounded lifecycle flags are recorded. |",
+    "| Host-process stderr threshold | " +
+      inlineCode(formatBytes(HOST_PROCESS_STDERR_CAPTURE_LIMIT_BYTES)) +
+      " | Exceeding this threshold is reported as `stderrOverflow: true` without retaining any text. |",
     "| Serialized command budget | " +
       inlineCode(formatBytes(LIMIT_VALUES.totalBudgetBytes)) +
       " | Older command records are dropped when retained JSON would exceed the budget. |",
@@ -465,6 +489,7 @@ export const diagnosticsDocsBlocks = {
   "diagnostic-modes": renderDiagnosticModes,
   "diagnostic-artifacts": renderDiagnosticArtifacts,
   "diagnostic-command-fields": renderDiagnosticCommandFields,
+  "diagnostic-host-process-fields": renderDiagnosticHostProcessFields,
   "diagnostic-limits": renderDiagnosticLimits,
   "diagnostic-gateway-fields": renderDiagnosticGatewayFields,
   "repository-context-diagnostics": renderRepositoryContextDiagnostics,
