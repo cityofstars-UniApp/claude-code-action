@@ -140,6 +140,15 @@ function fenceOpening(
   };
 }
 
+function staysWithinFenceContainer(
+  line: MarkdownLine,
+  index: number,
+  opening: FenceOpening,
+): boolean {
+  if (opening.depth === 0) return true;
+  return blockquoteContent(lineText(line, index)).depth >= opening.depth;
+}
+
 function isFenceClosing(
   line: MarkdownLine,
   index: number,
@@ -168,7 +177,12 @@ function fencedCode(
     if (opening.marker[0] === "`" && opening.info.includes("`")) continue;
 
     let closingIndex = -1;
+    let containerBreakIndex = -1;
     for (let candidate = index + 1; candidate < lines.length; candidate += 1) {
+      if (!staysWithinFenceContainer(lines[candidate]!, candidate, opening)) {
+        containerBreakIndex = candidate;
+        break;
+      }
       if (isFenceClosing(lines[candidate]!, candidate, opening)) {
         closingIndex = candidate;
         break;
@@ -182,8 +196,14 @@ function fencedCode(
         code: "unclosed-fence",
         message: `unclosed ${opening.marker} fenced code block`,
       });
-      ranges.push({ start: line.start, end: text.length });
-      break;
+      if (containerBreakIndex === -1) {
+        ranges.push({ start: line.start, end: text.length });
+        break;
+      }
+      const lastContainedLine = lines[containerBreakIndex - 1] ?? line;
+      ranges.push({ start: line.start, end: lastContainedLine.end });
+      index = containerBreakIndex - 1;
+      continue;
     }
 
     ranges.push({ start: line.start, end: lines[closingIndex]!.end });
