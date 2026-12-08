@@ -35,4 +35,4 @@ This manual workflow invokes the fork's local reusable Agent workflow for a read
 - `agent_backend`: `codex` or `codebuddy`.
 - `prompt`: the read-only task text.
 - The workflow passes only the selected backend-independent repository configuration; the called reusable workflow chooses and validates the literal backend contract.
-- Run it from a PR ref only after this workflow exists on the default branch.
+- Run it by selecting the PR's head branch in this repository after this workflow exists on the default branch; GitHub's manual dispatch accepts a branch or tag, not a synthetic pull-request ref.
