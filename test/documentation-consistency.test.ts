@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFile, readdir } from "node:fs/promises";
-import { join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 
 const repositoryRoot = resolve(import.meta.dir, "..");
 
@@ -98,6 +98,60 @@ test("backend documentation matches current MCP and session boundaries", async (
   );
 });
 
+test("top-level tool summaries distinguish backend access modes", async () => {
+  const rootAction = await read("docs/actions/root-action.md");
+  expect(rootAction).toContain(
+    "Codex uses the host-owned workspace MCP for `Glob`, `Read`, and `Grep`",
+  );
+  expect(rootAction).toContain(
+    "Claude and CodeBuddy use their native `Glob`, `Read`, and `Grep` tools",
+  );
+  expect(rootAction).toContain("through the result MCP");
+
+  const capabilities = await read(
+    "docs/guides/capabilities-and-limitations.md",
+  );
+  expect(capabilities).toContain("Codex uses workspace MCP");
+  expect(capabilities).toContain("Claude/CodeBuddy use native tools");
+  expect(capabilities).toContain("result MCP");
+});
+
+function markdownAnchors(markdown: string): Set<string> {
+  const anchors = new Set<string>();
+  for (const line of markdown.split(/\r?\n/)) {
+    const heading = /^(?:#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
+    if (!heading) continue;
+    anchors.add(
+      heading[1]!
+        .toLowerCase()
+        .replaceAll(/[`*_]/g, "")
+        .replaceAll(/[^\p{L}\p{N}\s-]/gu, "")
+        .trim()
+        .replaceAll(/\s+/g, "-"),
+    );
+  }
+  return anchors;
+}
+
+test("architecture Markdown anchors resolve to real headings", async () => {
+  const architecturePath = join(repositoryRoot, "docs/architecture.md");
+  const architecture = await readFile(architecturePath, "utf8");
+  const links = [...architecture.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)]
+    .map((match) => match[1]!)
+    .filter((target) => target.includes("#") && target.endsWith(".md"));
+  const failures: string[] = [];
+  for (const target of links) {
+    const [relativeTarget, anchor] = target.split("#", 2);
+    if (!relativeTarget || !anchor) continue;
+    const resolvedTarget = resolve(dirname(architecturePath), relativeTarget);
+    const markdown = await readFile(resolvedTarget, "utf8");
+    if (!markdownAnchors(markdown).has(anchor)) {
+      failures.push(`${target}: missing #${anchor}`);
+    }
+  }
+  expect(failures).toEqual([]);
+});
+
 test("retired and legacy context selectors remain explicitly separated", async () => {
   for (const path of [
     "docs/guides/configuration.md",
@@ -154,6 +208,9 @@ test("active documentation confines obsolete behavior to explicit legacy context
         issues.push(
           `${location}: context acceptance lacks legacy/component qualifier`,
         );
+      }
+      if (/Run an Issue fix/i.test(line)) {
+        issues.push(`${location}: writable Issue-fix wording remains active`);
       }
     }
   }
