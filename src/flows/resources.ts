@@ -9,7 +9,20 @@ import {
 
 const RESOURCE_FILE_MODE = 0o644;
 const SAFE_SUFFIX = /^[a-z0-9]{4,16}$/;
-const RESULT_TOOL_EXCLUSIONS = qualifiedResultToolNames(RESULT_MCP_SERVER_ID);
+
+export function resultMcpSubagentExclusions(
+  serverId: string = RESULT_MCP_SERVER_ID,
+): readonly string[] {
+  return qualifiedResultToolNames(serverId);
+}
+
+export function resultMcpDisabledSection(
+  serverId: string = RESULT_MCP_SERVER_ID,
+): string {
+  return `[mcp_servers.${serverId}]\nenabled = false`;
+}
+
+const RESULT_TOOL_EXCLUSIONS = resultMcpSubagentExclusions();
 
 export interface ResourceFilePlan {
   readonly path: string;
@@ -228,8 +241,7 @@ function codexAgent(content: {
     "",
     "# The stdout bridge rejects result-MCP calls from subagent threads even when",
     "# the CLI still advertises this inherited server.",
-    "[mcp_servers.result]",
-    "enabled = false",
+    resultMcpDisabledSection(),
     "",
   ].join("\n");
 }
