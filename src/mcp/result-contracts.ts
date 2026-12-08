@@ -244,10 +244,18 @@ const prReviewReportItemSchema = z.discriminatedUnion("kind", [
   prReviewFindingItemSchema,
 ]);
 
+const legacyPrReviewFindingEnvelopeSchema = z
+  .object({
+    path: z.unknown(),
+    line: z.unknown(),
+    body: z.unknown(),
+  })
+  .strict();
+
 const legacyPrReviewReportEnvelopeSchema = z
   .object({
     summary: z.unknown(),
-    findings: z.array(z.unknown()),
+    findings: z.array(legacyPrReviewFindingEnvelopeSchema),
   })
   .strict();
 
