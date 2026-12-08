@@ -586,7 +586,12 @@ async function exportAgentTaskWorkspace(
   );
 }
 
-function indexMode(file: WorkspaceFile, base: TreeEntry | undefined): string {
+function indexMode(
+  file: WorkspaceFile,
+  base: TreeEntry | undefined,
+  trackFileMode: boolean,
+): string {
+  if (!trackFileMode) return base?.mode === "100755" ? "100755" : "100644";
   // Windows has no checkout-visible executable bit. Keep the committed mode
   // when the base file was executable; otherwise an unchanged file would look
   // like a mode edit.
@@ -624,6 +629,12 @@ export async function publishAgentTaskChanges({
   }
 
   const baseByPath = new Map(tree.map((entry) => [entry.path, entry]));
+  const trackFileMode = await runGit(["config", "--bool", "core.filemode"], {
+    cwd: repository,
+    signal,
+  })
+    .then((output) => output.toString("ascii").trim() !== "false")
+    .catch(() => true);
   const tempDirectory = await fs.mkdtemp(
     join(tmpdir(), "agent-task-changes-index-"),
   );
@@ -673,7 +684,11 @@ export async function publishAgentTaskChanges({
       records.push(Buffer.from(`0 ${zero}\t${entry.path}\0`, "utf8"));
     }
     for (const [index, file] of files.entries()) {
-      const mode = indexMode(file, baseByPath.get(file.relativePath));
+      const mode = indexMode(
+        file,
+        baseByPath.get(file.relativePath),
+        trackFileMode,
+      );
       records.push(
         Buffer.from(
           `${mode} ${hashes[index]!}\t${file.relativePath}\0`,
