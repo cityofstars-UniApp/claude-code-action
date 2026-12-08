@@ -12,17 +12,18 @@ The root Action is the only public Agent Action in this repository. It runs a fi
 | `codex_main_model`, `codex_subagent_model`, `codex_main_api_key`, `codex_subagent_api_key`     | Codex role model references and credentials.                            |
 | `claude_main_model`, `claude_subagent_model`, `claude_main_api_key`, `claude_subagent_api_key` | Claude role model references and credentials.                           |
 | `model`, `codebuddy_api_key`, `codebuddy_internet_environment`                                 | Native CodeBuddy model, credential, and network environment.            |
-| `prompt`, `trigger_phrase`, branch and actor controls                                          | Select the task and apply the trigger and owner-only repository checks. |
+| `prompt`, `trigger_phrase`, actor controls                                                     | Select the task and apply the trigger and owner-only repository checks. |
+| Legacy branch controls                                                                         | Compatibility-only pre-flow inputs; unused by declarative flows.        |
 
 `flow_id` accepts `comment` or `pr-review`. `agent_backend` defaults to `codex`. GitHub operations use the current job's `github.token`; no GitHub credential is an Action input.
 
-The generated row below documents the legacy compatibility input used only by the pre-flow `managed_pr` path. Repository workflows select `flow_id` instead.
+The generated row below documents the legacy-only compatibility input used by the pre-flow `managed_pr` path. It must not be set when using `flow_id`; current declarative scope comes from `config/flows/*.yml`.
 
 <!-- BEGIN GENERATED: managed-pr-context-action-mapping -->
 
-| Input                | Accepted values      | Default | Scope                                  | Description                                    |
-| -------------------- | -------------------- | ------- | -------------------------------------- | ---------------------------------------------- |
-| `managed_pr_context` | `diff`, `repository` | `diff`  | Managed PR `mention` and `review` only | Managed PR review context: diff or repository. |
+| Input                | Accepted values      | Default | Scope                                                                                         | Description                                    |
+| -------------------- | -------------------- | ------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `managed_pr_context` | `diff`, `repository` | `diff`  | Legacy-only compatibility input for the pre-flow `managed_pr` path; do not set with `flow_id` | Managed PR review context: diff or repository. |
 
 <!-- END GENERATED: managed-pr-context-action-mapping -->
 
@@ -61,10 +62,10 @@ Workspace `Read` is a UTF-8 text-only subset with `file_path`, `offset`, `limit`
 
 ## Outputs and side effects
 
-The Action exposes normalized `flow_id`, `result_status`, `publication_status`, `conclusion`, `backend`, `run_status`, execution artifacts, diagnostics, and task branch outputs. Declarative flows are read-only and only the host publishes replies or `COMMENT` reviews.
+The Action exposes normalized `flow_id`, `result_status`, `publication_status`, `conclusion`, `backend`, `run_status`, execution artifacts, and diagnostics. The `branch_name` output and legacy branch inputs remain part of the Action compatibility contract for the pre-flow task path; they are not used by declarative flows. Current declarative flows are read-only and only the host publishes replies or `COMMENT` reviews.
 
 ## Rollout
 
-The v1 declarative flows pass local deterministic tests. Hosted acceptance for all three backends, result MCP resume, Bubblewrap scopes, comment targets, and PR review publication is pending. Local fixtures and Windows CLI probes are not hosted acceptance.
+Deterministic local and Linux checks cover the v1 declarative flows, Result MCP behavior, scope plans, and Bubblewrap multi-mount handling. Hosted acceptance for all three backends, Result MCP resume, Issue/PR/review-thread replies, and PR review publication is pending in Issue #6. Older branch, diff, and repository-context runs are component evidence only; local fixtures and Windows CLI probes are not hosted acceptance.
 
 See [Configuration](../guides/configuration.md) and [Security](../security.md).

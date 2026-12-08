@@ -57,22 +57,22 @@ test("flow documentation preserves complete flow IDs and repaired structure", as
   }
 
   expect(pages.get("docs/architecture.md")).toContain(
-    "tracked separately.\n\n[Historical design and validation records]",
+    "component evidence only.\n\n[Historical design and validation records]",
   );
   expect(pages.get("docs/guides/usage.md")).toContain(
-    "enabled in v1.\n\nPR comments use `flow_id: comment`.",
+    "a writable Issue path requires a separately designed write flow.\n\nPR comments use `flow_id: comment`.",
   );
   expect(pages.get("docs/setup.md")).toContain(
     "## Declarative flows\n\nThe repository workflows select `flow_id: comment`",
   );
   expect(pages.get("docs/setup.md")).toContain(
-    "See [Flow declarations](../flows/README.md).\n\n## Security\n\nNever commit provider keys.",
+    "Flow scope comes only from `config/flows/*.yml`. `AGENT_PR_REVIEW_CONTEXT` is obsolete and is not read by active workflows. `managed_pr_context` remains a legacy-only compatibility input for the pre-flow `managed_pr` path and must not be set with `flow_id`.\n\n## Security\n\nNever commit provider keys.",
   );
   expect(pages.get("docs/workflows/claude-review.md")).toContain(
     "1. Select the backend with AGENT_BACKEND. An empty value selects codex.\n2. Check out the default branch at depth 1 with credential persistence disabled.\n3. Call the root Action with `flow_id: pr-review`",
   );
   expect(pages.get("docs/actions/root-action.md")).toContain(
-    "## Rollout\n\nThe v1 declarative flows pass local deterministic tests.",
+    "## Rollout\n\nDeterministic local and Linux checks cover the v1 declarative flows",
   );
   expect(pages.get("docs/actions/root-action.md")).toContain(
     "not hosted acceptance.\n\nSee [Configuration](../guides/configuration.md)",
@@ -116,7 +116,10 @@ test("flow documentation and legacy compatibility input are generated", async ()
   const mapping = await renderManagedPrContextActionMapping(repositoryRoot);
   expect(mapping).toContain("`diff`, `repository`");
   expect(mapping).toContain("`diff`");
-  expect(mapping).toContain("Managed PR `mention` and `review` only");
+  expect(mapping).toContain(
+    "Legacy-only compatibility input for the pre-flow `managed_pr` path",
+  );
+  expect(mapping).toContain("do not set with `flow_id`");
   expect(mapping).toContain(input?.description ?? "");
 
   const page = await readFile(

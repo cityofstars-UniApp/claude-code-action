@@ -38,7 +38,7 @@ export async function renderManagedPrContextActionMapping(
   return [
     "| Input | Accepted values | Default | Scope | Description |",
     "| --- | --- | --- | --- | --- |",
-    `| ${inlineCode("managed_pr_context")} | ${inlineCode("diff")}, ${inlineCode("repository")} | ${inlineCode("diff")} | Managed PR ${inlineCode("mention")} and ${inlineCode("review")} only | ${tableCell(input.description ?? "")} |`,
+    `| ${inlineCode("managed_pr_context")} | ${inlineCode("diff")}, ${inlineCode("repository")} | ${inlineCode("diff")} | Legacy-only compatibility input for the pre-flow ${inlineCode("managed_pr")} path; do not set with ${inlineCode("flow_id")} | ${tableCell(input.description ?? "")} |`,
   ].join("\n");
 }
 

@@ -1,6 +1,59 @@
 import { agentCliArguments } from "../base-action/src/backends/cli-stream";
 import { gatewayCliOptions } from "../src/codex/gateway-config";
+import { workspaceToolsMcpArguments } from "../src/managed-agent";
+import {
+  qualifiedResultToolNames,
+  RESULT_MCP_SERVER_ID,
+} from "../src/mcp/result-broker";
 import { resolveModelPair } from "../src/providers/model-routing";
+
+const RUNTIME_DIR = "/<runtime-dir>";
+
+function commentFlowOptions() {
+  return {
+    tools: [
+      "mcp__workspace__Glob",
+      "mcp__workspace__Read",
+      "mcp__workspace__Grep",
+    ],
+    enableSubagents: false,
+    enableSkills: false,
+    shell: false,
+    workspaceMcp: {
+      serverId: "workspace",
+      command: `${RUNTIME_DIR}/bin/bun`,
+      args: workspaceToolsMcpArguments({
+        launcherPath: `${RUNTIME_DIR}/workspace-tools-launcher.ts`,
+        serverPath: `${RUNTIME_DIR}/workspace-tools-server.ts`,
+        bunfigPath: `${RUNTIME_DIR}/workspace-tools-bunfig.toml`,
+        tsconfigPath: `${RUNTIME_DIR}/workspace-tools-tsconfig.json`,
+        workspacePath: "/agent/workspace",
+        statePath: "/<managed-home>/workspace-tools-state.json",
+        ripgrepPath: "/<runtime-dir>/codex-path/rg",
+      }),
+      approvedTools: [
+        "mcp__workspace__Glob",
+        "mcp__workspace__Read",
+        "mcp__workspace__Grep",
+      ],
+    },
+    resultMcp: {
+      serverId: RESULT_MCP_SERVER_ID,
+      command: `${RUNTIME_DIR}/bin/bun`,
+      args: [
+        "--no-env-file",
+        `--config=${RUNTIME_DIR}/result-stdio-bunfig.toml`,
+        `--tsconfig-override=${RUNTIME_DIR}/result-stdio-tsconfig.json`,
+        `${RUNTIME_DIR}/result-stdio-launcher.ts`,
+        `${RUNTIME_DIR}/result-stdio-main.ts`,
+        `${RUNTIME_DIR}/result-stdio-bunfig.toml`,
+        `${RUNTIME_DIR}/result-stdio-tsconfig.json`,
+        "/agent/ipc/result.sock",
+      ],
+      approvedTools: qualifiedResultToolNames(RESULT_MCP_SERVER_ID),
+    },
+  } as const;
+}
 
 function modelPair() {
   return resolveModelPair(
@@ -45,14 +98,15 @@ function renderExamples() {
   const dual = modelPair();
   const examples = [
     {
-      title: "Issue run with allin-ai/gpt-6.2-sol",
+      title: "Read-only comment flow with allin-ai/gpt-6.2-sol",
       args: agentCliArguments("codex", {
-        readOnly: false,
+        readOnly: true,
         model: single.main.model,
         codexConfigOverrides: gatewayCliOptions({
           baseUrl: single.main.endpoint,
           catalogPath: "/<runtime-dir>/codex-model-catalog.json",
         }),
+        flow: commentFlowOptions(),
       }),
     },
     {

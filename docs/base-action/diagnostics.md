@@ -23,24 +23,24 @@ The directory always contains the summary and normalized command records. Native
 
 <!-- BEGIN GENERATED: diagnostic-artifacts -->
 
-| Artifact                  | Produced                                       | Contents                                                                                                                                                         |
-| ------------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `host.log`                | Always                                         | Bounded host lifecycle messages and diagnostic-session notes.                                                                                                    |
-| `commands.jsonl`          | Always                                         | Normalized command records and bounded output tails.                                                                                                             |
-| `gateway.jsonl`           | When a loopback model gateway is used          | Bounded model, role, provider, upstream host, status, and route fields without request or response content.                                                      |
-| `delegation.json`         | Codex managed runs                             | Bounded native spawn-call, child-completion, and fixed probe-marker evidence.                                                                                    |
-| `publication.json`        | When host publication fails                    | Redacted publication status, phase, error code, and bounded error message.                                                                                       |
-| `repository-context.json` | When repository review context is enabled      | Bounded context mode, exact SHAs, snapshot and diff sizes, Read/Glob/Grep allowlist and counters, truncation, and tool errors; never repository or diff content. |
-| `summary.md`              | Always                                         | Human-readable status, model route, CLI version, error phase, and recent test commands.                                                                          |
-| `events.jsonl`            | When the run provides a normalized events file | Credential-redacted copy of the normalized event stream.                                                                                                         |
-| `result.json`             | When the run provides a normalized result file | Credential-redacted copy of the normalized result manifest.                                                                                                      |
-| `native.jsonl`            | Only when diagnostic mode is `full`            | Credential-redacted backend-native records observed by the host.                                                                                                 |
+| Artifact                  | Produced                                                  | Contents                                                                                                                                                         |
+| ------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `host.log`                | Always                                                    | Bounded host lifecycle messages and diagnostic-session notes.                                                                                                    |
+| `commands.jsonl`          | Always                                                    | Normalized command records and bounded output tails.                                                                                                             |
+| `gateway.jsonl`           | When a loopback model gateway is used                     | Bounded model, role, provider, upstream host, status, and route fields without request or response content.                                                      |
+| `delegation.json`         | Codex managed runs                                        | Bounded native spawn-call, child-completion, and fixed probe-marker evidence.                                                                                    |
+| `publication.json`        | When host publication fails                               | Redacted publication status, phase, error code, and bounded error message.                                                                                       |
+| `repository-context.json` | When legacy internal repository review context is enabled | Bounded context mode, exact SHAs, snapshot and diff sizes, Read/Glob/Grep allowlist and counters, truncation, and tool errors; never repository or diff content. |
+| `summary.md`              | Always                                                    | Human-readable status, model route, CLI version, error phase, and recent test commands.                                                                          |
+| `events.jsonl`            | When the run provides a normalized events file            | Credential-redacted copy of the normalized event stream.                                                                                                         |
+| `result.json`             | When the run provides a normalized result file            | Credential-redacted copy of the normalized result manifest.                                                                                                      |
+| `native.jsonl`            | Only when diagnostic mode is `full`                       | Credential-redacted backend-native records observed by the host.                                                                                                 |
 
 <!-- END GENERATED: diagnostic-artifacts -->
 
-## Repository review context
+## Legacy repository review context
 
-Repository mode writes `repository-context.json` after the run. It records exact base/head SHAs, aggregate diff size, snapshot size, allowed workspace tool names, Read/Glob/Grep usage, truncation, and rejected tool calls. It never records file contents, diff text, prompts, Authorization values, or credentials. The host attributes failures to the stage that rejected or lost the context, while the normalized runner outcome keeps the shared `preflight`, `install`, `configure`, `execute`, and `finalize` contract phases.
+The legacy internal repository-context mode writes `repository-context.json` after the run. It is retained for pre-flow compatibility and is not current declarative-flow acceptance evidence. It records exact base/head SHAs, aggregate diff size, snapshot size, allowed workspace tool names, Read/Glob/Grep usage, truncation, and rejected tool calls. It never records file contents, diff text, prompts, Authorization values, or credentials. The host attributes failures to the stage that rejected or lost the context, while the normalized runner outcome keeps the shared `preflight`, `install`, `configure`, `execute`, and `finalize` contract phases.
 
 <!-- BEGIN GENERATED: repository-context-diagnostics -->
 
@@ -71,7 +71,7 @@ Repository mode writes `repository-context.json` after the run. It records exact
 
 | Budget                | Fixed value                                  | Behavior                                                                      |
 | --------------------- | -------------------------------------------- | ----------------------------------------------------------------------------- |
-| Changed files         | `5,000`                                      | Repository mode fails instead of truncating a larger changed-file set.        |
+| Changed files         | `5,000`                                      | Legacy repository mode fails instead of truncating a larger changed-file set. |
 | Aggregate diff        | `20 MiB (20,971,520 bytes)`                  | The complete base-to-head diff fails the run when it exceeds this limit.      |
 | Snapshot files        | `100,000`                                    | Head and base regular-file counts are combined.                               |
 | Snapshot bytes        | `1 GiB (1,073,741,824 bytes)`                | Head and base file sizes are combined.                                        |

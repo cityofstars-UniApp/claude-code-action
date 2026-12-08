@@ -4,17 +4,17 @@ The root Action's managed path installs and checks Codex CLI `0.173.0` on Linux 
 
 ## Managed CLI arguments
 
-Codex role models are strict `provider/model` references from [`src/providers/model-catalog.json`](../../../src/providers/model-catalog.json). The Action resolves the pair, selects the native model ID, and passes each argument separately with the prompt on stdin. Managed Issue runs use `workspace-write`; reusable tasks and PR analysis use `read-only`.
+Codex role models are strict `provider/model` references from [`src/providers/model-catalog.json`](../../../src/providers/model-catalog.json). The Action resolves the pair, selects the native model ID, and passes each argument separately with the prompt on stdin. Current declarative `comment` and `pr-review` flows and reusable tasks use `read-only`. The legacy pre-flow managed Issue path may use `workspace-write`, but it is internal compatibility code and is not selected by a current `flow_id` run.
 
 The host writes a per-run model catalog and passes it through `model_catalog_json`. The temporary home and `--ignore-user-config` keep the invocation independent of the operator's local Codex settings. The generated examples below show the actual launch options for a single catalog model and for the two-provider gateway.
 
 <!-- BEGIN GENERATED: codex-cli-examples -->
 
-### Issue run with allin-ai/gpt-6.2-sol
+### Read-only comment flow with allin-ai/gpt-6.2-sol
 
 ```text
-codex --ask-for-approval never exec --json --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check
-  --sandbox workspace-write --model gpt-6.2-sol
+codex --ask-for-approval never exec --json --ignore-user-config --ignore-rules --skip-git-repo-check
+  --sandbox read-only --model gpt-6.2-sol
   -c 'model_provider="ci_gateway"'
   -c 'model_providers.ci_gateway.name="Managed model provider"'
   -c 'model_providers.ci_gateway.base_url="https://allincode.top/v1"'
@@ -25,6 +25,44 @@ codex --ask-for-approval never exec --json --ephemeral --ignore-user-config --ig
   -c 'model_catalog_json="/<runtime-dir>/codex-model-catalog.json"'
   -c 'features.multi_agent_v2=false'
   -c 'agents.enabled=true'
+  -c 'web_search="disabled"'
+  -c 'tools.web_search=false'
+  -c 'tools.update_plan.enabled=false'
+  -c 'tools.experimental_request_user_input.enabled=false'
+  -c 'features.view_image=false'
+  -c 'features.sleep_tool=false'
+  -c 'features.codex_hooks=false'
+  -c 'features.apps=false'
+  -c 'features.plugins=false'
+  -c 'features.memory_tool=false'
+  -c 'features.standalone_web_search=false'
+  -c 'features.shell_tool=false'
+  -c 'features.unified_exec=false'
+  -c 'features.collab=false'
+  -c 'features.multi_agent_v2=false'
+  -c 'agents.enabled=false'
+  -c 'mcp_servers.workspace.command="/<runtime-dir>/bin/bun"'
+  -c 'mcp_servers.workspace.args=["--no-env-file","--config=/<runtime-dir>/workspace-tools-bunfig.toml","--tsconfig-override=/<runtime-dir>/workspace-tools-tsconfig.json","/<runtime-dir>/workspace-tools-launcher.ts","/<runtime-dir>/workspace-tools-server.ts","/<runtime-dir>/workspace-tools-bunfig.toml","/<runtime-dir>/workspace-tools-tsconfig.json","/agent/workspace","","","/<managed-home>/workspace-tools-state.json","/<runtime-dir>/codex-path/rg"]'
+  -c 'mcp_servers.workspace.cwd="/agent/workspace"'
+  -c 'mcp_servers.workspace.enabled=true'
+  -c 'mcp_servers.workspace.required=true'
+  -c 'mcp_servers.workspace.startup_readiness="connection"'
+  -c 'mcp_servers.workspace.startup_timeout_sec=10'
+  -c 'mcp_servers.workspace.tool_timeout_sec=20'
+  -c 'mcp_servers.workspace.default_tools_approval_mode="approve"'
+  -c 'mcp_servers.workspace.enabled_tools=["Glob","Read","Grep"]'
+  -c 'mcp_servers.workspace.env_vars=[]'
+  -c 'mcp_servers.result.command="/<runtime-dir>/bin/bun"'
+  -c 'mcp_servers.result.args=["--no-env-file","--config=/<runtime-dir>/result-stdio-bunfig.toml","--tsconfig-override=/<runtime-dir>/result-stdio-tsconfig.json","/<runtime-dir>/result-stdio-launcher.ts","/<runtime-dir>/result-stdio-main.ts","/<runtime-dir>/result-stdio-bunfig.toml","/<runtime-dir>/result-stdio-tsconfig.json","/agent/ipc/result.sock"]'
+  -c 'mcp_servers.result.cwd="/agent/workspace"'
+  -c 'mcp_servers.result.enabled=true'
+  -c 'mcp_servers.result.required=true'
+  -c 'mcp_servers.result.startup_readiness="connection"'
+  -c 'mcp_servers.result.startup_timeout_sec=10'
+  -c 'mcp_servers.result.tool_timeout_sec=20'
+  -c 'mcp_servers.result.default_tools_approval_mode="approve"'
+  -c 'mcp_servers.result.enabled_tools=["submit_result","update_result"]'
+  -c 'mcp_servers.result.env_vars=[]'
   -
 ```
 
@@ -68,9 +106,9 @@ codex --ask-for-approval never exec --json --ephemeral --ignore-user-config --ig
 
 <!-- END GENERATED: codex-cli-examples -->
 
-## Workspace tools and repository review context
+## Workspace tools and legacy repository context
 
-Read-only Codex flows add a required `workspace` MCP server to the fixed Codex configuration. Its logical tool list is exactly:
+Current read-only Codex flows add required `workspace` and `result` MCP servers to the fixed Codex configuration. The legacy repository-context mode uses the same workspace server for its internal review snapshots. The workspace tool list is exactly:
 
 - `Read`
 - `Glob`
@@ -133,4 +171,4 @@ The calling repository's enforced allowlist must contain the selected catalog ho
 
 The separate Codex SDK candidate is not used by the root managed path. It keeps its own `CODEX_API_KEY` contract and fixed CLI pin. Do not infer hosted acceptance from SDK unit tests.
 
-A hosted native delegation smoke run verified Codex package installation, real provider authentication, Bubblewrap connectivity to the loopback gateway, `spawn_agent`, one completed child, and both gateway routes: main `allin-ai/gpt-6.2-sol` and subagent `opencode/deepseek-v4.1-flash` each returned 2xx. Hosted automatic PR review and PR mention publication also passed. Changed-file task-branch delivery remains pending. [Verification status](../../README.md#verification-status)
+A hosted native delegation smoke run verified Codex package installation, real provider authentication, Bubblewrap connectivity to the loopback gateway, `spawn_agent`, one completed child, and both gateway routes: main `allin-ai/gpt-6.2-sol` and subagent `opencode/deepseek-v4.1-flash` each returned 2xx. Legacy automatic PR review and PR mention publication also ran on hosted runners. These are component and legacy-path evidence only, not acceptance of the current declarative `comment` or `pr-review` flow or Result MCP. Current-flow hosted acceptance remains pending in Issue #6. [Verification status](../../README.md#verification-status)
