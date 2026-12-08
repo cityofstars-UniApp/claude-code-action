@@ -39,6 +39,10 @@ const workflowGroups: readonly {
         slug: "agent-smoke-test",
         description: "Manual hosted backend connectivity smoke test",
       },
+      {
+        slug: "agent-reusable-acceptance",
+        description: "Manual read-only reusable Agent acceptance",
+      },
     ],
   },
   {
