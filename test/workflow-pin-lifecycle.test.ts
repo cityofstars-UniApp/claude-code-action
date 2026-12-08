@@ -38,10 +38,12 @@ function git(args: string[], encoding: "utf8" | "buffer" = "utf8"): string {
   }).toString();
 }
 
+function isYamlPath(value: string): boolean {
+  return /\.(?:ya?ml)$/i.test(value);
+}
+
 function trackedYamlFiles(): string[] {
-  return git(["ls-files", "-z", "--", "*.yml", "*.yaml"])
-    .split("\0")
-    .filter(Boolean);
+  return git(["ls-files", "-z"]).split("\0").filter(isYamlPath);
 }
 
 function usesValues(value: unknown): string[] {
@@ -117,7 +119,8 @@ function validateReusableCallers(
   readWorkflow: (pin: string, workflowPath: string) => string,
   readLocalWorkflow: (workflowPath: string) => string,
   localContext = "worktree",
-  visited = new Set<string>(),
+  active = new Set<string>(),
+  validated = new Set<string>(),
 ): void {
   const validateTarget = (
     target: string,
@@ -126,31 +129,42 @@ function validateReusableCallers(
     nextLocalContext: string,
   ) => {
     const key = `${nextLocalContext}:${label}`;
-    if (visited.has(key)) return;
-    visited.add(key);
-    const parsed = YAML.parse(target) as { on?: { workflow_call?: unknown } };
-    if (parsed.on?.workflow_call === undefined) {
-      throw new Error(
-        `same-repository caller is not a reusable workflow: ${label}`,
-      );
+    if (active.has(key)) {
+      throw new Error(`reusable workflow cycle detected: ${label}`);
     }
-    const references = pinReferences(target);
-    const actions = references.filter(({ kind }) => kind === "action");
-    for (const action of actions) {
-      if (action.pin.toLowerCase() !== runtimePin.toLowerCase()) {
+    if (validated.has(key)) return;
+    active.add(key);
+    try {
+      const parsed = YAML.parse(target) as {
+        on?: { workflow_call?: unknown };
+      };
+      if (parsed.on?.workflow_call === undefined) {
         throw new Error(
-          `reusable workflow contains a stale Action pin: ${label}`,
+          `same-repository caller is not a reusable workflow: ${label}`,
         );
       }
+      const references = pinReferences(target);
+      const actions = references.filter(({ kind }) => kind === "action");
+      for (const action of actions) {
+        if (action.pin.toLowerCase() !== runtimePin.toLowerCase()) {
+          throw new Error(
+            `reusable workflow contains a stale Action pin: ${label}`,
+          );
+        }
+      }
+      validateReusableCallers(
+        target,
+        runtimePin,
+        readWorkflow,
+        nextReadLocalWorkflow,
+        nextLocalContext,
+        active,
+        validated,
+      );
+      validated.add(key);
+    } finally {
+      active.delete(key);
     }
-    validateReusableCallers(
-      target,
-      runtimePin,
-      readWorkflow,
-      nextReadLocalWorkflow,
-      nextLocalContext,
-      visited,
-    );
   };
 
   for (const caller of callerReferences(source)) {
@@ -163,8 +177,6 @@ function validateReusableCallers(
     );
   }
   for (const workflowPath of localWorkflowReferences(source)) {
-    const key = `${localContext}:${workflowPath}`;
-    if (visited.has(key)) continue;
     const target = readLocalWorkflow(workflowPath);
     validateTarget(target, workflowPath, readLocalWorkflow, localContext);
   }
@@ -251,7 +263,8 @@ test("the reusable workflow revision is pin-only and binds its Action steps", ()
 
   const readWorkflow = (pin: string, workflowPath: string) =>
     git(["show", `${pin}:${workflowPath}`]);
-  const visited = new Set<string>();
+  const active = new Set<string>();
+  const validated = new Set<string>();
   for (const file of trackedYamlFiles()) {
     validateReusableCallers(
       read(file),
@@ -259,7 +272,8 @@ test("the reusable workflow revision is pin-only and binds its Action steps", ()
       readWorkflow,
       read,
       "worktree",
-      visited,
+      active,
+      validated,
     );
   }
 
@@ -323,6 +337,45 @@ test("recursively rejects a stale Action pin in another reusable workflow", () =
       () => target,
     ),
   ).toThrow("reusable workflow contains a stale Action pin");
+});
+
+test("matches YAML extensions case-insensitively", () => {
+  for (const path of [
+    "workflow.yml",
+    "workflow.yaml",
+    "workflow.YML",
+    "workflow.YAML",
+    "workflow.YaMl",
+  ]) {
+    expect(isYamlPath(path), path).toBe(true);
+  }
+  expect(isYamlPath("workflow.json")).toBe(false);
+});
+
+test("rejects reusable workflow cycles explicitly", () => {
+  const runtimePin = onePin("action");
+  const a = [
+    "on:",
+    "  workflow_call:",
+    "jobs:",
+    "  b:",
+    "    uses: ./.github/workflows/b.yml",
+  ].join("\n");
+  const b = [
+    "on:",
+    "  workflow_call:",
+    "jobs:",
+    "  a:",
+    "    uses: ./.github/workflows/a.yml",
+  ].join("\n");
+  expect(() =>
+    validateReusableCallers(
+      a,
+      runtimePin,
+      () => a,
+      (path) => (path.endsWith("/b.yml") ? b : a),
+    ),
+  ).toThrow("reusable workflow cycle detected");
 });
 
 test("recursively validates local reusable workflow references", () => {
