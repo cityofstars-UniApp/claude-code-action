@@ -103,9 +103,62 @@ test("catalog integrity rejects duplicate pairs and uncovered flows", () => {
     /Duplicate result publication pair/,
   );
   expect(() => validateResultPublicationCatalog([comment])).toThrow(
-    /Flow pr-review has no result publication registration/,
+    /Output contract pr-review-report@1 has no result publication registration/,
   );
   expect(() => validateResultPublicationCatalog()).not.toThrow();
+});
+
+test("catalog integrity checks closed IDs in both directions", () => {
+  const orphanOutput = {
+    ...comment,
+    outputId: "orphan@1" as never,
+    output: { ...comment.output, id: "orphan@1" as never },
+    publisher: {
+      ...comment.publisher,
+      acceptedContract: "orphan@1" as never,
+    },
+  };
+  const orphanPublisher = {
+    ...comment,
+    publishId: "orphan-publisher" as never,
+    publisher: {
+      ...comment.publisher,
+      id: "orphan-publisher" as never,
+    },
+  };
+  const missingPublisher = {
+    ...review,
+    publishId: "github-reply" as const,
+    publisher: { ...review.publisher, id: "github-reply" as const },
+  };
+
+  expect(() =>
+    validateResultPublicationCatalog([orphanOutput, review]),
+  ).toThrow(/Unknown output contract registration: orphan@1/);
+  expect(() =>
+    validateResultPublicationCatalog([comment, orphanPublisher]),
+  ).toThrow(/Unknown publisher registration: orphan-publisher/);
+  expect(() =>
+    validateResultPublicationCatalog([comment, missingPublisher]),
+  ).toThrow(
+    /Publisher github-pr-review has no result publication registration/,
+  );
+});
+
+test("catalog integrity rejects a publisher that accepts another contract", () => {
+  const incompatible = {
+    ...review,
+    publisher: {
+      ...review.publisher,
+      acceptedContract: "comment-reply@1" as const,
+    },
+  };
+
+  expect(() =>
+    validateResultPublicationCatalog([comment, incompatible]),
+  ).toThrow(
+    /Publisher github-pr-review accepts comment-reply@1, not pr-review-report@1/,
+  );
 });
 
 test("rejects unknown contracts, unknown publishers, and incompatible pairs", () => {
@@ -223,6 +276,27 @@ test("comment managed typed result finalizes and publishes once", async () => {
   expect(finalized.contractId).toBe("comment-reply@1");
   expect(outcome.status).toBe("published");
   expect(writes).toHaveLength(1);
+});
+
+test("comment stale publication performs zero writes and returns skipped-stale", async () => {
+  const draft = comment.createDraft({});
+  draft.submitResult({
+    requestId: "comment-stale",
+    item: { kind: "reply", body: "Do not publish stale data." },
+  });
+  const finalized = await draft.finalize();
+  const writes: unknown[] = [];
+
+  const outcome = await comment.publish({
+    octokit: reviewOctokit({ currentHeadSha: "moved-head", writes }),
+    context: createMockContext(),
+    finalized,
+    sourceSnapshot: reviewSnapshot(),
+    signal: new AbortController().signal,
+  });
+
+  expect(outcome.status).toBe("skipped-stale");
+  expect(writes).toHaveLength(0);
 });
 
 test("PR review managed typed result finalizes and publishes once", async () => {

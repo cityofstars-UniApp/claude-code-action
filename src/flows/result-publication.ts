@@ -80,6 +80,7 @@ export interface PublisherDescriptor {
 }
 
 export interface PublisherPlan extends PublisherDescriptor {
+  readonly acceptedContract: OutputContractId;
   readonly capabilities: ResultPublicationCapabilities;
 }
 
@@ -194,12 +195,14 @@ function outputDescriptorFor(
 
 function publisherPlan(
   id: PublishId,
+  acceptedContract: OutputContractId,
   targetKinds: readonly string[],
   description: string,
   capabilities: ResultPublicationCapabilities,
 ): PublisherPlan {
   const publisher: PublisherPlan = {
     id,
+    acceptedContract,
     targetKinds: Object.freeze([...targetKinds]),
     description,
     capabilities: Object.freeze({
@@ -397,6 +400,7 @@ const COMMENT_REPLY_REGISTRATION = defineResultPublication({
   ),
   publish: publisherPlan(
     "github-reply",
+    COMMENT_REPLY_CONTRACT_ID,
     ["issue-conversation", "pull-request-conversation", "review-thread"],
     "Publishes a validated reply to the host-bound original GitHub conversation.",
     COMMENT_CAPABILITIES,
@@ -427,6 +431,7 @@ const PR_REVIEW_REPORT_REGISTRATION = defineResultPublication<
   ),
   publish: publisherPlan(
     "github-pr-review",
+    PR_REVIEW_REPORT_CONTRACT_ID,
     ["pull-request-review"],
     "Publishes one freshness-checked COMMENT review with inline findings.",
     PR_REVIEW_CAPABILITIES,
@@ -481,6 +486,8 @@ export function validateResultPublicationCatalog(
   const pairs = new Set<string>();
   const flowPairs = new Set<string>();
   const coveredFlows = new Set<FlowId>();
+  const registeredOutputIds = new Set<string>();
+  const registeredPublishIds = new Set<string>();
   for (const registration of registrations) {
     if (registration.flowIds.length === 0) {
       throw new ResultPublicationResolutionError(
@@ -497,6 +504,23 @@ export function validateResultPublicationCatalog(
         `Publisher descriptor ${registration.publisher.id} does not match ${registration.publishId}`,
       );
     }
+    if (registration.publisher.acceptedContract !== registration.outputId) {
+      throw new ResultPublicationResolutionError(
+        `Publisher ${registration.publishId} accepts ${registration.publisher.acceptedContract}, not ${registration.outputId}`,
+      );
+    }
+    if (!OUTPUT_CONTRACT_IDS.includes(registration.outputId)) {
+      throw new ResultPublicationResolutionError(
+        `Unknown output contract registration: ${registration.outputId}`,
+      );
+    }
+    if (!PUBLISH_IDS.includes(registration.publishId)) {
+      throw new ResultPublicationResolutionError(
+        `Unknown publisher registration: ${registration.publishId}`,
+      );
+    }
+    registeredOutputIds.add(registration.outputId);
+    registeredPublishIds.add(registration.publishId);
     if (registration.publisher.capabilities.resultMcp !== "required") {
       throw new ResultPublicationResolutionError(
         `Result publication ${registration.publishId} must require Result MCP`,
@@ -529,30 +553,24 @@ export function validateResultPublicationCatalog(
       flowPairs.add(flowKey);
     }
   }
+  for (const outputId of OUTPUT_CONTRACT_IDS) {
+    if (!registeredOutputIds.has(outputId)) {
+      throw new ResultPublicationResolutionError(
+        `Output contract ${outputId} has no result publication registration`,
+      );
+    }
+  }
+  for (const publishId of PUBLISH_IDS) {
+    if (!registeredPublishIds.has(publishId)) {
+      throw new ResultPublicationResolutionError(
+        `Publisher ${publishId} has no result publication registration`,
+      );
+    }
+  }
   for (const flowId of FLOW_IDS) {
     if (!coveredFlows.has(flowId)) {
       throw new ResultPublicationResolutionError(
         `Flow ${flowId} has no result publication registration`,
-      );
-    }
-  }
-  for (const output of OUTPUT_REGISTRATIONS) {
-    if (
-      !registrations.some((registration) => registration.outputId === output.id)
-    ) {
-      throw new ResultPublicationResolutionError(
-        `Output ${output.id} has no publisher registration`,
-      );
-    }
-  }
-  for (const publisher of PUBLISH_REGISTRATIONS) {
-    if (
-      !registrations.some(
-        (registration) => registration.publishId === publisher.id,
-      )
-    ) {
-      throw new ResultPublicationResolutionError(
-        `Publisher ${publisher.id} has no result publication registration`,
       );
     }
   }

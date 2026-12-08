@@ -194,5 +194,18 @@ describe("flow compiler", () => {
         dynamicImport: () => import("../src/flows/run-flow"),
       }).success,
     ).toBe(false);
+    const hiddenSymbol = Symbol("hidden");
+    expect(
+      executionPlanSchema.safeParse({
+        ...plan,
+        [hiddenSymbol]: () => import("../src/flows/run-flow"),
+      }).success,
+    ).toBe(false);
+    expect(
+      executionPlanSchema.safeParse({
+        ...plan,
+        output: { ...plan.output, [hiddenSymbol]: "hidden" },
+      }).success,
+    ).toBe(false);
   });
 });

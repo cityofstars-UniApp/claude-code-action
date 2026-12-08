@@ -83,7 +83,9 @@ describe("flow resource preparation", () => {
     expect(agent.content).toContain(`name = "${installedAgent}"`);
     expect(agent.content).toContain("developer_instructions =");
     expect(agent.content).toContain("shell_tool = false");
-    expect(agent.content).toContain("[mcp_servers.result]\nenabled = false");
+    expect(agent.content).toContain(
+      `[mcp_servers.${RESULT_MCP_SERVER_ID}]\nenabled = false`,
+    );
     expect(agent.content).not.toContain("model =");
 
     const skill = fileAt(resources.projectFiles, skillPath);

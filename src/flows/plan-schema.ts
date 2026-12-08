@@ -40,6 +40,7 @@ export const resultPublicationCapabilitiesSchema = z
 const publisherPlanSchema = z
   .object({
     id: z.enum(PUBLISH_IDS),
+    acceptedContract: z.enum(OUTPUT_CONTRACT_IDS),
     targetKinds: z.array(z.string().min(1)),
     description: z.string().min(1),
     capabilities: resultPublicationCapabilitiesSchema,
@@ -113,7 +114,31 @@ const singleModelPlanSchema = z
   })
   .strict();
 
-export const executionPlanSchema = z
+function ownSymbolKeyPath(
+  value: unknown,
+  path = "$",
+  ancestors = new Set<object>(),
+): string | undefined {
+  if (value === null || typeof value !== "object") return undefined;
+  if (ancestors.has(value)) return undefined;
+  ancestors.add(value);
+  try {
+    for (const key of Reflect.ownKeys(value)) {
+      if (typeof key === "symbol") return `${path}[${String(key)}]`;
+      const nested = ownSymbolKeyPath(
+        (value as Record<string, unknown>)[key],
+        Array.isArray(value) ? `${path}[${key}]` : `${path}.${key}`,
+        ancestors,
+      );
+      if (nested !== undefined) return nested;
+    }
+    return undefined;
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
+const planObjectSchema = z
   .object({
     planVersion: z.literal(FLOW_PLAN_VERSION),
     flowId: z.enum(FLOW_IDS),
@@ -163,3 +188,17 @@ export const executionPlanSchema = z
     publish: publisherPlanSchema,
   })
   .strict();
+
+export const executionPlanSchema = z
+  .unknown()
+  .superRefine((value, context) => {
+    const symbolPath = ownSymbolKeyPath(value);
+    if (symbolPath !== undefined) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [symbolPath],
+        message: "compiled plans must not contain own symbol keys",
+      });
+    }
+  })
+  .pipe(planObjectSchema);
