@@ -92,7 +92,7 @@ jobs:
       - name: Run managed Claude Code
         id: claude
         if: github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'claude'
-        uses: cityofstars-UniApp/claude-code-action@c97c2aabcd6ca75b25ab77762642dd0a17f41cb2
+        uses: cityofstars-UniApp/claude-code-action@27108545e95d256fcea5fc9fbc706d924adac5bd
         with:
           flow_id: comment
           agent_backend: claude
@@ -107,7 +107,7 @@ jobs:
       - name: Run Codex
         id: codex
         if: github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'codex'
-        uses: cityofstars-UniApp/claude-code-action@c97c2aabcd6ca75b25ab77762642dd0a17f41cb2
+        uses: cityofstars-UniApp/claude-code-action@27108545e95d256fcea5fc9fbc706d924adac5bd
         with:
           flow_id: comment
           agent_backend: codex
@@ -122,7 +122,7 @@ jobs:
       - name: Run CodeBuddy
         id: codebuddy
         if: github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'codebuddy'
-        uses: cityofstars-UniApp/claude-code-action@c97c2aabcd6ca75b25ab77762642dd0a17f41cb2
+        uses: cityofstars-UniApp/claude-code-action@27108545e95d256fcea5fc9fbc706d924adac5bd
         with:
           flow_id: comment
           agent_backend: codebuddy
@@ -181,7 +181,7 @@ jobs:
       - name: Run Claude Code
         id: claude
         if: steps.select.outputs.backend == 'claude'
-        uses: cityofstars-UniApp/claude-code-action@c97c2aabcd6ca75b25ab77762642dd0a17f41cb2
+        uses: cityofstars-UniApp/claude-code-action@27108545e95d256fcea5fc9fbc706d924adac5bd
         with:
           flow_id: comment
           agent_backend: claude
@@ -196,7 +196,7 @@ jobs:
       - name: Run Codex
         id: codex
         if: steps.select.outputs.backend == 'codex'
-        uses: cityofstars-UniApp/claude-code-action@c97c2aabcd6ca75b25ab77762642dd0a17f41cb2
+        uses: cityofstars-UniApp/claude-code-action@27108545e95d256fcea5fc9fbc706d924adac5bd
         with:
           flow_id: comment
           agent_backend: codex
@@ -211,7 +211,7 @@ jobs:
       - name: Run CodeBuddy
         id: codebuddy
         if: steps.select.outputs.backend == 'codebuddy'
-        uses: cityofstars-UniApp/claude-code-action@c97c2aabcd6ca75b25ab77762642dd0a17f41cb2
+        uses: cityofstars-UniApp/claude-code-action@27108545e95d256fcea5fc9fbc706d924adac5bd
         with:
           flow_id: comment
           agent_backend: codebuddy

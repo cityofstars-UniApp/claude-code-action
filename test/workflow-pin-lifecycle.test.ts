@@ -113,6 +113,18 @@ function localWorkflowReferences(source: string): string[] {
   );
 }
 
+function hasWorkflowCall(parsed: unknown): boolean {
+  if (typeof parsed !== "object" || parsed === null) return false;
+  const on = (parsed as { on?: unknown }).on;
+  if (on === "workflow_call") return true;
+  if (Array.isArray(on)) return on.includes("workflow_call");
+  return (
+    typeof on === "object" &&
+    on !== null &&
+    Object.hasOwn(on as Record<string, unknown>, "workflow_call")
+  );
+}
+
 function validateReusableCallers(
   source: string,
   runtimePin: string,
@@ -135,10 +147,8 @@ function validateReusableCallers(
     if (validated.has(key)) return;
     active.add(key);
     try {
-      const parsed = YAML.parse(target) as {
-        on?: { workflow_call?: unknown };
-      };
-      if (parsed.on?.workflow_call === undefined) {
+      const parsed = YAML.parse(target);
+      if (!hasWorkflowCall(parsed)) {
         throw new Error(
           `same-repository caller is not a reusable workflow: ${label}`,
         );
@@ -337,6 +347,54 @@ test("recursively rejects a stale Action pin in another reusable workflow", () =
       () => target,
     ),
   ).toThrow("reusable workflow contains a stale Action pin");
+});
+
+test("accepts every equivalent workflow_call on form", () => {
+  const runtimePin = onePin("action");
+  const caller = [
+    "on:",
+    "  workflow_call:",
+    "jobs:",
+    "  local:",
+    "    uses: ./.github/workflows/target.yml",
+  ].join("\n");
+  const forms = [
+    "on: workflow_call",
+    "on: [workflow_call]",
+    "on:\n  workflow_call:",
+  ];
+  for (const on of forms) {
+    const target = [
+      on,
+      "jobs:",
+      "  agent:",
+      "    steps:",
+      `      - uses: cityofstars-UniApp/claude-code-action@${runtimePin}`,
+    ].join("\n");
+    expect(() =>
+      validateReusableCallers(
+        caller,
+        runtimePin,
+        () => target,
+        () => target,
+      ),
+    ).not.toThrow();
+  }
+  const nonReusable = [
+    "on: push",
+    "jobs:",
+    "  agent:",
+    "    steps:",
+    `      - uses: cityofstars-UniApp/claude-code-action@${runtimePin}`,
+  ].join("\n");
+  expect(() =>
+    validateReusableCallers(
+      caller,
+      runtimePin,
+      () => nonReusable,
+      () => nonReusable,
+    ),
+  ).toThrow("same-repository caller is not a reusable workflow");
 });
 
 test("matches YAML extensions case-insensitively", () => {
