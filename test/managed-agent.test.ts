@@ -22,6 +22,10 @@ import {
   workspaceToolsMcpArguments,
   runManagedAgent,
 } from "../src/managed-agent";
+import {
+  RESULT_MCP_SERVER_ID,
+  RESULT_TOOL_NAMES,
+} from "../src/mcp/result-broker";
 
 const PROJECT_ROOT = resolve(import.meta.dir, "..");
 const MANAGED_MODULE = resolve(PROJECT_ROOT, "src/managed-agent.ts");
@@ -373,7 +377,7 @@ test("managed worker fixture", async () => {
                 : [],
             homeFiles: [],
             resultMcp: {
-              serverId: "result",
+              serverId: ${JSON.stringify(RESULT_MCP_SERVER_ID)},
               socketPath: ${JSON.stringify(RESULT_SOCKET_TARGET)},
             },
           },
@@ -714,7 +718,7 @@ describe("managed agent", () => {
             'mcp_servers.workspace.enabled_tools=["Read","Glob","Grep"]',
           );
           expect(executionCall?.args).toContain(
-            'mcp_servers.result.enabled_tools=["submit_result","update_result"]',
+            `mcp_servers.${RESULT_MCP_SERVER_ID}.enabled_tools=${JSON.stringify([...RESULT_TOOL_NAMES])}`,
           );
           expect(executionCall?.args).not.toContain("exec_command");
           const workspaceProbe = result.isolatedCalls.find(

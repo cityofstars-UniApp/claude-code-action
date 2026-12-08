@@ -10,8 +10,11 @@ import {
 } from "../src/backends/cli-stream";
 import type { BackendEvent } from "../src/contracts";
 import {
+  RESULT_MCP_SERVER_ID,
+  RESULT_TOOL_NAMES,
   SUBMIT_RESULT_TOOL_NAME,
   UPDATE_RESULT_TOOL_NAME,
+  qualifiedResultToolNames,
 } from "../../src/mcp/result-broker";
 import { RESULT_SOCKET_TARGET } from "../src/runtime/result-ipc-contract";
 import { createCommandDiagnostics } from "../../src/diagnostics/command-diagnostics";
@@ -372,17 +375,14 @@ test("flow mode enables native tools, result MCP, and explicit resume", () => {
       ],
     },
     resultMcp: {
-      serverId: "result",
+      serverId: RESULT_MCP_SERVER_ID,
       command: "/runtime/bin/bun",
       args: [
         "--config=/runtime/result.toml",
         "/runtime/result-main.ts",
         RESULT_SOCKET_TARGET,
       ],
-      approvedTools: [
-        "mcp__result__submit_result",
-        "mcp__result__update_result",
-      ],
+      approvedTools: qualifiedResultToolNames(RESULT_MCP_SERVER_ID),
     },
     resumeSessionId: "session-1",
   } as const;
@@ -417,7 +417,7 @@ test("flow mode enables native tools, result MCP, and explicit resume", () => {
     'mcp_servers.workspace.enabled_tools=["Read","Glob","Grep"]',
   );
   expect(codex).toContain(
-    'mcp_servers.result.enabled_tools=["submit_result","update_result"]',
+    `mcp_servers.${RESULT_MCP_SERVER_ID}.enabled_tools=${JSON.stringify([...RESULT_TOOL_NAMES])}`,
   );
   expect(codex).not.toContain("exec_command");
 
@@ -432,7 +432,7 @@ test("flow mode enables native tools, result MCP, and explicit resume", () => {
   expect(claude[claude.indexOf("--tools") + 1]).toContain("Agent");
   expect(claude[claude.indexOf("--tools") + 1]).toContain("Skill");
   expect(claude[claude.indexOf("--allowedTools") + 1]).toContain(
-    "mcp__result__submit_result",
+    qualifiedResultToolNames(RESULT_MCP_SERVER_ID)[0]!,
   );
   expect(claude[claude.indexOf("--allowedTools") + 1]).toContain(
     "mcp__workspace__Read",
@@ -449,7 +449,7 @@ test("flow mode enables native tools, result MCP, and explicit resume", () => {
     "DeferExecuteTool",
   );
   expect(codebuddy[codebuddy.indexOf("--allowedTools") + 1]).toContain(
-    "mcp__result__update_result",
+    qualifiedResultToolNames(RESULT_MCP_SERVER_ID)[1]!,
   );
   expect(codebuddy[codebuddy.indexOf("--allowedTools") + 1]).toContain(
     "mcp__workspace__Grep",
@@ -575,13 +575,10 @@ test("read-only Codex flows cannot execute bun test or emit command diagnostics"
         ],
       },
       resultMcp: {
-        serverId: "result",
+        serverId: RESULT_MCP_SERVER_ID,
         command: "/runtime/bin/bun",
         args: ["/runtime/result-main.ts"],
-        approvedTools: [
-          "mcp__result__submit_result",
-          "mcp__result__update_result",
-        ],
+        approvedTools: qualifiedResultToolNames(RESULT_MCP_SERVER_ID),
       },
     },
   });

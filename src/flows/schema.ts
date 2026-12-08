@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 export const FLOW_CONFIG_SCHEMA_VERSION = 1 as const;
-export const FLOW_PLAN_VERSION = 1 as const;
+export const FLOW_PLAN_VERSION = 2 as const;
 
 export const FLOW_IDS = ["comment", "pr-review"] as const;
 export type FlowId = (typeof FLOW_IDS)[number];

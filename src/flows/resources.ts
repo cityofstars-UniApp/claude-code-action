@@ -2,13 +2,14 @@ import { randomBytes } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { deepFreeze, type ExecutionPlan } from "./compiler";
+import {
+  RESULT_MCP_SERVER_ID,
+  qualifiedResultToolNames,
+} from "../mcp/result-broker";
 
 const RESOURCE_FILE_MODE = 0o644;
 const SAFE_SUFFIX = /^[a-z0-9]{4,16}$/;
-const RESULT_TOOL_EXCLUSIONS = Object.freeze([
-  "mcp__result__submit_result",
-  "mcp__result__update_result",
-] as const);
+const RESULT_TOOL_EXCLUSIONS = qualifiedResultToolNames(RESULT_MCP_SERVER_ID);
 
 export interface ResourceFilePlan {
   readonly path: string;

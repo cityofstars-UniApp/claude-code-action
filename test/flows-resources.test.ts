@@ -7,11 +7,17 @@ import {
   type ResourceFilePlan,
 } from "../src/flows/resources";
 import { parseRepositorySettings } from "../src/flows/settings";
+import {
+  RESULT_MCP_SERVER_ID,
+  qualifiedResultToolNames,
+} from "../src/mcp/result-broker";
 
 const repositoryRoot = resolve(import.meta.dir, "..");
 const suffix = "a1b2c3d4";
 const installedAgent = `test-coverage-reviewer-${suffix}`;
 const installedSkill = `pr-review-checklist-${suffix}`;
+const resultToolExclusions =
+  qualifiedResultToolNames(RESULT_MCP_SERVER_ID).join(", ");
 
 async function reviewPlan(
   backend: "codex" | "claude" | "codebuddy",
@@ -109,9 +115,7 @@ describe("flow resource preparation", () => {
     expect(agent.content).toContain(`name: ${installedAgent}`);
     expect(agent.content).toContain('description: "Test coverage reviewer."');
     expect(agent.content).toContain("tools: Glob, Read, Grep");
-    expect(agent.content).toContain(
-      "disallowedTools: mcp__result__submit_result, mcp__result__update_result",
-    );
+    expect(agent.content).toContain(`disallowedTools: ${resultToolExclusions}`);
     expect(agent.content).not.toContain("\nmodel:");
   });
 
@@ -133,9 +137,7 @@ describe("flow resource preparation", () => {
 
     const agent = fileAt(resources.projectFiles, agentPath);
     expect(agent.content).toContain("tools: Glob, Read, Grep");
-    expect(agent.content).toContain(
-      "disallowedTools: mcp__result__submit_result, mcp__result__update_result",
-    );
+    expect(agent.content).toContain(`disallowedTools: ${resultToolExclusions}`);
     expect(fileAt(resources.projectFiles, skillPath).content).toContain(
       `name: ${installedSkill}`,
     );

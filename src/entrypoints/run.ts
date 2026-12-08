@@ -75,7 +75,7 @@ import {
 import type { AgentRunOutcome } from "../../base-action/src/contracts";
 import { FlowRunFailure, runFlow } from "../flows/run-flow";
 import { parseRepositorySettings } from "../flows/settings";
-import type { FlowId } from "../flows/schema";
+import { FLOW_IDS, flowIdSchema, type FlowId } from "../flows/schema";
 import {
   AgentRunCancelledError,
   agentContractErrorText,
@@ -297,8 +297,9 @@ export function selectedFlowId(
 ): FlowId | undefined {
   const value = readActionInput(inputs, "flow_id").value?.trim();
   if (value === undefined || value === "") return undefined;
-  if (value === "comment" || value === "pr-review") return value;
-  throw new Error("flow_id must be comment or pr-review");
+  const parsed = flowIdSchema.safeParse(value);
+  if (parsed.success) return parsed.data;
+  throw new Error(`flow_id must be ${FLOW_IDS.join(" or ")}`);
 }
 
 export function selectedManagedBackend(

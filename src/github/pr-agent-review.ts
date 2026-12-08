@@ -7,10 +7,21 @@ import {
   type ParsedGitHubContext,
 } from "./context";
 import { redactSecrets, sanitizeContent } from "./utils/sanitizer";
-import { rangesContainLine, type LineRange } from "../shared/line-ranges";
+import {
+  buildLineRangeIndex,
+  rangesContainLine,
+  type LineRange,
+} from "../shared/line-ranges";
+import { MAX_PR_AGENT_REVIEW_FINDINGS } from "../shared/pr-review-limits";
+import {
+  parseLegacyPrReviewReport,
+  PR_REVIEW_REPORT_CONTRACT_ID,
+  type PrReviewReportResult,
+} from "../mcp/result-contracts";
+import type { FinalizedResult } from "../mcp/result-draft";
 
 export const MAX_PR_AGENT_REVIEW_PROMPT_CHARS = 60_000;
-export const MAX_PR_AGENT_REVIEW_FINDINGS = 25;
+export { MAX_PR_AGENT_REVIEW_FINDINGS };
 
 const MAX_REQUEST_CHARS = 8_000;
 const MAX_PR_BODY_CHARS = 8_000;
@@ -18,11 +29,6 @@ export const MAX_DIFF_CHARS = 42_000;
 const MAX_DIFF_FILES = 300;
 export const MAX_REPOSITORY_PR_FILES = 5_000;
 export const MAX_REPOSITORY_PR_DIFF_BYTES = 20 * 1024 * 1024;
-const MAX_REPORT_CHARS = 100_000;
-const MAX_SUMMARY_CHARS = 16_000;
-const MAX_FINDING_CHARS = 8_000;
-const MAX_PUBLICATION_BODY_CHARS = 60_000;
-
 export type PrAgentReviewKind = "mention" | "review";
 export type PrAgentReviewContextMode = "diff" | "repository";
 
@@ -108,11 +114,6 @@ type ParsedPullRequest = {
   changedFiles: number | null;
   baseRepository: ParsedRepository;
   headRepository: PrAgentReviewRepository | null;
-};
-
-type Report = {
-  summary: string;
-  findings: { path: string; line: number; body: string }[];
 };
 
 function fail(message: string): never {
@@ -853,90 +854,6 @@ function invalid(message: string): PrAgentReviewPublicationResult {
   return { status: "invalid", message };
 }
 
-function parseReport(
-  finalText: string,
-  snapshot: PrAgentReviewSnapshot,
-): Report | PrAgentReviewPublicationResult {
-  if (!finalText.trim()) return invalid("The final review report is empty.");
-  if (finalText.length > MAX_REPORT_CHARS) {
-    return invalid("The final review report is too large.");
-  }
-
-  let value: unknown;
-  try {
-    value = JSON.parse(finalText);
-  } catch {
-    return invalid("The final review report must be one complete JSON object.");
-  }
-  if (
-    !isRecord(value) ||
-    Object.keys(value).sort().join(",") !== "findings,summary" ||
-    typeof value.summary !== "string" ||
-    !value.summary.trim() ||
-    value.summary.length > MAX_SUMMARY_CHARS ||
-    !Array.isArray(value.findings) ||
-    value.findings.length > MAX_PR_AGENT_REVIEW_FINDINGS
-  ) {
-    return invalid(
-      `The report must contain one bounded summary and at most ${MAX_PR_AGENT_REVIEW_FINDINGS} findings.`,
-    );
-  }
-
-  const summary = redactSecrets(sanitizeContent(value.summary)).trim();
-  if (!summary) return invalid("The report summary is empty after redaction.");
-
-  const findings: Report["findings"] = [];
-  for (const valueFinding of value.findings) {
-    if (
-      !isRecord(valueFinding) ||
-      Object.keys(valueFinding).sort().join(",") !== "body,line,path" ||
-      !safeString(valueFinding.path) ||
-      typeof valueFinding.line !== "number" ||
-      !Number.isSafeInteger(valueFinding.line) ||
-      valueFinding.line <= 0 ||
-      typeof valueFinding.body !== "string" ||
-      !valueFinding.body.trim() ||
-      valueFinding.body.length > MAX_FINDING_CHARS
-    ) {
-      return invalid(
-        'Each finding must contain exactly "path", a positive integer "line", and a non-empty "body".',
-      );
-    }
-
-    let path: string;
-    try {
-      path = validatePath(valueFinding.path);
-    } catch {
-      return invalid("A finding has an invalid file path.");
-    }
-    const ranges = snapshot.lineRanges[path];
-    const line = valueFinding.line;
-    if (!ranges || !rangesContainLine(ranges, line)) {
-      return invalid(
-        `Finding ${path}:${line} is not a right-side line shown in the pull request diff.`,
-      );
-    }
-    const body = redactSecrets(sanitizeContent(valueFinding.body)).trim();
-    if (!body)
-      return invalid(`Finding ${path}:${line} is empty after redaction.`);
-    findings.push({ path, line, body });
-  }
-
-  const bodyLength =
-    summary.length +
-    findings.reduce((total, finding) => total + finding.body.length, 0);
-  if (bodyLength > MAX_PUBLICATION_BODY_CHARS) {
-    return invalid("The report exceeds the publication body limit.");
-  }
-  return { summary, findings };
-}
-
-function isReport(
-  value: Report | PrAgentReviewPublicationResult,
-): value is Report {
-  return "summary" in value && "findings" in value;
-}
-
 function freshnessError(
   snapshot: PrAgentReviewSourceSnapshot,
   pull: ParsedPullRequest,
@@ -964,7 +881,7 @@ function freshnessError(
   return null;
 }
 
-function inlineComments(report: Report) {
+function inlineComments(report: PrReviewReportResult) {
   return report.findings.map((finding) => ({
     path: finding.path,
     line: finding.line,
@@ -973,11 +890,11 @@ function inlineComments(report: Report) {
   }));
 }
 
-function replyBody(report: Report, headSha: string): string {
+function replyBody(report: PrReviewReportResult, headSha: string): string {
   const content =
     report.findings.length === 0
-      ? report.summary
-      : `${report.summary}\n\n### Findings\n\n${report.findings
+      ? report.summary.body
+      : `${report.summary.body}\n\n### Findings\n\n${report.findings
           .map(
             (finding) =>
               `- \`${finding.path.replaceAll("`", "\\`")}:${finding.line}\` ${finding.body}`,
@@ -987,13 +904,18 @@ function replyBody(report: Report, headSha: string): string {
 }
 
 /**
- * Revalidates the exact head/base/repository and every finding's right-side
- * line, then makes at most one GitHub write call.
+ * Publishes a typed, contract-finalized PR review. The authoritative Result
+ * contract has already performed shape, sanitization, path, line, and length
+ * validation. This adapter only defends publication-specific invariants:
+ * contract identity, snapshot line membership, freshness, and the GitHub write.
  */
-export async function publishPrAgentReview(
+export async function publishPrReviewResult(
   octokit: Octokit,
   snapshot: PrAgentReviewSnapshot,
-  finalText: string,
+  finalized: Pick<
+    FinalizedResult<unknown, PrReviewReportResult>,
+    "contractId" | "value"
+  >,
   signal?: AbortSignal,
 ): Promise<PrAgentReviewPublicationResult> {
   if (signal?.aborted) {
@@ -1005,9 +927,20 @@ export async function publishPrAgentReview(
   if (snapshot?.version !== 1 || !snapshot.prompt || !snapshot.lineRanges) {
     return invalid("The PR review snapshot is incomplete.");
   }
-
-  const report = parseReport(finalText, snapshot);
-  if (!isReport(report)) return report;
+  if (finalized.contractId !== PR_REVIEW_REPORT_CONTRACT_ID) {
+    return invalid(
+      `The finalized result contract ${finalized.contractId} is not ${PR_REVIEW_REPORT_CONTRACT_ID}.`,
+    );
+  }
+  const lineRanges = buildLineRangeIndex(snapshot.lineRanges);
+  for (const finding of finalized.value.findings) {
+    const ranges = lineRanges.get(finding.path);
+    if (!ranges || !rangesContainLine(ranges, finding.line)) {
+      return invalid(
+        `Finding ${finding.path}:${finding.line} is not a right-side line shown in the pull request diff.`,
+      );
+    }
+  }
 
   const [owner, repo, extra] = snapshot.repository.fullName.split("/");
   if (!owner || !repo || extra !== undefined) {
@@ -1047,13 +980,13 @@ export async function publishPrAgentReview(
         pull_number: snapshot.number,
         commit_id: snapshot.headSha,
         event: "COMMENT",
-        body: report.summary,
-        comments: inlineComments(report),
+        body: finalized.value.summary.body,
+        comments: inlineComments(finalized.value),
         ...requestOptions(signal),
       });
       return {
         status: "published",
-        message: `Published one COMMENT review with ${report.findings.length} inline finding(s).`,
+        message: `Published one COMMENT review with ${finalized.value.findings.length} inline finding(s).`,
       };
     }
 
@@ -1063,7 +996,7 @@ export async function publishPrAgentReview(
         repo,
         pull_number: snapshot.number,
         comment_id: snapshot.mentionThreadCommentId,
-        body: replyBody(report, snapshot.headSha),
+        body: replyBody(finalized.value, snapshot.headSha),
         ...requestOptions(signal),
       });
       return {
@@ -1076,7 +1009,7 @@ export async function publishPrAgentReview(
       owner,
       repo,
       issue_number: snapshot.number,
-      body: replyBody(report, snapshot.headSha),
+      body: replyBody(finalized.value, snapshot.headSha),
       ...requestOptions(signal),
     });
     return {
@@ -1095,4 +1028,34 @@ export async function publishPrAgentReview(
       message: "GitHub did not accept the review publication.",
     };
   }
+}
+
+/**
+ * Legacy managed_pr final-text bridge. JSON extraction stays here, but all
+ * contract validation delegates to result-contracts and publication uses the
+ * same typed adapter as managed flows.
+ */
+export async function publishPrAgentReview(
+  octokit: Octokit,
+  snapshot: PrAgentReviewSnapshot,
+  finalText: string,
+  signal?: AbortSignal,
+): Promise<PrAgentReviewPublicationResult> {
+  if (signal?.aborted) {
+    return {
+      status: "aborted",
+      message: "Publication was aborted before any GitHub write.",
+    };
+  }
+  const validation = await parseLegacyPrReviewReport(finalText);
+  if (!validation.ok) return invalid(validation.message);
+  return publishPrReviewResult(
+    octokit,
+    snapshot,
+    {
+      contractId: PR_REVIEW_REPORT_CONTRACT_ID,
+      value: validation.value,
+    },
+    signal,
+  );
 }

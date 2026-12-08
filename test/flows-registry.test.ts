@@ -94,7 +94,7 @@ describe("flow registry", () => {
           .replace("publish: github-reply", "publish: github-pr-review"),
       );
       await expect(loadFlowDefinition(root, "comment")).rejects.toThrow(
-        "Output pr-review-report@1 is not registered for flow comment",
+        "Flow comment does not accept result publication pair pr-review-report@1/github-pr-review",
       );
     } finally {
       await rm(root, { recursive: true, force: true });

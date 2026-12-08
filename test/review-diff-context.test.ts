@@ -3,20 +3,21 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { buildReviewDiffContext } from "../src/flows/review-diff-context";
-import { prReviewReportContract } from "../src/mcp/result-contracts";
+import { rangesContainLine } from "../src/shared/line-ranges";
 
-test("runFlow wires the compact review diff-context entry", () => {
+test("the PR publisher enforces compact review diff membership", () => {
   const source = readFileSync(
-    resolve(import.meta.dir, "../src/flows/run-flow.ts"),
+    resolve(import.meta.dir, "../src/github/pr-agent-review.ts"),
     "utf8",
   );
 
-  expect(source).toContain("buildReviewDiffContext(reviewSnapshot.lineRanges)");
+  expect(source).toContain("buildLineRangeIndex(snapshot.lineRanges)");
+  expect(source).toContain("rangesContainLine(ranges, finding.line)");
   expect(source).not.toMatch(/\.flatMap\(\(\{\s*start,\s*end\s*\}\)/);
   expect(source).not.toMatch(/for \(let line = start; line <= end;/);
 });
 
-test("the production builder exposes a compact contract context", () => {
+test("line membership uses compact ranges", () => {
   const context = buildReviewDiffContext({
     "src/app.ts": [{ start: 10, end: 20 }],
   });
@@ -25,9 +26,6 @@ test("the production builder exposes a compact contract context", () => {
     { start: 10, end: 20 },
   ]);
   expect(
-    prReviewReportContract.validateItem(
-      { kind: "finding", path: "src/app.ts", line: 20, body: "valid" },
-      context,
-    ).ok,
+    rangesContainLine(context.diffLineIndex.get("src/app.ts") ?? [], 20),
   ).toBe(true);
 });

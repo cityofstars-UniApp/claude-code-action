@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { compileFlow } from "../src/flows/compiler";
+import { executionPlanSchema } from "../src/flows/plan-schema";
 import { parseRepositorySettings } from "../src/flows/settings";
 
 const repositoryRoot = resolve(import.meta.dir, "..");
@@ -22,6 +23,7 @@ describe("flow compiler", () => {
     });
 
     expect(plan).toMatchObject({
+      planVersion: 2,
       flowId: "comment",
       flowVersion: 1,
       backend: "codex",
@@ -102,9 +104,22 @@ describe("flow compiler", () => {
     ]);
     expect(plan.output).toMatchObject({
       id: "pr-review-report@1",
-      publishIds: ["github-pr-review"],
+      itemKinds: [
+        { kind: "summary", fields: ["body"] },
+        { kind: "finding", fields: ["path", "line", "body"] },
+      ],
     });
-    expect(plan.publish.id).toBe("github-pr-review");
+    expect(plan.publish).toMatchObject({
+      id: "github-pr-review",
+      capabilities: {
+        resultMcp: "required",
+        sourceKind: "review",
+        requiredScopes: ["head", "diff"],
+        snapshot: "required",
+        freshness: "pull-request-required",
+        publicationKind: "pr-review-report",
+      },
+    });
   });
 
   test("uses one inherited model role for CodeBuddy subagents", async () => {
@@ -157,5 +172,27 @@ describe("flow compiler", () => {
         }),
       }),
     ).rejects.toThrow("does not support the messages protocol");
+  });
+
+  test("serializes as a strict function-free JSON plan", async () => {
+    const plan = await compileFlow({
+      root: repositoryRoot,
+      flowId: "comment",
+      settings: parseRepositorySettings({
+        INPUT_AGENT_BACKEND: "codex",
+        INPUT_CODEX_MAIN_MODEL: allin,
+        INPUT_CODEX_SUBAGENT_MODEL: deepseek,
+      }),
+    });
+    const serialized = JSON.parse(JSON.stringify(plan)) as typeof plan;
+
+    expect(executionPlanSchema.safeParse(serialized).success).toBe(true);
+    expect(JSON.stringify(serialized)).toBe(JSON.stringify(plan));
+    expect(
+      executionPlanSchema.safeParse({
+        ...serialized,
+        dynamicImport: () => import("../src/flows/run-flow"),
+      }).success,
+    ).toBe(false);
   });
 });

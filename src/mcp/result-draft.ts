@@ -3,6 +3,7 @@ import {
   type ResultContract,
   type ValidationResult,
 } from "./result-contracts";
+import { SUBMIT_RESULT_TOOL_NAME } from "./result-broker";
 
 export interface ResultDraftLimits {
   readonly maxRequestIdChars: number;
@@ -160,7 +161,7 @@ export class ResultDraft<TItem, TResult, TItemContext, TResultContext> {
     if (!Object.hasOwn(input, "item")) {
       throw new ResultServiceError(
         "invalid-request",
-        "submit_result requires an item.",
+        `${SUBMIT_RESULT_TOOL_NAME} requires an item.`,
       );
     }
     const signature = canonicalJson(

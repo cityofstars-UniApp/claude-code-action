@@ -64,6 +64,7 @@ import {
   CODEX_GATEWAY_TOKEN_ENV,
   gatewayCliOptions,
 } from "./codex/gateway-config";
+import { qualifiedResultToolNames } from "./mcp/result-broker";
 import { startResponsesGateway } from "./codex/responses-gateway";
 import { startClaudeMessagesGateway } from "./claude/messages-gateway";
 import {
@@ -1689,10 +1690,7 @@ function createManagedBackend(
         } catch {
           throw installError("result MCP bridge could not be staged");
         }
-        const approvedTools = Object.freeze([
-          `mcp__${flow.resultMcp.serverId}__submit_result`,
-          `mcp__${flow.resultMcp.serverId}__update_result`,
-        ]);
+        const approvedTools = qualifiedResultToolNames(flow.resultMcp.serverId);
         cliFlow = {
           tools: flow.nativeTools,
           enableSubagents: flow.enableSubagents,

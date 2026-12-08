@@ -16,6 +16,14 @@ import {
   type AgentBackend,
   type ToolCapability,
 } from "./schema";
+import {
+  OUTPUT_REGISTRATIONS,
+  PUBLISH_REGISTRATIONS,
+  findResultPublicationRegistration,
+  validateResultPublicationCatalog,
+  type OutputContractDescriptor,
+  type PublisherPlan,
+} from "./result-publication";
 
 export interface ResourceRegistration {
   readonly id: string;
@@ -30,26 +38,8 @@ export interface FlowRegistration {
   readonly description: string;
 }
 
-export interface OutputItemKind {
-  readonly kind: string;
-  readonly fields: readonly string[];
-}
-
-export interface OutputRegistration {
-  readonly id: string;
-  readonly flowIds: readonly FlowId[];
-  readonly publishIds: readonly string[];
-  readonly itemKinds: readonly OutputItemKind[];
-  readonly wholeRule: string;
-  readonly description: string;
-}
-
-export interface PublishRegistration {
-  readonly id: string;
-  readonly flowIds: readonly FlowId[];
-  readonly targetKinds: readonly string[];
-  readonly description: string;
-}
+export type OutputRegistration = OutputContractDescriptor;
+export type PublishRegistration = PublisherPlan;
 
 export interface ToolMapping {
   readonly capability: ToolCapability;
@@ -144,59 +134,6 @@ export const SKILL_REGISTRATIONS: readonly ResourceRegistration[] =
       path: "flows/skills/pr-review-checklist/SKILL.md",
       description:
         "Checklist for verifying findings, line anchors, and duplicate findings.",
-    },
-  ]);
-
-export const OUTPUT_REGISTRATIONS: readonly OutputRegistration[] =
-  freezeEntries([
-    {
-      id: "comment-reply@1",
-      flowIds: FLOW_IDS.filter((flowId) => flowId === "comment"),
-      publishIds: Object.freeze(["github-reply"]),
-      itemKinds: Object.freeze([
-        Object.freeze({ kind: "reply", fields: Object.freeze(["body"]) }),
-      ]),
-      wholeRule: "Requires exactly one valid reply item.",
-      description:
-        "A single reply body for the original Issue, pull request conversation, or review thread.",
-    },
-    {
-      id: "pr-review-report@1",
-      flowIds: FLOW_IDS.filter((flowId) => flowId === "pr-review"),
-      publishIds: Object.freeze(["github-pr-review"]),
-      itemKinds: Object.freeze([
-        Object.freeze({ kind: "summary", fields: Object.freeze(["body"]) }),
-        Object.freeze({
-          kind: "finding",
-          fields: Object.freeze(["path", "line", "body"]),
-        }),
-      ]),
-      wholeRule:
-        "Requires one summary and zero or more findings with valid right-side diff anchors.",
-      description:
-        "A review summary and line-anchored findings for a pull request COMMENT review.",
-    },
-  ]);
-
-export const PUBLISH_REGISTRATIONS: readonly PublishRegistration[] =
-  freezeEntries([
-    {
-      id: "github-reply",
-      flowIds: Object.freeze(["comment"]),
-      targetKinds: Object.freeze([
-        "issue-conversation",
-        "pull-request-conversation",
-        "review-thread",
-      ]),
-      description:
-        "Publishes a validated reply to the host-bound original GitHub conversation.",
-    },
-    {
-      id: "github-pr-review",
-      flowIds: Object.freeze(["pr-review"]),
-      targetKinds: Object.freeze(["pull-request-review"]),
-      description:
-        "Publishes one freshness-checked COMMENT review with inline findings.",
     },
   ]);
 
@@ -319,14 +256,6 @@ export function findSkillRegistration(id: string): ResourceRegistration {
   return registrationById(SKILL_REGISTRATIONS, id, "skill");
 }
 
-export function findOutputRegistration(id: string): OutputRegistration {
-  return registrationById(OUTPUT_REGISTRATIONS, id, "output");
-}
-
-export function findPublishRegistration(id: string): PublishRegistration {
-  return registrationById(PUBLISH_REGISTRATIONS, id, "publish");
-}
-
 export function findBackendRegistration(
   backend: AgentBackend,
 ): BackendRegistration {
@@ -436,28 +365,6 @@ export async function loadFlowConfig(
   return parseFlowConfig(value, registration.configPath);
 }
 
-function assertFlowOwnership(
-  flow: FlowRegistration,
-  output: OutputRegistration,
-  publish: PublishRegistration,
-): void {
-  if (!output.flowIds.includes(flow.id)) {
-    throw new FlowRegistryError(
-      `Output ${output.id} is not registered for flow ${flow.id}`,
-    );
-  }
-  if (!publish.flowIds.includes(flow.id)) {
-    throw new FlowRegistryError(
-      `Publisher ${publish.id} is not registered for flow ${flow.id}`,
-    );
-  }
-  if (!output.publishIds.includes(publish.id)) {
-    throw new FlowRegistryError(
-      `Output ${output.id} is not compatible with publisher ${publish.id}`,
-    );
-  }
-}
-
 export async function loadFlowDefinition(
   root: string,
   flowId: FlowId,
@@ -465,9 +372,19 @@ export async function loadFlowDefinition(
   const flow = flowById(flowId);
   const config = await loadFlowConfig(root, flow.id);
   const prompt = findPromptRegistration(config.prompt);
-  const output = findOutputRegistration(config.output);
-  const publish = findPublishRegistration(config.publish);
-  assertFlowOwnership(flow, output, publish);
+  let resultPublication;
+  try {
+    resultPublication = findResultPublicationRegistration(
+      flow.id,
+      config.output,
+      config.publish,
+    );
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new FlowRegistryError(reason);
+  }
+  const output = resultPublication.output;
+  const publish = resultPublication.publisher;
 
   if (flow.readOnly && config.scope.includes("worktree")) {
     throw new FlowRegistryError(
@@ -510,6 +427,7 @@ export async function loadFlowDefinition(
 }
 
 export function validateRegistrationCatalog(): void {
+  validateResultPublicationCatalog();
   const grouped = [
     ["flow", FLOW_REGISTRATIONS],
     ["prompt", PROMPT_REGISTRATIONS],
