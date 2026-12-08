@@ -66,13 +66,45 @@ function markRange(mask: Uint8Array, range: TextRange) {
   mask.fill(1, range.start, range.end);
 }
 
-// Indented code blocks are intentionally not modeled. This scanner covers
-// Markdown prose and common fenced/inline code used by this repository.
+const byteOrderMark = "\uFEFF";
+
+function lineText(line: MarkdownLine, index: number): string {
+  return index === 0 && line.content.startsWith(byteOrderMark)
+    ? line.content.slice(byteOrderMark.length)
+    : line.content;
+}
+
+function lineBomLength(line: MarkdownLine, index: number): number {
+  return index === 0 && line.content.startsWith(byteOrderMark)
+    ? byteOrderMark.length
+    : 0;
+}
+
+interface BlockquoteContent {
+  depth: number;
+  content: string;
+  offset: number;
+}
+
+function blockquoteContent(content: string): BlockquoteContent {
+  let depth = 0;
+  let offset = 0;
+  while (offset < content.length) {
+    const marker = /^( {0,3})>( ?)/.exec(content.slice(offset));
+    if (!marker) break;
+    offset += marker[0].length;
+    depth += 1;
+  }
+  return { depth, content: content.slice(offset), offset };
+}
+
+// Indented code blocks are intentionally not modeled. The scanner handles
+// Markdown prose plus ordinary and blockquoted fenced code.
 function frontmatter(lines: readonly MarkdownLine[]): {
   range?: TextRange;
   nextLine: number;
 } {
-  const first = lines[0]?.content.replace(/^\uFEFF/, "");
+  const first = lines[0] ? lineText(lines[0], 0) : undefined;
   if (first !== "---") return { nextLine: 0 };
   for (let index = 1; index < lines.length; index += 1) {
     if (["---", "..."].includes(lines[index]!.content)) {
@@ -85,6 +117,42 @@ function frontmatter(lines: readonly MarkdownLine[]): {
   return { nextLine: 0 };
 }
 
+interface FenceOpening {
+  depth: number;
+  marker: string;
+  info: string;
+  positionOffset: number;
+}
+
+function fenceOpening(
+  line: MarkdownLine,
+  index: number,
+): FenceOpening | undefined {
+  const quote = blockquoteContent(lineText(line, index));
+  const opening = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(quote.content);
+  if (!opening) return undefined;
+  const [, indent = "", marker = "", info = ""] = opening;
+  return {
+    depth: quote.depth,
+    marker,
+    info,
+    positionOffset: lineBomLength(line, index) + quote.offset + indent.length,
+  };
+}
+
+function isFenceClosing(
+  line: MarkdownLine,
+  index: number,
+  opening: FenceOpening,
+): boolean {
+  const quote = blockquoteContent(lineText(line, index));
+  if (quote.depth !== opening.depth) return false;
+  const fence = opening.marker[0]!;
+  return new RegExp(`^ {0,3}${fence}{${opening.marker.length},}[ \\t]*$`).test(
+    quote.content,
+  );
+}
+
 function fencedCode(
   text: string,
   lines: readonly MarkdownLine[],
@@ -95,30 +163,24 @@ function fencedCode(
   const issues: DocumentationIntegrityIssue[] = [];
   for (let index = firstLine; index < lines.length; index += 1) {
     const line = lines[index]!;
-    const opening = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line.content);
+    const opening = fenceOpening(line, index);
     if (!opening) continue;
-    const [, indent = "", marker = "", info = ""] = opening;
-    const fence = marker[0]!;
-    if (fence === "`" && info.includes("`")) continue;
+    if (opening.marker[0] === "`" && opening.info.includes("`")) continue;
 
-    const closingPattern = new RegExp(
-      `^ {0,3}${fence}{${marker.length},}[ \\t]*$`,
-    );
     let closingIndex = -1;
     for (let candidate = index + 1; candidate < lines.length; candidate += 1) {
-      if (closingPattern.test(lines[candidate]!.content)) {
+      if (isFenceClosing(lines[candidate]!, candidate, opening)) {
         closingIndex = candidate;
         break;
       }
     }
 
     if (closingIndex === -1) {
-      const position = positionAt(text, line.start + indent.length);
       issues.push({
         path,
-        ...position,
+        ...positionAt(text, line.start + opening.positionOffset),
         code: "unclosed-fence",
-        message: `unclosed ${fence.repeat(marker.length)} fenced code block`,
+        message: `unclosed ${opening.marker} fenced code block`,
       });
       ranges.push({ start: line.start, end: text.length });
       break;
@@ -130,41 +192,136 @@ function fencedCode(
   return { ranges, issues };
 }
 
-function inlineCode(text: string, mask: Uint8Array): TextRange[] {
+function lineIsFullyMasked(line: MarkdownLine, mask: Uint8Array): boolean {
+  for (let index = line.start; index < line.contentEnd; index += 1) {
+    if (!mask[index]) return false;
+  }
+  return true;
+}
+
+function isAtxHeading(content: string): boolean {
+  return /^ {0,3}#{1,6}(?:\s|$)/.test(content);
+}
+
+function isThematicBreak(content: string): boolean {
+  return /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(
+    content,
+  );
+}
+
+function isListMarker(content: string): boolean {
+  return /^ {0,3}(?:(?:[-+*])|(?:\d{1,9}[.)]))[ \t]+/.test(content);
+}
+
+function isSetextUnderline(content: string): boolean {
+  return /^ {0,3}(?:=+|-+)[ \t]*$/.test(content);
+}
+
+function inlineBlocks(
+  lines: readonly MarkdownLine[],
+  mask: Uint8Array,
+  firstLine: number,
+): TextRange[] {
+  const blocks: TextRange[] = [];
+  let start: number | undefined;
+  let blockquoteDepth = 0;
+  const finish = (end: number) => {
+    if (start !== undefined && end > start) blocks.push({ start, end });
+    start = undefined;
+  };
+
+  for (let index = firstLine; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    const content = lineText(line, index);
+    const quote = blockquoteContent(content);
+    if (content.trim() === "" || quote.content.trim() === "") {
+      finish(line.start);
+      continue;
+    }
+    if (lineIsFullyMasked(line, mask)) {
+      finish(line.start);
+      continue;
+    }
+
+    const depth = quote.depth;
+    const startsNewBlock =
+      depth !== blockquoteDepth ||
+      isAtxHeading(quote.content) ||
+      isThematicBreak(quote.content) ||
+      isListMarker(quote.content);
+    if (start !== undefined && startsNewBlock) finish(line.start);
+    if (start === undefined) {
+      start = line.start;
+      blockquoteDepth = depth;
+    }
+
+    if (isAtxHeading(quote.content) || isThematicBreak(quote.content)) {
+      finish(line.end);
+    } else if (isSetextUnderline(quote.content)) {
+      finish(line.end);
+    }
+  }
+  finish(lines.at(-1)?.end ?? 0);
+  return blocks;
+}
+
+function isEscaped(text: string, index: number): boolean {
+  let slashCount = 0;
+  for (
+    let cursor = index - 1;
+    cursor >= 0 && text[cursor] === "\\";
+    cursor -= 1
+  ) {
+    slashCount += 1;
+  }
+  return slashCount % 2 === 1;
+}
+
+function inlineCode(
+  text: string,
+  mask: Uint8Array,
+  blocks: readonly TextRange[],
+): TextRange[] {
   const ranges: TextRange[] = [];
-  let index = 0;
-  while (index < text.length) {
-    if (mask[index]) {
-      index += 1;
-      continue;
-    }
-    if (text[index] !== "`") {
-      index += 1;
-      continue;
-    }
-
-    const start = index;
-    while (text[index] === "`") index += 1;
-    const openerLength = index - start;
-    let candidate = index;
-
-    while (candidate < text.length) {
-      if (mask[candidate]) {
-        candidate += 1;
+  for (const block of blocks) {
+    let index = block.start;
+    while (index < block.end) {
+      if (mask[index]) {
+        index += 1;
         continue;
       }
-      if (text[candidate] !== "`") {
-        candidate += 1;
+      if (text[index] !== "`") {
+        index += 1;
         continue;
       }
 
-      const closingStart = candidate;
-      while (text[candidate] === "`") candidate += 1;
-      if (candidate - closingStart === openerLength) {
-        const range = { start, end: candidate };
-        ranges.push(range);
-        markRange(mask, range);
-        break;
+      const start = index;
+      while (text[index] === "`") index += 1;
+      const openerLength = index - start;
+      if (isEscaped(text, start)) continue;
+      let candidate = index;
+
+      while (candidate < block.end) {
+        if (mask[candidate]) {
+          candidate += 1;
+          continue;
+        }
+        if (text[candidate] !== "`") {
+          candidate += 1;
+          continue;
+        }
+
+        const closingStart = candidate;
+        while (text[candidate] === "`") candidate += 1;
+        if (
+          candidate - closingStart === openerLength &&
+          !isEscaped(text, closingStart)
+        ) {
+          const range = { start, end: candidate };
+          ranges.push(range);
+          markRange(mask, range);
+          break;
+        }
       }
     }
   }
@@ -183,7 +340,8 @@ export function inspectDocumentationText(
     const codePoint = text.codePointAt(index)!;
     const isForbiddenControl =
       (codePoint < 0x20 && ![0x09, 0x0a, 0x0d].includes(codePoint)) ||
-      codePoint === 0x7f;
+      codePoint === 0x7f ||
+      (codePoint >= 0x80 && codePoint <= 0x9f);
     if (isForbiddenControl) {
       issues.push({
         path,
@@ -206,7 +364,8 @@ export function inspectDocumentationText(
   const fenced = fencedCode(text, lines, frontmatterRange.nextLine, path);
   issues.push(...fenced.issues);
   for (const range of fenced.ranges) markRange(mask, range);
-  inlineCode(text, mask);
+  const blocks = inlineBlocks(lines, mask, frontmatterRange.nextLine);
+  inlineCode(text, mask, blocks);
 
   for (const match of text.matchAll(inlineEscapePattern)) {
     if (mask[match.index]) continue;

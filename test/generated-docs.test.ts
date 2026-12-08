@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -39,7 +39,9 @@ test("flow documentation preserves complete flow IDs and repaired structure", as
 
   for (const page of pages.values()) {
     expect(page).not.toMatch(/\blow_id\b/);
-    expect(page).not.toMatch(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/);
+    expect(page).not.toMatch(
+      /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u0080-\u009f]/,
+    );
   }
 
   for (const [file, values] of [
@@ -329,6 +331,43 @@ test("integrity failures prevent every generated-doc write", async () => {
 
     expect(await readFile(firstPage, "utf8")).toBe(originalFirst);
     expect(await readFile(secondPage, "utf8")).toBe(originalSecond);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("injected docs and flows failures prevent writes in a temp root", async () => {
+  const root = await mkdtemp(join(tmpdir(), "generated-docs-"));
+  try {
+    await mkdir(join(root, "docs"), { recursive: true });
+    await mkdir(join(root, "flows"), { recursive: true });
+    const generated = join(root, "docs/generated.md");
+    const flow = join(root, "flows/bad.md");
+    const originalGenerated = [
+      begin("flow-doc"),
+      "",
+      "Old output.",
+      "",
+      end("flow-doc"),
+    ].join("\n");
+    const originalFlow = `Bad ${String.fromCharCode(0x85)} control.`;
+    await writeFile(generated, originalGenerated);
+    await writeFile(flow, originalFlow);
+
+    const pages: GeneratedPage[] = [
+      {
+        path: "docs/generated.md",
+        blocks: { "flow-doc": () => "New output." },
+      },
+    ];
+    await expect(
+      syncGeneratedDocs(root, "write", pages, {
+        documentationRoots: ["docs", "flows"],
+      }),
+    ).rejects.toThrow(/flows\/bad\.md:.*forbidden control character U\+0085/);
+
+    expect(await readFile(generated, "utf8")).toBe(originalGenerated);
+    expect(await readFile(flow, "utf8")).toBe(originalFlow);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
