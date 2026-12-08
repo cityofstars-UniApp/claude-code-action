@@ -1031,9 +1031,9 @@ export async function publishPrReviewResult(
 }
 
 /**
- * Legacy managed_pr final-text bridge. JSON extraction stays here, but all
- * contract validation delegates to result-contracts and publication uses the
- * same typed adapter as managed flows.
+ * Legacy managed_pr final-text bridge. JSON extraction and contract validation
+ * live in result-contracts; this module only delegates to the shared validator
+ * and then uses the same typed adapter as managed flows.
  */
 export async function publishPrAgentReview(
   octokit: Octokit,

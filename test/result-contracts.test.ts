@@ -294,3 +294,41 @@ test("legacy final text keeps a bounded raw JSON transport size", async () => {
     expect(result.message).toBe("The final review report is too large.");
   }
 });
+
+test("legacy final text rejects a root-level extra field", async () => {
+  const result = await parseLegacyPrReviewReport(
+    JSON.stringify({
+      summary: "Summary",
+      findings: [],
+      unexpected: true,
+    }),
+  );
+
+  expect(result.ok).toBe(false);
+  if (!result.ok) expect(result.code).toBe("invalid-item");
+});
+
+test("legacy final text rejects finding extra fields including a legacy kind", async () => {
+  const withKind = await parseLegacyPrReviewReport(
+    JSON.stringify({
+      summary: "Summary",
+      findings: [
+        {
+          path: "src/app.ts",
+          line: 1,
+          body: "Finding",
+          kind: "finding",
+          unexpected: true,
+        },
+      ],
+    }),
+  );
+
+  expect(withKind.ok).toBe(false);
+  if (!withKind.ok) {
+    expect(withKind.code).toBe("invalid-item");
+    expect(withKind.issues.map(({ path }) => path)).toContain(
+      "report.findings.0",
+    );
+  }
+});
