@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { YAML } from "bun";
 
 const root = join(import.meta.dir, "..");
+const acceptedBaseRef = process.env.GITHUB_BASE_REF?.trim()
+  ? `origin/${process.env.GITHUB_BASE_REF.trim()}`
+  : "origin/codex";
 const requiredActionWorkflows = [
   ".github/workflows/claude.yml",
   ".github/workflows/claude-review.yml",
@@ -36,6 +39,24 @@ function git(args: string[], encoding: "utf8" | "buffer" = "utf8"): string {
     encoding,
     stdio: ["ignore", "pipe", "pipe"],
   }).toString();
+}
+
+function isAncestor(pin: string, ref = acceptedBaseRef): boolean {
+  try {
+    git(["merge-base", "--is-ancestor", pin, ref]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function expectPinnedCommit(pin: string, label: string): void {
+  expect(pin, label).toMatch(/^[0-9a-f]{40}$/);
+  expect(() => git(["cat-file", "-e", `${pin}^{commit}`]), label).not.toThrow();
+  expect(
+    isAncestor(pin),
+    `${label} must be an ancestor of ${acceptedBaseRef}`,
+  ).toBe(true);
 }
 
 function isYamlPath(value: string): boolean {
@@ -244,7 +265,7 @@ test("all tracked workflow and caller Action uses share one runtime commit", () 
     expect(actionPins(read(file)), file).not.toHaveLength(0);
   }
   expect(runtimePin).toMatch(/^[0-9a-f]{40}$/);
-  expect(() => git(["cat-file", "-e", `${runtimePin}^{commit}`])).not.toThrow();
+  expectPinnedCommit(runtimePin, "runtime pin");
   for (const required of [
     "action.yml",
     "src/entrypoints/run.ts",
@@ -263,10 +284,7 @@ test("all tracked workflow and caller Action uses share one runtime commit", () 
 test("the reusable workflow revision is pin-only and binds its Action steps", () => {
   const runtimePin = onePin("action");
   const workflowPin = onePin("caller");
-  expect(workflowPin).toMatch(/^[0-9a-f]{40}$/);
-  expect(() =>
-    git(["cat-file", "-e", `${workflowPin}^{commit}`]),
-  ).not.toThrow();
+  expectPinnedCommit(workflowPin, "reusable workflow pin");
   expect(git(["rev-list", "--parents", "-n", "1", workflowPin]).trim()).toBe(
     `${workflowPin} ${runtimePin}`,
   );
@@ -319,6 +337,32 @@ test("the reusable workflow revision is pin-only and binds its Action steps", ()
       normalizedDocPins(before),
     );
   }
+});
+
+test("rejects a commit that is not in the accepted codex lineage", () => {
+  const tree = git(["rev-parse", "HEAD^{tree}"]).trim();
+  const unmerged = execFileSync(
+    "git",
+    ["commit-tree", tree, "-p", acceptedBaseRef, "-m", "unmerged pin fixture"],
+    {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "pin-fixture",
+        GIT_AUTHOR_EMAIL: "pin-fixture@example.invalid",
+        GIT_COMMITTER_NAME: "pin-fixture",
+        GIT_COMMITTER_EMAIL: "pin-fixture@example.invalid",
+      },
+    },
+  ).trim();
+
+  expect(() => git(["cat-file", "-e", `${unmerged}^{commit}`])).not.toThrow();
+  expect(isAncestor(unmerged)).toBe(false);
+  expect(() => expectPinnedCommit(unmerged, "unmerged pin")).toThrow(
+    `must be an ancestor of ${acceptedBaseRef}`,
+  );
 });
 
 test("recursively rejects a stale Action pin in another reusable workflow", () => {
