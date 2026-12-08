@@ -214,6 +214,10 @@ const REPOSITORY_CONTEXT_PHASES = [
     "Prepare the fixed read-only workspace paths and working directory.",
   ],
   [
+    "workspace-staging",
+    "Write the fixed workspace MCP files after validating backend bundles.",
+  ],
+  [
     "tool-policy",
     "Verify the backend and internal workspace server enforce the read-only tool surface.",
   ],

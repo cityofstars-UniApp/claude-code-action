@@ -93,6 +93,7 @@ Workspace-tools failures in repository mode are attributed to the host stage bel
 | `snapshot`                   | Read PR metadata, every changed-file page, and the aggregate diff.                   |
 | `repository-materialization` | Fetch exact commits and write the head, base, and review snapshots.                  |
 | `workspace-mount`            | Prepare the fixed read-only workspace paths and working directory.                   |
+| `workspace-staging`          | Write the fixed workspace MCP files after validating backend bundles.                |
 | `tool-policy`                | Verify the backend and internal workspace server enforce the read-only tool surface. |
 | `model-request`              | Start the model request only after context and policy checks pass.                   |
 | `result-validation`          | Validate the strict JSON report, paths, and right-side diff lines.                   |

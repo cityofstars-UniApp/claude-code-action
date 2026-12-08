@@ -52,6 +52,7 @@ function workerSource(fixture: {
     | "pre-model stale"
     | "codex flow"
     | "codex root rg flow"
+    | "codex workspace staging flow"
     | "claude flow"
     | "codebuddy flow";
 }): string {
@@ -258,6 +259,12 @@ mock.module("node:child_process", () => ({
           : join(platformRoot, "codex-path", "rg");
         mkdirSync(join(ripgrep, ".."), { recursive: true });
         executable(ripgrep, "fake-ripgrep");
+        if (fixture.scenario === "codex workspace staging flow") {
+          writeFileSync(
+            join(runtimeDir, "workspace-tools-bunfig.toml"),
+            "host-owned conflict",
+          );
+        }
       } else if (spec === "@anthropic-ai/claude-code-linux-x64@2.1.332") {
         const packageRoot = join(runtimeDir, "node_modules", "@anthropic-ai", "claude-code-linux-x64");
         const binary = join(packageRoot, "claude");
@@ -415,6 +422,18 @@ test("managed worker fixture", async () => {
     expect(hostLog).toContain(
       "Pinned Codex package is missing its bundled ripgrep executable",
     );
+    writeFileSync(fixture.resultFile, JSON.stringify({ outcome, isolatedCalls }));
+    return;
+  }
+
+  if (fixture.scenario === "codex workspace staging flow") {
+    expect(outcome.status).toBe("failure");
+    expect(outcome.error?.code).toBe("INSTALL_ERROR");
+    const hostLog = outcome.diagnostics?.summaryFile
+      ? readFileSync(join(dirname(outcome.diagnostics.summaryFile), "host.log"), "utf8")
+      : "";
+    expect(hostLog).toContain("failure phase=workspace-staging");
+    expect(hostLog).not.toContain("failure phase=bundle-validation");
     writeFileSync(fixture.resultFile, JSON.stringify({ outcome, isolatedCalls }));
     return;
   }
@@ -634,6 +653,7 @@ describe("managed agent", () => {
     "pre-model stale",
     "codex flow",
     "codex root rg flow",
+    "codex workspace staging flow",
     "claude flow",
     "codebuddy flow",
   ] as const)(
