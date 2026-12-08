@@ -44,11 +44,15 @@ Use repository secrets: `CODEX_MAIN_API_KEY`, `CODEX_SUBAGENT_API_KEY`, `CLAUDE_
 
 ### Can managed agents use custom settings, MCP servers, output schemas, or arbitrary CLI arguments?
 
-Not yet. The managed interface rejects user-provided settings, MCP servers, output schemas, and arbitrary CLI arguments. Repository review mode is not an exception: it uses one host-owned, fixed internal workspace server with `Read`, `Glob`, and `Grep` and no user configuration. Public MCP/settings support remains tracked in Issue #10.
+Not yet. The managed interface rejects user-provided settings, MCP servers, output schemas, and arbitrary CLI arguments. Current flows add only host-owned internal servers: Codex uses `workspace` plus `result`, while Claude and CodeBuddy use native `Glob`/`Read`/`Grep` plus `result`. The legacy repository-context mode uses a fixed workspace server. Public MCP/settings support remains tracked in Issue #10.
 
-### What can a repository-mode PR review read?
+### What can the current `pr-review` flow read?
 
-Only the captured head and base snapshots and the host-written review artifacts. `/agent/workspace` is the head tree and cwd, `/agent/base` is auxiliary evidence, and `/agent/review` contains `changes.diff`, metadata, changed-file details, and per-file patches. The model cannot access `.git`, submodules, symlinks, paths outside those roots, shell commands, tests, builds, or network tools. Budget exhaustion fails the run rather than truncating the review context silently.
+It reads only the selected head and diff scopes. Codex receives a host-owned workspace MCP plus the required Result MCP; Claude and CodeBuddy receive native `Glob`/`Read`/`Grep` plus the Result MCP. Validated findings are published as one host-owned `COMMENT` review with inline locations. The model cannot access `.git`, submodules, symlinks, paths outside those roots, shell commands, tests, builds, or network tools.
+
+### What can the legacy repository-context mode read?
+
+The legacy internal mode reads captured head and base snapshots plus host-written review artifacts. `/agent/workspace` is the head tree and cwd, `/agent/base` is auxiliary evidence, and `/agent/review` contains `changes.diff`, metadata, changed-file details, and per-file patches. This mode is retained for pre-flow compatibility and is not current-flow acceptance evidence.
 
 ### Can the model publish PR reviews directly?
 
