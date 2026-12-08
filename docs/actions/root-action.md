@@ -63,4 +63,8 @@ Workspace `Read` is a UTF-8 text-only subset with `file_path`, `offset`, `limit`
 
 The Action exposes normalized `flow_id`, `result_status`, `publication_status`, `conclusion`, `backend`, `run_status`, execution artifacts, diagnostics, and task branch outputs. Declarative flows are read-only and only the host publishes replies or `COMMENT` reviews.
 
-## Rollout\n\nThe v1 declarative flows pass local deterministic tests. Hosted acceptance for all three backends, result MCP resume, Bubblewrap scopes, comment targets, and PR review publication is pending. Local fixtures and Windows CLI probes are not hosted acceptance.\n\nSee [Configuration](../guides/configuration.md) and [Security](../security.md).
+## Rollout
+
+The v1 declarative flows pass local deterministic tests. Hosted acceptance for all three backends, result MCP resume, Bubblewrap scopes, comment targets, and PR review publication is pending. Local fixtures and Windows CLI probes are not hosted acceptance.
+
+See [Configuration](../guides/configuration.md) and [Security](../security.md).
