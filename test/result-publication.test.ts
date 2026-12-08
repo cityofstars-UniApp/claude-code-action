@@ -257,6 +257,23 @@ test("PR review managed typed result finalizes and publishes once", async () => 
   expect(writes).toHaveLength(1);
 });
 
+test("PR review draft rejects an invalid diff anchor before finalization", () => {
+  const snapshot = reviewSnapshot();
+  const draft = review.createDraft({ reviewSnapshot: snapshot });
+
+  expect(() =>
+    draft.submitResult({
+      requestId: "invalid-finding",
+      item: {
+        kind: "finding",
+        path: "src/app.ts",
+        line: 4,
+        body: "Repair this anchor.",
+      },
+    }),
+  ).toThrow("The review finding is not valid.");
+});
+
 test("PR review stale publication performs zero writes and returns skipped-stale", async () => {
   const snapshot = reviewSnapshot();
   const draft = review.createDraft({ reviewSnapshot: snapshot });

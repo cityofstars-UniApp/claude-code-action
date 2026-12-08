@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 import { z } from "zod";
 import { redactSecrets, sanitizeContent } from "../github/utils/sanitizer";
+import { rangesContainLine, type LineRangeIndex } from "../shared/line-ranges";
 import {
   MAX_FINDING_CHARS,
   MAX_PR_AGENT_REVIEW_FINDINGS,
@@ -208,6 +209,14 @@ export interface PrReviewReportResult {
   readonly findings: readonly PrReviewFindingItem[];
 }
 
+/** Repository-relative paths mapped to commentable RIGHT-side diff ranges. */
+export type DiffLineIndex = LineRangeIndex;
+
+export interface PrReviewValidationContext {
+  /** When supplied, every finding must point at a known RIGHT-side line. */
+  readonly diffLineIndex?: DiffLineIndex;
+}
+
 const PR_REVIEW_SUMMARY_KIND = "summary" as const;
 const PR_REVIEW_FINDING_KIND = "finding" as const;
 
@@ -245,8 +254,8 @@ const legacyPrReviewReportEnvelopeSchema = z
 export const prReviewReportContract: ResultContract<
   PrReviewReportItem,
   PrReviewReportResult,
-  undefined,
-  undefined
+  PrReviewValidationContext | undefined,
+  PrReviewValidationContext | undefined
 > = Object.freeze({
   id: PR_REVIEW_REPORT_CONTRACT_ID,
   descriptor: Object.freeze({
@@ -261,7 +270,10 @@ export const prReviewReportContract: ResultContract<
       "A review summary and line-anchored findings for a pull request COMMENT review.",
   }),
   schema: prReviewReportItemSchema,
-  validateItem(item: unknown): ValidationResult<PrReviewReportItem> {
+  validateItem(
+    item: unknown,
+    context: PrReviewValidationContext = {},
+  ): ValidationResult<PrReviewReportItem> {
     const parsed = prReviewReportItemSchema.safeParse(item);
     if (!parsed.success) {
       return invalidItem(
@@ -295,6 +307,21 @@ export const prReviewReportContract: ResultContract<
         "item.body",
         issues,
       );
+      if (issues.length === 0 && context?.diffLineIndex !== undefined) {
+        const ranges = context.diffLineIndex.get(parsed.data.path);
+        if (ranges === undefined) {
+          issues.push({
+            path: "item.path",
+            message: "the finding path is not present in the review diff",
+          });
+        } else if (!rangesContainLine(ranges, parsed.data.line)) {
+          issues.push({
+            path: "item.line",
+            message:
+              "the finding line is not a RIGHT-side line in the review diff",
+          });
+        }
+      }
       if (issues.length > 0) {
         return invalidItem("The review finding is not valid.", issues);
       }
@@ -380,6 +407,13 @@ export async function parseLegacyPrReviewReport(
       "expected one complete JSON object",
     );
   }
+  if (finalText.length > MAX_REPORT_CHARS) {
+    return invalidResult(
+      "The final review report is too large.",
+      "report",
+      `expected at most ${MAX_REPORT_CHARS} characters`,
+    );
+  }
 
   let value: unknown;
   try {
@@ -410,7 +444,7 @@ export async function parseLegacyPrReviewReport(
   ];
   const validated: PrReviewReportItem[] = [];
   for (const [index, candidate] of candidates.entries()) {
-    const result = prReviewReportContract.validateItem(candidate, undefined);
+    const result = prReviewReportContract.validateItem(candidate, {});
     if (!result.ok) {
       const prefix =
         index === 0 ? "report.summary" : `report.findings.${index - 1}`;
@@ -424,7 +458,7 @@ export async function parseLegacyPrReviewReport(
     }
     validated.push(result.value);
   }
-  return await prReviewReportContract.validateResult(validated, undefined);
+  return await prReviewReportContract.validateResult(validated, {});
 }
 
 function normalizePublicationBody(
