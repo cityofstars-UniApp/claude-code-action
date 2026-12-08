@@ -70,9 +70,7 @@ test("PR mention publishes diagnostics on failure", () => {
     const action = workflow.jobs?.["pr-mention"]?.steps?.find(
       (step) => step.id === backend,
     );
-    expect(action?.with?.flow_id).toBe(
-      "${{ steps.select.outputs.flow_id }}",
-    );
+    expect(action?.with?.flow_id).toBe("${{ steps.select.outputs.flow_id }}");
     expect(action?.with?.trigger_phrase).toBe("@agent");
     expect(action?.with?.diagnostic_mode).toBe(
       "${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}",

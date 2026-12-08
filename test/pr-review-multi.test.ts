@@ -70,7 +70,8 @@ function snapshot(): PrAgentReviewSnapshot {
         path: "src/sample.ts",
         previousPath: null,
         status: "modified",
-        patch: "@@ -1,3 +1,4 @@\n export function add(a: number, b: number) {\n-  return a + b;\n+  return a - b;\n }",
+        patch:
+          "@@ -1,3 +1,4 @@\n export function add(a: number, b: number) {\n-  return a + b;\n+  return a - b;\n }",
         lineRanges: [{ start: 1, end: 4 }],
       },
     ],
@@ -115,7 +116,11 @@ async function submitItems(
     socket.setEncoding("utf8");
     socket.on("data", (chunk: string) => {
       pending += chunk;
-      for (let newline = pending.indexOf("\n"); newline >= 0; newline = pending.indexOf("\n")) {
+      for (
+        let newline = pending.indexOf("\n");
+        newline >= 0;
+        newline = pending.indexOf("\n")
+      ) {
         const line = pending.slice(0, newline);
         pending = pending.slice(newline + 1);
         const waiter = waiters.shift();
@@ -145,15 +150,19 @@ async function submitItems(
         .join("\n") + "\n",
     );
     for (let index = 0; index < items.length; index += 1) {
-      const line = queued.shift() ?? (await new Promise<string>((resolveLine, rejectLine) => {
-        if (terminalError !== undefined) rejectLine(terminalError);
-        else waiters.push({ resolve: resolveLine, reject: rejectLine });
-      }));
+      const line =
+        queued.shift() ??
+        (await new Promise<string>((resolveLine, rejectLine) => {
+          if (terminalError !== undefined) rejectLine(terminalError);
+          else waiters.push({ resolve: resolveLine, reject: rejectLine });
+        }));
       const response = JSON.parse(line) as {
         result?: { isError?: boolean; content?: Array<{ text?: string }> };
       };
       if (response.result?.isError) {
-        throw new Error(response.result.content?.[0]?.text ?? "result rejected");
+        throw new Error(
+          response.result.content?.[0]?.text ?? "result rejected",
+        );
       }
     }
   } finally {
@@ -232,8 +241,24 @@ function harness(options: HarnessOptions = {}) {
           title: "Buggy change",
           body: "Body",
           changed_files: 1,
-          base: { sha: source.baseSha, repo: { id: 1, full_name: source.repository.fullName, name: "test-repo", owner: { login: "test-owner" } } },
-          head: { sha: source.headSha, repo: { id: 1, full_name: source.repository.fullName, name: "test-repo", owner: { login: "test-owner" } } },
+          base: {
+            sha: source.baseSha,
+            repo: {
+              id: 1,
+              full_name: source.repository.fullName,
+              name: "test-repo",
+              owner: { login: "test-owner" },
+            },
+          },
+          head: {
+            sha: source.headSha,
+            repo: {
+              id: 1,
+              full_name: source.repository.fullName,
+              name: "test-repo",
+              owner: { login: "test-owner" },
+            },
+          },
         },
       }),
       createReview: async (params: Record<string, unknown>) => {
@@ -248,8 +273,12 @@ function harness(options: HarnessOptions = {}) {
     const id = stageId(request);
     calls.push(id);
     const head = request.flow.mounts.find((mount) => mount.scope === "head");
-    const review = request.flow.mounts.find((mount) => mount.scope === "review");
-    const context = request.flow.mounts.find((mount) => mount.scope === "context");
+    const review = request.flow.mounts.find(
+      (mount) => mount.scope === "review",
+    );
+    const context = request.flow.mounts.find(
+      (mount) => mount.scope === "context",
+    );
     shares.push({
       stage: id,
       taskRoot: request.flow.taskRoot,
@@ -274,27 +303,56 @@ function harness(options: HarnessOptions = {}) {
         {
           requestId: "router-plan",
           item: {
-          kind: "plan",
-          plan: {
-            version: 1,
-            decision: "run",
-            risk: "medium",
-            roles:
-              options.invalidRouterPlan === true
-                ? [
-                    { role: "correctness", mandatory: true, reason: "runtime behavior", budget: "medium" },
-                    { role: "tests", mandatory: true, reason: "regression coverage", budget: "medium" },
-                    { role: "security", mandatory: true, reason: "too many", budget: "medium" },
-                  ]
-                : [
-                    { role: "correctness", mandatory: true, reason: "runtime behavior", budget: "medium" },
-                    { role: "tests", mandatory: true, reason: "regression coverage", budget: "medium" },
-                  ],
-            judgeRequired: true,
-            context: { mode: "repository", needsBase: false, reason: "trace behavior" },
-            skipReason: null,
+            kind: "plan",
+            plan: {
+              version: 1,
+              decision: "run",
+              risk: "medium",
+              roles:
+                options.invalidRouterPlan === true
+                  ? [
+                      {
+                        role: "correctness",
+                        mandatory: true,
+                        reason: "runtime behavior",
+                        budget: "medium",
+                      },
+                      {
+                        role: "tests",
+                        mandatory: true,
+                        reason: "regression coverage",
+                        budget: "medium",
+                      },
+                      {
+                        role: "security",
+                        mandatory: true,
+                        reason: "too many",
+                        budget: "medium",
+                      },
+                    ]
+                  : [
+                      {
+                        role: "correctness",
+                        mandatory: true,
+                        reason: "runtime behavior",
+                        budget: "medium",
+                      },
+                      {
+                        role: "tests",
+                        mandatory: true,
+                        reason: "regression coverage",
+                        budget: "medium",
+                      },
+                    ],
+              judgeRequired: true,
+              context: {
+                mode: "repository",
+                needsBase: false,
+                reason: "trace behavior",
+              },
+              skipReason: null,
+            },
           },
-        },
         },
       ]);
       return outcome(id);
@@ -302,7 +360,10 @@ function harness(options: HarnessOptions = {}) {
     if (id === "correctness") {
       const turns = (resumeCounts.get(id) ?? 0) + 1;
       resumeCounts.set(id, turns);
-      if (options.resumeCorrectness === true && request.flow.resume === undefined) {
+      if (
+        options.resumeCorrectness === true &&
+        request.flow.resume === undefined
+      ) {
         return outcome(id, "correctness-session");
       }
       const finding = {
@@ -369,26 +430,30 @@ function harness(options: HarnessOptions = {}) {
         {
           requestId: "judge-report",
           item: {
-          kind: "report",
-          report: {
-            version: 1,
-            summary: "One validated correctness defect remains.",
-            accepted: candidates.map((candidate) => ({
-              candidateIds: [candidate.candidateId],
-              path: candidate.path,
-              line: candidate.line,
-              lineEnd: candidate.lineEnd,
-              severity: candidate.severity,
-              category: candidate.role,
-              title: candidate.title,
-              body: candidate.body,
-              evidence: candidate.evidence,
-              confidence: candidate.confidence,
-            })),
-            rejected: [],
-            coverage: { degraded: options.routerFails === true, missingRoles: [], notes: options.routerFails ? "router fallback" : "" },
+            kind: "report",
+            report: {
+              version: 1,
+              summary: "One validated correctness defect remains.",
+              accepted: candidates.map((candidate) => ({
+                candidateIds: [candidate.candidateId],
+                path: candidate.path,
+                line: candidate.line,
+                lineEnd: candidate.lineEnd,
+                severity: candidate.severity,
+                category: candidate.role,
+                title: candidate.title,
+                body: candidate.body,
+                evidence: candidate.evidence,
+                confidence: candidate.confidence,
+              })),
+              rejected: [],
+              coverage: {
+                degraded: options.routerFails === true,
+                missingRoles: [],
+                notes: options.routerFails ? "router fallback" : "",
+              },
+            },
           },
-        },
         },
       ]);
       return outcome(id);
@@ -439,7 +504,10 @@ function harness(options: HarnessOptions = {}) {
           mkdirSync(reviewPath);
           writeFileSync(join(headPath, "AGENTS.md"), "review rules\n");
           mkdirSync(join(headPath, "src"));
-          writeFileSync(join(headPath, "src/sample.ts"), "export function add(a: number, b: number) {\n  return a - b;\n}\n");
+          writeFileSync(
+            join(headPath, "src/sample.ts"),
+            "export function add(a: number, b: number) {\n  return a - b;\n}\n",
+          );
           writeFileSync(join(reviewPath, "changes.diff"), source.diff);
           return {
             version: 1,
@@ -478,17 +546,27 @@ describe.skipIf(!linux)("pr-review-multi host pipeline", () => {
     expect(new Set(fixture.shares.map((share) => share.taskRoot)).size).toBe(4);
     expect(new Set(fixture.shares.map((share) => share.homeRoot)).size).toBe(4);
     expect(new Set(fixture.shares.map((share) => share.socket)).size).toBe(4);
-    expect(new Set(fixture.shares.map((share) => share.runtimeRoot)).size).toBe(1);
+    expect(new Set(fixture.shares.map((share) => share.runtimeRoot)).size).toBe(
+      1,
+    );
     expect(new Set(fixture.shares.map((share) => share.head)).size).toBe(1);
     expect(new Set(fixture.shares.map((share) => share.review)).size).toBe(1);
-    expect(fixture.shares.find((share) => share.stage === "judge")?.context).toBeDefined();
-    expect(fixture.shares.find((share) => share.stage === "correctness")?.context).toBeUndefined();
+    expect(
+      fixture.shares.find((share) => share.stage === "judge")?.context,
+    ).toBeDefined();
+    expect(
+      fixture.shares.find((share) => share.stage === "correctness")?.context,
+    ).toBeUndefined();
     expect(fixture.prompts.router).not.toContain("return a - b");
     expect(fixture.prompts.judge).toContain("/agent/context/manifest.json");
-    expect(fixture.prompts.judge).not.toContain("Return subtraction instead of addition");
+    expect(fixture.prompts.judge).not.toContain(
+      "Return subtraction instead of addition",
+    );
     expect(fixture.writes).toHaveLength(1);
     expect(fixture.writes[0]?.commit_id).toBe("b".repeat(40));
-    expect(JSON.stringify(fixture.writes[0])).not.toContain("ghp_123456789012345678901234567890123456");
+    expect(JSON.stringify(fixture.writes[0])).not.toContain(
+      "ghp_123456789012345678901234567890123456",
+    );
     expect(result.stageSnapshots.map((stage) => stage.stageId)).toEqual([
       "router",
       "correctness",
@@ -503,7 +581,11 @@ describe.skipIf(!linux)("pr-review-multi host pipeline", () => {
     const result = await fixture.run();
     expect(result.publicationStatus).toBe("published");
     expect(fixture.calls).toEqual(["router", "correctness", "tests", "judge"]);
-    expect(fixture.shares.filter((share) => share.stage !== "router").map((share) => share.reuseRuntime)).toEqual([false, true, true]);
+    expect(
+      fixture.shares
+        .filter((share) => share.stage !== "router")
+        .map((share) => share.reuseRuntime),
+    ).toEqual([false, true, true]);
     expect(fixture.contexts[0]).toContain('"degraded": true');
     expect(fixture.contexts[0]).toContain("Router fallback");
     expect(fixture.contexts[0]).toContain('"correctness"');
@@ -522,8 +604,13 @@ describe.skipIf(!linux)("pr-review-multi host pipeline", () => {
     const fixture = harness({ resumeCorrectness: true });
     const result = await fixture.run();
     expect(result.publicationStatus).toBe("published");
-    expect(fixture.calls.filter((stage) => stage === "correctness")).toHaveLength(2);
-    expect(result.stageSnapshots.find((stage) => stage.stageId === "correctness")?.resumeCount).toBe(1);
+    expect(
+      fixture.calls.filter((stage) => stage === "correctness"),
+    ).toHaveLength(2);
+    expect(
+      result.stageSnapshots.find((stage) => stage.stageId === "correctness")
+        ?.resumeCount,
+    ).toBe(1);
   }, 30_000);
 
   test("times out a stage, fails closed, and removes the review run root", async () => {
@@ -536,7 +623,9 @@ describe.skipIf(!linux)("pr-review-multi host pipeline", () => {
           if (request.flow === undefined) throw new Error("missing flow");
           reviewRoot = dirname(dirname(request.flow.taskRoot));
           await new Promise<void>((resolveAbort) => {
-            request.signal.addEventListener("abort", () => resolveAbort(), { once: true });
+            request.signal.addEventListener("abort", () => resolveAbort(), {
+              once: true,
+            });
           });
           request.signal.throwIfAborted();
           return outcome("timeout");

@@ -86,7 +86,9 @@ function diagnosticText(outcome: ManagedAgentOutcome): string[] {
 
 async function main(): Promise<void> {
   if (process.platform !== "linux") {
-    throw new Error("The real CodeBuddy acceptance harness must run in WSL/Linux");
+    throw new Error(
+      "The real CodeBuddy acceptance harness must run in WSL/Linux",
+    );
   }
   const apiKey = process.env.CODEBUDDY_API_KEY;
   const model = process.env.CODEBUDDY_MODEL;
@@ -257,11 +259,16 @@ async function main(): Promise<void> {
     if (statusAfter !== "" || git(repo, ["rev-parse", "HEAD"]) !== head) {
       throw new Error("The acceptance run modified the source repository");
     }
-    if (!indexAfter.equals(indexBefore) || sha256(indexAfter) !== sha256(indexBefore)) {
+    if (
+      !indexAfter.equals(indexBefore) ||
+      sha256(indexAfter) !== sha256(indexBefore)
+    ) {
       throw new Error("The acceptance run modified the Git index");
     }
     if (writes.length !== 1) {
-      throw new Error(`Expected one fake GitHub publisher write, received ${writes.length}`);
+      throw new Error(
+        `Expected one fake GitHub publisher write, received ${writes.length}`,
+      );
     }
     const published = JSON.stringify(writes[0]);
     if (published.includes(apiKey)) {
@@ -274,7 +281,9 @@ async function main(): Promise<void> {
       (comment) =>
         comment.path === "src/calculator.ts" &&
         typeof comment.line === "number" &&
-        /subtract|minus|wrong|incorrect|addition|add/i.test(String(comment.body)),
+        /subtract|minus|wrong|incorrect|addition|add/i.test(
+          String(comment.body),
+        ),
     );
     if (!expected) {
       throw new Error(
@@ -282,10 +291,14 @@ async function main(): Promise<void> {
       );
     }
     if (!prompts.judge?.includes("/agent/context/manifest.json")) {
-      throw new Error("Judge prompt did not instruct reading the Context manifest");
+      throw new Error(
+        "Judge prompt did not instruct reading the Context manifest",
+      );
     }
     if (judgePromptContainedCandidateBody) {
-      throw new Error("Judge prompt inlined a candidate body instead of only files");
+      throw new Error(
+        "Judge prompt inlined a candidate body instead of only files",
+      );
     }
     if (!judgeSawContext) {
       throw new Error(
@@ -293,7 +306,9 @@ async function main(): Promise<void> {
       );
     }
     if (!stages.includes("correctness")) {
-      throw new Error("CodeBuddy Router did not select the correctness specialist");
+      throw new Error(
+        "CodeBuddy Router did not select the correctness specialist",
+      );
     }
 
     console.log(
