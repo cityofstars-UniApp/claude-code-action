@@ -115,6 +115,7 @@ test("generated repository-context diagnostics include metadata, budgets, and ph
     "snapshot",
     "repository-materialization",
     "workspace-mount",
+    "workspace-staging",
     "tool-policy",
     "model-request",
     "result-validation",

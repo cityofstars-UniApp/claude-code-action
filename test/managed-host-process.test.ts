@@ -199,6 +199,37 @@ test("records production timeout after bounded termination", async () => {
   expect(log).not.toContain(sentinel);
 });
 
+test("keeps the timeout outcome when cancellation arrives during termination", async () => {
+  const { session } = fixture();
+  const controller = new AbortController();
+  const child = fakeChild();
+  child.kill = ((signal?: NodeJS.Signals) => {
+    child.signalCode = signal ?? "SIGTERM";
+    setTimeout(() => {
+      child.emit("exit", null, child.signalCode);
+      child.emit("close", null, child.signalCode);
+    }, 100);
+    return true;
+  }) as ChildProcess["kill"];
+  const spawnProcess = (() =>
+    child as unknown as ChildProcess) as unknown as typeof spawn;
+  const running = runFixture(session, {
+    spawnProcess,
+    timeoutMs: 20,
+    signal: controller.signal,
+  });
+  setTimeout(() => controller.abort(), 40);
+
+  await expect(running).rejects.toMatchObject({
+    code: "INSTALL_ERROR",
+    message: "Managed CLI installation failed",
+  });
+  const log = hostLog(session);
+  expect(log).toContain("timedOut: true");
+  expect(log).toContain("cancelled: false");
+  expect(log).toContain("closeTimedOut: false");
+});
+
 test("waits for delayed stderr and counts it without persisting content", async () => {
   const { session } = fixture();
   const child = fakeChild();
@@ -417,26 +448,41 @@ if (!log.includes("cancelled: true")) throw new Error("missing cancelled diagnos
   const timedOut = new Promise<"timeout">((resolveTimeout) => {
     timeout = setTimeout(() => resolveTimeout("timeout"), 8_000);
   });
-  const outcome = await Promise.race([worker.exited, timedOut]);
-  clearTimeout(timeout);
-  const [stdout, stderr] = await Promise.all([
-    new Response(worker.stdout).text(),
-    new Response(worker.stderr).text(),
-  ]);
-  const childPid = Number(readFileSync(pidFile, "utf8"));
+  const stdoutPromise = new Response(worker.stdout).text();
+  const stderrPromise = new Response(worker.stderr).text();
+  let childPid: number | undefined;
   try {
-    process.kill(childPid, "SIGKILL");
-  } catch {
-    // The child may already have exited.
-  }
-  if (outcome === "timeout") {
-    worker.kill("SIGKILL");
-    await worker.exited.catch(() => {});
-    throw new Error(
-      `worker remained alive after cancel cleanup\n${stdout}\n${stderr}`,
-    );
-  }
-  if (outcome !== 0) {
-    throw new Error(`worker failed (${outcome})\n${stdout}\n${stderr}`);
+    const outcome = await Promise.race([worker.exited, timedOut]);
+    try {
+      childPid = Number(readFileSync(pidFile, "utf8"));
+    } catch {
+      // The worker may fail before it records the fixture child PID.
+    }
+    if (outcome === "timeout") {
+      worker.kill("SIGKILL");
+      await worker.exited.catch(() => {});
+    }
+    const [stdout, stderr] = await Promise.all([stdoutPromise, stderrPromise]);
+    if (outcome === "timeout") {
+      throw new Error(
+        `worker remained alive after cancel cleanup\n${stdout}\n${stderr}`,
+      );
+    }
+    if (outcome !== 0) {
+      throw new Error(`worker failed (${outcome})\n${stdout}\n${stderr}`);
+    }
+  } finally {
+    clearTimeout(timeout);
+    if (worker.exitCode === null) {
+      worker.kill("SIGKILL");
+      await worker.exited.catch(() => {});
+    }
+    if (childPid !== undefined) {
+      try {
+        process.kill(childPid, "SIGKILL");
+      } catch {
+        // The child may already have exited.
+      }
+    }
   }
 });

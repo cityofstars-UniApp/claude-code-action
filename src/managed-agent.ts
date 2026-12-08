@@ -971,6 +971,7 @@ export async function runHostProcess(
     resolveAbort = resolve;
   });
   let completion: Completion | undefined;
+  let abortOutcomeRecorded = false;
   const completionPromise = Promise.race<Completion>([
     observed.then((result) => ({ kind: "exit" as const, result })),
     aborted,
@@ -978,17 +979,21 @@ export async function runHostProcess(
     completion = value;
   });
   const onAbort = () => {
+    if (abortOutcomeRecorded) return;
+    abortOutcomeRecorded = true;
     recordFailure(child.exitCode, child.signalCode, false, true);
     resolveAbort({ kind: "abort" });
   };
   options.signal.addEventListener("abort", onAbort, { once: true });
   try {
     if (!(await settleWithin(completionPromise, options.timeoutMs))) {
+      abortOutcomeRecorded = true;
       recordFailure(child.exitCode, child.signalCode, true);
       await terminateChild(child, observed).catch(() => {});
       persistFailure(observedResult?.closeTimedOut ?? true);
       throw installError(options.failureMessage);
     }
+    abortOutcomeRecorded = true;
     if (completion?.kind === "abort") {
       await terminateChild(child, observed).catch(() => {});
       persistFailure(observedResult?.closeTimedOut ?? true);
@@ -1751,6 +1756,7 @@ function createManagedBackend(
           );
           throw error;
         }
+        diagnosticContext.phase = "workspace-staging";
         const mcpCommand = join(layout.runtimeDir, "bin", "bun");
         const mcpArgs = workspaceToolsMcpArguments({
           launcherPath,
