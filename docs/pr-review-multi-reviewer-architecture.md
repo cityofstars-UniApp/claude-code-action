@@ -640,7 +640,7 @@ budgets:
   maxCandidatesPerSpecialist: 8
   maxJudgeCandidates: 56
   maxToolCallsPerStage: 40
-  stageTimeoutSeconds: 600
+  stageTimeoutSeconds: 900
   totalTimeoutSeconds: 1800
   maxContextBytes: 1048576
 ```

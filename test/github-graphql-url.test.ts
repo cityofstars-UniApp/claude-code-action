@@ -19,6 +19,7 @@ type ProbeResult = {
   graphqlAuth: string | null;
   restUrl: string;
   restAuth: string | null;
+  restGroupUrl: string;
 };
 
 function probe(env: Record<string, string>): ProbeResult {
@@ -48,6 +49,7 @@ describe("GitHub API client endpoint routing", () => {
   test("both env vars unset: REST and GraphQL use github.com", () => {
     const r = probe({});
     expect(r.restUrl).toBe("https://api.github.com/meta");
+    expect(r.restGroupUrl).toBe("https://api.github.com/repos/o/r/issues/1");
     expect(r.graphqlUrl).toBe("https://api.github.com/graphql");
   });
 

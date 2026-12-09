@@ -31,11 +31,15 @@ const graphql = captured[captured.length - 1]!;
 await octokits.rest.request("GET /meta");
 const rest = captured[captured.length - 1]!;
 
+await octokits.rest.issues.get({ owner: "o", repo: "r", issue_number: 1 });
+const restGroup = captured[captured.length - 1]!;
+
 process.stdout.write(
   JSON.stringify({
     graphqlUrl: graphql.url,
     graphqlAuth: graphql.auth,
     restUrl: rest.url,
     restAuth: rest.auth,
+    restGroupUrl: restGroup.url,
   }),
 );
