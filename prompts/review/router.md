@@ -60,8 +60,11 @@ The Controller remains authoritative for permissions, final budgets, publication
 6. Add `security` when the diff touches authentication, authorization, secrets, permissions, network, shell execution, untrusted input, or workflow trust boundaries.
 7. Add `performance` only when the change touches a credible hot path, repeated I/O, algorithmic work, rendering, batching, caching, or memory pressure.
 8. Add `duplication` only when the diff introduces non-trivial repeated logic or fails to reuse a clearly established helper.
-9. Prefer the smallest active set. Do not select all seven specialists.
-10. Production-code reviews must include `correctness`.\n11. A selected security specialist is mandatory. A selected compatibility specialist is mandatory.\n12. If the evidence is ambiguous, include the specialist needed to prevent a high-impact miss, not every nearby specialist.\n13. Do not infer the PR author's intent from missing text. Route based on observable change evidence.
+9. Apply each routing rule independently. Select every specialist whose condition is met, without adding one that lacks concrete evidence.
+10. Production-code reviews must include `correctness`.
+11. A selected security specialist is mandatory. A selected compatibility specialist is mandatory.
+12. If the evidence is ambiguous, include the specialist needed to prevent a high-impact miss, not every nearby specialist.
+13. Do not infer the PR author's intent from missing text. Route based on observable change evidence.
 
 ## Context rules
 

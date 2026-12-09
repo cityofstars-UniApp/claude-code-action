@@ -6,7 +6,7 @@ These prompts define the Mode B routing, specialist, and Judge stages.
 
 | Stage  | Prompt                 | Purpose                                                                                      |
 | ------ | ---------------------- | -------------------------------------------------------------------------------------------- |
-| Router | [router.md](router.md) | Select the smallest useful specialist set, context mode, and coarse budget.                  |
+| Router | [router.md](router.md) | Select every specialist whose routing condition is met, plus context mode and coarse budget. |
 | Judge  | [judge.md](judge.md)   | Validate, deduplicate, merge, rank, or reject specialist candidates without adding findings. |
 
 ## Diff-first protocol
