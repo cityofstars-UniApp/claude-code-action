@@ -1,6 +1,6 @@
 # PR Review 多 Reviewer 架构草案
 
-> **实施状态。** 本文的 Phase 1 和 Phase 2 已由内部 `pr-review-multi` flow 实现；Hosted acceptance 仍待 Issue #6。现行行为以仓库代码、测试和生成文档为准。
+> **实施状态。** 本文的 Phase 1 和 Phase 2 已由内部 `pr-review-multi` flow 实现；仓库 workflow 激活和 Action pin uplift 作为 merge 后独立步骤处理，Hosted acceptance 仍待 Issue #6。现行行为以仓库代码、测试和生成文档为准。
 
 共享运行时已拆分为 `prepareFlowRun`、`runFlowStage` 和 `publishFlowRun`。`comment` 与旧 `pr-review` 通过这些原语组合成单 Stage 流程，`pr-review-multi` 则复用同一准备、Result MCP、resume、timeout、cleanup 和发布实现来运行固定多阶段管线。
 

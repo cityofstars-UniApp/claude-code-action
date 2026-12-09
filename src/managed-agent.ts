@@ -1809,11 +1809,11 @@ function createManagedBackend(
             copyFile(WORKSPACE_TOOLS_SERVER_SOURCE, serverPath),
             copyFile(WORKSPACE_TOOLS_LAUNCHER_SOURCE, launcherPath),
             writeFile(bunfigPath, WORKSPACE_TOOLS_BUNFIG, {
-              flag: "wx",
+              flag: "w",
               mode: 0o600,
             }),
             writeFile(tsconfigPath, WORKSPACE_TOOLS_TSCONFIG, {
-              flag: "wx",
+              flag: "w",
               mode: 0o600,
             }),
           ]);

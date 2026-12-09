@@ -24,6 +24,7 @@ import {
 import { ResultDraft, type ResultDraftEntry } from "../mcp/result-draft";
 import type { ResultContract } from "../mcp/result-contracts";
 import type { PrReviewReportResult } from "../mcp/result-contracts";
+import { MAX_FINDING_CHARS } from "../shared/pr-review-limits";
 import {
   readManagedAgentDiagnostics,
   type ManagedAgentDiagnostics,
@@ -1018,15 +1019,19 @@ function finalFindings(
       const evidence = candidate.evidence.length
         ? `\n\nEvidence: ${candidate.evidence.join(", ")}`
         : "";
-      const combined = `${candidate.title}\n\n${candidate.body}${evidence}`;
+      const prefix = `${candidate.title}\n\n`;
+      const bodyBudget = Math.max(1, MAX_FINDING_CHARS - prefix.length);
+      const boundedBody = candidate.body.slice(0, bodyBudget).trimEnd();
+      const base = `${prefix}${boundedBody}`;
+      const body =
+        base.length + evidence.length <= MAX_FINDING_CHARS
+          ? `${base}${evidence}`
+          : base.slice(0, MAX_FINDING_CHARS).trimEnd();
       return Object.freeze({
         kind: "finding" as const,
         path: candidate.path,
         line: candidate.line,
-        body:
-          combined.length <= 12_000
-            ? combined
-            : `${candidate.title}\n\n${candidate.body}`,
+        body,
       });
     }),
   );

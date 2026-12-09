@@ -42,7 +42,7 @@ jobs:
         uses: cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc
         with:
           agent_backend: claude
-          flow_id: pr-review-multi
+          flow_id: pr-review
           claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
           claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
@@ -56,7 +56,7 @@ jobs:
         uses: cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc
         with:
           agent_backend: codex
-          flow_id: pr-review-multi
+          flow_id: pr-review
           codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
           codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
@@ -70,7 +70,7 @@ jobs:
         uses: cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc
         with:
           agent_backend: codebuddy
-          flow_id: pr-review-multi
+          flow_id: pr-review
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
           model: ${{ vars.CODEBUDDY_MODEL }}
