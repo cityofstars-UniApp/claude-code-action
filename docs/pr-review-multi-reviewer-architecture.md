@@ -95,7 +95,7 @@ GitHub Workflow / Event
           ▼
    ReviewStageScheduler（Host-owned）
      ├── Router
-     ├── Router-selected 1–2 Specialists（并行）
+     ├── Router-selected Specialists（并行）
      ├── Normalizer
      └── Judge
           │
@@ -464,7 +464,7 @@ Result MCP 仍然只写，不提供读取前序 Agent 结果的工具。Judge �
 ```text
 Router（LLM，prompts/review/router.md）
   ↓
-Router 选择的 1–2 个 Specialist（并行）
+Router 选择的 Specialist（并行）
   ↓
 Normalizer（Host 确定性代码）
   ↓
@@ -473,15 +473,15 @@ Judge（LLM，prompts/review/judge.md）
 Publisher
 ```
 
-| Stage       | 模型运行           | 输入                                                       | 输出                    | 失败策略                                                  |
-| ----------- | ------------------ | ---------------------------------------------------------- | ----------------------- | --------------------------------------------------------- |
-| Router      | 独立 LLM run       | PR 元数据、changed-file index、diff 统计和风险信号         | `review-plan@1`         | 非法计划或失败时记录 `degraded`，回退 Correctness + Tests |
-| Specialists | 1–2 个独立 LLM run | 固定 snapshot、diff 和对应 `prompts/review/<role>.md`      | `review-candidates@1`   | 所有被选中专家均为必需；任一失败则不发布                  |
-| Normalizer  | 否，Host 代码      | 所有 specialist artifacts                                  | 去重、校验后的候选集合  | 校验失败不进入 Judge                                      |
-| Judge       | 独立 LLM run       | snapshot + 只读 Context 文件                               | `review-judge-report@1` | 必需，失败则不发布                                        |
-| Publisher   | 否，Host 代码      | accepted findings 映射后的 `pr-review-report@1` + snapshot | GitHub review / skip    | head 变化则跳过                                           |
+| Stage       | 模型运行                 | 输入                                                       | 输出                    | 失败策略                                                  |
+| ----------- | ------------------------ | ---------------------------------------------------------- | ----------------------- | --------------------------------------------------------- |
+| Router      | 独立 LLM run             | PR 元数据、changed-file index、diff 统计和风险信号         | `review-plan@1`         | 非法计划或失败时记录 `degraded`，回退 Correctness + Tests |
+| Specialists | Router-selected LLM runs | 固定 snapshot、diff 和对应 `prompts/review/<role>.md`      | `review-candidates@1`   | 所有被选中专家均为必需；任一失败则不发布                  |
+| Normalizer  | 否，Host 代码            | 所有 specialist artifacts                                  | 去重、校验后的候选集合  | 校验失败不进入 Judge                                      |
+| Judge       | 独立 LLM run             | snapshot + 只读 Context 文件                               | `review-judge-report@1` | 必需，失败则不发布                                        |
+| Publisher   | 否，Host 代码            | accepted findings 映射后的 `pr-review-report@1` + snapshot | GitHub review / skip    | head 变化则跳过                                           |
 
-专家目录以 [Review prompts](../prompts/review/README.md) 为准：Correctness、Compatibility、Tests、Security、Performance、Documentation、Duplication。Router 不得选择目录之外的专家，也不得超过两个。
+专家目录以 [Review prompts](../prompts/review/README.md) 为准：Correctness、Compatibility、Tests、Security、Performance、Documentation、Duplication。Router 不得选择目录之外的专家，也不得选择重复专家。
 
 ## 9. 每个 Stage 的输入边界
 
@@ -594,7 +594,7 @@ prepareFlowRun
 ```text
 prepareFlowRun
   → Router stage
-  → Router-selected 1–2 Specialist stages（并行）
+  → Router-selected Specialist stages（并行）
   → Normalizer
   → Judge stage
   → publishFlowRun
@@ -619,7 +619,7 @@ stages:
     required: true
 
   specialists:
-    maxSelected: 2
+    selection: router-prompt
     catalog:
       correctness: review-correctness
       compatibility: review-compatibility
@@ -736,11 +736,11 @@ budgets:
 - 用这些原语重新组合现有 `runFlow`
 - 保持 `comment` 和 `pr-review` 回归测试完全通过
 
-### Phase 2：LLM Router + 1–2 Specialist + Judge
+### Phase 2：LLM Router + Router-selected Specialists + Judge
 
 - 一份 shared snapshot
 - LLM Router 从现有七专家中最多选择两个
-- 1–2 个 Specialist 并行
+- Router 选择的所有 Specialist 并行
 - Host Normalizer
 - Read-only Context file mount
 - Judge 自行读取 Context 文件

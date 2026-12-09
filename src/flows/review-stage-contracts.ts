@@ -198,18 +198,16 @@ const reviewPlanItemSchema = z
         version: z.literal(1),
         decision: z.enum(["run", "skip"]),
         risk: riskSchema,
-        roles: z
-          .array(
-            z
-              .object({
-                role: roleSchema,
-                mandatory: z.boolean(),
-                reason: z.string().min(1).max(512),
-                budget: budgetSchema,
-              })
-              .strict(),
-          )
-          .max(2),
+        roles: z.array(
+          z
+            .object({
+              role: roleSchema,
+              mandatory: z.boolean(),
+              reason: z.string().min(1).max(512),
+              budget: budgetSchema,
+            })
+            .strict(),
+        ),
         judgeRequired: z.boolean(),
         context: z
           .object({

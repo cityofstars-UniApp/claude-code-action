@@ -52,7 +52,7 @@ The host materializes read-only head and diff scopes. `base` is supported by the
 
 ### `pr-review-multi`
 
-The post-merge automatic review and explicit `@agent review-pr` path uses one immutable PR snapshot for a Router, one or two selected specialists, a Host Normalizer, and a Judge. Each stage is a separate read-only managed run with its own Result MCP socket, draft, contract, authorizer, HOME, temporary directory, and diagnostics. Router failure or an invalid plan records a degraded run and falls back to Correctness plus Tests.
+The post-merge automatic review and explicit `@agent review-pr` path uses one immutable PR snapshot for a Router, the Router-selected specialists, a Host Normalizer, and a Judge. Each stage is a separate read-only managed run with its own Result MCP socket, draft, contract, authorizer, HOME, temporary directory, and diagnostics. Router failure or an invalid plan records a degraded run and falls back to Correctness plus Tests.
 
 Specialists submit `review-candidates@1`; the Host validates paths and RIGHT-side diff lines, deduplicates candidates, and writes bounded StageArtifacts under `/agent/context`. The Judge reads `manifest.json` and candidate files itself, emits `review-judge-report@1`, and may only adjudicate existing candidates. The Host maps accepted candidates to the existing `pr-review-report@1` contract and publishes one freshness-checked `COMMENT` review. Native subagents are not used for orchestration in this flow.
 
