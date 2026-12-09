@@ -49,7 +49,7 @@ Set these in **Settings > Secrets and variables > Actions**. The built-in GitHub
 
 ## Declarative flows
 
-Each trigger selects a host-owned `flow_id`. `comment` materializes a read-only head snapshot and requires one reply item. `pr-review` materializes read-only head and diff scopes, may invoke the registered test-coverage subagent, and requires one summary plus zero or more anchored findings. Flow YAML owns scope, prompt, agents, skills, output, and publisher. The generated [flow declarations](../../flows/README.md) are the exact reference.
+Each trigger selects a host-owned `flow_id`. `comment` materializes a read-only head snapshot and requires one reply item. `pr-review` remains the compatibility single-stage reviewer. `pr-review-multi` materializes one read-only head/diff snapshot, lets the Router select any justified set of the seven registered specialists, and requires the Judge to adjudicate their normalized candidates. Flow YAML owns scope, prompt, agents, skills, output, and publisher. The generated [flow declarations](../../flows/README.md) are the exact reference.
 
 The result MCP stays in the host process and shares one in-memory draft across the initial CLI run and at most one resume turn. Scope, tools, mounts, output validation, freshness checks, and publication remain host-fixed.
 

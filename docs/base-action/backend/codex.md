@@ -4,7 +4,7 @@ The root Action's managed path installs and checks Codex CLI `0.173.0` on Linux 
 
 ## Managed CLI arguments
 
-Codex role models are strict `provider/model` references from [`src/providers/model-catalog.json`](../../../src/providers/model-catalog.json). The Action resolves the pair, selects the native model ID, and passes each argument separately with the prompt on stdin. Current declarative `comment` and `pr-review` flows and reusable tasks use `read-only`. The legacy pre-flow managed Issue path may use `workspace-write`, but it is internal compatibility code and is not selected by a current `flow_id` run.
+Codex role models are strict `provider/model` references from [`src/providers/model-catalog.json`](../../../src/providers/model-catalog.json). The Action resolves the pair, selects the native model ID, and passes each argument separately with the prompt on stdin. Current declarative `comment`, `pr-review`, and `pr-review-multi` flows and reusable tasks use `read-only`. The legacy pre-flow managed Issue path may use `workspace-write`, but it is internal compatibility code and is not selected by a current `flow_id` run.
 
 The host writes a per-run model catalog and passes it through `model_catalog_json`. The temporary home and `--ignore-user-config` keep the invocation independent of the operator's local Codex settings. The generated examples below show the actual launch options for a single catalog model and for the two-provider gateway.
 

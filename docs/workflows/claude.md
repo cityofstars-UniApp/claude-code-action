@@ -42,16 +42,16 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 | `claude` / `codebuddy`<br>Run CodeBuddy        | `cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc` | `github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'codebuddy'` |
 | `claude` / Upload agent diagnostics            | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}`                                                                           |
 | `pr-mention` / Checkout the default branch     | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                                                                                                |
-| `pr-mention` / `claude`<br>Run Claude Code     | `cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc` | `steps.select.outputs.backend == 'claude'`                                                                                       |
-| `pr-mention` / `codex`<br>Run Codex            | `cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc` | `steps.select.outputs.backend == 'codex'`                                                                                        |
-| `pr-mention` / `codebuddy`<br>Run CodeBuddy    | `cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc` | `steps.select.outputs.backend == 'codebuddy'`                                                                                    |
+| `pr-mention` / `claude`<br>Run Claude Code     | `cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc` | `steps.select.outputs.is_review_command != 'true' && steps.select.outputs.backend == 'claude'`                                   |
+| `pr-mention` / `codex`<br>Run Codex            | `cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc` | `steps.select.outputs.is_review_command != 'true' && steps.select.outputs.backend == 'codex'`                                    |
+| `pr-mention` / `codebuddy`<br>Run CodeBuddy    | `cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc` | `steps.select.outputs.is_review_command != 'true' && steps.select.outputs.backend == 'codebuddy'`                                |
 | `pr-mention` / Upload agent diagnostics        | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}`                                                                           |
 
 <!-- END GENERATED: workflow-jobs -->
 
-The claude job handles ordinary Issue comments and selects `flow_id: comment`. The pr-mention job also selects `flow_id: comment` with read-only head access. The Action answers the original Issue, PR conversation, or inline thread after the result MCP validates one reply. PR tasks recheck freshness before publication. No branch is pushed.
+The claude job handles ordinary Issue comments with `flow_id: comment`. The pr-mention job keeps ordinary PR comments on `flow_id: comment`; explicit `@agent review-pr` commands are handled by the separate `pr-review-multi` workflow. The Action answers the original Issue, PR conversation, or inline thread after the result MCP validates one reply. PR tasks recheck freshness before publication. No branch is pushed.
 
-`pr-review-multi` routing for explicit `@agent review-pr` requests is implemented but intentionally not activated in this workflow yet. Activation is deferred until the merged Action revision can be selected by the post-merge pin-uplift follow-up, avoiding an unsupported flow ID at the current reviewed pin.
+Ordinary PR `@agent` comments continue to use `comment`. Explicit `@agent review-pr` requests are skipped by this workflow and run through `pr-review-multi.yml`.
 
 ## Settings and Action calls
 
@@ -59,7 +59,7 @@ For ordinary Issue comments, the selector accepts `claude`, `codex`, and `codebu
 
 Codex and Claude accept provider/model role references. Both main and subagent roles are required. The host chooses direct or loopback gateway routing from the catalog provider and effective role keys. There is no gateway switch.
 
-All comment steps pass `flow_id: comment`. Automatic review passes `flow_id: pr-review`. The selected flow YAML owns scope, prompt, agents, skills, output, and publisher. Repository variables select only backend, model roles, deadline, and diagnostics.
+Ordinary comment steps pass `flow_id: comment`; explicit review-pr commands and automatic review run through `pr-review-multi.yml` with `flow_id: pr-review-multi`. Repository variables select only backend, model roles, deadline, and diagnostics.
 
 Workspace `Read` is UTF-8 text-only and exposes only `file_path`, `offset`, `limit`, and `allow_large`. PDF, image, and notebook support is tracked by Issue #71.
 

@@ -18,7 +18,7 @@ The checked-in entry points are [the Issue and PR workflow](../workflows/claude.
 
 For a focused Issue or PR question, post a comment such as @agent Explain why the parser regression in #42 happens and suggest the smallest fix. The comment flow reads a head snapshot and responds with a host-validated reply. It does not create or push a task branch. Code-changing flows are not enabled in v1; a writable Issue path requires a separately designed write flow.
 
-PR comments use `flow_id: comment`. Automatic review uses `flow_id: pr-review` with read-only head and diff scopes. Both submit structured items through the result MCP and cannot access a GitHub credential or an arbitrary MCP server.
+Ordinary PR comments use `flow_id: comment`. Automatic review and explicit `@agent review-pr` use `flow_id: pr-review-multi` with read-only head and diff scopes. Both submit structured items through the result MCP and cannot access a GitHub credential or an arbitrary MCP server.
 
 ## Local development
 

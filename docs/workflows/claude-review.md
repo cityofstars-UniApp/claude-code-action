@@ -6,9 +6,9 @@
 
 <!-- BEGIN GENERATED: workflow-triggers -->
 
-| Event          | Activity types | Filters              |
-| -------------- | -------------- | -------------------- |
-| `pull_request` | `opened`       | All/default activity |
+| Event               | Activity types | Filters         |
+| ------------------- | -------------- | --------------- |
+| `workflow_dispatch` | —              | Manual dispatch |
 
 <!-- END GENERATED: workflow-triggers -->
 
@@ -18,9 +18,9 @@
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
-| Job      | Runner                  | Needs | Declared permissions                           | Condition / reusable call                                                                                                                             |
-| -------- | ----------------------- | ----- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `review` | `ubuntu-24.04-firewall` | —     | `contents`: `read`<br>`pull-requests`: `write` | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event.pull_request.head.repo.full_name == github.repository` |
+| Job      | Runner                  | Needs | Declared permissions                           | Condition / reusable call |
+| -------- | ----------------------- | ----- | ---------------------------------------------- | ------------------------- |
+| `review` | `ubuntu-24.04-firewall` | —     | `contents`: `read`<br>`pull-requests`: `write` | if: `false`               |
 
 **Action calls**
 
@@ -36,13 +36,13 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 The job-level condition restricts automatic review to GitHub actor ID `147187107` (`Cityofstarso-O`), the same triggering actor, and same-repository pull requests. Other actors, reruns by another actor, and fork PRs stop before runner allocation. The runner uses the enforced egress policy in [`.github/egress-firewall.yaml`](../../.github/egress-firewall.yaml).
 
-The checked-in workflow intentionally remains on single-stage `flow_id: pr-review` against its reviewed Action pin. The internal `pr-review-multi` pipeline and executable review selector are implemented in this Action revision, but routing the workflow to them requires the post-merge Action-pin uplift described in [Root Action](../actions/root-action.md#declarative-flows).
+This workflow is a disabled legacy single-stage review path (`workflow_dispatch`, job condition false). Automatic opened reviews and explicit `@agent review-pr` commands use [pr-review-multi](pr-review-multi.md) instead.
 
 ## Configuration and execution
 
 1. Select the backend with AGENT_BACKEND. An empty value selects codex.
 2. Check out the default branch at depth 1 with credential persistence disabled.
-3. Call the root Action with `flow_id: pr-review` and the selected literal backend. The checked-in flow materializes read-only head and diff scopes, loads the registered test-coverage subagent and checklist, and publishes only a host-validated result.
+   Legacy manual execution is disabled. Active review execution calls the local root Action with `flow_id: pr-review-multi` from [pr-review-multi](pr-review-multi.md).
 
 ## Results
 

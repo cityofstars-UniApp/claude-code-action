@@ -27,7 +27,7 @@ The generated row below documents the legacy-only compatibility input used by th
 
 <!-- END GENERATED: managed-pr-context-action-mapping -->
 
-The repository workflows currently set `flow_id` to `comment` for ordinary `@agent` Issue and PR comments and to `pr-review` for automatic reviews. The internal `pr-review-multi` flow and executable `@agent review-pr` selector are implemented, but workflow activation and Action-pin uplift are deferred to a post-merge follow-up so reviewed ancestor pins remain valid. `prompt` remains the independent reusable-task path. Actor authorization is an internal invariant. The first composite step requires GitHub actor ID `147187107` and requires the triggering actor to match the initial actor before any setup or secret exposure. Other users, bots, GitHub Apps, and reruns by another actor fail closed.
+The repository workflows set `flow_id` to `comment` for ordinary `@agent` Issue and PR comments, to `pr-review-multi` for automatic opened reviews and explicit `@agent review-pr` commands, and retain `pr-review` for compatibility callers. The self-repository multi-review workflow uses the checked-out default branch root Action; external reusable workflows remain pinned. `prompt` remains the independent reusable-task path. Actor authorization is an internal invariant. The first composite step requires GitHub actor ID `147187107` and requires the triggering actor to match the initial actor before any setup or secret exposure. Other users, bots, GitHub Apps, and reruns by another actor fail closed.
 
 <!-- BEGIN GENERATED: diagnostic-action-mapping -->
 

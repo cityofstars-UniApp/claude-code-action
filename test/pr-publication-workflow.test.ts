@@ -13,7 +13,10 @@ type Step = {
 };
 type Workflow = {
   readonly on?: Record<string, unknown>;
-  readonly jobs?: Record<string, { readonly steps?: Step[] }>;
+  readonly jobs?: Record<
+    string,
+    { readonly if?: unknown; readonly steps?: Step[] }
+  >;
 };
 
 const root = join(import.meta.dir, "..");
@@ -43,41 +46,53 @@ function expectUpload(step: Step): void {
   });
 }
 
-test("PR automatic review is opened-only and publishes diagnostics on failure", () => {
-  const workflow = read("claude-review.yml");
-  expect(workflow.on).toEqual({
+test("active multi-review workflow handles opened reviews and review commands", () => {
+  const workflow = read("pr-review-multi.yml");
+  expect(workflow.on).toMatchObject({
     pull_request: { types: ["opened"] },
+    issue_comment: { types: ["created"] },
+    pull_request_review_comment: { types: ["created"] },
+    pull_request_review: { types: ["submitted"] },
   });
-  expectUpload(uploadStep(workflow, "review"));
-  for (const backend of ["claude", "codex", "codebuddy"]) {
-    const action = workflow.jobs?.review?.steps?.find(
-      (step) => step.id === backend,
-    );
-    expect(action?.with?.flow_id).toBe("pr-review");
-    expect(action?.with?.diagnostic_mode).toBe(
-      "${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}",
-    );
-    expect(action?.with?.timeout_seconds).toBe(
-      "${{ vars.AGENT_TIMEOUT_SECONDS }}",
-    );
+  expectUpload(uploadStep(workflow, "review-opened"));
+  expectUpload(uploadStep(workflow, "review-command"));
+  for (const job of ["review-opened", "review-command"]) {
+    for (const backend of ["claude", "codex", "codebuddy"]) {
+      const action = workflow.jobs?.[job]?.steps?.find(
+        (step) => step.id === backend,
+      );
+      expect(action?.uses).toBe("./");
+      expect(action?.with?.flow_id).toBe("pr-review-multi");
+      expect(action?.with?.diagnostic_mode).toBe(
+        "${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}",
+      );
+      expect(action?.with?.timeout_seconds).toBe(
+        "${{ vars.AGENT_TIMEOUT_SECONDS }}",
+      );
+    }
   }
 });
 
-test("PR mention publishes diagnostics on failure", () => {
+test("legacy single-stage review is disabled and ordinary PR comments skip review-pr", () => {
+  const legacy = read("claude-review.yml");
+  expect(legacy.on).toEqual({ workflow_dispatch: null });
+  expect(legacy.jobs?.review?.if).toBe(false);
+
   const workflow = read("claude.yml");
-  expectUpload(uploadStep(workflow, "pr-mention"));
+  const select = workflow.jobs?.["pr-mention"]?.steps?.find(
+    (step) => step.id === "select",
+  );
+  expect(select?.env?.COMMENT_BODY).toBe(
+    "${{ github.event.comment.body || github.event.review.body || '' }}",
+  );
+  expect(select?.run).toContain("is_review_command=true");
   for (const backend of ["claude", "codex", "codebuddy"]) {
     const action = workflow.jobs?.["pr-mention"]?.steps?.find(
       (step) => step.id === backend,
     );
+    expect(action?.if).toContain("is_review_command != 'true'");
     expect(action?.with?.flow_id).toBe("comment");
     expect(action?.with?.trigger_phrase).toBe("@agent");
-    expect(action?.with?.diagnostic_mode).toBe(
-      "${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}",
-    );
-    expect(action?.with?.timeout_seconds).toBe(
-      "${{ vars.AGENT_TIMEOUT_SECONDS }}",
-    );
   }
 });
 
