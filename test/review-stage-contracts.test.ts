@@ -5,6 +5,7 @@ import {
   reviewCandidatesContract,
   reviewJudgeReportContract,
   reviewPlanContract,
+  REVIEW_SPECIALIST_ROLES,
   type ReviewJudgeCandidate,
 } from "../src/flows/review-stage-contracts";
 
@@ -48,21 +49,22 @@ function plan(
 }
 
 describe("internal review stage contracts", () => {
-  test("rejects Router plans with more than two or duplicate specialists", () => {
-    const role = {
-      role: "correctness",
+  test("accepts any unique specialist count and rejects duplicate specialists", () => {
+    const roles = REVIEW_SPECIALIST_ROLES.map((role) => ({
+      role,
       mandatory: true,
-      reason: "runtime behavior",
+      reason: `${role} review`,
       budget: "medium",
-    };
+    }));
+    expect(reviewPlanContract.validateItem(plan(roles), undefined).ok).toBe(
+      true,
+    );
     expect(
-      reviewPlanContract.validateItem(
-        plan([role, { ...role, role: "tests" }, { ...role, role: "security" }]),
-        undefined,
-      ).ok,
-    ).toBe(false);
+      reviewPlanContract.validateItem(plan(roles.slice(0, 3)), undefined).ok,
+    ).toBe(true);
     expect(
-      reviewPlanContract.validateItem(plan([role, role]), undefined).ok,
+      reviewPlanContract.validateItem(plan([roles[0]!, roles[0]!]), undefined)
+        .ok,
     ).toBe(false);
   });
 

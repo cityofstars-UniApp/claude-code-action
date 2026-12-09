@@ -19,6 +19,10 @@ import {
   type PrReviewMultiFailure,
 } from "../src/flows/pr-review-multi";
 import { parseRepositorySettings } from "../src/flows/settings";
+import {
+  REVIEW_SPECIALIST_ROLES,
+  type ReviewSpecialistRole,
+} from "../src/flows/review-stage-contracts";
 import { createMockContext } from "./mockContext";
 import { RESULT_SOCKET_NAME } from "../base-action/src/runtime/result-ipc-contract";
 import type { PrAgentReviewSnapshot } from "../src/github/pr-agent-review";
@@ -204,6 +208,7 @@ interface HarnessOptions {
   readonly longCorrectnessBody?: boolean;
   readonly warmRuntime?: boolean;
   readonly cancelSpecialists?: boolean;
+  readonly routerRoles?: readonly ReviewSpecialistRole[];
 }
 
 function harness(options: HarnessOptions = {}) {
@@ -343,32 +348,20 @@ function harness(options: HarnessOptions = {}) {
                         budget: "medium",
                       },
                       {
-                        role: "tests",
+                        role: "correctness",
                         mandatory: true,
-                        reason: "regression coverage",
-                        budget: "medium",
-                      },
-                      {
-                        role: "security",
-                        mandatory: true,
-                        reason: "too many",
+                        reason: "duplicate role",
                         budget: "medium",
                       },
                     ]
-                  : [
-                      {
-                        role: "correctness",
+                  : (options.routerRoles ?? ["correctness", "tests"]).map(
+                      (role) => ({
+                        role,
                         mandatory: true,
-                        reason: "runtime behavior",
+                        reason: `${role} review`,
                         budget: "medium",
-                      },
-                      {
-                        role: "tests",
-                        mandatory: true,
-                        reason: "regression coverage",
-                        budget: "medium",
-                      },
-                    ],
+                      }),
+                    ),
               judgeRequired: true,
               context: {
                 mode: "repository",
@@ -435,6 +428,21 @@ function harness(options: HarnessOptions = {}) {
           item: {
             kind: "summary",
             summary: "No regression test catches the arithmetic change.",
+          },
+        },
+      ]);
+      return outcome(id);
+    }
+    if (
+      id !== "judge" &&
+      REVIEW_SPECIALIST_ROLES.includes(id as ReviewSpecialistRole)
+    ) {
+      await submitItems(socket, [
+        {
+          requestId: `${id}-summary`,
+          item: {
+            kind: "summary",
+            summary: `${id} review completed.`,
           },
         },
       ]);
@@ -617,6 +625,8 @@ describe.skipIf(!linux)("pr-review-multi host pipeline", () => {
       fixture.shares.find((share) => share.stage === "correctness")?.context,
     ).toBeUndefined();
     expect(fixture.prompts.router).not.toContain("return a - b");
+    expect(fixture.prompts.router).not.toContain("maxSpecialists");
+    expect(fixture.prompts.router).not.toContain("at most two");
     expect(fixture.prompts.router).not.toContain('"lineRanges"');
     expect(fixture.prompts.correctness).not.toContain('"lineRanges"');
     expect(fixture.prompts.judge).toContain("/agent/context/manifest.json");
@@ -664,6 +674,18 @@ describe.skipIf(!linux)("pr-review-multi host pipeline", () => {
     expect(String(comments[0]?.body)).toContain(
       "Return subtraction instead of addition",
     );
+  }, 30_000);
+
+  test("runs every specialist selected by Router without a fixed cap", async () => {
+    const fixture = harness({ routerRoles: REVIEW_SPECIALIST_ROLES });
+    const result = await fixture.run();
+    expect(result.publicationStatus).toBe("published");
+    expect(fixture.calls).toHaveLength(REVIEW_SPECIALIST_ROLES.length + 2);
+    expect(fixture.calls[0]).toBe("router");
+    expect(fixture.calls.at(-1)).toBe("judge");
+    for (const role of REVIEW_SPECIALIST_ROLES) {
+      expect(fixture.calls).toContain(role);
+    }
   }, 30_000);
 
   test("records deterministic Correctness plus Tests fallback when Router fails", async () => {

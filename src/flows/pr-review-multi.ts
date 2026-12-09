@@ -324,7 +324,7 @@ function routerPrompt(
   })}\n\nRouter input JSON:\n${JSON.stringify(
     {
       ...metadata,
-      limits: { maxSpecialists: 2, judgeRequired: true },
+      limits: { judgeRequired: true },
     },
     null,
     2,
@@ -343,7 +343,7 @@ function routerPrompt(
     },
     null,
     2,
-  )}\nUse at most two existing specialist roles. Do not submit findings.`;
+  )}\nUse each justified existing specialist role at most once. Do not submit findings.`;
 }
 
 function specialistPrompt(input: {
