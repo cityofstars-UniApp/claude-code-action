@@ -51,6 +51,7 @@ function workerSource(fixture: {
     | "gateway missing key"
     | "pre-model stale"
     | "codex flow"
+    | "codex warm reuse flow"
     | "codex root rg flow"
     | "codex workspace staging flow"
     | "claude flow"
@@ -328,89 +329,109 @@ spyOn(Bun, "which").mockImplementation((name) => {
 test("managed worker fixture", async () => {
   mkdirSync(fixture.runtime);
   mkdirSync(join(fixture.root, "ipc"));
+  mkdirSync(join(fixture.root, "context"));
   executable(join(fixture.runtime, "npm"), "#!/bin/sh\\nexit 0\\n");
   executable(join(fixture.runtime, "node"), "fake-node");
   executable(join(fixture.runtime, "bun"), "fake-bun");
 
   const { runManagedAgent } = await import(fixture.managedModule);
-  const run = runManagedAgent({
-    backend,
-    inputs: {
-      INPUT_AGENT_BACKEND: backend,
-      INPUT_AGENT_CONFIG: "",
-      INPUT_AGENT_ARGS: "[]",
-      INPUT_CODEBUDDY_INTERNET_ENVIRONMENT: "internal",
-      INPUT_INSTALL_POLICY: "managed",
-      ...(backend === "codex"
-        ? {
-            INPUT_CODEX_MAIN_MODEL: "allin-ai/gpt-6.2-sol",
-            INPUT_CODEX_SUBAGENT_MODEL: useGateway
-              ? "opencode/deepseek-v4.1-flash"
-              : "allin-ai/gpt-6.2-sol",
-          }
-        : backend === "claude"
+  const baseFlow = isolatedFlow
+    ? {
+        taskRoot: fixture.root,
+        mounts: [
+          {
+            scope: "head",
+            source: fixture.workspace,
+            target: "/agent/workspace",
+            readOnly: true,
+          },
+          ...(fixture.scenario === "codex warm reuse flow"
+            ? [
+                {
+                  scope: "context",
+                  source: join(fixture.root, "context"),
+                  target: "/agent/context",
+                  readOnly: true,
+                },
+              ]
+            : []),
+          {
+            scope: ${JSON.stringify(RESULT_IPC_SCOPE)},
+            source: join(fixture.root, "ipc"),
+            target: ${JSON.stringify(RESULT_IPC_MOUNT_TARGET)},
+            readOnly: true,
+          },
+        ],
+        workingDirectory: "/agent/workspace",
+        runtimeRoot: join(fixture.root, "runtime", "managed-cli"),
+        nativeTools: ["mcp__workspace__Read", "mcp__workspace__Glob", "mcp__workspace__Grep"],
+        enableSubagents: backend === "codex",
+        enableSkills: false,
+        shellEnabled: false,
+        applyPatchEnabled: false,
+        workspaceTools:
+          backend === "codex"
+            ? ["mcp__workspace__Read", "mcp__workspace__Glob", "mcp__workspace__Grep"]
+            : [],
+        homeFiles: [],
+        resultMcp: {
+          serverId: ${JSON.stringify(RESULT_MCP_SERVER_ID)},
+          socketPath: ${JSON.stringify(RESULT_SOCKET_TARGET)},
+        },
+      }
+    : undefined;
+  const runManaged = (reuseRuntime, retainRuntime) =>
+    runManagedAgent({
+      backend,
+      inputs: {
+        INPUT_AGENT_BACKEND: backend,
+        INPUT_AGENT_CONFIG: "",
+        INPUT_AGENT_ARGS: "[]",
+        INPUT_CODEBUDDY_INTERNET_ENVIRONMENT: "internal",
+        INPUT_INSTALL_POLICY: "managed",
+        ...(backend === "codex"
           ? {
-              INPUT_CLAUDE_MAIN_MODEL: "opencode/deepseek-v4.1-flash",
-              INPUT_CLAUDE_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash",
+              INPUT_CODEX_MAIN_MODEL: "allin-ai/gpt-6.2-sol",
+              INPUT_CODEX_SUBAGENT_MODEL: useGateway
+                ? "opencode/deepseek-v4.1-flash"
+                : "allin-ai/gpt-6.2-sol",
             }
-          : backend === "codebuddy"
-            ? { INPUT_MODEL: "codebuddy-model" }
-            : {}),
-      INPUT_TIMEOUT_SECONDS: fixture.scenario === "timeout" ? "1" : "30",
-    },
-    cwd: fixture.workspace,
-    tempRoot: fixture.tempRoot,
-    prompt: "perform the task",
-    signal: new AbortController().signal,
-    profile,
-    ...(isolatedFlow
-      ? {
-          flow: {
-            taskRoot: fixture.root,
-            mounts: [
-              {
-                scope: "head",
-                source: fixture.workspace,
-                target: "/agent/workspace",
-                readOnly: true,
-              },
-              {
-                scope: ${JSON.stringify(RESULT_IPC_SCOPE)},
-                source: join(fixture.root, "ipc"),
-                target: ${JSON.stringify(RESULT_IPC_MOUNT_TARGET)},
-                readOnly: true,
-              },
-            ],
-            workingDirectory: "/agent/workspace",
-            runtimeRoot: join(fixture.root, "runtime", "managed-cli"),
-            reuseRuntime: false,
-            retainRuntime: false,
-            nativeTools: ["mcp__workspace__Read", "mcp__workspace__Glob", "mcp__workspace__Grep"],
-            enableSubagents: backend === "codex",
-            enableSkills: false,
-            shellEnabled: false,
-            applyPatchEnabled: false,
-            workspaceTools:
-              backend === "codex"
-                ? ["mcp__workspace__Read", "mcp__workspace__Glob", "mcp__workspace__Grep"]
-                : [],
-            homeFiles: [],
-            resultMcp: {
-              serverId: ${JSON.stringify(RESULT_MCP_SERVER_ID)},
-              socketPath: ${JSON.stringify(RESULT_SOCKET_TARGET)},
+          : backend === "claude"
+            ? {
+                INPUT_CLAUDE_MAIN_MODEL: "opencode/deepseek-v4.1-flash",
+                INPUT_CLAUDE_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash",
+              }
+            : backend === "codebuddy"
+              ? { INPUT_MODEL: "codebuddy-model" }
+              : {}),
+        INPUT_TIMEOUT_SECONDS: fixture.scenario === "timeout" ? "1" : "30",
+      },
+      cwd: fixture.workspace,
+      tempRoot: fixture.tempRoot,
+      prompt: "perform the task",
+      signal: new AbortController().signal,
+      profile,
+      ...(baseFlow === undefined
+        ? {}
+        : { flow: { ...baseFlow, reuseRuntime, retainRuntime } }),
+      ...(fixture.scenario === "pre-model stale"
+        ? {
+            beforeModelRequest: async () => {
+              throw new Error("stale fixture");
             },
-          },
-        }
-      : {}),
-    ...(fixture.scenario === "pre-model stale"
-      ? {
-          beforeModelRequest: async () => {
-            throw new Error("stale fixture");
-          },
-        }
-      : {}),
-  });
-  const outcome = await run;
+          }
+        : {}),
+    });
+  const outcome = await runManaged(
+    false,
+    fixture.scenario === "codex warm reuse flow",
+  );
+  if (fixture.scenario === "codex warm reuse flow") {
+    const warmOutcome = await runManaged(true, false);
+    expect(warmOutcome.status).toBe("success");
+    writeFileSync(fixture.resultFile, JSON.stringify({ outcome: warmOutcome, isolatedCalls }));
+    return;
+  }
 
   if (fixture.scenario === "codex root rg flow") {
     expect(outcome.status).toBe("failure");
@@ -427,13 +448,7 @@ test("managed worker fixture", async () => {
   }
 
   if (fixture.scenario === "codex workspace staging flow") {
-    expect(outcome.status).toBe("failure");
-    expect(outcome.error?.code).toBe("INSTALL_ERROR");
-    const hostLog = outcome.diagnostics?.summaryFile
-      ? readFileSync(join(dirname(outcome.diagnostics.summaryFile), "host.log"), "utf8")
-      : "";
-    expect(hostLog).toContain("failure phase=workspace-staging");
-    expect(hostLog).not.toContain("failure phase=bundle-validation");
+    expect(outcome.status).toBe("success");
     writeFileSync(fixture.resultFile, JSON.stringify({ outcome, isolatedCalls }));
     return;
   }
@@ -652,6 +667,7 @@ describe("managed agent", () => {
     "gateway missing key",
     "pre-model stale",
     "codex flow",
+    "codex warm reuse flow",
     "codex root rg flow",
     "codex workspace staging flow",
     "claude flow",
@@ -701,6 +717,7 @@ describe("managed agent", () => {
       if (
         scenario !== "codex" &&
         scenario !== "codex flow" &&
+        scenario !== "codex warm reuse flow" &&
         scenario !== "claude flow" &&
         scenario !== "codebuddy flow"
       ) {
@@ -755,7 +772,7 @@ describe("managed agent", () => {
         expect(executionCall?.env).toEqual({
           CODEX_GATEWAY_TOKEN: "fixture-main-upstream-key",
         });
-        if (scenario === "codex flow") {
+        if (scenario === "codex flow" || scenario === "codex warm reuse flow") {
           expect(executionCall?.args).toContain("read-only");
           expect(executionCall?.args).toContain("features.shell_tool=false");
           expect(executionCall?.args).toContain("features.unified_exec=false");
@@ -777,6 +794,16 @@ describe("managed agent", () => {
           expect(workspaceProbe?.args.at(-1)).toMatch(
             /[\\/]vendor[\\/]x86_64-unknown-linux-musl[\\/]codex-path[\\/]rg$/,
           );
+          if (scenario === "codex warm reuse flow") {
+            const workspaceProbes = result.isolatedCalls.filter(
+              (call) =>
+                call.args.some((arg) =>
+                  arg.endsWith("workspace-tools-launcher.ts"),
+                ) && call.command.endsWith("bun"),
+            );
+            expect(workspaceProbes.length).toBeGreaterThanOrEqual(2);
+            expect(workspaceProbes.at(-1)?.args).toContain("/agent/context");
+          }
         } else {
           expect(executionCall?.args).toContain("workspace-write");
           expect(executionCall?.readOnly).toBe(false);

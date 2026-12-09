@@ -1,6 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type { Octokit } from "@octokit/rest";
@@ -60,6 +68,29 @@ const REVIEW_TOTAL_TIMEOUT_SECONDS = 30 * 60;
 
 function sha256(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+async function makeTreeRemovable(path: string): Promise<void> {
+  let info;
+  try {
+    info = await lstat(path);
+  } catch {
+    return;
+  }
+  if (info.isSymbolicLink()) return;
+  if (!info.isDirectory()) {
+    await chmod(path, 0o600).catch(() => {});
+    return;
+  }
+  await chmod(path, 0o700).catch(() => {});
+  for (const entry of await readdir(path).catch(() => [])) {
+    await makeTreeRemovable(join(path, entry));
+  }
+}
+
+async function removeFlowTree(path: string): Promise<void> {
+  await makeTreeRemovable(path);
+  await rm(path, { recursive: true, force: true });
 }
 
 export class FlowRuntimeError extends Error {
@@ -550,7 +581,7 @@ export async function prepareFlowRun(
     options.runtimeHooks?.onPrepared?.(prepared);
     return prepared;
   } catch (error) {
-    await rm(root, { recursive: true, force: true }).catch(() => {});
+    await removeFlowTree(root).catch(() => {});
     throw error;
   }
 }
@@ -659,8 +690,8 @@ export async function runFlowStage<TResult = unknown>(
     await broker.close().catch(() => {});
     await ipc.close().catch(() => {});
     if (spec.cleanupStage) {
-      await rm(stageRoot, { recursive: true, force: true }).catch(() => {});
-      await rm(stageTemp, { recursive: true, force: true }).catch(() => {});
+      await removeFlowTree(stageRoot).catch(() => {});
+      await removeFlowTree(stageTemp).catch(() => {});
     }
   }
 }
@@ -686,5 +717,5 @@ export async function publishFlowRun(
 }
 
 export async function disposeFlowRun(prepared: PreparedFlowRun): Promise<void> {
-  await rm(prepared.root, { recursive: true, force: true }).catch(() => {});
+  await removeFlowTree(prepared.root).catch(() => {});
 }

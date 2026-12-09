@@ -22,6 +22,7 @@ import { parseRepositorySettings } from "../src/flows/settings";
 import { createMockContext } from "./mockContext";
 import { RESULT_SOCKET_NAME } from "../base-action/src/runtime/result-ipc-contract";
 import type { PrAgentReviewSnapshot } from "../src/github/pr-agent-review";
+import { MAX_FINDING_CHARS } from "../src/shared/pr-review-limits";
 import type {
   ManagedAgentOutcome,
   RunManagedAgentOptions,
@@ -200,6 +201,9 @@ interface HarnessOptions {
   readonly routerFails?: boolean;
   readonly invalidRouterPlan?: boolean;
   readonly resumeCorrectness?: boolean;
+  readonly longCorrectnessBody?: boolean;
+  readonly warmRuntime?: boolean;
+  readonly cancelSpecialists?: boolean;
 }
 
 function harness(options: HarnessOptions = {}) {
@@ -297,6 +301,17 @@ function harness(options: HarnessOptions = {}) {
         readFileSync(join(context.source, "manifest.json"), "utf8"),
       );
     }
+    if (
+      options.cancelSpecialists === true &&
+      (id === "correctness" || id === "tests")
+    ) {
+      await new Promise<void>((resolveAbort) => {
+        request.signal.addEventListener("abort", () => resolveAbort(), {
+          once: true,
+        });
+      });
+      request.signal.throwIfAborted();
+    }
     const socket = hostIpcSocket(request);
     if (id === "router") {
       if (options.routerFails === true) throw new Error("router unavailable");
@@ -375,7 +390,9 @@ function harness(options: HarnessOptions = {}) {
         severity: "high",
         category: "correctness",
         title: "Return subtraction instead of addition",
-        body: "The changed return value computes the wrong result; token=ghp_123456789012345678901234567890123456",
+        body: options.longCorrectnessBody
+          ? "x".repeat(MAX_FINDING_CHARS)
+          : "The changed return value computes the wrong result; token=ghp_123456789012345678901234567890123456",
         evidence: ["src/sample.ts:3"],
         confidence: 0.95,
       };
@@ -496,7 +513,16 @@ function harness(options: HarnessOptions = {}) {
         tempRoot: temp,
         signal: new AbortController().signal,
         runtimeHooks: {
-          onPrepared: () => runtimeEvents.push("prepared"),
+          onPrepared: (prepared) => {
+            runtimeEvents.push("prepared");
+            if (options.warmRuntime === true) {
+              const bin = join(prepared.runtimeRoot, "runtime", "bin");
+              mkdirSync(bin, { recursive: true });
+              writeFileSync(join(bin, "node"), "#!/bin/sh\nexit 0\n", {
+                mode: 0o700,
+              });
+            }
+          },
           onStage: (stageId) => runtimeEvents.push(`stage:${stageId}`),
           onPublished: (outcome) =>
             runtimeEvents.push(`published:${outcome.status}`),
@@ -587,6 +613,18 @@ describe.skipIf(!linux)("pr-review-multi host pipeline", () => {
     );
     expect(fixture.writes).toHaveLength(1);
     expect(fixture.writes[0]?.commit_id).toBe("b".repeat(40));
+    const comments = fixture.writes[0]?.comments as Array<
+      Record<string, unknown>
+    >;
+    expect(comments).toHaveLength(1);
+    expect(comments[0]).toMatchObject({
+      path: "src/sample.ts",
+      line: 3,
+    });
+    expect(String(comments[0]?.body)).toContain(
+      "Return subtraction instead of addition",
+    );
+    expect(String(comments[0]?.body)).toContain("Evidence:");
     expect(JSON.stringify(fixture.writes[0])).not.toContain(
       "ghp_123456789012345678901234567890123456",
     );
@@ -596,7 +634,23 @@ describe.skipIf(!linux)("pr-review-multi host pipeline", () => {
       "tests",
       "judge",
     ]);
-    expect(existsSync(join(fixture.temp, "missing"))).toBe(false);
+    expect(readdirSync(fixture.temp)).toEqual([]);
+  }, 30_000);
+
+  test("bounds composed findings when a valid specialist body reaches the limit", async () => {
+    const fixture = harness({ longCorrectnessBody: true });
+    const result = await fixture.run();
+    expect(result.publicationStatus).toBe("published");
+    const comments = fixture.writes[0]?.comments as Array<
+      Record<string, unknown>
+    >;
+    expect(comments).toHaveLength(1);
+    expect(String(comments[0]?.body).length).toBeLessThanOrEqual(
+      MAX_FINDING_CHARS,
+    );
+    expect(String(comments[0]?.body)).toContain(
+      "Return subtraction instead of addition",
+    );
   }, 30_000);
 
   test("records deterministic Correctness plus Tests fallback when Router fails", async () => {
@@ -658,5 +712,23 @@ describe.skipIf(!linux)("pr-review-multi host pipeline", () => {
     expect((failure as PrReviewMultiFailure).name).toBe("PrReviewMultiFailure");
     expect(reviewRoot).not.toBe("");
     expect(existsSync(reviewRoot)).toBe(false);
+  }, 30_000);
+
+  test("cancels warm concurrent specialists on timeout and cleans frozen Context", async () => {
+    const fixture = harness({
+      warmRuntime: true,
+      cancelSpecialists: true,
+    });
+    const failure = await fixture
+      .run({ stageTimeoutMs: 25 })
+      .catch((error) => error);
+    expect((failure as PrReviewMultiFailure).name).toBe("PrReviewMultiFailure");
+    expect(fixture.calls).toEqual(["router", "correctness", "tests"]);
+    expect(
+      fixture.shares
+        .filter((share) => share.stage !== "router")
+        .map((share) => share.reuseRuntime),
+    ).toEqual([true, true]);
+    expect(readdirSync(fixture.temp)).toEqual([]);
   }, 30_000);
 });

@@ -4,6 +4,8 @@
 
 `pr-review-multi` is a fixed Host-owned pipeline rather than a native-subagent flow: Router, one or two independent specialists, deterministic Normalizer, and Judge share one immutable snapshot but never share a Result MCP socket, HOME, temporary directory, or diagnostics. The Judge reads Host-validated candidates from the internal read-only `/agent/context` mount. The public `FlowConfig.scope` remains limited to `head`, `base`, `diff`, and `worktree`.
 
+The checked-in repository workflows intentionally remain on `flow_id: pr-review` until the merged Action revision is selected by a post-merge pin uplift. This keeps the implementation PR compatible with its reviewed ancestor Action pin.
+
 The tables and examples below are generated from the runtime Zod schemas, field metadata, registration catalog, checked-in flow YAML, and repository-input constructor. Run `bun run docs:generate` after changing any of those sources.
 
 ## Flow registry

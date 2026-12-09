@@ -27,7 +27,7 @@ The generated row below documents the legacy-only compatibility input used by th
 
 <!-- END GENERATED: managed-pr-context-action-mapping -->
 
-The repository workflows set `flow_id` to `comment` for ordinary `@agent` Issue and PR comments, `pr-review-multi` for automatic reviews and explicit `@agent review-pr` requests, and keep `pr-review` as the single-stage compatibility flow. `prompt` remains the independent reusable-task path. Actor authorization is an internal invariant. The first composite step requires GitHub actor ID `147187107` and requires the triggering actor to match the initial actor before any setup or secret exposure. Other users, bots, GitHub Apps, and reruns by another actor fail closed.
+The repository workflows currently set `flow_id` to `comment` for ordinary `@agent` Issue and PR comments and to `pr-review` for automatic reviews. The internal `pr-review-multi` flow and executable `@agent review-pr` selector are implemented, but workflow activation and Action-pin uplift are deferred to a post-merge follow-up so reviewed ancestor pins remain valid. `prompt` remains the independent reusable-task path. Actor authorization is an internal invariant. The first composite step requires GitHub actor ID `147187107` and requires the triggering actor to match the initial actor before any setup or secret exposure. Other users, bots, GitHub Apps, and reruns by another actor fail closed.
 
 <!-- BEGIN GENERATED: diagnostic-action-mapping -->
 
@@ -52,7 +52,7 @@ The host materializes read-only head and diff scopes. `base` is supported by the
 
 ### `pr-review-multi`
 
-The automatic review and explicit `@agent review-pr` path uses one immutable PR snapshot for a Router, one or two selected specialists, a Host Normalizer, and a Judge. Each stage is a separate read-only managed run with its own Result MCP socket, draft, contract, authorizer, HOME, temporary directory, and diagnostics. Router failure or an invalid plan records a degraded run and falls back to Correctness plus Tests.
+The post-merge automatic review and explicit `@agent review-pr` path uses one immutable PR snapshot for a Router, one or two selected specialists, a Host Normalizer, and a Judge. Each stage is a separate read-only managed run with its own Result MCP socket, draft, contract, authorizer, HOME, temporary directory, and diagnostics. Router failure or an invalid plan records a degraded run and falls back to Correctness plus Tests.
 
 Specialists submit `review-candidates@1`; the Host validates paths and RIGHT-side diff lines, deduplicates candidates, and writes bounded StageArtifacts under `/agent/context`. The Judge reads `manifest.json` and candidate files itself, emits `review-judge-report@1`, and may only adjudicate existing candidates. The Host maps accepted candidates to the existing `pr-review-report@1` contract and publishes one freshness-checked `COMMENT` review. Native subagents are not used for orchestration in this flow.
 

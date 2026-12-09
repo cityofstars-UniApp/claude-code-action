@@ -20,6 +20,7 @@ import {
   selectedFlowId,
   selectedManagedBackend,
   selectedManagedPrContext,
+  selectedPrMentionFlowId,
   type RunDependencies,
 } from "../src/entrypoints/run";
 import type { Octokits } from "../src/github/api/client";
@@ -128,6 +129,19 @@ test("selects only the registered declarative flow IDs", () => {
   );
   expect(() => selectedFlowId({ INPUT_FLOW_ID: "workflow" })).toThrow(
     "flow_id must be comment or pr-review or pr-review-multi",
+  );
+});
+test("selects the PR mention flow from executable body cases", () => {
+  expect(selectedPrMentionFlowId("@agent review-pr")).toBe("pr-review-multi");
+  expect(selectedPrMentionFlowId("@agent /review-pr please review")).toBe(
+    "pr-review-multi",
+  );
+  expect(selectedPrMentionFlowId("@agent REVIEW-PR")).toBe("pr-review-multi");
+  expect(selectedPrMentionFlowId("@agent explain this pull request")).toBe(
+    "comment",
+  );
+  expect(selectedPrMentionFlowId("ordinary review-pr discussion")).toBe(
+    "comment",
   );
 });
 test("declarative flows use their own trigger paths", () => {

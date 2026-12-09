@@ -53,7 +53,7 @@ test("PR automatic review is opened-only and publishes diagnostics on failure", 
     const action = workflow.jobs?.review?.steps?.find(
       (step) => step.id === backend,
     );
-    expect(action?.with?.flow_id).toBe("pr-review-multi");
+    expect(action?.with?.flow_id).toBe("pr-review");
     expect(action?.with?.diagnostic_mode).toBe(
       "${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}",
     );
@@ -70,7 +70,7 @@ test("PR mention publishes diagnostics on failure", () => {
     const action = workflow.jobs?.["pr-mention"]?.steps?.find(
       (step) => step.id === backend,
     );
-    expect(action?.with?.flow_id).toBe("${{ steps.select.outputs.flow_id }}");
+    expect(action?.with?.flow_id).toBe("comment");
     expect(action?.with?.trigger_phrase).toBe("@agent");
     expect(action?.with?.diagnostic_mode).toBe(
       "${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}",
@@ -79,20 +79,6 @@ test("PR mention publishes diagnostics on failure", () => {
       "${{ vars.AGENT_TIMEOUT_SECONDS }}",
     );
   }
-});
-
-test("PR mention routes explicit review-pr requests to the multi-review flow", () => {
-  const workflow = read("claude.yml");
-  const select = workflow.jobs?.["pr-mention"]?.steps?.find(
-    (step) => step.id === "select",
-  );
-  expect(select?.env).toMatchObject({
-    COMMENT_BODY:
-      "${{ github.event.comment.body || github.event.review.body || '' }}",
-  });
-  expect(select?.run).toContain("pr-review-multi");
-  expect(select?.run).toContain("flow_id=comment");
-  expect(select?.run).toContain("review-pr");
 });
 
 test("pins every repository Action call to one full commit", () => {

@@ -302,6 +302,14 @@ export function selectedFlowId(
   throw new Error(`flow_id must be ${FLOW_IDS.join(" or ")}`);
 }
 
+export function selectedPrMentionFlowId(
+  body: string,
+): "comment" | "pr-review-multi" {
+  return /(?:^|\s)@agent\s+\/?review-pr(?:\s|$)/i.test(body)
+    ? "pr-review-multi"
+    : "comment";
+}
+
 export function selectedManagedBackend(
   inputs: Readonly<Record<string, string | undefined>>,
 ): "claude" | "codex" | "codebuddy" {
