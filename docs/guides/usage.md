@@ -1,6 +1,6 @@
 # Usage
 
-This fork runs managed Claude, Codex, and CodeBuddy on GitHub-hosted, egress-firewall runners. Start with the [configuration checklist](configuration.md#what-to-configure). Deterministic local and Linux checks cover the current declarative flows, scope and mount handling, Result MCP behavior, and generated documentation. Hosted acceptance for the current `comment` and `pr-review-multi` flows remains pending in Issue #6; older delegation, gateway, diff, and repository-context runs are component evidence only. See [Verification status](../README.md#verification-status).
+This fork runs managed Claude, Codex, and CodeBuddy on GitHub-hosted, egress-firewall runners. Start with the [configuration checklist](configuration.md#what-to-configure). Deterministic local and Linux checks cover the current declarative flows, scope and mount handling, Result MCP behavior, and generated documentation. Hosted acceptance covers the current `comment` flow and both Codex `pr-review-multi` entry points; older delegation, gateway, diff, and repository-context runs are component evidence only. See [Verification status](../README.md#verification-status).
 
 The repository trigger is `@agent`. `agent_backend` defaults to `codex`. The root Action, repository workflows, PR mentions, automatic reviews, and reusable tasks all use the managed runner; there is no direct-provider fallback.
 
