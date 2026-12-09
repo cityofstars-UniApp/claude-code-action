@@ -75,7 +75,13 @@ import {
 import type { AgentRunOutcome } from "../../base-action/src/contracts";
 import { FlowRunFailure, runFlow } from "../flows/run-flow";
 import { parseRepositorySettings } from "../flows/settings";
-import { FLOW_IDS, flowIdSchema, type FlowId } from "../flows/schema";
+import {
+  AGENT_BACKENDS,
+  FLOW_IDS,
+  agentBackendSchema,
+  flowIdSchema,
+  type FlowId,
+} from "../flows/schema";
 import {
   AgentRunCancelledError,
   agentContractErrorText,
@@ -257,23 +263,20 @@ const CREDENTIAL_ENV_NAMES: readonly string[] = [
   "CODEBUDDY_API_KEY",
 ];
 
-const KNOWN_AGENT_BACKEND_NAMES: ReadonlySet<string> = new Set([
-  "claude",
-  "codex",
-  "codebuddy",
-]);
-
 function assertRoutableAgentBackend(
   inputs: Readonly<Record<string, string | undefined>>,
 ): void {
   const requested = readActionInput(inputs, "agent_backend")
     .value?.trim()
     .toLowerCase();
-  if (requested === undefined || KNOWN_AGENT_BACKEND_NAMES.has(requested)) {
+  if (
+    requested === undefined ||
+    agentBackendSchema.safeParse(requested).success
+  ) {
     return;
   }
   throw new Error(
-    `INVALID_INPUT: Unknown agent_backend value; expected one of ${[...KNOWN_AGENT_BACKEND_NAMES].join(", ")}`,
+    `INVALID_INPUT: Unknown agent_backend value; expected one of ${AGENT_BACKENDS.join(", ")}`,
   );
 }
 
@@ -316,9 +319,8 @@ export function selectedManagedBackend(
   const value =
     readActionInput(inputs, "agent_backend").value?.trim().toLowerCase() ??
     "codex";
-  if (value === "claude" || value === "codex" || value === "codebuddy") {
-    return value;
-  }
+  const parsed = agentBackendSchema.safeParse(value);
+  if (parsed.success) return parsed.data;
   throw new Error("INVALID_INPUT: agent_backend is not routable");
 }
 

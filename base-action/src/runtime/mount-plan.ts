@@ -10,7 +10,7 @@ import {
   RESULT_IPC_MOUNT_TARGET,
   RESULT_IPC_SCOPE,
 } from "./result-ipc-contract";
-import { CONTEXT_MOUNT_SCOPE } from "./context-mount";
+import { CONTEXT_MOUNT_SCOPE, CONTEXT_MOUNT_TARGET } from "./context-mount";
 import {
   isProtectedMountPath,
   mountProtectedPaths,
@@ -262,7 +262,7 @@ export function resolveMountPlan(
   if (
     !targets.includes(cwdTarget) ||
     cwdTarget === RESULT_IPC_MOUNT_TARGET ||
-    cwdTarget === "/agent/context"
+    cwdTarget === CONTEXT_MOUNT_TARGET
   )
     invalidMountPlan();
 

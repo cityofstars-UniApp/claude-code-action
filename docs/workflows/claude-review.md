@@ -36,6 +36,8 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 The job-level condition restricts automatic review to GitHub actor ID `147187107` (`Cityofstarso-O`), the same triggering actor, and same-repository pull requests. Other actors, reruns by another actor, and fork PRs stop before runner allocation. The runner uses the enforced egress policy in [`.github/egress-firewall.yaml`](../../.github/egress-firewall.yaml).
 
+The checked-in workflow intentionally remains on single-stage `flow_id: pr-review` against its reviewed Action pin. The internal `pr-review-multi` pipeline and executable review selector are implemented in this Action revision, but routing the workflow to them requires the post-merge Action-pin uplift described in [Root Action](../actions/root-action.md#declarative-flows).
+
 ## Configuration and execution
 
 1. Select the backend with AGENT_BACKEND. An empty value selects codex.

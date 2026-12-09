@@ -43,6 +43,8 @@ Host Publisher
 
 ## 2. 现有模型与限制
 
+> 本节记录实现前的基线。Phase 1 已将 `runFlow` 拆为共享的 `prepareFlowRun`、`runFlowStage` 和 `publishFlowRun`；下面的限制描述保留为迁移背景。
+
 当前 flow 模型由 [`schema.ts`](../src/flows/schema.ts) 描述，一个 flow 配置包含：
 
 ```text

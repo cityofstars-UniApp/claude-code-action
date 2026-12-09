@@ -21,6 +21,7 @@ import {
   CONTEXT_MOUNT_SCOPE,
   CONTEXT_MOUNT_TARGET,
 } from "../../base-action/src/runtime/context-mount";
+import { RESULT_SOCKET_TARGET } from "../../base-action/src/runtime/result-ipc-contract";
 import { ResultDraft, type ResultDraftEntry } from "../mcp/result-draft";
 import type { ResultContract } from "../mcp/result-contracts";
 import type { PrReviewReportResult } from "../mcp/result-contracts";
@@ -46,6 +47,7 @@ import {
   REVIEW_SPECIALIST_ROLES,
   reviewCandidatesContract,
   reviewJudgeReportContract,
+  reviewLineRangeIsVisible,
   reviewPlanContract,
   type ReviewCandidatesResult,
   type ReviewJudgeCandidate,
@@ -230,7 +232,6 @@ function diffStats(snapshot: PrAgentReviewSnapshot) {
       status: file.status,
       additions: fileAdditions,
       deletions: fileDeletions,
-      lineRanges: file.lineRanges,
     };
   });
   return Object.freeze({
@@ -241,9 +242,34 @@ function diffStats(snapshot: PrAgentReviewSnapshot) {
   });
 }
 
-function reviewMetadata(snapshot: PrAgentReviewSnapshot) {
+type ReviewMetadata = Readonly<{
+  repository: string;
+  number: number;
+  baseSha: string;
+  headSha: string;
+  changedFiles: readonly {
+    path: string;
+    previousPath: string | null;
+    status: string;
+    additions: number;
+    deletions: number;
+  }[];
+  additions: number;
+  deletions: number;
+  totalChangedLines: number;
+  diffBytes: number;
+}>;
+
+const reviewMetadataCache = new WeakMap<
+  PrAgentReviewSnapshot,
+  ReviewMetadata
+>();
+
+function reviewMetadata(snapshot: PrAgentReviewSnapshot): ReviewMetadata {
+  const cached = reviewMetadataCache.get(snapshot);
+  if (cached !== undefined) return cached;
   const stats = diffStats(snapshot);
-  return {
+  const metadata = Object.freeze({
     repository: snapshot.repository.fullName,
     number: snapshot.number,
     baseSha: snapshot.baseSha,
@@ -253,7 +279,9 @@ function reviewMetadata(snapshot: PrAgentReviewSnapshot) {
     deletions: stats.deletions,
     totalChangedLines: stats.totalChangedLines,
     diffBytes: snapshot.diffBytes,
-  };
+  });
+  reviewMetadataCache.set(snapshot, metadata);
+  return metadata;
 }
 
 function promptHeader(input: {
@@ -282,12 +310,15 @@ function promptHeader(input: {
   ].join("\n");
 }
 
-function routerPrompt(snapshot: PrAgentReviewSnapshot, base: string): string {
-  const metadata = reviewMetadata(snapshot);
+function routerPrompt(
+  snapshot: PrAgentReviewSnapshot,
+  base: string,
+  metadata: ReviewMetadata,
+): string {
   return `${base.trim()}\n\n---\n\n${promptHeader({
     stageId: "router",
     snapshot,
-    resultSocket: "/agent/ipc/result.sock",
+    resultSocket: RESULT_SOCKET_TARGET,
     includeDiff: true,
     includeContext: false,
   })}\n\nRouter input JSON:\n${JSON.stringify(
@@ -319,15 +350,16 @@ function specialistPrompt(input: {
   readonly role: ReviewSpecialistRole;
   readonly snapshot: PrAgentReviewSnapshot;
   readonly base: string;
+  readonly metadata: ReviewMetadata;
 }): string {
   return `${input.base.trim()}\n\n---\n\n${promptHeader({
     stageId: input.role,
     snapshot: input.snapshot,
-    resultSocket: "/agent/ipc/result.sock",
+    resultSocket: RESULT_SOCKET_TARGET,
     includeDiff: true,
     includeContext: false,
   })}\n\nReview metadata JSON:\n${JSON.stringify(
-    reviewMetadata(input.snapshot),
+    input.metadata,
     null,
     2,
   )}\n\nSubmit exactly one summary item and zero to eight finding items through the Result MCP. The finding category must be ${JSON.stringify(
@@ -362,7 +394,7 @@ function judgePrompt(input: {
   return `${input.base.trim()}\n\n---\n\n${promptHeader({
     stageId: "judge",
     snapshot: input.snapshot,
-    resultSocket: "/agent/ipc/result.sock",
+    resultSocket: RESULT_SOCKET_TARGET,
     includeDiff: true,
     includeContext: true,
   })}\n\nRead ${CONTEXT_MOUNT_TARGET}/manifest.json first. These are the only approved context files:\n${input.contextFiles
@@ -376,11 +408,8 @@ async function readPrompt(root: string, relativePath: string): Promise<string> {
   return await readFile(actionPath(root, relativePath), "utf8");
 }
 
-function writeJson(path: string, value: unknown): Promise<void> {
-  return writeFile(path, `${JSON.stringify(value, null, 2)}\n`, {
-    flag: "wx",
-    mode: 0o600,
-  });
+function serializeJson(value: unknown): string {
+  return `${JSON.stringify(value, null, 2)}\n`;
 }
 
 async function freezeDirectory(path: string): Promise<void> {
@@ -559,18 +588,11 @@ function fallbackPlan(reason: string): ReviewPlan {
 }
 
 function validateRouterPlan(plan: ReviewPlan): readonly ReviewPlanRole[] {
-  if (plan.decision !== "run" || !plan.judgeRequired) {
-    throw new Error("Router must run a Judge-backed non-skipped review");
+  if (plan.decision !== "run") {
+    throw new Error("The multi-review pipeline does not support skipped plans");
   }
-  if (plan.roles.length < 1 || plan.roles.length > 2) {
-    throw new Error("Router must select one or two specialists");
-  }
-  const seen = new Set<ReviewSpecialistRole>();
-  for (const selected of plan.roles) {
-    if (seen.has(selected.role)) {
-      throw new Error(`Router selected ${selected.role} more than once`);
-    }
-    seen.add(selected.role);
+  if (plan.roles.length === 0) {
+    throw new Error("Router must select at least one specialist");
   }
   return plan.roles;
 }
@@ -602,6 +624,7 @@ async function runRouter(
   prepared: PreparedFlowRun,
   basePrompt: string,
   reuseRuntime: boolean,
+  metadata: ReviewMetadata,
 ): Promise<RouterDecision> {
   const signal = stageSignal(
     prepared.signal,
@@ -612,7 +635,11 @@ async function runRouter(
     stage = await runResultStage<unknown, ReviewPlan>(prepared, {
       stageId: "router",
       role: null,
-      prompt: routerPrompt(requiredReviewSnapshot(prepared), basePrompt),
+      prompt: routerPrompt(
+        requiredReviewSnapshot(prepared),
+        basePrompt,
+        metadata,
+      ),
       contract: reviewPlanContract as ResultContract<
         unknown,
         ReviewPlan,
@@ -689,7 +716,7 @@ function normalizeSpecialistStage(
     const ranges = diffContext.diffLineIndex.get(finding.path);
     if (
       ranges === undefined ||
-      !rangesContainAny(ranges, finding.line, finding.lineEnd)
+      !reviewLineRangeIsVisible(ranges, finding.line, finding.lineEnd)
     ) {
       throw new Error(
         `${role} finding ${finding.path}:${finding.line} is not a RIGHT-side diff line`,
@@ -720,14 +747,6 @@ function normalizeSpecialistStage(
     outcome: stage.outcome,
     resumeCount: stage.resumeCount,
   });
-}
-
-function rangesContainAny(
-  ranges: readonly { readonly start: number; readonly end: number }[],
-  line: number,
-  lineEnd: number,
-): boolean {
-  return ranges.some((range) => line >= range.start && lineEnd <= range.end);
 }
 
 function candidateKey(candidate: ReviewJudgeCandidate): string {
@@ -797,6 +816,7 @@ async function runSpecialists(
   selected: readonly ReviewPlanRole[],
   prompts: Readonly<Record<ReviewSpecialistRole, string>>,
   runtimeReady: boolean,
+  metadata: ReviewMetadata,
 ): Promise<readonly NormalizedSpecialistResult[]> {
   const runOne = async (
     role: ReviewSpecialistRole,
@@ -820,6 +840,7 @@ async function runSpecialists(
           role,
           snapshot,
           base: prompts[role],
+          metadata,
         }),
         contract: reviewCandidatesContract as ResultContract<
           unknown,
@@ -958,15 +979,22 @@ async function writeContextBundle(input: {
   };
   const all = [...files, { relativePath: "manifest.json", value: manifest }];
   let totalBytes = 0;
-  for (const file of all) {
-    const contents = `${JSON.stringify(file.value, null, 2)}\n`;
+  const serialized = all.map((file) => ({
+    relativePath: file.relativePath,
+    contents: serializeJson(file.value),
+  }));
+  for (const file of serialized) {
+    const contents = file.contents;
     totalBytes += Buffer.byteLength(contents, "utf8");
     if (totalBytes > MAX_CONTEXT_BYTES) {
       throw new Error(
         `Review context exceeds the ${MAX_CONTEXT_BYTES}-byte limit`,
       );
     }
-    await writeJson(join(input.root, file.relativePath), file.value);
+    await writeFile(join(input.root, file.relativePath), contents, {
+      flag: "wx",
+      mode: 0o600,
+    });
   }
   await freezeContextTree(input.root);
   return Object.freeze({
@@ -1180,8 +1208,9 @@ export async function runPrReviewMulti(
           >,
       ),
     ]);
+    const metadata = reviewMetadata(requiredReviewSnapshot(prepared));
 
-    const router = await runRouter(prepared, routerBase, false);
+    const router = await runRouter(prepared, routerBase, false, metadata);
     latestOutcome = router.outcome;
     if (router.outcome !== undefined) {
       stageSnapshots.push({
@@ -1200,6 +1229,7 @@ export async function runPrReviewMulti(
       router.plan.roles,
       specialistBases,
       runtimeReady,
+      metadata,
     );
     for (const specialist of specialists) {
       stageSnapshots.push({
