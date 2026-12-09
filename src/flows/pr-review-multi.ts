@@ -44,6 +44,8 @@ import {
 } from "./flow-runtime";
 import { buildReviewDiffContext } from "./review-diff-context";
 import {
+  MAX_CANDIDATES_PER_SPECIALIST,
+  MAX_JUDGE_CANDIDATES,
   REVIEW_SPECIALIST_ROLES,
   reviewCandidatesContract,
   reviewJudgeReportContract,
@@ -58,9 +60,7 @@ import {
 } from "./review-stage-contracts";
 
 const REVIEW_STAGE_TIMEOUT_MS = 10 * 60 * 1000;
-const MAX_CANDIDATES_PER_SPECIALIST = 8;
-const MAX_JUDGE_CANDIDATES = 24;
-const MAX_CONTEXT_BYTES = 512 * 1024;
+const MAX_CONTEXT_BYTES = 1024 * 1024;
 const RESULT_RESUME_PROMPT = [
   "Continue the previous managed-agent session for this review stage.",
   "The host did not accept a result because the validated draft is incomplete or invalid.",

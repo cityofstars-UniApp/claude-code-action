@@ -209,6 +209,8 @@ interface HarnessOptions {
   readonly warmRuntime?: boolean;
   readonly cancelSpecialists?: boolean;
   readonly routerRoles?: readonly ReviewSpecialistRole[];
+  readonly findingsPerSpecialist?: number;
+  readonly acceptOnlyFirstCandidate?: boolean;
 }
 
 function harness(options: HarnessOptions = {}) {
@@ -239,6 +241,7 @@ function harness(options: HarnessOptions = {}) {
   const writes: Array<Record<string, unknown>> = [];
   const contexts: string[] = [];
   const resumeCounts = new Map<string, number>();
+  let judgeCandidateCount: number | undefined;
   const source = snapshot();
   const originalFiles = source.files;
   const sourceFilesReads = { value: 0 };
@@ -398,7 +401,7 @@ function harness(options: HarnessOptions = {}) {
         evidence: ["src/sample.ts:3"],
         confidence: 0.95,
       };
-      const findings = [
+      const findings: Array<{ requestId: string; item: unknown }> = [
         {
           requestId: "correctness-summary",
           item: {
@@ -422,7 +425,7 @@ function harness(options: HarnessOptions = {}) {
       return outcome(id);
     }
     if (id === "tests") {
-      await submitItems(socket, [
+      const items: Array<{ requestId: string; item: unknown }> = [
         {
           requestId: "tests-summary",
           item: {
@@ -430,14 +433,37 @@ function harness(options: HarnessOptions = {}) {
             summary: "No regression test catches the arithmetic change.",
           },
         },
-      ]);
+      ];
+      for (
+        let index = 0;
+        index < (options.findingsPerSpecialist ?? 0);
+        index += 1
+      ) {
+        items.push({
+          requestId: `tests-finding-${index + 1}`,
+          item: {
+            kind: "finding",
+            path: "src/sample.ts",
+            line: 3,
+            lineEnd: 3,
+            severity: "low",
+            category: "tests",
+            title: `Tests finding ${index + 1}`,
+            body: `Concrete test gap ${index + 1}.`,
+            evidence: ["src/sample.ts:3"],
+            confidence: 0.7,
+          },
+        });
+      }
+      await submitItems(socket, items);
       return outcome(id);
     }
     if (
       id !== "judge" &&
       REVIEW_SPECIALIST_ROLES.includes(id as ReviewSpecialistRole)
     ) {
-      await submitItems(socket, [
+      const role = id as ReviewSpecialistRole;
+      const items: Array<{ requestId: string; item: unknown }> = [
         {
           requestId: `${id}-summary`,
           item: {
@@ -445,7 +471,29 @@ function harness(options: HarnessOptions = {}) {
             summary: `${id} review completed.`,
           },
         },
-      ]);
+      ];
+      for (
+        let index = 0;
+        index < (options.findingsPerSpecialist ?? 0);
+        index += 1
+      ) {
+        items.push({
+          requestId: `${id}-finding-${index + 1}`,
+          item: {
+            kind: "finding",
+            path: "src/sample.ts",
+            line: 3,
+            lineEnd: 3,
+            severity: "low",
+            category: role,
+            title: `${id} finding ${index + 1}`,
+            body: `Concrete ${role} issue ${index + 1}.`,
+            evidence: ["src/sample.ts:3"],
+            confidence: 0.7,
+          },
+        });
+      }
+      await submitItems(socket, items);
       return outcome(id);
     }
     if (id === "judge") {
@@ -461,6 +509,13 @@ function harness(options: HarnessOptions = {}) {
         evidence: string[];
         confidence: number;
       }>;
+      judgeCandidateCount = candidates.length;
+      const acceptedCandidates = options.acceptOnlyFirstCandidate
+        ? candidates.slice(0, 1)
+        : candidates;
+      const rejectedCandidates = options.acceptOnlyFirstCandidate
+        ? candidates.slice(1)
+        : [];
       await submitItems(socket, [
         {
           requestId: "judge-report",
@@ -469,7 +524,7 @@ function harness(options: HarnessOptions = {}) {
             report: {
               version: 1,
               summary: "One validated correctness defect remains.",
-              accepted: candidates.map((candidate) => ({
+              accepted: acceptedCandidates.map((candidate) => ({
                 candidateIds: [candidate.candidateId],
                 path: candidate.path,
                 line: candidate.line,
@@ -481,7 +536,12 @@ function harness(options: HarnessOptions = {}) {
                 evidence: candidate.evidence,
                 confidence: candidate.confidence,
               })),
-              rejected: [],
+              rejected: rejectedCandidates.map((candidate) => ({
+                candidateId: candidate.candidateId,
+                reason: "low_impact",
+                detail:
+                  "Fixture rejects extra candidates to keep publication bounded.",
+              })),
               coverage: {
                 degraded: options.routerFails === true,
                 missingRoles: [],
@@ -508,6 +568,9 @@ function harness(options: HarnessOptions = {}) {
     runtimeEvents,
     sourceFilesReads,
     temp,
+    get judgeCandidateCount() {
+      return judgeCandidateCount;
+    },
     async run(overrides: Partial<Parameters<typeof runPrReviewMulti>[0]> = {}) {
       return await runPrReviewMulti({
         root: resolve(import.meta.dir, ".."),
@@ -627,6 +690,8 @@ describe.skipIf(!linux)("pr-review-multi host pipeline", () => {
     expect(fixture.prompts.router).not.toContain("return a - b");
     expect(fixture.prompts.router).not.toContain("maxSpecialists");
     expect(fixture.prompts.router).not.toContain("at most two");
+    expect(fixture.prompts.router).not.toContain("Do not select all seven");
+    expect(fixture.prompts.router).not.toContain("\\n");
     expect(fixture.prompts.router).not.toContain('"lineRanges"');
     expect(fixture.prompts.correctness).not.toContain('"lineRanges"');
     expect(fixture.prompts.judge).toContain("/agent/context/manifest.json");
@@ -676,8 +741,12 @@ describe.skipIf(!linux)("pr-review-multi host pipeline", () => {
     );
   }, 30_000);
 
-  test("runs every specialist selected by Router without a fixed cap", async () => {
-    const fixture = harness({ routerRoles: REVIEW_SPECIALIST_ROLES });
+  test("runs all selected specialists and exceeds the former 24-candidate budget", async () => {
+    const fixture = harness({
+      routerRoles: REVIEW_SPECIALIST_ROLES,
+      findingsPerSpecialist: 4,
+      acceptOnlyFirstCandidate: true,
+    });
     const result = await fixture.run();
     expect(result.publicationStatus).toBe("published");
     expect(fixture.calls).toHaveLength(REVIEW_SPECIALIST_ROLES.length + 2);
@@ -686,6 +755,9 @@ describe.skipIf(!linux)("pr-review-multi host pipeline", () => {
     for (const role of REVIEW_SPECIALIST_ROLES) {
       expect(fixture.calls).toContain(role);
     }
+    expect(fixture.judgeCandidateCount).toBe(25);
+    expect(fixture.writes).toHaveLength(1);
+    expect(fixture.writes[0]?.comments).toHaveLength(1);
   }, 30_000);
 
   test("records deterministic Correctness plus Tests fallback when Router fails", async () => {
@@ -755,7 +827,7 @@ describe.skipIf(!linux)("pr-review-multi host pipeline", () => {
       cancelSpecialists: true,
     });
     const failure = await fixture
-      .run({ stageTimeoutMs: 25 })
+      .run({ stageTimeoutMs: 150 })
       .catch((error) => error);
     expect((failure as PrReviewMultiFailure).name).toBe("PrReviewMultiFailure");
     expect(fixture.calls[0]).toBe("router");

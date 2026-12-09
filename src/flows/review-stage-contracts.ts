@@ -54,6 +54,9 @@ export type ReviewRejectionReason = (typeof REVIEW_REJECTION_REASONS)[number];
 export const REVIEW_PLAN_CONTRACT_ID = "review-plan@1";
 export const REVIEW_CANDIDATES_CONTRACT_ID = "review-candidates@1";
 export const REVIEW_JUDGE_REPORT_CONTRACT_ID = "review-judge-report@1";
+export const MAX_CANDIDATES_PER_SPECIALIST = 8;
+export const MAX_JUDGE_CANDIDATES =
+  REVIEW_SPECIALIST_ROLES.length * MAX_CANDIDATES_PER_SPECIALIST;
 
 /** The contract and Host Normalizer share this exact RIGHT-side range check. */
 export function reviewLineRangeIsVisible(
@@ -251,7 +254,10 @@ const reviewCandidateItemSchema = z.discriminatedUnion("kind", [
 
 const reviewJudgeAcceptedSchema = z
   .object({
-    candidateIds: z.array(z.string().min(1).max(64)).min(1).max(24),
+    candidateIds: z
+      .array(z.string().min(1).max(64))
+      .min(1)
+      .max(MAX_JUDGE_CANDIDATES),
     path: z.string().min(1),
     line: positiveLineSchema,
     lineEnd: positiveLineSchema,
@@ -279,8 +285,8 @@ const reviewJudgeReportItemSchema = z
       .object({
         version: z.literal(1),
         summary: z.string().min(1).max(MAX_SUMMARY_CHARS),
-        accepted: z.array(reviewJudgeAcceptedSchema).max(24),
-        rejected: z.array(reviewJudgeRejectedSchema).max(24),
+        accepted: z.array(reviewJudgeAcceptedSchema).max(MAX_JUDGE_CANDIDATES),
+        rejected: z.array(reviewJudgeRejectedSchema).max(MAX_JUDGE_CANDIDATES),
         coverage: z
           .object({
             degraded: z.boolean(),
