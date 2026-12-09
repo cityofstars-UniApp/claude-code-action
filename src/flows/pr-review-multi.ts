@@ -59,7 +59,7 @@ import {
   type ReviewSpecialistRole,
 } from "./review-stage-contracts";
 
-const REVIEW_STAGE_TIMEOUT_MS = 10 * 60 * 1000;
+const REVIEW_STAGE_TIMEOUT_MS = 15 * 60 * 1000;
 const MAX_CONTEXT_BYTES = 1024 * 1024;
 const RESULT_RESUME_PROMPT = [
   "Continue the previous managed-agent session for this review stage.",

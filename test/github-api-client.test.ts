@@ -12,8 +12,10 @@ test("production client uses @actions/github without overriding proxy transport"
     graphqlDefaults = options;
     return graphqlClient;
   };
+  const issues = { get: () => Promise.resolve() };
   const actionsOctokit = {
     graphql: graphqlClient,
+    rest: { issues },
   };
 
   const result = createOctokit("test-token", {
@@ -29,4 +31,5 @@ test("production client uses @actions/github without overriding proxy transport"
   expect(capturedOptions?.request).toBeUndefined();
   expect(graphqlDefaults).toEqual({ baseUrl: "https://api.github.com" });
   expect(result.rest).toBe(actionsOctokit as never);
+  expect(result.rest.issues).toBe(issues as never);
 });
