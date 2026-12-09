@@ -159,6 +159,7 @@ jobs:
         shell: bash
         env:
           AGENT_BACKEND: ${{ vars.AGENT_BACKEND }}
+          COMMENT_BODY: ${{ github.event.comment.body || github.event.review.body || '' }}
         run: |
           set -euo pipefail
           backend="${AGENT_BACKEND:-codex}"
@@ -170,6 +171,12 @@ jobs:
               ;;
           esac
           echo "backend=${backend}" >> "$GITHUB_OUTPUT"
+          shopt -s nocasematch
+          if [[ "$COMMENT_BODY" =~ (^|[[:space:]])@agent[[:space:]]+/?(review-pr)([[:space:]]|$) ]]; then
+            echo "is_review_command=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_review_command=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Checkout the default branch
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -180,7 +187,7 @@ jobs:
 
       - name: Run Claude Code
         id: claude
-        if: steps.select.outputs.backend == 'claude'
+        if: steps.select.outputs.is_review_command != 'true' && steps.select.outputs.backend == 'claude'
         uses: cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc
         with:
           flow_id: comment
@@ -195,7 +202,7 @@ jobs:
 
       - name: Run Codex
         id: codex
-        if: steps.select.outputs.backend == 'codex'
+        if: steps.select.outputs.is_review_command != 'true' && steps.select.outputs.backend == 'codex'
         uses: cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc
         with:
           flow_id: comment
@@ -210,7 +217,7 @@ jobs:
 
       - name: Run CodeBuddy
         id: codebuddy
-        if: steps.select.outputs.backend == 'codebuddy'
+        if: steps.select.outputs.is_review_command != 'true' && steps.select.outputs.backend == 'codebuddy'
         uses: cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc
         with:
           flow_id: comment

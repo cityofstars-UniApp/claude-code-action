@@ -20,7 +20,7 @@ const parse = (path: string): Workflow =>
 const reusable = parse(".github/workflows/agent-run.yml");
 const caller = parse("examples/agent-run.yml");
 const claude = parse(".github/workflows/claude.yml");
-const review = parse(".github/workflows/claude-review.yml");
+const review = parse(".github/workflows/pr-review-multi.yml");
 
 const reusableInputs = reusable.on?.workflow_call?.inputs ?? {};
 const reusableSecrets = reusable.on?.workflow_call?.secrets ?? {};
@@ -110,8 +110,10 @@ describe("repository Agent entry points", () => {
   });
 
   test("PR review uses the read-only managed path", () => {
-    const steps = (review.jobs?.review?.steps ?? []) as Step[];
-    const agents = steps.filter((step) => step.with?.flow_id === "pr-review");
+    const steps = (review.jobs?.["review-opened"]?.steps ?? []) as Step[];
+    const agents = steps.filter(
+      (step) => step.with?.flow_id === "pr-review-multi",
+    );
     expect(agents.map((step) => step.with?.agent_backend)).toEqual([
       "claude",
       "codex",

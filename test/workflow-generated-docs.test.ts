@@ -37,9 +37,18 @@ test("every workflow YAML has exactly one registered documentation page", async 
 });
 
 test("generated trigger tables preserve event activity types and filters", async () => {
-  const review = await renderWorkflowTriggers(repositoryRoot, "claude-review");
+  const legacy = await renderWorkflowTriggers(repositoryRoot, "claude-review");
+  expect(legacy).toContain("| `workflow_dispatch` | — | Manual dispatch |");
+
+  const review = await renderWorkflowTriggers(
+    repositoryRoot,
+    "pr-review-multi",
+  );
   expect(review).toContain(
     "| `pull_request` | `opened` | All/default activity |",
+  );
+  expect(review).toContain(
+    "| `issue_comment` | `created` | All/default activity |",
   );
 
   const aggregate = await renderWorkflowTriggers(repositoryRoot, "ci-all");
@@ -54,9 +63,7 @@ test("generated job and Action tables preserve runners, permissions, and pins", 
   expect(review).toContain(
     "| `review` | `ubuntu-24.04-firewall` | — | `contents`: `read`<br>`pull-requests`: `write` |",
   );
-  expect(review).toContain(
-    "github.event.pull_request.head.repo.full_name == github.repository",
-  );
+  expect(review).toContain("if: `false`");
   for (const backend of ["Claude", "Codex", "CodeBuddy"]) {
     expect(review).toContain(`Run ${backend}`);
   }

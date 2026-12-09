@@ -29,7 +29,12 @@ const workflowGroups: readonly {
       { slug: "claude", description: "`@agent` on Issues and PRs" },
       {
         slug: "claude-review",
-        description: "Automatic review of a newly opened same-repository PR",
+        description: "Disabled legacy single-stage review workflow",
+      },
+      {
+        slug: "pr-review-multi",
+        description:
+          "Active automatic and review-pr multi-reviewer PR workflow",
       },
       {
         slug: "agent-run",

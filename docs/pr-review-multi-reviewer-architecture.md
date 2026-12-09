@@ -638,11 +638,11 @@ publish: github-pr-review
 
 budgets:
   maxCandidatesPerSpecialist: 8
-  maxJudgeCandidates: 24
+  maxJudgeCandidates: 56
   maxToolCallsPerStage: 40
   stageTimeoutSeconds: 600
   totalTimeoutSeconds: 1800
-  maxContextBytes: 524288
+  maxContextBytes: 1048576
 ```
 
 这里的 `stages` 是固定 slot，不是任意 `nodes` + `edges`。首版没有：
@@ -739,7 +739,7 @@ budgets:
 ### Phase 2：LLM Router + Router-selected Specialists + Judge
 
 - 一份 shared snapshot
-- LLM Router 从现有七专家中最多选择两个
+- LLM Router 从现有七专家中选择所有满足路由规则且不重复的专家
 - Router 选择的所有 Specialist 并行
 - Host Normalizer
 - Read-only Context file mount
@@ -781,7 +781,7 @@ checkpoint/recovery
 
 ## 17. 已确定决策
 
-1. Router 使用现有 `prompts/review/router.md`，每次最多选择两个专家。
+1. Router 使用现有 `prompts/review/router.md`，按路由规则选择所有必要且不重复的专家。
 2. CodeBuddy 的 Router、Specialist 和 Judge 均使用同一个已配置主模型；Codex/Claude 按现有 main/subagent 模型角色能力执行。
 3. Judge 只能接受、拒绝、合并和排序已有候选，不新增 finding。
 4. 每个 finding 是一条 Result item，summary 单独提交。
