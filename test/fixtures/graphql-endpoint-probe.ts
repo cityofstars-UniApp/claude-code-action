@@ -23,7 +23,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
   });
 }) as typeof fetch;
 
-const octokits = createOctokit("test-token");
+const octokits = createOctokit("test-token", { fetch: globalThis.fetch });
 
 await octokits.graphql(`query { viewer { login } }`);
 const graphql = captured[captured.length - 1]!;
