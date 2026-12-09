@@ -72,6 +72,6 @@ The Action exposes normalized `flow_id`, `result_status`, `publication_status`, 
 
 ## Rollout
 
-Deterministic local and Linux checks cover the v1 declarative flows, Result MCP behavior, scope plans, and Bubblewrap multi-mount handling. A real CodeBuddy WSL acceptance run covers the multi-review pipeline, Context consumption, redaction, and zero-write behavior against a local Git PR fixture and fake publisher. Hosted acceptance for all three backends, Result MCP resume, Issue/PR/review-thread replies, and PR review publication is pending in Issue #6. Older branch, diff, and repository-context runs are component evidence only; local fixtures and Windows CLI probes are not hosted acceptance.
+Deterministic local and Linux checks cover the v1 declarative flows, Result MCP behavior, scope plans, and Bubblewrap multi-mount handling. A real CodeBuddy WSL acceptance run covers the multi-review pipeline, Context consumption, redaction, and zero-write behavior against a local Git PR fixture and fake publisher. Hosted acceptance covers the declarative `comment` flow and both Codex `pr-review-multi` entry points in [the hosted acceptance records](../guides/hosted-acceptance-pr-review-multi.md); Claude and CodeBuddy multi-reviewer runs remain outside this record. Older branch, diff, and repository-context runs are component evidence only; local fixtures and Windows CLI probes are not hosted acceptance.
 
 See [Configuration](../guides/configuration.md) and [Security](../security.md).

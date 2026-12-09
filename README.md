@@ -9,7 +9,7 @@ Agent execution is restricted to `Cityofstarso-O` (GitHub actor ID `147187107`).
 - **Run a reusable task.** Call the pinned workflow with a prompt and an optional backend choice. Managed runs use a read-only snapshot and report results through the job summary and workflow outputs. [Caller example](examples/agent-run.yml) · [Workflow inputs](docs/workflows/agent-run.md#inputs)
 - **Develop locally.** Use one Git worktree and branch per change, then push the branch when it is ready for a PR. [Contributing](CONTRIBUTING.md)
 
-Configure provider/model role variables and matching secrets. Deterministic local and Linux checks cover the current declarative flows and Result MCP. Hosted acceptance for those flows is still pending and tracked in Issue #6. [Configuration checklist](docs/guides/configuration.md#what-to-configure) · [Verification status](docs/README.md#verification-status)
+Configure provider/model role variables and matching secrets. Deterministic local and Linux checks cover the current declarative flows and Result MCP. Hosted acceptance now covers the declarative `comment` flow and both Codex `pr-review-multi` entry points; Claude and CodeBuddy multi-reviewer runs remain outside this acceptance record. [Multi-reviewer acceptance](docs/guides/hosted-acceptance-pr-review-multi.md) · [Configuration checklist](docs/guides/configuration.md#what-to-configure) · [Verification status](docs/README.md#verification-status)
 
 ## Documentation
 
