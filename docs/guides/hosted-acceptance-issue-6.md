@@ -1,6 +1,6 @@
 # Issue #6 hosted acceptance
 
-This page records the controlled GitHub-hosted acceptance for the current managed `comment` and `pr-review` flows. Local fixtures and skipped jobs are not counted as hosted evidence.
+This page records the controlled GitHub-hosted acceptance for the managed `comment` and earlier single-stage `pr-review` flows. Local fixtures and skipped jobs are not counted as hosted evidence. The later multi-reviewer Codex acceptance is recorded in [Hosted acceptance: multi-reviewer PR review](hosted-acceptance-pr-review-multi.md).
 
 ## Controls
 

@@ -49,3 +49,7 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 ## Execution
 
 The Router selects a non-duplicate specialist set from the seven prompts in `prompts/review/`. Every selected specialist runs as an independent read-only managed stage. The Host normalizes their candidates into `/agent/context`; the Judge reads those files and publishes only validated accepted findings. The legacy `claude-review.yml` workflow is manual-only and disabled; ordinary PR `@agent` comments remain on `claude.yml` and are excluded from the `review-pr` route.
+
+## Hosted acceptance
+
+Codex completed both entry points on the runtime commit `2d47ab15c06cc44c24a9b805205381b966e39701`: automatic [run 48261050370](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/48261050370) and explicit `@agent review-pr` [run 48259665330](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/48259665330). Each run completed Router, correctness, tests, and Judge stages and published one `github-actions[bot]` `COMMENTED` review with validated inline findings. See [the detailed acceptance record](../guides/hosted-acceptance-pr-review-multi.md).
