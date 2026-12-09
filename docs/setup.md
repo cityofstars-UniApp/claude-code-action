@@ -25,7 +25,7 @@ The reusable caller maps values explicitly. See [Reusable workflow inputs](workf
 
 ## Declarative flows
 
-The repository workflows select `flow_id: comment`, `pr-review`, or `pr-review-multi`. Each checked-in flow configuration declares its read-only scope, prompt, resources, structured output, and publisher. Repository variables continue to select the backend, model roles, deadline, and diagnostics. See [Flow declarations](../flows/README.md).
+The repository workflows select `flow_id: comment` for ordinary comments and `flow_id: pr-review-multi` for automatic or explicit PR reviews. The legacy `pr-review` configuration remains available only for compatibility. Each checked-in flow configuration declares its read-only scope, prompt, resources, structured output, and publisher. Repository variables continue to select the backend, model roles, deadline, and diagnostics. See [Flow declarations](../flows/README.md).
 
 The `comment` flow is head-only and publishes one validated Issue, PR, or review-thread reply. It does not create or push a task branch. A writable Issue path is not part of v1 and requires a separately designed write flow.
 
