@@ -40,7 +40,7 @@ The repository workflows currently set `flow_id` to `comment` for ordinary `@age
 
 ## Declarative flows
 
-`comment`, `pr-review`, and `pr-review-multi` are versioned host-owned configurations. A GitHub workflow chooses the trigger and `flow_id`. The selected YAML controls scope, prompt, native subagents, skills, output contract, and publisher. Repository settings remain Action inputs.
+`comment`, `pr-review`, and `pr-review-multi` are versioned host-owned configurations. A GitHub workflow chooses the trigger and `flow_id`. For `comment` and `pr-review`, the selected YAML controls scope, prompt, native subagents, skills, output contract, and publisher. `pr-review-multi` is a fixed Host-owned pipeline: its YAML supplies the registered read-only scope, output, and publisher, while prompt, native-subagent, and skill fields are compatibility metadata and are not used as orchestration controls. Repository settings remain Action inputs.
 
 ### `comment`
 

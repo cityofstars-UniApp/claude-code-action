@@ -48,6 +48,7 @@ import type {
   TrustedHostContext,
 } from "../base-action/src/contracts";
 import { createAgentRunner } from "../base-action/src/run-agent";
+import { CONTEXT_MOUNT_TARGET } from "../base-action/src/runtime/context-mount";
 import { settleWithin } from "../base-action/src/runtime/cleanup";
 import {
   probeIsolatedCli,
@@ -1786,8 +1787,8 @@ function createManagedBackend(
               : mountedTargets.has("/agent/review")
                 ? "/agent/review"
                 : undefined,
-          contextPath: mountedTargets.has("/agent/context")
-            ? "/agent/context"
+          contextPath: mountedTargets.has(CONTEXT_MOUNT_TARGET)
+            ? CONTEXT_MOUNT_TARGET
             : undefined,
           statePath,
           ...(bundledRipgrepPath === undefined

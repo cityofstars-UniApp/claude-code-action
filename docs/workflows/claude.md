@@ -51,6 +51,8 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 The claude job handles ordinary Issue comments and selects `flow_id: comment`. The pr-mention job also selects `flow_id: comment` with read-only head access. The Action answers the original Issue, PR conversation, or inline thread after the result MCP validates one reply. PR tasks recheck freshness before publication. No branch is pushed.
 
+`pr-review-multi` routing for explicit `@agent review-pr` requests is implemented but intentionally not activated in this workflow yet. Activation is deferred until the merged Action revision can be selected by the post-merge pin-uplift follow-up, avoiding an unsupported flow ID at the current reviewed pin.
+
 ## Settings and Action calls
 
 For ordinary Issue comments, the selector accepts `claude`, `codex`, and `codebuddy`. An invalid value fails before a backend starts. Each managed backend is a separate literal Action step so workflow hardening can audit its inputs independently. There is no legacy direct-provider Issue path.

@@ -1,7 +1,12 @@
 import { z } from "zod";
 
 import { redactSecrets, sanitizeContent } from "../github/utils/sanitizer";
-import { rangesContainLine, type LineRangeIndex } from "../shared/line-ranges";
+import { CONTEXT_MOUNT_TARGET } from "../../base-action/src/runtime/context-mount";
+import {
+  rangesContainLine,
+  type LineRange,
+  type LineRangeIndex,
+} from "../shared/line-ranges";
 import {
   MAX_FINDING_CHARS,
   MAX_SUMMARY_CHARS,
@@ -49,6 +54,15 @@ export type ReviewRejectionReason = (typeof REVIEW_REJECTION_REASONS)[number];
 export const REVIEW_PLAN_CONTRACT_ID = "review-plan@1";
 export const REVIEW_CANDIDATES_CONTRACT_ID = "review-candidates@1";
 export const REVIEW_JUDGE_REPORT_CONTRACT_ID = "review-judge-report@1";
+
+/** The contract and Host Normalizer share this exact RIGHT-side range check. */
+export function reviewLineRangeIsVisible(
+  ranges: readonly LineRange[],
+  line: number,
+  lineEnd: number,
+): boolean {
+  return rangesContainLine(ranges, line) && rangesContainLine(ranges, lineEnd);
+}
 
 export interface ReviewPlanRole {
   readonly role: ReviewSpecialistRole;
@@ -495,8 +509,7 @@ export const reviewCandidatesContract: ResultContract<
       const ranges = context.diffLineIndex.get(parsed.data.path);
       if (
         ranges === undefined ||
-        !rangesContainLine(ranges, parsed.data.line) ||
-        !rangesContainLine(ranges, parsed.data.lineEnd)
+        !reviewLineRangeIsVisible(ranges, parsed.data.line, parsed.data.lineEnd)
       ) {
         issues.push({
           path: "item.line",
@@ -625,7 +638,7 @@ export const reviewJudgeReportContract: ResultContract<
         if (candidate === undefined) {
           issues.push({
             path: `item.report.accepted.${index}.candidateIds.${idIndex}`,
-            message: "candidate ID does not exist in /agent/context",
+            message: `candidate ID does not exist in ${CONTEXT_MOUNT_TARGET}`,
           });
           continue;
         }
@@ -660,7 +673,7 @@ export const reviewJudgeReportContract: ResultContract<
       if (!byId.has(rejected.candidateId)) {
         issues.push({
           path: `item.report.rejected.${index}.candidateId`,
-          message: "candidate ID does not exist in /agent/context",
+          message: `candidate ID does not exist in ${CONTEXT_MOUNT_TARGET}`,
         });
       }
     }

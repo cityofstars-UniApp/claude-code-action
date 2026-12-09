@@ -235,6 +235,15 @@ function harness(options: HarnessOptions = {}) {
   const contexts: string[] = [];
   const resumeCounts = new Map<string, number>();
   const source = snapshot();
+  const originalFiles = source.files;
+  const sourceFilesReads = { value: 0 };
+  Object.defineProperty(source, "files", {
+    configurable: true,
+    get() {
+      sourceFilesReads.value += 1;
+      return originalFiles;
+    },
+  });
   const temp = tempRoot();
   const octokit = {
     pulls: {
@@ -489,6 +498,7 @@ function harness(options: HarnessOptions = {}) {
     writes,
     contexts,
     runtimeEvents,
+    sourceFilesReads,
     temp,
     async run(overrides: Partial<Parameters<typeof runPrReviewMulti>[0]> = {}) {
       return await runPrReviewMulti({
@@ -607,6 +617,8 @@ describe.skipIf(!linux)("pr-review-multi host pipeline", () => {
       fixture.shares.find((share) => share.stage === "correctness")?.context,
     ).toBeUndefined();
     expect(fixture.prompts.router).not.toContain("return a - b");
+    expect(fixture.prompts.router).not.toContain('"lineRanges"');
+    expect(fixture.prompts.correctness).not.toContain('"lineRanges"');
     expect(fixture.prompts.judge).toContain("/agent/context/manifest.json");
     expect(fixture.prompts.judge).not.toContain(
       "Return subtraction instead of addition",
@@ -634,6 +646,7 @@ describe.skipIf(!linux)("pr-review-multi host pipeline", () => {
       "tests",
       "judge",
     ]);
+    expect(fixture.sourceFilesReads.value).toBe(1);
     expect(readdirSync(fixture.temp)).toEqual([]);
   }, 30_000);
 
@@ -723,7 +736,10 @@ describe.skipIf(!linux)("pr-review-multi host pipeline", () => {
       .run({ stageTimeoutMs: 25 })
       .catch((error) => error);
     expect((failure as PrReviewMultiFailure).name).toBe("PrReviewMultiFailure");
-    expect(fixture.calls).toEqual(["router", "correctness", "tests"]);
+    expect(fixture.calls[0]).toBe("router");
+    expect(new Set(fixture.calls.slice(1))).toEqual(
+      new Set(["correctness", "tests"]),
+    );
     expect(
       fixture.shares
         .filter((share) => share.stage !== "router")
