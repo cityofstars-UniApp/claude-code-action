@@ -2,7 +2,7 @@
 
 [Workflow YAML](../../.github/workflows/pr-review-multi.yml)
 
-This repository-specific workflow runs the managed `pr-review-multi` flow for automatic `pull_request.opened` reviews and explicit `@agent review-pr` commands. It uses the checked-out default branch root Action through `uses: ./`, while external reusable workflows remain pinned to reviewed commits.
+This repository-specific workflow runs the managed `flow_id: pr-review-multi` pipeline for automatic `pull_request.opened` reviews and explicit `@agent review-pr` commands. It uses the checked-out default branch root Action through `uses: ./`, while external reusable workflows remain pinned to reviewed commits.
 
 ## Trigger and runner
 

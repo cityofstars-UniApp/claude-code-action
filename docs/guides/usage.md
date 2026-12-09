@@ -1,6 +1,6 @@
 # Usage
 
-This fork runs managed Claude, Codex, and CodeBuddy on GitHub-hosted, egress-firewall runners. Start with the [configuration checklist](configuration.md#what-to-configure). Deterministic local and Linux checks cover the current declarative flows, scope and mount handling, Result MCP behavior, and generated documentation. Hosted acceptance for the current `comment` and `pr-review` flows remains pending in Issue #6; older delegation, gateway, diff, and repository-context runs are component evidence only. See [Verification status](../README.md#verification-status).
+This fork runs managed Claude, Codex, and CodeBuddy on GitHub-hosted, egress-firewall runners. Start with the [configuration checklist](configuration.md#what-to-configure). Deterministic local and Linux checks cover the current declarative flows, scope and mount handling, Result MCP behavior, and generated documentation. Hosted acceptance for the current `comment` and `pr-review-multi` flows remains pending in Issue #6; older delegation, gateway, diff, and repository-context runs are component evidence only. See [Verification status](../README.md#verification-status).
 
 The repository trigger is `@agent`. `agent_backend` defaults to `codex`. The root Action, repository workflows, PR mentions, automatic reviews, and reusable tasks all use the managed runner; there is no direct-provider fallback.
 
@@ -14,7 +14,7 @@ The repository trigger is `@agent`. `agent_backend` defaults to `codex`. The roo
 | Reusable prompt task      | A caller invokes the `workflow_call` workflow, for example from `workflow_dispatch` | Explicit `agent_backend`, then `vars.AGENT_BACKEND`, then `repository_default_backend`, then `codex` | Results appear in the step summary and workflow outputs. Managed backends use a read-only snapshot. |
 | Local worktree            | A developer starts a task locally                                                   | Developer-selected                                                                                   | The developer edits, tests, commits, and pushes a branch for a PR.                                  |
 
-The checked-in entry points are [the Issue and PR workflow](../workflows/claude.md), [automatic PR review](../workflows/claude-review.md), and [the reusable agent workflow](../workflows/agent-run.md). The copyable caller is [`examples/agent-run.yml`](../../examples/agent-run.yml). Keep each `uses:` reference pinned to a reviewed full commit when calling across repositories.
+The checked-in entry points are [the Issue and PR workflow](../workflows/claude.md), [multi-reviewer PR workflow](../workflows/pr-review-multi.md), and [the reusable agent workflow](../workflows/agent-run.md). The copyable caller is [`examples/agent-run.yml`](../../examples/agent-run.yml). Keep each `uses:` reference pinned to a reviewed full commit when calling across repositories.
 
 For a focused Issue or PR question, post a comment such as @agent Explain why the parser regression in #42 happens and suggest the smallest fix. The comment flow reads a head snapshot and responds with a host-validated reply. It does not create or push a task branch. Code-changing flows are not enabled in v1; a writable Issue path requires a separately designed write flow.
 

@@ -24,7 +24,7 @@ Yes. It is obsolete and is not read by active workflows. Flow scope comes only f
 
 ### Why is hosted acceptance still pending?
 
-Deterministic local and Linux checks cover the declarative flows, but hosted acceptance for the current `comment` and `pr-review` flows and Result MCP remains pending in Issue #6. Older branch, diff, and repository-context runs are component evidence, not current-flow acceptance.
+Deterministic local and Linux checks cover the declarative flows, but hosted acceptance for the current `comment` and `pr-review-multi` flows and Result MCP remains pending in Issue #6. Older branch, diff, and repository-context runs are component evidence, not current-flow acceptance.
 
 ## Authentication and permissions
 

@@ -1,4 +1,4 @@
-# Automatic PR review
+# Legacy automatic PR review (disabled)
 
 [Workflow YAML](../../.github/workflows/claude-review.yml)
 

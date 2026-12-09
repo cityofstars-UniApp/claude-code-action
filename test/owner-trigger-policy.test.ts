@@ -26,8 +26,8 @@ const agentWorkflows = [
     jobs: ["fork-check", "claude", "pr-mention"],
   },
   {
-    path: ".github/workflows/claude-review.yml",
-    jobs: ["review"],
+    path: ".github/workflows/pr-review-multi.yml",
+    jobs: ["fork-check", "review-opened", "review-command"],
   },
   {
     path: ".github/workflows/agent-run.yml",
@@ -68,6 +68,7 @@ test("no workflow or example exposes an ungated Agent job", () => {
   for (const path of paths) {
     const workflow = readWorkflow(path);
     for (const [jobName, job] of Object.entries(workflow.jobs ?? {})) {
+      if (job.if === false) continue;
       const serialized = JSON.stringify(job);
       const mayRunAgent =
         serialized.includes("agent_backend") ||

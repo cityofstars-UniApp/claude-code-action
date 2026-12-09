@@ -26,6 +26,7 @@ test("flow documentation preserves complete flow IDs and repaired structure", as
     "docs/setup.md",
     "docs/workflows/claude.md",
     "docs/workflows/claude-review.md",
+    "docs/workflows/pr-review-multi.md",
     "docs/actions/root-action.md",
   ];
   const pages = new Map(
@@ -45,11 +46,12 @@ test("flow documentation preserves complete flow IDs and repaired structure", as
   }
 
   for (const [file, values] of [
-    ["docs/architecture.md", ["comment", "pr-review"]],
-    ["docs/guides/usage.md", ["comment", "pr-review"]],
-    ["docs/setup.md", ["comment", "pr-review"]],
-    ["docs/workflows/claude.md", ["comment", "pr-review"]],
+    ["docs/architecture.md", ["comment", "pr-review-multi"]],
+    ["docs/guides/usage.md", ["comment", "pr-review-multi"]],
+    ["docs/setup.md", ["comment", "pr-review-multi"]],
+    ["docs/workflows/claude.md", ["comment", "pr-review-multi"]],
     ["docs/workflows/claude-review.md", ["pr-review"]],
+    ["docs/workflows/pr-review-multi.md", ["pr-review-multi"]],
   ] as const) {
     for (const value of values) {
       expect(pages.get(file)).toContain(`flow_id: ${value}`);
@@ -60,7 +62,10 @@ test("flow documentation preserves complete flow IDs and repaired structure", as
     "component evidence only.\n\n[Historical design and validation records]",
   );
   expect(pages.get("docs/guides/usage.md")).toContain(
-    "a writable Issue path requires a separately designed write flow.\n\nPR comments use `flow_id: comment`.",
+    "a writable Issue path requires a separately designed write flow.",
+  );
+  expect(pages.get("docs/guides/usage.md")).toContain(
+    "Ordinary PR comments use `flow_id: comment`. Automatic review and explicit `@agent review-pr` use `flow_id: pr-review-multi`",
   );
   expect(pages.get("docs/setup.md")).toContain(
     "## Declarative flows\n\nThe repository workflows select `flow_id: comment`",
@@ -69,7 +74,7 @@ test("flow documentation preserves complete flow IDs and repaired structure", as
     "Flow scope comes only from `config/flows/*.yml`. `AGENT_PR_REVIEW_CONTEXT` is obsolete and is not read by active workflows. `managed_pr_context` remains a legacy-only compatibility input for the pre-flow `managed_pr` path and must not be set with `flow_id`.\n\n## Security\n\nNever commit provider keys.",
   );
   expect(pages.get("docs/workflows/claude-review.md")).toContain(
-    "1. Select the backend with AGENT_BACKEND. An empty value selects codex.\n2. Check out the default branch at depth 1 with credential persistence disabled.\n3. Call the root Action with `flow_id: pr-review`",
+    "Legacy manual execution is disabled. Active review execution calls the local root Action with `flow_id: pr-review-multi`",
   );
   expect(pages.get("docs/actions/root-action.md")).toContain(
     "## Rollout\n\nDeterministic local and Linux checks cover the v1 declarative flows",
@@ -91,17 +96,19 @@ test("the variable table combines references into one numbered row per variable"
     ([, variable]) => variable === "AGENT_BACKEND",
   )?.[0];
   expect(backend).toContain("1, 2: [`.github/workflows/claude.yml`]");
-  expect(backend).toContain("3: [`.github/workflows/claude-review.yml`]");
+  expect(backend).toContain("3, 4: [`.github/workflows/pr-review-multi.yml`]");
   expect(backend).toContain(
-    "1. `claude / select · env.AGENT_BACKEND`<br>2. `pr-mention / select · env.AGENT_BACKEND`<br>3. `review / select · env.AGENT_BACKEND`",
+    "1. `claude / select · env.AGENT_BACKEND`<br>2. `pr-mention / select · env.AGENT_BACKEND`<br>3. `review-opened / select · env.AGENT_BACKEND`<br>4. `review-command / select · env.AGENT_BACKEND`",
   );
 
   const codexModel = rows.find(
     ([, variable]) => variable === "CODEX_MAIN_MODEL",
   )?.[0];
   expect(codexModel).toContain("1, 2: [`.github/workflows/claude.yml`]");
-  expect(codexModel).toContain("3: [`.github/workflows/claude-review.yml`]");
-  expect(codexModel).toContain("4: [`examples/agent-run.yml`]");
+  expect(codexModel).toContain(
+    "3, 4: [`.github/workflows/pr-review-multi.yml`]",
+  );
+  expect(codexModel).toContain("5: [`examples/agent-run.yml`]");
 });
 
 test("flow documentation and legacy compatibility input are generated", async () => {
@@ -169,13 +176,18 @@ test("workflow variable references identify model role values", async () => {
     expect(issue.some(({ variable }) => variable === removed)).toBe(false);
   }
 
-  const review = await variablesIn(".github/workflows/claude-review.yml");
+  const review = await variablesIn(".github/workflows/pr-review-multi.yml");
   expect(review.some(({ variable }) => variable.startsWith("ANTHROPIC_"))).toBe(
     false,
   );
   expect(review).toContainEqual({
     variable: "CODEX_MAIN_MODEL",
-    destination: "review / codex · with.codex_main_model",
+    destination: "review-opened / codex · with.codex_main_model",
+    use: "Value",
+  });
+  expect(review).toContainEqual({
+    variable: "CODEX_MAIN_MODEL",
+    destination: "review-command / codex · with.codex_main_model",
     use: "Value",
   });
 
