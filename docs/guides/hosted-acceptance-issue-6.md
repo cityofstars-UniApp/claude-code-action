@@ -45,6 +45,12 @@ This page records the controlled GitHub-hosted acceptance for the managed `comme
 - `16170350281` `agent-diagnostics-codex-48064831325-1`
 - `16169817574` `agent-diagnostics-codex-48066859784-1`
 
+### Artifact interpretation
+
+These runs predate Issue #99's stable diagnostic identity files. Their artifact IDs and file counts remain valid evidence for upload and redaction, but they do not demonstrate the later `agent.json` metadata, Agent line in `summary.md`, or `stages.json` index.
+
+The current upload root is still `${{ runner.temp }}/agent-diagnostics`, and workflows retain the existing artifact names and seven-day retention. Archived diagnostics contain bounded per-Agent outputs, not the Result MCP sockets, in-memory ResultDraft, complete `context/stage-results` or `context/candidates`, or complete temporary `agent-runs/<run-id>/` trees.
+
 ## Boundaries
 
 - Codex covers connectivity, native subagent delegation, Issue comment, automatic review, PR conversation mention, inline review-thread reply, reusable read-only task, and stale-head zero-write behavior.

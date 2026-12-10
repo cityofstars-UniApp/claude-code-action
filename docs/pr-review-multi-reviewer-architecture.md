@@ -1,6 +1,6 @@
 # PR Review 多 Reviewer 架构草案
 
-> **实施状态。** 本文的 Phase 1 和 Phase 2 已由内部 `pr-review-multi` flow 实现；仓库 workflow 激活和 Action pin uplift 作为 merge 后独立步骤处理，Hosted acceptance 仍待 Issue #6。现行行为以仓库代码、测试和生成文档为准。
+> **实施状态。** 本文的 Phase 1 和 Phase 2 已由 `pr-review-multi` flow 实现，仓库 workflow 也已激活。Codex 的 automatic opened-PR 与 explicit `@agent review-pr` hosted acceptance 记录在 [Hosted acceptance: multi-reviewer PR review](./guides/hosted-acceptance-pr-review-multi.md)。现行行为以仓库代码、测试和生成文档为准。
 
 共享运行时已拆分为 `prepareFlowRun`、`runFlowStage` 和 `publishFlowRun`。`comment` 与旧 `pr-review` 通过这些原语组合成单 Stage 流程，`pr-review-multi` 则复用同一准备、Result MCP、resume、timeout、cleanup 和发布实现来运行固定多阶段管线。
 
@@ -241,7 +241,7 @@ interface FlowStageResult<O> {
 
 - 创建 stage 专属目录；
 - 创建 stage 专属 Result IPC；
-- 创建 stage 专属 ResultDraft 和 broker；
+- 在 Host 内存中创建 stage 专属 ResultDraft，并创建对应 broker；
 - 生成包含 snapshot、stage input 和 Result MCP socket 的 prompt；
 - 调用现有 `runManagedAgent`；
 - finalize Result；
@@ -292,28 +292,27 @@ return publishFlowRun(prepared, stage);
 
 ### 6.1 只固定一份 Snapshot
 
-建议目录：
+当前 `prepareFlowRun` 的实际目录组织如下：
 
 ```text
 review-run/
 ├── snapshot/
-│   ├── head/                 # 所有 stage 共享，只读
+│   ├── workspace/            # head 快照；所有 stage 共享，只读
 │   ├── base/                 # 可选，只读
 │   ├── review/
-│   │   └── changes.diff      # 只读
-│   └── manifest.json         # head/base/diff digests
+│   │   ├── changes.diff      # 只读
+│   │   ├── metadata.json
+│   │   ├── changed-files.json
+│   │   └── patches/
 ├── context/
 │   ├── manifest.json         # Host 生成，只读
-│   ├── stage-results/        # Host 校验后的 stage artifacts
+│   ├── stage-results/        # 当前包含 router 与 specialist artifacts
 │   └── candidates/           # Normalizer 后的候选 findings
-├── stages/
-│   ├── router/
-│   │   ├── ipc/
-│   │   ├── home/
-│   │   └── diagnostics/
-│   ├── correctness/
-│   ├── tests/
-│   └── judge/
+├── stages/<stageId>/
+│   ├── ipc/result.sock       # Host socket；沙箱内为 /agent/ipc/result.sock
+│   └── home/                 # stage 专属 HOME
+├── temp/<stageId>/
+│   └── agent-runs/<run-id>/  # managed CLI 临时 events/result/native 等
 └── runtime/
     └── managed-cli/
 ```
@@ -322,11 +321,28 @@ review-run/
 
 - `snapshot/` 只 materialize 一次。
 - 所有 stage 使用同一个 snapshot 和同一个 `headSha`。
-- 每个 stage 有独立的 `home`、`ipc`、诊断和临时目录。
+- head 的实际目录名是 `snapshot/workspace`；旧示例中的 `head` 子目录名不再存在。当前 materializer 也不写单独的 `snapshot/manifest.json`；snapshot identity 由运行状态、Context manifest 和诊断记录承载。
+- 每个 stage 有独立的 `home`、`ipc` 和 `temp/<stageId>`；诊断不放在 `stages/<stageId>` 下。
 - runtime 可以共享安装缓存，但 Agent session 不能共享。
+- `temp/<stageId>/agent-runs/<run-id>/` 是 managed CLI 的运行产物，stage 结束时清理。诊断只复制经过限界和脱敏的 selected event/result files。
 - `.git` 继续 mask。
 - `.codex`、`.claude`、`.codebuddy`、`.mcp.json` 等可执行项目配置继续移除。
 - 项目 memory 是否加载，沿用现有可信项目策略；多 stage 不能改变这个策略。
+
+最终上传到 GitHub Actions 的是另一棵目录树，而不是整个 `review-run/`：
+
+```text
+${RUNNER_TEMP}/agent-diagnostics/
+├── stages.json               # 多 Agent run 的顶层索引
+├── agent-diagnostics-<random>/
+│   ├── agent.json            # agentName、stageId、状态、模型、backend、route
+│   ├── summary.md
+│   └── bounded diagnostics
+└── agent-diagnostics-<random>/
+    └── ...
+```
+
+随机后缀保留，用于同一 runner 内并行 stage 的路径唯一性；稳定身份来自 `agent.json` 和 `stages.json`，不依赖解析 `host.log` 或目录名。
 
 ### 6.2 需要调整的 mount 边界
 
@@ -360,12 +376,14 @@ judge        → pr-review-report@1
 
 每个 Result MCP：
 
-- 有独立 socket；
-- 有独立 ResultDraft；
+- 有独立 socket：Host 侧为 `<runRoot>/stages/<stageId>/ipc/result.sock`，沙箱内固定为 `/agent/ipc/result.sock`；
+- 有独立但不落盘的 ResultDraft；它只存在于 Host 进程内存，用于校验、更新和最多一次 resume 补交；
 - 有独立 schema；
 - 绑定当前 `runId`、`stageId`、`agentId` 和 `attemptId`；
 - 只允许当前 stage 的 Agent 提交；
 - 在 stage 结束后关闭并清理。
+
+Result MCP socket、ResultDraft 与日志都不是 GitHub artifact。socket 是临时传输端点；draft 不生成持久文件；诊断只记录经过限界和脱敏的观察结果。
 
 不要把多个并行 Agent 的 Result 写入同一个 draft。
 
@@ -422,6 +440,8 @@ confidence
 ### 7.4 中间结果如何交给后续 Agent
 
 Host finalize 并校验 StageArtifact 后，把结果写入本次 ReviewRun 专属的只读 Context 文件，而不是把结果正文嵌入下一阶段 prompt。
+
+当前实现中，Router 与被选中的 Specialist 结果写入 `context/stage-results/*.json`，Normalizer 后的候选写入 `context/candidates/*.json`，索引写入 `context/manifest.json`。Judge 在 Context freeze 之后运行，其 `review-judge-report@1` 当前不写回 Context，而是由 Host 映射为 `pr-review-report@1` 后直接发布。上传的 diagnostics artifact 不包含完整的 `context/stage-results` 或 `context/candidates`。
 
 建议目录：
 
@@ -707,7 +727,9 @@ budgets:
 
 ## 14. 诊断和可观测性
 
-每次 ReviewRun 应记录：
+当前每次 ReviewRun 的每个 Agent 都写入 `<RUNNER_TEMP>/agent-diagnostics/agent-diagnostics-<random>/`。目录内 `agent.json` 提供稳定的 `agentName`、`stageId`、backend、status、run ID、route 与 models；`summary.md` 提供对应的人类可读摘要。多 Agent run 另写顶层 `stages.json`，映射随机目录名到 stage identity 与执行元数据。随机后缀只保证并行唯一性，不承担名称语义。
+
+当前记录的目标包括：
 
 - snapshot ID、head SHA、base SHA、diff digest；
 - 运行了哪些 stage；
@@ -718,6 +740,8 @@ budgets:
 - Judge accepted/rejected 数量；
 - 最终发布状态、GitHub review ID 或 stale 状态；
 - 每个 stage 的清理结果。
+
+当前 GitHub Actions 只上传 `${{ runner.temp }}/agent-diagnostics`。它不包含 Result MCP socket、内存 ResultDraft、完整 `context/stage-results` 或 `context/candidates`，也不保留完整的 `agent-runs/<run-id>/` 临时树。
 
 不记录：
 

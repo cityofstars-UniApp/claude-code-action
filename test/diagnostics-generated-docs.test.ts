@@ -63,7 +63,13 @@ test("generated diagnostic mode and artifact contracts include conditional nativ
   expect(modes).toContain("`native.jsonl`");
 
   const artifacts = renderDiagnosticArtifacts();
+  expect(artifacts).toContain(
+    "| `agent.json` | Always in each Agent directory |",
+  );
   expect(artifacts).toContain("| `summary.md` | Always |");
+  expect(artifacts).toContain(
+    "| `stages.json` | At the diagnostic root for multi-Agent runs with available diagnostics |",
+  );
   expect(artifacts).toContain("| `commands.jsonl` | Always |");
   expect(artifacts).toContain("| `gateway.jsonl` |");
   expect(artifacts).toContain("| `delegation.json` | Codex managed runs |");
