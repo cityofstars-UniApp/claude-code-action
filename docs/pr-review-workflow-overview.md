@@ -70,7 +70,7 @@ GitHub workflow 接收 PR 或评论事件，在 `ubuntu-24.04-firewall` 上调�
 
 #### Linux runner 上的文件布局
 
-目录名是架构示意。`$GITHUB_ACTION_PATH` 指固定版本的宿主 Action，`$GITHUB_WORKSPACE` 是 workflow 执行 checkout 时使用的工作区。宿主在 `$RUNNER_TEMP` 下为每次任务创建独立目录。
+目录名是当前多 Reviewer flow 的实现示意。`$GITHUB_ACTION_PATH` 指固定版本的宿主 Action，`$GITHUB_WORKSPACE` 是 workflow 执行 checkout 时使用的工作区。宿主在 `$RUNNER_TEMP` 下为每次任务创建独立目录。
 
 ```text
 $GITHUB_ACTION_PATH/
@@ -80,31 +80,31 @@ $GITHUB_ACTION_PATH/
 
 $GITHUB_WORKSPACE/                      workflow checkout，如该 job 执行了 checkout
 
-$RUNNER_TEMP/agent-task-<id>/
-├── source/                             宿主拉取的目标仓库，含 Git 元数据
-├── scopes/
-│   ├── head/                           目标提交快照，含 Driver 注入的项目资源
+$RUNNER_TEMP/agent-pr-review-multi-<id>/
+├── snapshot/
+│   ├── workspace/                      目标提交快照，含 Driver 注入的项目资源
 │   ├── base/                           可选的基准提交快照
-│   ├── review/
-│   │   └── changes.diff                可选的 PR diff
-│   └── worktree/                       可写任务使用的目标仓库工作区
-├── install/                            宿主准备锁定版本 CLI 的安装暂存区
+│   └── review/                         可选的 PR diff 与文件元数据
+├── context/                            Host 校验后的 stage-results 与 candidates
+├── stages/<stageId>/
+│   ├── ipc/result.sock                 stage 专属 Result MCP socket
+│   └── home/                           stage 专属 CLI HOME
+├── temp/<stageId>/
+│   └── agent-runs/<run-id>/            managed CLI 临时 events/result/native
 ├── runtime/
-│   └── bin/                            CLI 和运行依赖
-├── home/                               当前 CLI 的隔离配置、用户级资源和会话
-└── diagnostics/                        宿主记录的脱敏诊断
+│   └── managed-cli/                    共享 CLI 安装与运行依赖
 ```
 
-只读任务创建 `head/` 和按配置选中的 `base/`、`review/`。可写任务的 `scopes/` 只包含 `worktree/`。结果 MCP 在宿主侧运行，草稿保存在该进程的内存中。
+只读多 Reviewer 任务创建共享的 `snapshot/workspace/` 和按配置选中的 `snapshot/base/`、`snapshot/review/`。`comment` 和 legacy `pr-review` 仍使用各自的 `$RUNNER_TEMP/agent-<flow>-<id>/` 单 stage 布局，其中 head 位于 `scopes/head/`。结果 MCP 在宿主侧运行，ResultDraft 只保存在该进程的内存中。脱敏诊断位于独立的 `$RUNNER_TEMP/agent-diagnostics/` 根目录，`agent.json` 提供身份，`stages.json` 提供多 Agent 索引；它们不属于上面的 review-run 树。
 
 #### Bubblewrap 内的任务文件布局
 
-Driver 按 `scope` 将 `scopes/` 中的目录映射到 `/agent`。下图并列列出三家后端的资源位置。每次任务只注入所选 backend 和流程声明的资源。
+Driver 将 flow scope 映射到 `/agent`。下图并列列出三家后端的资源位置。每次任务只注入所选 backend 和流程声明的资源。
 
 ```text
 /agent/
 ├── workspace/                          CLI 的 cwd
-│   ├── 目标仓库文件                     来自 head/（只读）或 worktree/（可读写）
+│   ├── 目标仓库文件                     来自 snapshot/workspace（只读）或 worktree（可读写）
 │   ├── .agents/
 │   │   └── skills/<skill>/
 │   │       ├── SKILL.md                Codex 和 CodeBuddy 的项目 skill
@@ -125,7 +125,7 @@ Driver 按 `scope` 将 `scopes/` 中的目录映射到 `/agent`。下图并列�
 /tmp/                                   沙箱私有临时目录
 ```
 
-`<CLI runtime>` 和 `<CLI home>` 对应宿主任务目录中的 `runtime/` 和 `home/`，具体挂载点由 Driver 设置。`comment` 首版只挂载 `head` 作为 `/agent/workspace`。宿主的 Action 代码、Git 拉取目录、诊断目录和 GitHub 凭据留在沙箱外。 [现有目录隔离](../base-action/src/runtime/isolated-cli.ts) · [现有 PR 快照准备](../src/github/pr-agent-review.ts)
+`<CLI runtime>` 和 `<CLI home>` 对应宿主任务目录中的共享 `runtime/` 和 stage 专属 `stages/<stageId>/home/`，具体挂载点由 Driver 设置。当前只读 flows 将 head/workspace scope 映射为 `/agent/workspace`。宿主的 Action 代码、Git 拉取目录、诊断目录和 GitHub 凭据留在沙箱外。 [现有目录隔离](../base-action/src/runtime/isolated-cli.ts) · [现有 PR 快照准备](../src/github/pr-agent-review.ts)
 
 ### 5.3 拷贝 skills，生成 agent 定义
 

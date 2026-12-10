@@ -50,6 +50,12 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 The Router selects a non-duplicate specialist set from the seven prompts in `prompts/review/`. Every selected specialist runs as an independent read-only managed stage. The Host normalizes their candidates into `/agent/context`; the Judge reads those files and publishes only validated accepted findings. The legacy `claude-review.yml` workflow is manual-only and disabled; ordinary PR `@agent` comments remain on `claude.yml` and are excluded from the `review-pr` route.
 
+## Run artifacts
+
+Each stage has its own Result MCP socket at `<runRoot>/stages/<stageId>/ipc/result.sock`, visible in the sandbox as `/agent/ipc/result.sock`. The ResultDraft remains in Host memory. The Host writes the Router and specialist results to `<runRoot>/context/stage-results/*.json` and normalized candidates to `<runRoot>/context/candidates/*.json`, with `<runRoot>/context/manifest.json` as the index; the Judge reads that frozen tree. The Judge report is mapped directly to `pr-review-report@1` and is not written back to Context.
+
+The managed CLI's `<stageTemp>/agent-runs/<run-id>/` files are temporary and are removed with stage cleanup. The workflow uploads only `${{ runner.temp }}/agent-diagnostics` under the unchanged `agent-diagnostics-<backend>-<run>-<attempt>` name and seven-day retention. That upload contains random per-Agent diagnostic directories with `agent.json` and `summary.md`, plus a top-level `stages.json` for this multi-Agent flow. It does not contain the Result MCP socket, in-memory ResultDraft, the complete Context tree, or the complete managed CLI run tree. See [Runner diagnostics](../base-action/diagnostics.md#artifact-layers).
+
 ## Hosted acceptance
 
 Codex completed both entry points on the runtime commit `2d47ab15c06cc44c24a9b805205381b966e39701`: automatic [run 48261050370](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/48261050370) and explicit `@agent review-pr` [run 48259665330](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/48259665330). Each run completed Router, correctness, tests, and Judge stages and published one `github-actions[bot]` `COMMENTED` review with validated inline findings. See [the detailed acceptance record](../guides/hosted-acceptance-pr-review-multi.md).

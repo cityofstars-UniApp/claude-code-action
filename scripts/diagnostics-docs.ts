@@ -69,6 +69,12 @@ const MODE_DOCUMENTATION = {
 
 const DIAGNOSTIC_ARTIFACTS = [
   {
+    name: "agent.json",
+    produced: "Always in each Agent directory",
+    contents:
+      "Stable `agentName` and `stageId`, backend, status, run ID, route, and observed models for machine-readable Agent identification.",
+  },
+  {
     name: "host.log",
     produced: "Always",
     contents: "Bounded host lifecycle messages and diagnostic-session notes.",
@@ -106,7 +112,14 @@ const DIAGNOSTIC_ARTIFACTS = [
     name: "summary.md",
     produced: "Always",
     contents:
-      "Human-readable status, model route, CLI version, error phase, and recent test commands.",
+      "Human-readable Agent and stage names, status, model route, CLI version, error phase, and recent test commands.",
+  },
+  {
+    name: "stages.json",
+    produced:
+      "At the diagnostic root for multi-Agent runs with available diagnostics",
+    contents:
+      "Top-level mapping from each random Agent directory name to Agent, stage, status, model, backend, route, and run ID.",
   },
   {
     name: "events.jsonl",

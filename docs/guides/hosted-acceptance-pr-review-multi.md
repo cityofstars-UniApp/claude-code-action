@@ -45,6 +45,12 @@ The explicit-command run produced 23 successful `POST /v1/responses` requests:
 
 The automatic run produced 21 successful requests: Router 2, Correctness 6, Tests 7, and Judge 6.
 
+## Artifact interpretation
+
+The 2026-12-10 acceptance runs predate the Issue #99 diagnostic layout. Their archived artifacts prove the existing upload name, bounded stage evidence, and redaction behavior, but they do not contain the later `agent.json`, `summary.md` Agent line, or top-level `stages.json`.
+
+Current runs write each stage to a random `agent-diagnostics-<random>/` directory with stable identities in `agent.json`, then write `<runner-temp>/agent-diagnostics/stages.json`. The GitHub Actions upload still contains only that diagnostics root. It does not include the per-stage Result MCP sockets, the in-memory ResultDraft, full `context/stage-results` or `context/candidates`, or the cleaned `agent-runs/<run-id>/` tree.
+
 ## Boundaries
 
 - This proves both the automatic opened-PR and explicit `@agent review-pr` entry points for the Codex backend.

@@ -2,6 +2,8 @@ import { expect, test } from "bun:test";
 import { readFile, readdir } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
+import { RESULT_SOCKET_TARGET } from "../base-action/src/runtime/result-ipc-contract";
+
 const repositoryRoot = resolve(import.meta.dir, "..");
 
 async function read(relativePath: string): Promise<string> {
@@ -114,6 +116,41 @@ test("top-level tool summaries distinguish backend access modes", async () => {
   expect(capabilities).toContain("Codex uses workspace MCP");
   expect(capabilities).toContain("Claude/CodeBuddy use native tools");
   expect(capabilities).toContain("result MCP");
+});
+
+test("diagnostic layout docs match the current Result MCP, Context, and upload paths", async () => {
+  const architecture = await read("docs/architecture.md");
+  const diagnostics = await read("docs/base-action/diagnostics.md");
+  const workflow = await read("docs/workflows/pr-review-multi.md");
+  const detailedArchitecture = await read(
+    "docs/pr-review-multi-reviewer-architecture.md",
+  );
+  const overview = await read("docs/pr-review-workflow-overview.md");
+  const flowRuntime = await read("src/flows/flow-runtime.ts");
+  const multiReview = await read("src/flows/pr-review-multi.ts");
+
+  expect(detailedArchitecture).toContain("snapshot/workspace");
+  expect(detailedArchitecture).not.toContain("├── head/");
+  expect(overview).toContain("snapshot/workspace");
+  expect(overview).not.toContain("├── head/");
+  expect(detailedArchitecture).toContain(
+    "<runRoot>/stages/<stageId>/ipc/result.sock",
+  );
+  expect(detailedArchitecture).toContain(RESULT_SOCKET_TARGET);
+  expect(detailedArchitecture).toContain(
+    "`review-judge-report@1` 当前不写回 Context",
+  );
+  for (const document of [architecture, diagnostics, workflow, overview]) {
+    expect(document).toContain("stages.json");
+    expect(document).toContain("agent-runs/<run-id>");
+  }
+  expect(diagnostics).toContain("<runRoot>/context/stage-results/*.json");
+  expect(diagnostics).toContain("<runRoot>/context/candidates/*.json");
+  expect(diagnostics).toContain("${{ runner.temp }}/agent-diagnostics");
+
+  expect(flowRuntime).toContain('join(prepared.root, "stages", spec.stageId)');
+  expect(multiReview).toContain('join(input.root, "stage-results")');
+  expect(multiReview).toContain('join(input.root, "candidates")');
 });
 
 function markdownAnchors(markdown: string): Set<string> {
