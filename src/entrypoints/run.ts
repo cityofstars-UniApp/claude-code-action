@@ -567,6 +567,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
         githubToken,
         cwd,
         tempRoot: actionInputs.RUNNER_TEMP!,
+        diagnosticsRoot: join(tempRoot, "agent-diagnostics"),
         signal: agentController.signal,
         ...(dependencies.runManagedAgent === undefined
           ? {}

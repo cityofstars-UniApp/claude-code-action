@@ -116,6 +116,8 @@ export interface RunFlowOptions {
   readonly githubToken: string;
   readonly cwd: string;
   readonly tempRoot: string;
+  /** Shared diagnostic parent uploaded by the workflow; defaults below tempRoot. */
+  readonly diagnosticsRoot?: string;
   readonly signal: AbortSignal;
   /** Test seam for fail-closed plan validation before any external work. */
   readonly compilePlan?: typeof compileFlow;
@@ -181,6 +183,7 @@ export interface StageManagedOptions {
 
 export interface FlowStageSpec {
   readonly stageId: string;
+  readonly agentName: string;
   readonly prompt: string;
   readonly mounts: readonly IsolatedCliMount[];
   readonly profile: "read-only" | "workspace-write";
@@ -660,6 +663,11 @@ export async function runFlowStage<TResult = unknown>(
       backend: prepared.plan.backend,
       inputs: prepared.options.inputs,
       cwd: prepared.headPath,
+      agentName: spec.agentName,
+      stageId: spec.stageId,
+      diagnosticsRoot:
+        prepared.options.diagnosticsRoot ??
+        join(prepared.options.tempRoot, "agent-diagnostics"),
       tempRoot: stageTemp,
       prompt: resume === undefined ? spec.prompt : spec.resumePrompt,
       signal: spec.signal,

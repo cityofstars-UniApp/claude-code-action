@@ -1044,6 +1044,8 @@ if (process.platform === "linux") {
           turns += 1;
           captured = request.flow;
           if (!captured) throw new Error("flow options were not supplied");
+          expect(request.agentName).toBe("comment");
+          expect(request.stageId).toBe("main");
           expect(captured.resume).toBeUndefined();
           expectFixedIpcFlow(captured);
           expect(fixture.comments).toEqual([]);
@@ -1100,6 +1102,8 @@ if (process.platform === "linux") {
         runManaged: async (request) => {
           captured = request.flow;
           if (!captured) throw new Error("flow options were not supplied");
+          expect(request.agentName).toBe("pr-review");
+          expect(request.stageId).toBe("main");
           const ipc = captured.mounts.find(
             (mount) => mount.scope === RESULT_IPC_SCOPE,
           );

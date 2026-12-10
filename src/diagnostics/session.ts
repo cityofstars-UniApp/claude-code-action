@@ -6,7 +6,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import { redactSecrets } from "../github/utils/sanitizer";
 import {
@@ -58,6 +58,10 @@ export interface DiagnosticSessionOptions {
   /** Absolute or relative root under which a unique per-run directory is made. */
   readonly runnerTempRoot: string;
   readonly backend: DiagnosticBackend;
+  /** Stable, human-readable Agent name; defaults to main. */
+  readonly agentName?: string;
+  /** Stable script-friendly stage identifier; defaults to main. */
+  readonly stageId?: string;
   /** Defaults to summary; full additionally writes native JSONL records. */
   readonly mode?: DiagnosticMode;
   /** Optional host-owned redaction applied after secrets added with addSecret. */
@@ -88,6 +92,7 @@ export interface DiagnosticRepositoryContext {
 export interface DiagnosticFinishInput {
   readonly backend: DiagnosticBackend;
   readonly status: DiagnosticStatus;
+  readonly runId?: string;
   readonly errorCode?: string;
   readonly errorMessage?: string;
   readonly phase?: string;
@@ -103,8 +108,31 @@ export interface DiagnosticFinishResult {
   readonly diagnosticDir: string;
   /** Present only in full mode, where native.jsonl is always created. */
   readonly nativePath?: string;
+  readonly agentPath: string;
   readonly summaryPath: string;
   readonly artifacts: readonly string[];
+}
+
+export interface DiagnosticAgentMetadata {
+  readonly schemaVersion: 1;
+  readonly agentName: string;
+  readonly stageId: string;
+  readonly backend: DiagnosticBackend;
+  readonly status: DiagnosticStatus;
+  readonly runId?: string;
+  readonly route?: string;
+  readonly models?: DiagnosticModels;
+}
+
+export interface DiagnosticStageIndexEntry {
+  readonly agentName: string;
+  readonly stageId: string;
+  readonly status: DiagnosticStatus;
+  readonly backend: DiagnosticBackend;
+  readonly model?: string;
+  readonly route?: string;
+  readonly runId?: string;
+  readonly directory?: string;
 }
 
 export interface DiagnosticSession {
@@ -139,6 +167,14 @@ const MAX_SUMMARY_TEST_COMMANDS = 5;
 const REDACTED = "[REDACTED]";
 const TICK = String.fromCharCode(96);
 const BACKENDS = new Set<DiagnosticBackend>(["codex", "claude", "codebuddy"]);
+const DIAGNOSTIC_STATUSES = new Set<DiagnosticStatus>([
+  "success",
+  "failure",
+  "cancelled",
+  "timed_out",
+  "unknown",
+]);
+const DIAGNOSTIC_LABEL_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
 export interface HostProcessFailureStart {
   readonly phase: string;
@@ -192,14 +228,136 @@ export function redactDiagnosticText(value: string): string {
     .replace(/(https?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, "$1[REDACTED]@");
 }
 
+export function readDiagnosticAgentMetadata(
+  directory: string,
+): DiagnosticAgentMetadata | undefined {
+  try {
+    const parsed = JSON.parse(
+      readFileSync(join(resolve(directory), "agent.json"), "utf8"),
+    ) as Record<string, unknown>;
+    const agentName = parsed.agentName;
+    const stageId = parsed.stageId;
+    const backend = parsed.backend;
+    const status = parsed.status;
+    if (
+      parsed.schemaVersion !== 1 ||
+      typeof agentName !== "string" ||
+      !DIAGNOSTIC_LABEL_PATTERN.test(agentName) ||
+      typeof stageId !== "string" ||
+      !DIAGNOSTIC_LABEL_PATTERN.test(stageId) ||
+      typeof backend !== "string" ||
+      !BACKENDS.has(backend as DiagnosticBackend) ||
+      typeof status !== "string" ||
+      !DIAGNOSTIC_STATUSES.has(status as DiagnosticStatus)
+    ) {
+      return undefined;
+    }
+    const models = diagnosticModels(parsed.models);
+    return Object.freeze({
+      schemaVersion: 1,
+      agentName,
+      stageId,
+      backend: backend as DiagnosticBackend,
+      status: status as DiagnosticStatus,
+      ...(typeof parsed.runId === "string" && parsed.runId.length > 0
+        ? { runId: parsed.runId }
+        : {}),
+      ...(typeof parsed.route === "string" && parsed.route.length > 0
+        ? { route: parsed.route }
+        : {}),
+      ...(models === undefined ? {} : { models }),
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Write the top-level multi-Agent stage index. Only directories that exist
+ * beneath the supplied diagnostics root are indexed; absent diagnostics remain
+ * best-effort and never change the Agent outcome.
+ */
+export function writeDiagnosticStageIndex(
+  diagnosticsRoot: string,
+  entries: readonly DiagnosticStageIndexEntry[],
+): string | undefined {
+  const root = resolve(diagnosticsRoot);
+  const stages = entries.flatMap((entry) => {
+    if (entry.directory === undefined || entry.directory.length === 0)
+      return [];
+    const directoryPath = resolve(entry.directory);
+    if (dirname(directoryPath) !== root) return [];
+    const metadata = readDiagnosticAgentMetadata(directoryPath);
+    const models = metadata?.models;
+    return [
+      Object.freeze({
+        agentName: metadata?.agentName ?? entry.agentName,
+        stageId: metadata?.stageId ?? entry.stageId,
+        status: metadata?.status ?? entry.status,
+        backend: metadata?.backend ?? entry.backend,
+        model: models?.main ?? models?.subagent ?? entry.model ?? null,
+        route: metadata?.route ?? entry.route ?? null,
+        runId: metadata?.runId ?? entry.runId ?? null,
+        directory: basename(directoryPath),
+      }),
+    ];
+  });
+  if (stages.length === 0) return undefined;
+  mkdirSync(root, { recursive: true });
+  const indexPath = join(root, "stages.json");
+  writeFileSync(
+    indexPath,
+    JSON.stringify({ schemaVersion: 1, stages }, null, 2) + "\n",
+    "utf8",
+  );
+  return indexPath;
+}
+
+/** Diagnostics are observability only; an index write must not fail the flow. */
+export function writeBestEffortDiagnosticStageIndex(
+  diagnosticsRoot: string,
+  entries: readonly DiagnosticStageIndexEntry[],
+): string | undefined {
+  try {
+    return writeDiagnosticStageIndex(diagnosticsRoot, entries);
+  } catch {
+    return undefined;
+  }
+}
+
+function diagnosticLabel(value: string, field: string): string {
+  const normalized = value.trim();
+  if (normalized.length > 64 || !DIAGNOSTIC_LABEL_PATTERN.test(normalized)) {
+    throw new Error(
+      `Diagnostic ${field} must be a stable lowercase identifier`,
+    );
+  }
+  return normalized;
+}
+
+function diagnosticModels(value: unknown): DiagnosticModels | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  const models: Record<string, string> = {};
+  for (const [name, model] of Object.entries(value)) {
+    if (typeof model !== "string" || model.length === 0) continue;
+    models[name] = model;
+  }
+  return Object.keys(models).length === 0 ? undefined : Object.freeze(models);
+}
+
 class Session implements DiagnosticSession {
   readonly #directory: string;
   readonly #mode: DiagnosticMode;
   readonly #backend: DiagnosticBackend;
+  readonly #agentName: string;
+  readonly #stageId: string;
   readonly #redactCallback: (value: string) => string;
   readonly #collector: CommandDiagnosticsCollector;
   readonly #delegationCollector: DelegationCollector;
   readonly #secrets = new Set<string>();
+  readonly #agentPath: string;
   readonly #hostPath: string;
   readonly #commandsPath: string;
   readonly #summaryPath: string;
@@ -228,10 +386,13 @@ class Session implements DiagnosticSession {
 
     this.#backend = options.backend;
     this.#mode = mode;
+    this.#agentName = diagnosticLabel(options.agentName ?? "main", "agentName");
+    this.#stageId = diagnosticLabel(options.stageId ?? "main", "stageId");
     this.#redactCallback = options.redact ?? redactDiagnosticText;
     const root = resolve(runnerTempRoot);
     mkdirSync(root, { recursive: true });
     this.#directory = mkdtempSync(join(root, "agent-diagnostics-"));
+    this.#agentPath = join(this.#directory, "agent.json");
     this.#hostPath = join(this.#directory, "host.log");
     this.#commandsPath = join(this.#directory, "commands.jsonl");
     this.#summaryPath = join(this.#directory, "summary.md");
@@ -421,7 +582,24 @@ class Session implements DiagnosticSession {
       );
     }
 
+    const agentMetadata: DiagnosticAgentMetadata = Object.freeze({
+      schemaVersion: 1,
+      agentName: this.#agentName,
+      stageId: this.#stageId,
+      backend: this.#backend,
+      status: input.status,
+      ...(input.runId === undefined ? {} : { runId: input.runId }),
+      ...(input.route === undefined ? {} : { route: input.route }),
+      ...(input.models === undefined ? {} : { models: input.models }),
+    });
+    writeFileSync(
+      this.#agentPath,
+      this.#redact(JSON.stringify(agentMetadata, null, 2)) + "\n",
+      "utf8",
+    );
+
     const artifacts = [
+      "agent.json",
       "host.log",
       "commands.jsonl",
       ...(this.#gatewayRecords.length > 0 ? ["gateway.jsonl"] : []),
@@ -443,12 +621,15 @@ class Session implements DiagnosticSession {
       this.#gatewayRecords,
       this.#gatewayDropped,
       delegation,
+      this.#agentName,
+      this.#stageId,
     );
     writeFileSync(this.#summaryPath, this.#redact(summary), "utf8");
 
     this.#finished = {
       diagnosticDir: this.#directory,
       ...(this.#mode === "full" ? { nativePath: this.#nativePath } : {}),
+      agentPath: this.#agentPath,
       summaryPath: this.#summaryPath,
       artifacts: Object.freeze(artifacts),
     };
@@ -569,7 +750,7 @@ class BestEffortSession implements DiagnosticSession {
   finish(input: DiagnosticFinishInput): DiagnosticFinishResult {
     const delegate = this.#delegate;
     if (delegate === undefined) {
-      return { diagnosticDir: "", summaryPath: "", artifacts: [] };
+      return diagnosticFallback("");
     }
     if (this.#disabled) return diagnosticFallback(delegate.directory);
     try {
@@ -661,7 +842,8 @@ function singleLine(value: string): string {
 function diagnosticFallback(directory: string): DiagnosticFinishResult {
   return {
     diagnosticDir: directory,
-    summaryPath: join(directory, "summary.md"),
+    agentPath: directory ? join(directory, "agent.json") : "",
+    summaryPath: directory ? join(directory, "summary.md") : "",
     artifacts: [],
   };
 }
@@ -675,10 +857,14 @@ function renderSummary(
   gatewayRecords: readonly GatewayRequestDiagnosticRecord[],
   gatewayDropped: number,
   delegation: DelegationEvidence,
+  agentName: string,
+  stageId: string,
 ): string {
   const lines = [
     "# Agent diagnostics",
     "",
+    "- Agent: " + agentName,
+    "- Stage: " + stageId,
     "- Status: " + input.status,
     "- Backend: " + input.backend,
     ...(input.phase ? ["- Phase: " + input.phase] : []),

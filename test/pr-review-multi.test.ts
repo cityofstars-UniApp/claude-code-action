@@ -187,6 +187,50 @@ function stageId(request: RunManagedAgentOptions): string {
   return basename(taskRoot);
 }
 
+function stageOutcome(
+  request: RunManagedAgentOptions,
+  id: string,
+  sessionId: string | undefined,
+  writeDiagnostics: boolean | undefined,
+): ManagedAgentOutcome {
+  const base = outcome(id, sessionId);
+  if (writeDiagnostics !== true) return base;
+  if (request.diagnosticsRoot === undefined) {
+    throw new Error("missing diagnostics root");
+  }
+  mkdirSync(request.diagnosticsRoot, { recursive: true });
+  const directory = mkdtempSync(
+    join(request.diagnosticsRoot, "agent-diagnostics-"),
+  );
+  const agentFile = join(directory, "agent.json");
+  const summaryFile = join(directory, "summary.md");
+  writeFileSync(
+    agentFile,
+    JSON.stringify(
+      {
+        schemaVersion: 1,
+        agentName: request.agentName,
+        stageId: request.stageId,
+        backend: "codebuddy",
+        status: "success",
+        runId: base.runId,
+        route: "fixture-route",
+        models: { main: "fixture-model" },
+      },
+      null,
+      2,
+    ) + "\n",
+  );
+  writeFileSync(
+    summaryFile,
+    `# Agent diagnostics\n\n- Agent: ${request.agentName}\n- Stage: ${request.stageId}\n`,
+  );
+  return {
+    ...base,
+    diagnostics: { directory, agentFile, summaryFile },
+  };
+}
+
 function candidateFiles(request: RunManagedAgentOptions): unknown[] {
   const mount = request.flow?.mounts.find((entry) => entry.scope === "context");
   if (mount === undefined) throw new Error("missing context mount");
@@ -211,6 +255,7 @@ interface HarnessOptions {
   readonly routerRoles?: readonly ReviewSpecialistRole[];
   readonly findingsPerSpecialist?: number;
   readonly acceptOnlyFirstCandidate?: boolean;
+  readonly writeDiagnostics?: boolean;
 }
 
 function harness(options: HarnessOptions = {}) {
@@ -293,6 +338,8 @@ function harness(options: HarnessOptions = {}) {
   const runManaged = async (request: RunManagedAgentOptions) => {
     if (request.flow === undefined) throw new Error("missing stage flow");
     const id = stageId(request);
+    expect(request.agentName).toBe(id);
+    expect(request.stageId).toBe(id);
     calls.push(id);
     const head = request.flow.mounts.find((mount) => mount.scope === "head");
     const review = request.flow.mounts.find(
@@ -376,7 +423,7 @@ function harness(options: HarnessOptions = {}) {
           },
         },
       ]);
-      return outcome(id);
+      return stageOutcome(request, id, undefined, options.writeDiagnostics);
     }
     if (id === "correctness") {
       const turns = (resumeCounts.get(id) ?? 0) + 1;
@@ -385,7 +432,12 @@ function harness(options: HarnessOptions = {}) {
         options.resumeCorrectness === true &&
         request.flow.resume === undefined
       ) {
-        return outcome(id, "correctness-session");
+        return stageOutcome(
+          request,
+          id,
+          "correctness-session",
+          options.writeDiagnostics,
+        );
       }
       const finding = {
         kind: "finding",
@@ -422,7 +474,7 @@ function harness(options: HarnessOptions = {}) {
         });
       }
       await submitItems(socket, findings);
-      return outcome(id);
+      return stageOutcome(request, id, undefined, options.writeDiagnostics);
     }
     if (id === "tests") {
       const items: Array<{ requestId: string; item: unknown }> = [
@@ -456,7 +508,7 @@ function harness(options: HarnessOptions = {}) {
         });
       }
       await submitItems(socket, items);
-      return outcome(id);
+      return stageOutcome(request, id, undefined, options.writeDiagnostics);
     }
     if (
       id !== "judge" &&
@@ -494,7 +546,7 @@ function harness(options: HarnessOptions = {}) {
         });
       }
       await submitItems(socket, items);
-      return outcome(id);
+      return stageOutcome(request, id, undefined, options.writeDiagnostics);
     }
     if (id === "judge") {
       const candidates = candidateFiles(request) as Array<{
@@ -551,7 +603,7 @@ function harness(options: HarnessOptions = {}) {
           },
         },
       ]);
-      return outcome(id);
+      return stageOutcome(request, id, undefined, options.writeDiagnostics);
     }
     throw new Error(`unexpected stage ${id}`);
   };
@@ -652,6 +704,42 @@ function harness(options: HarnessOptions = {}) {
 }
 
 describe.skipIf(!linux)("pr-review-multi host pipeline", () => {
+  test("writes a top-level stage index with unique Agent directories", async () => {
+    const fixture = harness({ writeDiagnostics: true });
+    await fixture.run();
+
+    const indexPath = join(fixture.temp, "agent-diagnostics", "stages.json");
+    const index = JSON.parse(readFileSync(indexPath, "utf8")) as {
+      schemaVersion: number;
+      stages: Array<Record<string, unknown>>;
+    };
+    expect(index.schemaVersion).toBe(1);
+    expect(index.stages.map((stage) => stage.stageId)).toEqual([
+      "router",
+      "correctness",
+      "tests",
+      "judge",
+    ]);
+    expect(index.stages.map((stage) => stage.agentName)).toEqual([
+      "router",
+      "correctness",
+      "tests",
+      "judge",
+    ]);
+    for (const stage of index.stages) {
+      expect(stage).toMatchObject({
+        status: "success",
+        backend: "codebuddy",
+        model: "fixture-model",
+        route: "fixture-route",
+      });
+      expect(String(stage.directory).startsWith("agent-diagnostics-")).toBe(
+        true,
+      );
+    }
+    expect(new Set(index.stages.map((stage) => stage.directory)).size).toBe(4);
+  }, 30_000);
+
   test("runs Router, isolated specialists, Context-backed Judge, and one publisher", async () => {
     const fixture = harness();
     const result = await fixture.run();
