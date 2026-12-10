@@ -31,7 +31,10 @@ import {
   type ManagedAgentDiagnostics,
   type ManagedAgentOutcome,
 } from "../managed-agent";
-import { writeBestEffortDiagnosticStageIndex } from "../diagnostics/session";
+import {
+  writeBestEffortDiagnosticStageIndex,
+  type DiagnosticStageIndexEntry,
+} from "../diagnostics/session";
 import {
   createStageDeadlineSignal,
   disposeFlowRun,
@@ -170,6 +173,7 @@ interface StageRunInput<TItem, TResult> {
   readonly resultIdFactory?: (sequence: number) => string;
   readonly signal: AbortSignal;
   readonly reuseRuntime: boolean;
+  readonly onDiagnostic?: (entry: DiagnosticStageIndexEntry) => void;
 }
 
 function sha256(value: string): string {
@@ -479,6 +483,19 @@ async function runResultStage<TItem, TResult>(
   input: StageRunInput<TItem, TResult>,
 ): Promise<StageExecution<TResult>> {
   const startedAt = new Date().toISOString();
+  const recordOutcome = (outcome: ManagedAgentOutcome): void => {
+    input.onDiagnostic?.({
+      agentName: input.stageId,
+      stageId: input.stageId,
+      status: outcome.status,
+      backend: outcome.backend,
+      model: selectedModel(prepared.plan),
+      runId: outcome.runId,
+      ...(outcome.diagnostics?.directory === undefined
+        ? {}
+        : { directory: outcome.diagnostics.directory }),
+    });
+  };
   const execution = await runFlowStage(prepared, {
     stageId: input.stageId,
     agentName: input.stageId,
@@ -530,6 +547,25 @@ async function runResultStage<TItem, TResult>(
       ? {}
       : { resultIdFactory: input.resultIdFactory }),
     cleanupStage: true,
+    onOutcome: recordOutcome,
+  }).catch((error: unknown) => {
+    const diagnostics = readManagedAgentDiagnostics(error);
+    if (diagnostics !== undefined) {
+      input.onDiagnostic?.({
+        agentName: input.stageId,
+        stageId: input.stageId,
+        status:
+          input.signal.aborted || prepared.signal.aborted
+            ? "cancelled"
+            : "failure",
+        backend: prepared.plan.backend,
+        model: selectedModel(prepared.plan),
+        ...(diagnostics.directory.length === 0
+          ? {}
+          : { directory: diagnostics.directory }),
+      });
+    }
+    throw error;
   });
   const completedAt = new Date().toISOString();
   const value = execution.finalized.value as TResult;
@@ -627,6 +663,7 @@ async function runRouter(
   basePrompt: string,
   reuseRuntime: boolean,
   metadata: ReviewMetadata,
+  onDiagnostic?: (entry: DiagnosticStageIndexEntry) => void,
 ): Promise<RouterDecision> {
   const signal = stageSignal(
     prepared.signal,
@@ -656,6 +693,7 @@ async function runRouter(
       resultIdFactory: (sequence) => `router:${sequence}`,
       signal,
       reuseRuntime,
+      ...(onDiagnostic === undefined ? {} : { onDiagnostic }),
     });
     const roles = validateRouterPlan(stage.artifact.value);
     void roles;
@@ -819,6 +857,7 @@ async function runSpecialists(
   prompts: Readonly<Record<ReviewSpecialistRole, string>>,
   runtimeReady: boolean,
   metadata: ReviewMetadata,
+  onDiagnostic?: (entry: DiagnosticStageIndexEntry) => void,
 ): Promise<readonly NormalizedSpecialistResult[]> {
   const runOne = async (
     role: ReviewSpecialistRole,
@@ -864,6 +903,7 @@ async function runSpecialists(
         resultIdFactory: (sequence) => `${role}:${sequence}`,
         signal,
         reuseRuntime,
+        ...(onDiagnostic === undefined ? {} : { onDiagnostic }),
       },
     );
     return normalizeSpecialistStage(prepared, role, stage);
@@ -1071,6 +1111,7 @@ async function runJudge(
   prepared: PreparedFlowRun,
   basePrompt: string,
   context: ContextBundle,
+  onDiagnostic?: (entry: DiagnosticStageIndexEntry) => void,
 ): Promise<{
   readonly report: ReviewJudgeReport;
   readonly artifact: StageArtifact<ReviewJudgeReport>;
@@ -1114,6 +1155,7 @@ async function runJudge(
     resultIdFactory: (sequence) => `judge:${sequence}`,
     signal,
     reuseRuntime: true,
+    ...(onDiagnostic === undefined ? {} : { onDiagnostic }),
   });
   return {
     report: stage.artifact.value,
@@ -1177,6 +1219,10 @@ export async function runPrReviewMulti(
   let prepared: PreparedFlowRun | undefined;
   let latestOutcome: ManagedAgentOutcome | undefined;
   const stageSnapshots: ReviewStageSummary[] = [];
+  const diagnosticTraces = new Map<string, DiagnosticStageIndexEntry>();
+  const recordDiagnostic = (entry: DiagnosticStageIndexEntry): void => {
+    diagnosticTraces.set(entry.stageId, entry);
+  };
   try {
     prepared = await prepareFlowRun(options, options.plan);
     if (prepared.plan.flowId !== "pr-review-multi") {
@@ -1212,7 +1258,13 @@ export async function runPrReviewMulti(
     ]);
     const metadata = reviewMetadata(requiredReviewSnapshot(prepared));
 
-    const router = await runRouter(prepared, routerBase, false, metadata);
+    const router = await runRouter(
+      prepared,
+      routerBase,
+      false,
+      metadata,
+      recordDiagnostic,
+    );
     latestOutcome = router.outcome;
     if (router.outcome !== undefined) {
       stageSnapshots.push({
@@ -1232,6 +1284,7 @@ export async function runPrReviewMulti(
       specialistBases,
       runtimeReady,
       metadata,
+      recordDiagnostic,
     );
     for (const specialist of specialists) {
       stageSnapshots.push({
@@ -1250,7 +1303,12 @@ export async function runPrReviewMulti(
       specialists,
       candidates,
     });
-    const judge = await runJudge(prepared, judgeBase, context);
+    const judge = await runJudge(
+      prepared,
+      judgeBase,
+      context,
+      recordDiagnostic,
+    );
     latestOutcome = judge.outcome;
     stageSnapshots.push({
       stageId: "judge",
@@ -1289,19 +1347,35 @@ export async function runPrReviewMulti(
   } finally {
     const activePrepared = prepared;
     if (activePrepared !== undefined) {
-      writeBestEffortDiagnosticStageIndex(
-        activePrepared.options.diagnosticsRoot ??
-          join(activePrepared.options.tempRoot, "agent-diagnostics"),
-        stageSnapshots.map((stage) => ({
+      for (const stage of stageSnapshots) {
+        if (diagnosticTraces.has(stage.stageId)) continue;
+        diagnosticTraces.set(stage.stageId, {
           agentName: stage.stageId,
           stageId: stage.stageId,
           status: stage.outcome.status,
           backend: stage.outcome.backend,
           model: selectedModel(activePrepared.plan),
+          runId: stage.outcome.runId,
           ...(stage.outcome.diagnostics?.directory === undefined
             ? {}
             : { directory: stage.outcome.diagnostics.directory }),
-        })),
+        });
+      }
+      const stageOrder = new Map<string, number>([
+        ["router", 0],
+        ...REVIEW_SPECIALIST_ROLES.map(
+          (role, index) => [role, index + 1] as const,
+        ),
+        ["judge", REVIEW_SPECIALIST_ROLES.length + 1],
+      ]);
+      writeBestEffortDiagnosticStageIndex(
+        activePrepared.options.diagnosticsRoot ??
+          join(activePrepared.options.tempRoot, "agent-diagnostics"),
+        [...diagnosticTraces.values()].sort((left, right) => {
+          const leftOrder = stageOrder.get(left.stageId) ?? stageOrder.size;
+          const rightOrder = stageOrder.get(right.stageId) ?? stageOrder.size;
+          return leftOrder - rightOrder;
+        }),
       );
       await disposeFlowRun(activePrepared);
     }

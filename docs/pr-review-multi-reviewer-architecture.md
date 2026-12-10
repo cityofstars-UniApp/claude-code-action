@@ -314,14 +314,15 @@ review-run/
 ├── temp/<stageId>/
 │   └── agent-runs/<run-id>/  # managed CLI 临时 events/result/native 等
 └── runtime/
-    └── managed-cli/
+    ├── runtime/             # Host 注入的 CLI 与 bin
+    └── install/             # Host 安装暂存区
 ```
 
 注意事项：
 
 - `snapshot/` 只 materialize 一次。
 - 所有 stage 使用同一个 snapshot 和同一个 `headSha`。
-- head 的实际目录名是 `snapshot/workspace`；旧示例中的 `head` 子目录名不再存在。当前 materializer 也不写单独的 `snapshot/manifest.json`；snapshot identity 由运行状态、Context manifest 和诊断记录承载。
+- head 的实际目录名是 `snapshot/workspace`；旧示例中的 `head` 子目录名不再存在。当前 materializer 也不写单独的 `snapshot/manifest.json`。snapshot identity 只记录在运行状态和未上传的 Context manifest 中；现有上传 diagnostics 只有 run/stage 身份，不能独立关联到 snapshot。
 - 每个 stage 有独立的 `home`、`ipc` 和 `temp/<stageId>`；诊断不放在 `stages/<stageId>` 下。
 - runtime 可以共享安装缓存，但 Agent session 不能共享。
 - `temp/<stageId>/agent-runs/<run-id>/` 是 managed CLI 的运行产物，stage 结束时清理。诊断只复制经过限界和脱敏的 selected event/result files。
