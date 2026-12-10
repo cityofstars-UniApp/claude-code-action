@@ -31,6 +31,7 @@ import {
   type ManagedAgentDiagnostics,
   type ManagedAgentOutcome,
 } from "../managed-agent";
+import { writeBestEffortDiagnosticStageIndex } from "../diagnostics/session";
 import {
   createStageDeadlineSignal,
   disposeFlowRun,
@@ -480,6 +481,7 @@ async function runResultStage<TItem, TResult>(
   const startedAt = new Date().toISOString();
   const execution = await runFlowStage(prepared, {
     stageId: input.stageId,
+    agentName: input.stageId,
     prompt: input.prompt,
     mounts: reviewStageMounts(
       prepared,
@@ -1285,6 +1287,23 @@ export async function runPrReviewMulti(
       { cause: error },
     );
   } finally {
-    if (prepared !== undefined) await disposeFlowRun(prepared);
+    const activePrepared = prepared;
+    if (activePrepared !== undefined) {
+      writeBestEffortDiagnosticStageIndex(
+        activePrepared.options.diagnosticsRoot ??
+          join(activePrepared.options.tempRoot, "agent-diagnostics"),
+        stageSnapshots.map((stage) => ({
+          agentName: stage.stageId,
+          stageId: stage.stageId,
+          status: stage.outcome.status,
+          backend: stage.outcome.backend,
+          model: selectedModel(activePrepared.plan),
+          ...(stage.outcome.diagnostics?.directory === undefined
+            ? {}
+            : { directory: stage.outcome.diagnostics.directory }),
+        })),
+      );
+      await disposeFlowRun(activePrepared);
+    }
   }
 }

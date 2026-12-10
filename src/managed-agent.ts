@@ -102,6 +102,7 @@ export interface ManagedRepositoryContext {
 
 export interface ManagedAgentDiagnostics {
   readonly directory: string;
+  readonly agentFile?: string;
   readonly summaryFile: string;
   readonly nativeFile?: string;
 }
@@ -187,6 +188,12 @@ export interface RunManagedAgentOptions {
   readonly backend: ManagedAgentBackend;
   readonly inputs: Readonly<Record<string, string | undefined>>;
   readonly cwd: string;
+  /** Stable diagnostic Agent name; flow stages set this explicitly. */
+  readonly agentName?: string;
+  /** Stable diagnostic stage identifier; flow stages set this explicitly. */
+  readonly stageId?: string;
+  /** Shared parent for per-Agent diagnostic directories. */
+  readonly diagnosticsRoot?: string;
   /** Host-owned sandbox root containing head, base and review when repository context is enabled. */
   readonly sandboxRoot?: string;
   readonly repositoryContext?: ManagedRepositoryContext;
@@ -2408,8 +2415,13 @@ export async function runManagedAgent(
 
   const runnerTempRoot = process.env.RUNNER_TEMP ?? tempRoot;
   const diagnostics = createBestEffortDiagnosticSession({
-    runnerTempRoot: join(runnerTempRoot, "agent-diagnostics"),
+    runnerTempRoot:
+      options.diagnosticsRoot ?? join(runnerTempRoot, "agent-diagnostics"),
     backend: parsed.backend,
+    ...(options.agentName === undefined
+      ? {}
+      : { agentName: options.agentName }),
+    ...(options.stageId === undefined ? {} : { stageId: options.stageId }),
     mode: parsed.diagnosticMode,
   });
   for (const name of [
@@ -2451,6 +2463,7 @@ export async function runManagedAgent(
     const finished = diagnostics.finish({
       backend: parsed.backend,
       status: outcome.status,
+      runId: outcome.runId,
       ...(outcome.error?.code ? { errorCode: outcome.error.code } : {}),
       ...(outcome.error?.message
         ? { errorMessage: outcome.error.message }
@@ -2473,6 +2486,7 @@ export async function runManagedAgent(
       ...outcome,
       diagnostics: {
         directory: finished.diagnosticDir,
+        agentFile: finished.agentPath,
         summaryFile: finished.summaryPath,
         ...(finished.nativePath ? { nativeFile: finished.nativePath } : {}),
       },
@@ -2501,6 +2515,7 @@ export async function runManagedAgent(
     const attached = finished.diagnosticDir
       ? attachManagedAgentDiagnostics(error, {
           directory: finished.diagnosticDir,
+          agentFile: finished.agentPath,
           summaryFile: finished.summaryPath,
           ...(finished.nativePath ? { nativeFile: finished.nativePath } : {}),
         })

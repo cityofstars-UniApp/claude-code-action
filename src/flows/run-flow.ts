@@ -116,6 +116,7 @@ function singleStageSpec(prepared: PreparedFlowRun): FlowStageSpec {
   const { plan, resources, publication, sourceSnapshot } = prepared;
   return {
     stageId: "main",
+    agentName: plan.flowId,
     prompt: taskPrompt(
       plan,
       resources,

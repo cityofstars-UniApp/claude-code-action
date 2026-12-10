@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import {
   GATEWAY_DIAGNOSTIC_RECORD_LIMIT,
@@ -15,6 +15,8 @@ import {
   createBestEffortDiagnosticSession,
   createDiagnosticSession,
   redactDiagnosticText,
+  readDiagnosticAgentMetadata,
+  writeDiagnosticStageIndex,
 } from "../src/diagnostics/session";
 
 const roots: string[] = [];
@@ -45,6 +47,128 @@ function codexCommand(command: string, exitCode = 0): unknown {
   };
 }
 
+test("writes stable Agent metadata while keeping parallel directory suffixes unique", () => {
+  const root = tempRoot();
+  const router = createDiagnosticSession({
+    runnerTempRoot: root,
+    backend: "codex",
+    agentName: "router",
+    stageId: "router",
+    redact: identity,
+  });
+  const tests = createDiagnosticSession({
+    runnerTempRoot: root,
+    backend: "codex",
+    agentName: "tests",
+    stageId: "tests",
+    redact: identity,
+  });
+
+  expect(basename(router.directory).startsWith("agent-diagnostics-")).toBe(
+    true,
+  );
+  expect(basename(tests.directory).startsWith("agent-diagnostics-")).toBe(true);
+  expect(router.directory).not.toBe(tests.directory);
+
+  const finished = router.finish({
+    backend: "codex",
+    status: "success",
+    runId: "run-router",
+    route: "direct-dual",
+    models: { main: "main-model", subagent: "subagent-model" },
+  });
+  tests.finish({ backend: "codex", status: "failure" });
+
+  expect(finished.artifacts).toContain("agent.json");
+  expect(readDiagnosticAgentMetadata(finished.diagnosticDir)).toEqual({
+    schemaVersion: 1,
+    agentName: "router",
+    stageId: "router",
+    backend: "codex",
+    status: "success",
+    runId: "run-router",
+    route: "direct-dual",
+    models: { main: "main-model", subagent: "subagent-model" },
+  });
+  const summary = readFileSync(finished.summaryPath, "utf8");
+  expect(summary).toContain("- Agent: router");
+  expect(summary).toContain("- Stage: router");
+});
+
+test("writes a top-level multi-Agent stage index from Agent metadata", () => {
+  const root = tempRoot();
+  const router = createDiagnosticSession({
+    runnerTempRoot: root,
+    backend: "codex",
+    agentName: "router",
+    stageId: "router",
+    redact: identity,
+  });
+  const judge = createDiagnosticSession({
+    runnerTempRoot: root,
+    backend: "codex",
+    agentName: "judge",
+    stageId: "judge",
+    redact: identity,
+  });
+  const routerDone = router.finish({
+    backend: "codex",
+    status: "success",
+    runId: "run-router",
+    route: "direct-dual",
+    models: { main: "main-model", subagent: "subagent-model" },
+  });
+  const judgeDone = judge.finish({
+    backend: "codex",
+    status: "failure",
+    runId: "run-judge",
+  });
+
+  const indexPath = writeDiagnosticStageIndex(root, [
+    {
+      agentName: "router",
+      stageId: "router",
+      status: "success",
+      backend: "codex",
+      directory: routerDone.diagnosticDir,
+    },
+    {
+      agentName: "judge",
+      stageId: "judge",
+      status: "failure",
+      backend: "codex",
+      directory: judgeDone.diagnosticDir,
+    },
+  ]);
+
+  expect(indexPath).toBe(join(root, "stages.json"));
+  expect(JSON.parse(readFileSync(indexPath!, "utf8"))).toEqual({
+    schemaVersion: 1,
+    stages: [
+      {
+        agentName: "router",
+        stageId: "router",
+        status: "success",
+        backend: "codex",
+        model: "main-model",
+        route: "direct-dual",
+        runId: "run-router",
+        directory: basename(routerDone.diagnosticDir),
+      },
+      {
+        agentName: "judge",
+        stageId: "judge",
+        status: "failure",
+        backend: "codex",
+        model: null,
+        route: null,
+        runId: "run-judge",
+        directory: basename(judgeDone.diagnosticDir),
+      },
+    ],
+  });
+});
+
 test("writes summary artifacts without native.jsonl in summary mode", () => {
   const root = tempRoot();
   const session = createDiagnosticSession({
@@ -70,6 +194,7 @@ test("writes summary artifacts without native.jsonl in summary mode", () => {
   expect(result.diagnosticDir.startsWith(root)).toBe(true);
   expect(result.nativePath).toBeUndefined();
   expect(result.artifacts).toEqual([
+    "agent.json",
     "host.log",
     "commands.jsonl",
     "delegation.json",
@@ -168,6 +293,7 @@ test("redacts persisted files and copies safe absolute events/result files", () 
   });
 
   expect(result.artifacts).toEqual([
+    "agent.json",
     "host.log",
     "commands.jsonl",
     "native.jsonl",
@@ -176,6 +302,7 @@ test("redacts persisted files and copies safe absolute events/result files", () 
     "summary.md",
   ]);
   for (const name of [
+    "agent.json",
     "host.log",
     "commands.jsonl",
     "native.jsonl",
@@ -258,6 +385,7 @@ test("falls back without failing when diagnostic storage cannot be created", () 
   const result = session.finish({ backend: "codex", status: "failure" });
   expect(result).toEqual({
     diagnosticDir: "",
+    agentPath: "",
     summaryPath: "",
     artifacts: [],
   });
