@@ -131,8 +131,13 @@ test("diagnostic layout docs match the current Result MCP, Context, and upload p
 
   expect(detailedArchitecture).toContain("snapshot/workspace");
   expect(detailedArchitecture).not.toContain("├── head/");
+  expect(detailedArchitecture).toContain("runtime/");
+  expect(detailedArchitecture).not.toContain("runtime/managed-cli/");
   expect(overview).toContain("snapshot/workspace");
   expect(overview).not.toContain("├── head/");
+  expect(overview).toContain("├── runtime/");
+  expect(overview).toContain("│   ├── runtime/");
+  expect(overview).not.toContain("runtime/managed-cli/");
   expect(detailedArchitecture).toContain(
     "<runRoot>/stages/<stageId>/ipc/result.sock",
   );

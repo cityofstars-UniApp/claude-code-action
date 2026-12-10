@@ -42,6 +42,9 @@ function workerSource(fixture: {
   readonly resultFile: string;
   readonly managedModule: string;
   readonly isolatedCliModule: string;
+  readonly diagnosticAgentName?: string;
+  readonly diagnosticStageId?: string;
+  readonly diagnosticsRoot?: string;
   readonly scenario:
     | "codex"
     | "codebuddy"
@@ -407,6 +410,15 @@ test("managed worker fixture", async () => {
         INPUT_TIMEOUT_SECONDS: fixture.scenario === "timeout" ? "1" : "30",
       },
       cwd: fixture.workspace,
+      ...(fixture.diagnosticAgentName === undefined
+        ? {}
+        : { agentName: fixture.diagnosticAgentName }),
+      ...(fixture.diagnosticStageId === undefined
+        ? {}
+        : { stageId: fixture.diagnosticStageId }),
+      ...(fixture.diagnosticsRoot === undefined
+        ? {}
+        : { diagnosticsRoot: fixture.diagnosticsRoot }),
       tempRoot: fixture.tempRoot,
       prompt: "perform the task",
       signal: new AbortController().signal,
@@ -694,6 +706,13 @@ describe("managed agent", () => {
           resultFile,
           managedModule: MANAGED_MODULE,
           isolatedCliModule: ISOLATED_CLI_MODULE,
+          ...(scenario === "codex"
+            ? {
+                diagnosticAgentName: "router",
+                diagnosticStageId: "router",
+                diagnosticsRoot: join(root, "agent-diagnostics"),
+              }
+            : {}),
           scenario,
         }),
       );
@@ -736,7 +755,17 @@ describe("managed agent", () => {
             ? "2.188.1"
             : "0.173.0";
       const result = JSON.parse(readFileSync(resultFile, "utf8")) as {
-        outcome: { status: string; backend: string; backendVersion: string };
+        outcome: {
+          status: string;
+          backend: string;
+          backendVersion: string;
+          runId: string;
+          diagnostics?: {
+            directory: string;
+            agentFile?: string;
+            summaryFile: string;
+          };
+        };
         isolatedCalls: Array<{
           command: string;
           args: string[];
@@ -747,6 +776,20 @@ describe("managed agent", () => {
       expect(result.outcome.status).toBe("success");
       expect(result.outcome.backend).toBe(expectedBackend);
       expect(result.outcome.backendVersion).toBe(expectedVersion);
+      if (scenario === "codex") {
+        expect(result.outcome.diagnostics?.agentFile).toBeDefined();
+        expect(
+          JSON.parse(
+            readFileSync(result.outcome.diagnostics!.agentFile!, "utf8"),
+          ),
+        ).toMatchObject({
+          agentName: "router",
+          stageId: "router",
+          backend: "codex",
+          status: "success",
+          runId: result.outcome.runId,
+        });
+      }
       const versionCall = result.isolatedCalls.find((call) =>
         call.args.includes("--version"),
       );

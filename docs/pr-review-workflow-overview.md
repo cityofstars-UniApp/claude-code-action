@@ -92,7 +92,8 @@ $RUNNER_TEMP/agent-pr-review-multi-<id>/
 ├── temp/<stageId>/
 │   └── agent-runs/<run-id>/            managed CLI 临时 events/result/native
 ├── runtime/
-│   └── managed-cli/                    共享 CLI 安装与运行依赖
+│   ├── runtime/                        Host 注入的 CLI 与 bin
+│   └── install/                        共享安装暂存区
 ```
 
 只读多 Reviewer 任务创建共享的 `snapshot/workspace/` 和按配置选中的 `snapshot/base/`、`snapshot/review/`。`comment` 和 legacy `pr-review` 仍使用各自的 `$RUNNER_TEMP/agent-<flow>-<id>/` 单 stage 布局，其中 head 位于 `scopes/head/`。结果 MCP 在宿主侧运行，ResultDraft 只保存在该进程的内存中。脱敏诊断位于独立的 `$RUNNER_TEMP/agent-diagnostics/` 根目录，`agent.json` 提供身份，`stages.json` 提供多 Agent 索引；它们不属于上面的 review-run 树。

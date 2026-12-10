@@ -27,9 +27,10 @@ import { createMockContext } from "./mockContext";
 import { RESULT_SOCKET_NAME } from "../base-action/src/runtime/result-ipc-contract";
 import type { PrAgentReviewSnapshot } from "../src/github/pr-agent-review";
 import { MAX_FINDING_CHARS } from "../src/shared/pr-review-limits";
-import type {
-  ManagedAgentOutcome,
-  RunManagedAgentOptions,
+import {
+  attachManagedAgentDiagnostics,
+  type ManagedAgentOutcome,
+  type RunManagedAgentOptions,
 } from "../src/managed-agent";
 
 const roots: string[] = [];
@@ -192,8 +193,14 @@ function stageOutcome(
   id: string,
   sessionId: string | undefined,
   writeDiagnostics: boolean | undefined,
+  status: ManagedAgentOutcome["status"] = "success",
 ): ManagedAgentOutcome {
   const base = outcome(id, sessionId);
+  const traced: ManagedAgentOutcome = {
+    ...base,
+    status,
+    conclusion: status === "success" ? "success" : "failure",
+  };
   if (writeDiagnostics !== true) return base;
   if (request.diagnosticsRoot === undefined) {
     throw new Error("missing diagnostics root");
@@ -211,9 +218,9 @@ function stageOutcome(
         schemaVersion: 1,
         agentName: request.agentName,
         stageId: request.stageId,
-        backend: "codebuddy",
-        status: "success",
-        runId: base.runId,
+        backend: traced.backend,
+        status: traced.status,
+        runId: traced.runId,
         route: "fixture-route",
         models: { main: "fixture-model" },
       },
@@ -226,7 +233,7 @@ function stageOutcome(
     `# Agent diagnostics\n\n- Agent: ${request.agentName}\n- Stage: ${request.stageId}\n`,
   );
   return {
-    ...base,
+    ...traced,
     diagnostics: { directory, agentFile, summaryFile },
   };
 }
@@ -256,6 +263,7 @@ interface HarnessOptions {
   readonly findingsPerSpecialist?: number;
   readonly acceptOnlyFirstCandidate?: boolean;
   readonly writeDiagnostics?: boolean;
+  readonly failDiagnosticsStage?: string;
 }
 
 function harness(options: HarnessOptions = {}) {
@@ -341,6 +349,22 @@ function harness(options: HarnessOptions = {}) {
     expect(request.agentName).toBe(id);
     expect(request.stageId).toBe(id);
     calls.push(id);
+    if (options.failDiagnosticsStage === id) {
+      const failed = stageOutcome(
+        request,
+        id,
+        undefined,
+        options.writeDiagnostics,
+        "failure",
+      );
+      if (failed.diagnostics === undefined) {
+        throw new Error("failed stage diagnostics were not created");
+      }
+      throw attachManagedAgentDiagnostics(
+        new Error("fixture stage failed"),
+        failed.diagnostics,
+      );
+    }
     const head = request.flow.mounts.find((mount) => mount.scope === "head");
     const review = request.flow.mounts.find(
       (mount) => mount.scope === "review",
@@ -738,6 +762,33 @@ describe.skipIf(!linux)("pr-review-multi host pipeline", () => {
       );
     }
     expect(new Set(index.stages.map((stage) => stage.directory)).size).toBe(4);
+  }, 30_000);
+
+  test("retains failed-stage status in the top-level stage index", async () => {
+    const fixture = harness({
+      writeDiagnostics: true,
+      failDiagnosticsStage: "judge",
+    });
+    await fixture.run().catch(() => undefined);
+
+    const indexPath = join(fixture.temp, "agent-diagnostics", "stages.json");
+    const index = JSON.parse(readFileSync(indexPath, "utf8")) as {
+      stages: Array<Record<string, unknown>>;
+    };
+    expect(index.stages.map((stage) => stage.stageId)).toEqual([
+      "router",
+      "correctness",
+      "tests",
+      "judge",
+    ]);
+    expect(
+      index.stages.find((stage) => stage.stageId === "judge")?.status,
+    ).toBe("failure");
+    expect(
+      String(
+        index.stages.find((stage) => stage.stageId === "judge")?.directory,
+      ).startsWith("agent-diagnostics-"),
+    ).toBe(true);
   }, 30_000);
 
   test("runs Router, isolated specialists, Context-backed Judge, and one publisher", async () => {
