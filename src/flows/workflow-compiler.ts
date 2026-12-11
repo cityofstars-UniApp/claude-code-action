@@ -24,6 +24,7 @@ import {
   conditionFromDsl,
   conditionNodeStatuses,
   finalizeWorkflowPlan,
+  freezeWorkflowPathTypes,
   type CompiledCondition,
   type CompiledInputBinding,
   type CompiledResultReference,
@@ -308,6 +309,13 @@ function compileCondition(
   });
   validateConditionTypes(compiled);
   for (const nodeId of conditionNodeStatuses(compiled)) {
+    if (nodeId === ownerNodeId) {
+      fail(
+        "WF_SELF_DEPENDENCY",
+        ["nodes", ownerNodeId, "meta", "when"],
+        `Node ${ownerNodeId} cannot use nodeStatus for itself`,
+      );
+    }
     dependencies.set(nodeId, null);
   }
   return compiled;
@@ -364,6 +372,16 @@ function compileOutputs(
   state: CompileState,
   node: WorkflowNode,
 ): WorkflowNodePlan["outputs"] {
+  if (
+    Object.keys(node.meta.outputs).length >
+    state.registry.limits.maxOutputsPerNode
+  ) {
+    fail(
+      "WF_LIMIT_EXCEEDED",
+      ["nodes", node.meta.id, "meta", "outputs"],
+      `Node ${node.meta.id} exceeds the ${state.registry.limits.maxOutputsPerNode}-output limit`,
+    );
+  }
   const outputs: Record<string, WorkflowPlanOutput> = {};
   for (const [name, output] of Object.entries(node.meta.outputs)) {
     const contract = state.contracts.get(output.contract);
@@ -382,7 +400,7 @@ function compileOutputs(
         ? {}
         : { derivedFrom: output.derivedFrom }),
       rootType: contract.rootType,
-      pathTypes: contract.pathTypes,
+      pathTypes: freezeWorkflowPathTypes(contract.pathTypes),
     });
   }
   return Object.freeze(outputs);
@@ -419,6 +437,22 @@ function dependenciesInDeclarationOrder(
   );
 }
 
+function nodeTimeoutSeconds(
+  node: WorkflowNode,
+  fallback: number,
+  maximum: number,
+  label: string,
+): number {
+  const timeout = node.meta.timeoutSeconds ?? fallback;
+  if (timeout > maximum) {
+    fail(
+      "WF_LIMIT_EXCEEDED",
+      ["nodes", node.meta.id, "meta", "timeoutSeconds"],
+      `${label} timeout ${timeout} exceeds the approved ${maximum}-second limit`,
+    );
+  }
+  return timeout;
+}
 function compileAgentNode(
   state: CompileState,
   node: Extract<WorkflowNode, { agent: WorkflowAgentPayload }>,
@@ -517,7 +551,12 @@ function compileAgentNode(
     type: "agent" as const,
     outputs: compileOutputs(state, node),
     dependencies: dependenciesInDeclarationOrder(state, dependencies),
-    timeoutSeconds: node.meta.timeoutSeconds ?? 1_800,
+    timeoutSeconds: nodeTimeoutSeconds(
+      node,
+      state.registry.timeouts.agentSeconds,
+      state.registry.timeouts.agentSeconds,
+      "Agent",
+    ),
     ...(node.meta.when === undefined
       ? {}
       : {
@@ -568,6 +607,13 @@ function compileInputBinding(
       );
     }
     const ref = parseResultReference(state, value, node.meta.id);
+    if (ref.path.length > 0) {
+      fail(
+        "WF_OUTPUT_PATH_INVALID",
+        ["nodes", node.meta.id, "reduce", "inputs", inputName],
+        `Reduce input ${value} must reference a whole named output`,
+      );
+    }
     if (ref.contractId !== expected) {
       fail(
         "WF_HANDLER_INVALID",
@@ -588,6 +634,13 @@ function compileInputBinding(
   }
   const refs = value.map((raw) => {
     const ref = parseResultReference(state, raw, node.meta.id);
+    if (ref.path.length > 0) {
+      fail(
+        "WF_OUTPUT_PATH_INVALID",
+        ["nodes", node.meta.id, "reduce", "inputs", inputName],
+        `Reduce input ${raw} must reference a whole named output`,
+      );
+    }
     if (!expected.includes(ref.contractId)) {
       fail(
         "WF_HANDLER_INVALID",
@@ -617,6 +670,15 @@ function compileReduceNode(
       `Handler ${node.reduce.handler} is not registered`,
     );
   }
+  for (const requiredInput of Object.keys(handler.inputContracts)) {
+    if (!Object.hasOwn(node.reduce.inputs, requiredInput)) {
+      fail(
+        "WF_HANDLER_INVALID",
+        ["nodes", index, "reduce", "inputs"],
+        `Handler ${handler.id} requires input ${requiredInput}`,
+      );
+    }
+  }
   const [canonicalName, canonical] = canonicalOutput(node);
   if (canonical.contract !== handler.outputContract) {
     fail(
@@ -645,7 +707,12 @@ function compileReduceNode(
     type: "reduce" as const,
     outputs: compileOutputs(state, node),
     dependencies: dependenciesInDeclarationOrder(state, dependencies),
-    timeoutSeconds: node.meta.timeoutSeconds ?? 120,
+    timeoutSeconds: nodeTimeoutSeconds(
+      node,
+      state.registry.timeouts.reduceSeconds,
+      state.registry.timeouts.reduceSeconds,
+      "Reduce",
+    ),
     ...(node.meta.when === undefined
       ? {}
       : {
@@ -688,6 +755,13 @@ function compilePublishNode(
     compileCondition(state, node.meta.when, node.meta.id, dependencies);
   }
   const input = parseResultReference(state, node.publish.input, node.meta.id);
+  if (input.path.length > 0) {
+    fail(
+      "WF_OUTPUT_PATH_INVALID",
+      ["nodes", index, "publish", "input"],
+      `Publish input ${node.publish.input} must reference a whole named output`,
+    );
+  }
   if (input.contractId !== publisher.acceptedContract) {
     fail(
       "WF_PUBLISHER_INVALID",
@@ -718,7 +792,12 @@ function compilePublishNode(
     type: "publish" as const,
     outputs: compileOutputs(state, node),
     dependencies: dependenciesInDeclarationOrder(state, dependencies),
-    timeoutSeconds: node.meta.timeoutSeconds ?? 120,
+    timeoutSeconds: nodeTimeoutSeconds(
+      node,
+      state.registry.timeouts.publishSeconds,
+      state.registry.timeouts.publishSeconds,
+      "Publish",
+    ),
     ...(node.meta.when === undefined
       ? {}
       : {
@@ -833,6 +912,16 @@ export function compileWorkflow(
     throw error;
   }
   const compileRegistry = options.registry ?? WORKFLOW_REGISTRY;
+  if (
+    workflow.settings.totalTimeoutSeconds >
+    compileRegistry.timeouts.workflowSeconds
+  ) {
+    fail(
+      "WF_LIMIT_EXCEEDED",
+      ["settings", "totalTimeoutSeconds"],
+      `Workflow timeout ${workflow.settings.totalTimeoutSeconds} exceeds the approved ${compileRegistry.timeouts.workflowSeconds}-second limit`,
+    );
+  }
   if (workflow.nodes.length > compileRegistry.limits.maxNodes) {
     fail(
       "WF_LIMIT_EXCEEDED",
@@ -857,6 +946,16 @@ export function compileWorkflow(
       )
       .map((node) => publicationPlan(state, node)),
   );
+  const evaluationOrder = topologicalOrder(nodes, state.nodeIndex);
+  for (const publication of publications) {
+    if (evaluationOrder.at(-1) !== publication.nodeId) {
+      fail(
+        "WF_PUBLISHER_INVALID",
+        ["nodes", publication.nodeId],
+        "The publish node must be the final executed node",
+      );
+    }
+  }
   return finalizeWorkflowPlan({
     format: "workflow-plan@1",
     schemaVersion: 2,
@@ -871,13 +970,17 @@ export function compileWorkflow(
       failFast: workflow.settings.failFast,
     }),
     nodes,
-    evaluationOrder: topologicalOrder(nodes, state.nodeIndex),
+    evaluationOrder,
     publications,
     limits: Object.freeze({
       maxNodes: state.registry.limits.maxNodes,
       maxEdges: state.registry.limits.maxEdges,
       maxOutputsPerNode: state.registry.limits.maxOutputsPerNode,
       maxContextBytes: state.registry.limits.maxContextBytes,
+      workflowTimeoutSeconds: state.registry.timeouts.workflowSeconds,
+      agentTimeoutSeconds: state.registry.timeouts.agentSeconds,
+      reduceTimeoutSeconds: state.registry.timeouts.reduceSeconds,
+      publishTimeoutSeconds: state.registry.timeouts.publishSeconds,
     }),
   });
 }

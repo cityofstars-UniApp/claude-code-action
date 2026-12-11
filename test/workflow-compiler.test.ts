@@ -16,6 +16,10 @@ import {
   WORKFLOW_SCHEMA_VERSION,
   WorkflowSchemaError,
 } from "../src/flows/workflow-schema";
+import {
+  computeWorkflowPlanDigest,
+  deepFreezeWorkflowPlan,
+} from "../src/flows/workflow-plan";
 
 const repositoryRoot = resolve(import.meta.dir, "..");
 const commentPath = resolve(
@@ -243,6 +247,17 @@ describe("registry-aware workflow compiler", () => {
 
   test("validates the compile-time registry and unknown reduce handlers", () => {
     expect(() => validateWorkflowRegistry()).not.toThrow();
+    for (const limits of [
+      { ...WORKFLOW_REGISTRY.limits, maxOutputsPerNode: 0 },
+      { ...WORKFLOW_REGISTRY.limits, maxContextBytes: 0 },
+    ]) {
+      expect(() =>
+        validateWorkflowRegistry({
+          ...WORKFLOW_REGISTRY,
+          limits,
+        } as WorkflowRegistry),
+      ).toThrow("positive safe integer");
+    }
     expect(WORKFLOW_REGISTRY.workflows.map(({ id }) => id)).toEqual([
       "comment",
       "pr-review",
@@ -337,6 +352,155 @@ describe("registry-aware workflow compiler", () => {
     changed.version = 3;
     expect(compileWorkflow(changed, codexOptions()).digest).not.toBe(
       first.digest,
+    );
+  });
+  test("deep-freezes already-frozen parents and clones condition/path values", () => {
+    const nested = { count: 0 };
+    const frozenParent = Object.freeze({ nested });
+    deepFreezeWorkflowPlan(frozenParent);
+    expect(() => {
+      nested.count = 1;
+    }).toThrow();
+
+    const mutablePathTypes = {
+      ...WORKFLOW_REGISTRY.contracts.find(
+        ({ id }) => id === "review-selection@1",
+      )!.pathTypes,
+    };
+    const mutableRegistry = {
+      ...WORKFLOW_REGISTRY,
+      contracts: WORKFLOW_REGISTRY.contracts.map((contract) =>
+        contract.id === "review-selection@1"
+          ? { ...contract, pathTypes: mutablePathTypes }
+          : contract,
+      ),
+    } as WorkflowRegistry;
+    const value = loadYaml(reviewPath) as {
+      readonly nodes: Array<Record<string, any>>;
+    };
+    const correctness = value.nodes.find(
+      (node) => node.meta.id === "review-correctness",
+    )!;
+    correctness.meta.when = {
+      ref: "results.router.selection",
+      equals: { correctness: true },
+    };
+    const plan = compileWorkflow(value, codexOptions(mutableRegistry));
+    const planned = plan.nodes.find(
+      (node) => node.id === "review-correctness",
+    )!;
+    const condition = planned.when as { value: { correctness: boolean } };
+    expect(Object.isFrozen(condition.value)).toBe(true);
+    expect(() => {
+      condition.value.correctness = false;
+    }).toThrow();
+    const router = plan.nodes.find((node) => node.id === "router")!;
+    const selection = router.outputs.selection!;
+    expect(selection.pathTypes.correctness).toBe("boolean");
+    expect(Object.isFrozen(selection.pathTypes)).toBe(true);
+    expect(() => {
+      (selection.pathTypes as Record<string, string>).correctness = "string";
+    }).toThrow();
+    mutablePathTypes.correctness = "string";
+    const { digest, ...withoutDigest } = plan;
+    expect(computeWorkflowPlanDigest(withoutDigest)).toBe(digest);
+  });
+
+  test("rejects missing required reduce inputs", () => {
+    const value = loadYaml(reviewPath) as {
+      readonly nodes: Array<Record<string, any>>;
+    };
+    const compiler = value.nodes.find(
+      (node) => node.meta.id === "compile-review-report",
+    )!;
+    delete compiler.reduce.inputs.report;
+    expect(errorCode(value)).toBe("WF_HANDLER_INVALID");
+  });
+
+  test("rejects field paths in reduce and publish inputs", () => {
+    const reducePath = loadYaml(reviewPath) as {
+      readonly nodes: Array<Record<string, any>>;
+    };
+    const normalize = reducePath.nodes.find(
+      (node) => node.meta.id === "normalize-candidates",
+    )!;
+    normalize.reduce.inputs.candidates = ["results.judge.report.summary"];
+    expect(errorCode(reducePath)).toBe("WF_OUTPUT_PATH_INVALID");
+
+    const publishPath = loadYaml(reviewPath) as {
+      readonly nodes: Array<Record<string, any>>;
+    };
+    const publish = publishPath.nodes.find(
+      (node) => node.meta.id === "publish-review",
+    )!;
+    publish.publish.input = "results.compile-review-report.report.summary";
+    expect(errorCode(publishPath)).toBe("WF_OUTPUT_PATH_INVALID");
+  });
+
+  test("requires publish to be the final executed node", () => {
+    const value = loadYaml(commentPath) as {
+      nodes: Array<Record<string, any>>;
+    };
+    const source = structuredClone(value.nodes[0]!);
+    source.meta.id = "source";
+    const early = structuredClone(source);
+    early.meta.id = "early";
+    early.agent.context.results = ["results.publish-review.publication"];
+    const publish = structuredClone(value.nodes[1]!);
+    publish.meta.id = "publish-review";
+    publish.publish.input = "results.source.reply";
+    value.nodes = [source, early, publish];
+    expect(errorCode(value)).toBe("WF_PUBLISHER_INVALID");
+  });
+
+  test("enforces custom maxOutputsPerNode limits", () => {
+    const value = loadYaml(commentPath) as {
+      readonly nodes: Array<Record<string, any>>;
+    };
+    value.nodes[0]!.meta.outputs.extra = {
+      contract: "comment-reply@1",
+      canonical: false,
+      derivedFrom: "reply",
+    };
+    const registry = {
+      ...WORKFLOW_REGISTRY,
+      limits: { ...WORKFLOW_REGISTRY.limits, maxOutputsPerNode: 1 },
+    } as WorkflowRegistry;
+    expect(errorCode(value, codexOptions(registry))).toBe("WF_LIMIT_EXCEEDED");
+  });
+
+  test("enforces workflow and node timeout ceilings", () => {
+    const workflow = loadYaml(commentPath) as Record<string, any>;
+    workflow.settings.totalTimeoutSeconds = 3_601;
+    expect(errorCode(workflow)).toBe("WF_LIMIT_EXCEEDED");
+
+    const agent = loadYaml(commentPath) as {
+      readonly nodes: Array<Record<string, any>>;
+    };
+    agent.nodes[0]!.meta.timeoutSeconds = 1_801;
+    expect(errorCode(agent)).toBe("WF_LIMIT_EXCEEDED");
+
+    const reduce = loadYaml(reviewPath) as {
+      readonly nodes: Array<Record<string, any>>;
+    };
+    reduce.nodes.find(
+      (node) => node.meta.id === "normalize-candidates",
+    )!.meta.timeoutSeconds = 121;
+    expect(errorCode(reduce)).toBe("WF_LIMIT_EXCEEDED");
+
+    const publish = loadYaml(commentPath) as {
+      readonly nodes: Array<Record<string, any>>;
+    };
+    publish.nodes[1]!.meta.timeoutSeconds = 121;
+    expect(errorCode(publish)).toBe("WF_LIMIT_EXCEEDED");
+  });
+
+  test("canonical digest preserves __proto__ as an own JSON key", () => {
+    const empty = { value: {} } as never;
+    const prototype = JSON.parse('{"__proto__":{"polluted":true}}') as never;
+    const withPrototype = { value: prototype } as never;
+    expect(computeWorkflowPlanDigest(empty)).not.toBe(
+      computeWorkflowPlanDigest(withPrototype),
     );
   });
 });

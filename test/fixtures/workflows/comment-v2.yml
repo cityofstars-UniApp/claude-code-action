@@ -5,7 +5,7 @@ runtime: linux-bubblewrap
 scope:
   - head
 settings:
-  totalTimeoutSeconds: 1800
+  totalTimeoutSeconds: 3600
   execution:
     mode: serial-topological
     order: declaration

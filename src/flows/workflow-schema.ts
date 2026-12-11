@@ -321,19 +321,21 @@ export interface WorkflowValidationIssue {
 }
 
 export class WorkflowSchemaError extends Error {
-  readonly code: WorkflowErrorCode = "WF_SCHEMA_INVALID";
+  readonly code: WorkflowErrorCode;
   readonly issues: readonly WorkflowValidationIssue[];
 
   constructor(issues: readonly WorkflowValidationIssue[]) {
-    super(
-      issues.map((issue) => issue.message).join("; ") || "Invalid workflow",
-    );
-    this.name = "WorkflowSchemaError";
-    this.issues = Object.freeze(
+    const structured = Object.freeze(
       issues.map((issue) =>
         Object.freeze({ ...issue, path: Object.freeze([...issue.path]) }),
       ),
     );
+    super(
+      structured.map((issue) => issue.message).join("; ") || "Invalid workflow",
+    );
+    this.name = "WorkflowSchemaError";
+    this.code = structured[0]?.code ?? "WF_SCHEMA_INVALID";
+    this.issues = structured;
   }
 }
 
@@ -505,6 +507,13 @@ function validateConditions(
           "WF_UNKNOWN_DEPENDENCY",
           ["nodes", index, "meta", "when"],
           `nodeStatus references unknown node ${target}`,
+        );
+      } else if (target === node.meta.id) {
+        addIssue(
+          context,
+          "WF_SELF_DEPENDENCY",
+          ["nodes", index, "meta", "when"],
+          `nodeStatus cannot reference the same node ${target}`,
         );
       }
     }
