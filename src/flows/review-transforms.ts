@@ -43,6 +43,7 @@ import {
   REVIEW_SEVERITIES,
   REVIEW_SPECIALIST_ROLES,
   reviewCandidatesContract,
+  reviewLineRangeIsVisible,
   type ReviewCandidatesResult,
   type ReviewCandidateFindingItem,
   type ReviewJudgeAccepted,
@@ -648,6 +649,19 @@ export async function compileReviewReport(
     "input.candidates",
   );
   const candidates = parseNormalizedCandidatesInput(normalizedValue);
+  for (const [index, candidate] of candidates.candidates.entries()) {
+    const ranges = context.diffLineIndex.get(candidate.path);
+    if (
+      ranges === undefined ||
+      !reviewLineRangeIsVisible(ranges, candidate.line, candidate.lineEnd)
+    ) {
+      throw new ReviewTransformError(
+        "TRANSFORM_INVARIANT_VIOLATION",
+        `input.candidates.${index}`,
+        "A normalized candidate no longer matches the immutable review diff.",
+      );
+    }
+  }
   const parsedReport = judgeReportEnvelopeSchema.safeParse({
     kind: "report",
     report: reportValue,

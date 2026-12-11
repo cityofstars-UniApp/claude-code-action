@@ -54,7 +54,7 @@ export type ReviewRejectionReason = (typeof REVIEW_REJECTION_REASONS)[number];
 export const REVIEW_PLAN_CONTRACT_ID = "review-plan@1";
 export const REVIEW_CANDIDATES_CONTRACT_ID = "review-candidates@1";
 export const REVIEW_JUDGE_REPORT_CONTRACT_ID = "review-judge-report@1";
-export const MAX_CANDIDATES_PER_SPECIALIST = 8;
+export const MAX_CANDIDATES_PER_SPECIALIST = 20;
 export const MAX_JUDGE_CANDIDATES =
   REVIEW_SPECIALIST_ROLES.length * MAX_CANDIDATES_PER_SPECIALIST;
 
@@ -563,11 +563,11 @@ export const reviewCandidatesContract: ResultContract<
         issues: Object.freeze([]),
       };
     }
-    if (findings.length > 8) {
+    if (findings.length > MAX_CANDIDATES_PER_SPECIALIST) {
       return {
         ok: false,
         code: "limit-exceeded",
-        message: "A specialist may submit at most eight findings.",
+        message: `A specialist may submit at most ${MAX_CANDIDATES_PER_SPECIALIST} findings.`,
         issues: Object.freeze([]),
       };
     }
