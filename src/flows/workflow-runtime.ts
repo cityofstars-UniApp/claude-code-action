@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { chmod, lstat, readdir, rm } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { chmod, lstat, readdir, realpath, rm } from "node:fs/promises";
+import { dirname, isAbsolute, join, posix, relative, resolve } from "node:path";
 
 import type { ResumeHandle } from "../../base-action/src/contracts";
 import {
@@ -30,9 +30,10 @@ import {
   type NodeOutputInput,
 } from "./node-result-store";
 import type { NodeExecutionContextPlan } from "./node-environment";
-import type {
-  ResolvedWorkflowOutput,
-  WorkflowRunSnapshot,
+import {
+  WORKFLOW_CONTEXT_TARGETS,
+  type ResolvedWorkflowOutput,
+  type WorkflowRunSnapshot,
 } from "./context-materializer";
 import {
   ReviewTransformError,
@@ -213,6 +214,11 @@ export type WorkflowRetryPolicy = (
   input: WorkflowRetryRequest,
 ) => boolean | Promise<boolean>;
 
+export interface WorkflowRuntimeHooks {
+  /** Deterministic seam after the parent cancellation listener is attached. */
+  readonly afterCancellationListenerAttached?: (parent: AbortSignal) => void;
+}
+
 export interface WorkflowRuntimeOptions {
   readonly runRoot: string;
   readonly workflowRunId: string;
@@ -236,6 +242,8 @@ export interface WorkflowRuntimeOptions {
   readonly cleanupContext?: (
     manifest: WorkflowContextManifestReference,
   ) => Promise<void>;
+  readonly environmentSourceRoots?: readonly string[];
+  readonly runtimeHooks?: WorkflowRuntimeHooks;
 }
 
 export interface WorkflowRunResult {
@@ -256,6 +264,7 @@ export interface WorkflowRunResult {
   readonly nodes: readonly NodeMeta[];
   readonly failure: NodeErrorRecord | null;
   readonly warnings: readonly string[];
+  readonly cleanupErrors: readonly NodeErrorRecord[];
 }
 
 const DEFAULT_CLOCK: WorkflowRuntimeClock = Object.freeze({
@@ -281,6 +290,60 @@ function isWithin(parent: string, child: string): boolean {
 
 function separator(): string {
   return process.platform === "win32" ? "\\" : "/";
+}
+
+function samePath(left: string, right: string): boolean {
+  const leftPath = resolve(left);
+  const rightPath = resolve(right);
+  return process.platform === "win32"
+    ? leftPath.toLowerCase() === rightPath.toLowerCase()
+    : leftPath === rightPath;
+}
+
+function environmentFailure(message: string): never {
+  throw new NodeExecutionFailure(
+    runtimeError("WF_ENVIRONMENT_INVALID", "context", message),
+  );
+}
+
+async function canonicalPathWithin(
+  path: string,
+  kind: "directory" | "file",
+  roots: readonly string[],
+): Promise<string> {
+  if (!isAbsolute(path) || path.includes("\0")) {
+    environmentFailure("An injected environment path must be absolute.");
+  }
+  const expected = resolve(path);
+  let info;
+  try {
+    info = await lstat(expected);
+  } catch {
+    environmentFailure("An injected environment path is unavailable.");
+  }
+  if (
+    info.isSymbolicLink() ||
+    (kind === "directory" ? !info.isDirectory() : !info.isFile())
+  ) {
+    environmentFailure("An injected environment path is not a real path.");
+  }
+  let canonical: string;
+  try {
+    canonical = resolve(await realpath(expected));
+  } catch {
+    environmentFailure("An injected environment path cannot be canonicalized.");
+  }
+  if (!samePath(canonical, expected)) {
+    environmentFailure("An injected environment path traverses a link.");
+  }
+  if (!roots.some((root) => isWithin(resolve(root), canonical))) {
+    environmentFailure("An injected environment path escaped its owned roots.");
+  }
+  return canonical;
+}
+
+async function canonicalDirectory(path: string): Promise<string> {
+  return await canonicalPathWithin(path, "directory", [path]);
 }
 
 function runtimeError(
@@ -605,6 +668,7 @@ async function runTimed<T>(input: {
   readonly parent: AbortSignal;
   readonly deadline: WorkflowRuntimeDeadline;
   readonly clock: WorkflowRuntimeClock;
+  readonly afterCancellationListenerAttached?: (parent: AbortSignal) => void;
   readonly operation: (signal: AbortSignal) => Promise<T>;
 }): Promise<TimedResult<T>> {
   if (input.parent.aborted)
@@ -623,6 +687,17 @@ async function runTimed<T>(input: {
     controller.abort(input.parent.reason);
   };
   input.parent.addEventListener("abort", onParentAbort, { once: true });
+  try {
+    input.afterCancellationListenerAttached?.(input.parent);
+  } catch (error) {
+    input.parent.removeEventListener("abort", onParentAbort);
+    throw error;
+  }
+  if (input.parent.aborted) onParentAbort();
+  if (parentAborted) {
+    input.parent.removeEventListener("abort", onParentAbort);
+    return Object.freeze({ status: "cancelled" as const });
+  }
   const timer = input.clock.schedule(() => {
     timedOut = true;
     controller.abort("deadline");
@@ -658,6 +733,7 @@ async function runTimed<T>(input: {
     return Object.freeze({ status: "cancelled" as const });
   } catch (error) {
     void operation?.catch(() => undefined);
+    if (error instanceof PostCommitIntegrityFailure) throw error;
     if (parentAborted || input.parent.aborted)
       return Object.freeze({ status: "cancelled" as const });
     if (timedOut)
@@ -708,6 +784,16 @@ function activationFailure(
   throw new NodeExecutionFailure(runtimeError(code, phase, message));
 }
 
+class PostCommitIntegrityFailure extends Error {
+  readonly error: NodeErrorRecord;
+
+  constructor(error: NodeErrorRecord) {
+    super(error.message);
+    this.name = "PostCommitIntegrityFailure";
+    this.error = error;
+  }
+}
+
 class AttemptCancelled extends Error {
   constructor() {
     super("The node attempt was cancelled.");
@@ -716,7 +802,7 @@ class AttemptCancelled extends Error {
 }
 
 interface NodeAttemptOutcome {
-  readonly status: "succeeded" | "failed" | "cancelled";
+  readonly status: "succeeded" | "failed" | "cancelled" | "integrity-failed";
   readonly error: NodeErrorRecord | null;
   readonly cleanupError?: NodeErrorRecord;
 }
@@ -918,6 +1004,7 @@ class RuntimeExecution {
   readonly #route: WorkflowRunRoute;
   readonly #snapshot: WorkflowRunSnapshot;
   readonly #warnings: string[] = [];
+  readonly #cleanupErrors: NodeErrorRecord[] = [];
   readonly #resolvedOutputs: ResolvedWorkflowOutput[] = [];
   readonly #resolvedOutputKeys = new Set<string>();
   readonly #executedNodeIds: string[] = [];
@@ -984,14 +1071,11 @@ class RuntimeExecution {
         break;
       }
       if (this.#clock.now() >= this.#workflowDeadlineAt) {
-        const node = this.#nodes.get(nodeId)!;
-        const error = runtimeError(
+        failure = runtimeError(
           "WORKFLOW_TIMEOUT",
           "host",
-          "The workflow deadline was exhausted before the node started.",
+          "The workflow deadline was exhausted before the next node started.",
         );
-        await this.failNode(node.id, error);
-        failure = error;
         break;
       }
 
@@ -1006,6 +1090,10 @@ class RuntimeExecution {
         await this.#store.markReady(node.id, activation.activation);
         this.#executedNodeIds.push(node.id);
         const outcome = await this.runAttempts(node);
+        if (outcome.status === "integrity-failed") {
+          failure = outcome.error;
+          break;
+        }
         if (outcome.status === "cancelled") {
           cancelled = true;
           failure = outcome.error ?? cancelledError();
@@ -1059,12 +1147,14 @@ class RuntimeExecution {
             removeOwnedContextManifest(this.#options.runRoot, manifest))
         )(this.#contextManifest);
       } catch {
-        failure = runtimeError(
+        const cleanupError = runtimeError(
           "CONTEXT_CLEANUP_FAILED",
           "host",
           "Run-owned context cleanup failed.",
         );
+        this.#cleanupErrors.push(cleanupError);
         this.#warnings.push("Run-owned context cleanup failed.");
+        if (failure === null) failure = cleanupError;
       }
     }
 
@@ -1112,6 +1202,7 @@ class RuntimeExecution {
       nodes: Object.freeze(nodes),
       failure,
       warnings: Object.freeze([...this.#warnings]),
+      cleanupErrors: Object.freeze([...this.#cleanupErrors]),
     };
     return deepFreezeWorkflowPlan(result);
   }
@@ -1390,6 +1481,12 @@ class RuntimeExecution {
                   deadline,
                 );
       } catch (error) {
+        if (error instanceof PostCommitIntegrityFailure) {
+          return Object.freeze({
+            status: "integrity-failed" as const,
+            error: error.error,
+          });
+        }
         const record =
           error instanceof NodeExecutionFailure
             ? error.error
@@ -1488,6 +1585,13 @@ class RuntimeExecution {
         parent: this.#options.signal,
         deadline,
         clock: this.#clock,
+        ...(this.#options.runtimeHooks?.afterCancellationListenerAttached ===
+        undefined
+          ? {}
+          : {
+              afterCancellationListenerAttached:
+                this.#options.runtimeHooks.afterCancellationListenerAttached,
+            }),
         operation: async (signal) => {
           const preparation = await environmentFactory({
             plan: this.#currentPlan!,
@@ -1503,7 +1607,7 @@ class RuntimeExecution {
             signal,
           });
           environment = preparation.environment;
-          this.validateEnvironment(environment, node, attemptIndex);
+          await this.validateEnvironment(environment, node, attemptIndex);
           this.acceptContextManifest(preparation.contextManifest);
           lifecycle = new NodeResultMcpLifecycle<
             unknown,
@@ -1551,7 +1655,7 @@ class RuntimeExecution {
             await lifecycle.finalize(signal);
           } catch (error) {
             if (!this.canResumeFinalize(error, turn, signal)) {
-              throw new NodeExecutionFailure(normalizeError(error, "finalize"));
+              await this.throwFinalizeFailure(node.id, attemptIndex, error);
             }
             await this.#store.recordResume(node.id);
             await lifecycle.openTrustedTurn("resume");
@@ -1575,8 +1679,10 @@ class RuntimeExecution {
             try {
               await lifecycle.finalize(signal);
             } catch (resumeError) {
-              throw new NodeExecutionFailure(
-                normalizeError(resumeError, "finalize"),
+              await this.throwFinalizeFailure(
+                node.id,
+                attemptIndex,
+                resumeError,
               );
             }
           }
@@ -1594,6 +1700,7 @@ class RuntimeExecution {
             "host",
             "Attempt environment cleanup failed.",
           );
+          this.#cleanupErrors.push(cleanupError);
           this.#warnings.push(
             `${node.id} attempt ${attemptIndex} cleanup failed.`,
           );
@@ -1608,6 +1715,24 @@ class RuntimeExecution {
     return cleanupError === undefined
       ? outcome
       : Object.freeze({ ...outcome, cleanupError });
+  }
+
+  private async throwFinalizeFailure(
+    nodeId: string,
+    attemptIndex: number,
+    cause: unknown,
+  ): Promise<never> {
+    const meta = await this.readMetaOrThrow(nodeId);
+    if (meta.status === "succeeded" && meta.currentAttempt === attemptIndex) {
+      throw new PostCommitIntegrityFailure(
+        runtimeError(
+          "NODE_POST_COMMIT_INTEGRITY_FAILED",
+          "finalize",
+          "The node committed succeeded meta but failed post-commit output verification.",
+        ),
+      );
+    }
+    throw new NodeExecutionFailure(normalizeError(cause, "finalize"));
   }
 
   private assertTurnOutcome(turn: NodeResultMcpTurnOutcome): void {
@@ -1648,40 +1773,164 @@ class RuntimeExecution {
     );
   }
 
-  private validateEnvironment(
+  private async validateEnvironment(
     environment: NodeExecutionContextPlan,
     node: WorkflowAgentNodePlan,
     attemptIndex: number,
-  ): void {
+  ): Promise<void> {
     if (
       environment.status !== "ready" ||
       environment.nodeId !== node.id ||
       environment.attempt !== attemptIndex ||
-      !isAbsolute(environment.stageRoot) ||
-      !isAbsolute(environment.resultSocket) ||
+      environment.backend !== this.#route.backend ||
+      environment.timeoutMs !== node.timeoutSeconds * 1_000 ||
       typeof environment.cleanup !== "function"
     ) {
-      throw new NodeExecutionFailure(
-        runtimeError(
-          "WF_ENVIRONMENT_INVALID",
-          "context",
-          "The attempt environment is invalid.",
-        ),
+      environmentFailure("The attempt environment identity is invalid.");
+    }
+    const runRoot = await canonicalDirectory(this.#options.runRoot);
+    const expectedRuntimeRoot = await canonicalPathWithin(
+      this.#options.runtimeRoot,
+      "directory",
+      [runRoot],
+    );
+    if (!samePath(environment.runtimeRoot, expectedRuntimeRoot)) {
+      environmentFailure("The runtime root does not match the Host root.");
+    }
+    const expectedStageRoot = join(
+      runRoot,
+      "stages",
+      node.id,
+      `attempt-${attemptIndex}`,
+    );
+    const stageRoot = await canonicalPathWithin(
+      environment.stageRoot,
+      "directory",
+      [runRoot],
+    );
+    if (!samePath(stageRoot, expectedStageRoot)) {
+      environmentFailure(
+        "The stage root does not match the owned attempt path.",
       );
     }
+    const expectedDirectories = {
+      homeRoot: join(stageRoot, "home"),
+      tempRoot: join(stageRoot, "temp"),
+      ipcDirectory: join(stageRoot, "ipc"),
+      worktreeRoot: join(stageRoot, "worktree"),
+      diagnosticsDirectory: join(stageRoot, "diagnostics"),
+    } as const;
+    for (const [name, expected] of Object.entries(expectedDirectories)) {
+      const actual = await canonicalPathWithin(
+        environment[name as keyof typeof expectedDirectories],
+        "directory",
+        [stageRoot],
+      );
+      if (!samePath(actual, expected)) {
+        environmentFailure(`The ${name} does not match its owned stage path.`);
+      }
+    }
+    const expectedSocket = join(environment.ipcDirectory, "result.sock");
     if (
-      !isWithin(resolve(this.#options.runRoot), resolve(environment.stageRoot))
+      !isAbsolute(environment.resultSocket) ||
+      !samePath(resolve(environment.resultSocket), expectedSocket)
     ) {
-      throw new NodeExecutionFailure(
-        runtimeError(
-          "WF_ENVIRONMENT_INVALID",
-          "context",
-          "The attempt environment escaped the run root.",
-        ),
+      environmentFailure(
+        "The Result MCP socket is outside its owned IPC directory.",
+      );
+    }
+    const allowedSourceRoots = [runRoot];
+    for (const sourceRoot of this.#options.environmentSourceRoots ?? []) {
+      allowedSourceRoots.push(await canonicalDirectory(sourceRoot));
+    }
+    try {
+      if (
+        canonicalWorkflowPlanJson(environment.mounts) !==
+        canonicalWorkflowPlanJson(environment.context.mounts)
+      ) {
+        environmentFailure("The Agent mounts do not match the context view.");
+      }
+    } catch (error) {
+      if (error instanceof NodeExecutionFailure) throw error;
+      environmentFailure("The Agent mounts are not canonical JSON.");
+    }
+    const mountedTargets = new Set<string>();
+    for (const mount of environment.context.mounts) {
+      if (!mount.readOnly) {
+        environmentFailure("An injected Agent mount must be read-only.");
+      }
+      const expectedTarget =
+        mount.kind === "directory" &&
+        (mount.scope === "head" ||
+          mount.scope === "base" ||
+          mount.scope === "diff")
+          ? WORKFLOW_CONTEXT_TARGETS[mount.scope]
+          : undefined;
+      if (
+        expectedTarget === undefined ||
+        mount.target !== expectedTarget ||
+        mountedTargets.has(mount.target)
+      ) {
+        environmentFailure("An injected Agent mount target is invalid.");
+      }
+      mountedTargets.add(mount.target);
+      await canonicalPathWithin(mount.source, mount.kind, allowedSourceRoots);
+    }
+    for (const file of environment.context.resultFiles) {
+      await canonicalPathWithin(file.source, "file", allowedSourceRoots);
+      const relativeTarget = posix.relative(
+        `${WORKFLOW_CONTEXT_TARGETS.context}/nodes`,
+        file.target,
+      );
+      const targetSegments = relativeTarget.split("/");
+      if (
+        !file.target.startsWith(`${WORKFLOW_CONTEXT_TARGETS.context}/nodes/`) ||
+        targetSegments.length !== 2 ||
+        targetSegments[0] === "." ||
+        targetSegments[0] === ".." ||
+        targetSegments[1] === "." ||
+        targetSegments[1] === ".." ||
+        !targetSegments[1]?.endsWith(".json") ||
+        targetSegments[1] === "meta.json" ||
+        mountedTargets.has(file.target)
+      ) {
+        environmentFailure("An injected result mount target is invalid.");
+      }
+      mountedTargets.add(file.target);
+    }
+    for (const skill of environment.skills) {
+      await canonicalPathWithin(skill.sourcePath, "file", allowedSourceRoots);
+      const segments = skill.relativePath.split("/");
+      if (
+        segments.length < 4 ||
+        segments[0] !== ".agents" ||
+        segments[1] !== "skills" ||
+        segments.some(
+          (segment) =>
+            segment.length === 0 ||
+            segment === "." ||
+            segment === ".." ||
+            segment.includes("\\") ||
+            segment.includes("\0"),
+        )
+      ) {
+        environmentFailure("An installed skill path is invalid.");
+      }
+      const installedPath = join(environment.homeRoot, ...segments);
+      await canonicalPathWithin(installedPath, "file", [environment.homeRoot]);
+    }
+    const cwdMatchesMount = environment.context.mounts.some(
+      ({ kind, target }) => kind === "directory" && target === environment.cwd,
+    );
+    if (isWithin(runRoot, environment.cwd)) {
+      await canonicalPathWithin(environment.cwd, "directory", [runRoot]);
+    } else if (!isAbsolute(environment.cwd) || !cwdMatchesMount) {
+      environmentFailure(
+        "The Agent cwd is neither run-owned nor a declared mount target.",
       );
     }
     if (
-      this.#seenStageRoots.has(environment.stageRoot) ||
+      this.#seenStageRoots.has(stageRoot) ||
       this.#seenResultSockets.has(environment.resultSocket)
     ) {
       throw new NodeExecutionFailure(
@@ -1692,10 +1941,9 @@ class RuntimeExecution {
         ),
       );
     }
-    this.#seenStageRoots.add(environment.stageRoot);
+    this.#seenStageRoots.add(stageRoot);
     this.#seenResultSockets.add(environment.resultSocket);
   }
-
   private acceptContextManifest(
     manifest: WorkflowContextManifestReference,
   ): void {
@@ -1746,6 +1994,13 @@ class RuntimeExecution {
       parent: this.#options.signal,
       deadline,
       clock: this.#clock,
+      ...(this.#options.runtimeHooks?.afterCancellationListenerAttached ===
+      undefined
+        ? {}
+        : {
+            afterCancellationListenerAttached:
+              this.#options.runtimeHooks.afterCancellationListenerAttached,
+          }),
       operation: async (signal) => {
         const inputs = await this.resolveReduceInputs(node);
         const values = await executor.execute({
@@ -1790,6 +2045,13 @@ class RuntimeExecution {
       parent: this.#options.signal,
       deadline,
       clock: this.#clock,
+      ...(this.#options.runtimeHooks?.afterCancellationListenerAttached ===
+      undefined
+        ? {}
+        : {
+            afterCancellationListenerAttached:
+              this.#options.runtimeHooks.afterCancellationListenerAttached,
+          }),
       operation: async (signal) => {
         if (node.publish.input.path.length > 0) {
           throw new NodeExecutionFailure(
@@ -1800,20 +2062,7 @@ class RuntimeExecution {
             ),
           );
         }
-        const input = await resolveTransformResult(
-          this.#store,
-          node.publish.input.raw,
-          node.publish.input.contractId,
-        );
-        if (input.status !== "succeeded") {
-          throw new NodeExecutionFailure(
-            runtimeError(
-              "MISSING_NODE_OUTPUT",
-              "publication",
-              "The publisher input is unavailable.",
-            ),
-          );
-        }
+        const input = await this.verifyPublishInput(node.publish.input);
         const values = await executor.execute({
           plan: this.#currentPlan!,
           node,
@@ -1834,6 +2083,100 @@ class RuntimeExecution {
       },
     });
     return await this.completeTimedAttempt(node.id, attemptIndex, timed);
+  }
+
+  private async verifyPublishInput(
+    reference: CompiledResultReference,
+  ): Promise<ResolvedTransformResult> {
+    const source = await this.#store.readResult(reference.nodeId).catch(() => {
+      throw new NodeExecutionFailure(
+        runtimeError(
+          "PUBLICATION_INPUT_INTEGRITY",
+          "publication",
+          "The publisher input metadata is unavailable.",
+        ),
+      );
+    });
+    if (source.status !== "succeeded") {
+      throw new NodeExecutionFailure(
+        runtimeError(
+          "MISSING_NODE_OUTPUT",
+          "publication",
+          "The publisher input is unavailable.",
+        ),
+      );
+    }
+    const expected = Object.hasOwn(source.outputs, reference.outputName)
+      ? source.outputs[reference.outputName]
+      : undefined;
+    if (expected === undefined) {
+      throw new NodeExecutionFailure(
+        runtimeError(
+          "MISSING_NODE_OUTPUT",
+          "publication",
+          "The publisher input output is not registered.",
+        ),
+      );
+    }
+    let input: ResolvedTransformResult;
+    try {
+      input = await resolveTransformResult(
+        this.#store,
+        reference.raw,
+        reference.contractId,
+      );
+    } catch {
+      throw new NodeExecutionFailure(
+        runtimeError(
+          "PUBLICATION_INPUT_INTEGRITY",
+          "publication",
+          "The publisher input could not be read safely.",
+        ),
+      );
+    }
+    if (input.status !== "succeeded") {
+      throw new NodeExecutionFailure(
+        runtimeError(
+          "MISSING_NODE_OUTPUT",
+          "publication",
+          "The publisher input is unavailable.",
+        ),
+      );
+    }
+    let verified;
+    try {
+      verified = await this.#store.verifyNodeOutputs(reference.nodeId);
+    } catch {
+      throw new NodeExecutionFailure(
+        runtimeError(
+          "PUBLICATION_INPUT_INTEGRITY",
+          "publication",
+          "The publisher input failed integrity verification.",
+        ),
+      );
+    }
+    const actual = Object.hasOwn(verified, reference.outputName)
+      ? verified[reference.outputName]
+      : undefined;
+    if (
+      actual === undefined ||
+      actual.contract !== expected.contract ||
+      actual.canonical !== expected.canonical ||
+      actual.derivedFrom !== expected.derivedFrom ||
+      actual.digest !== expected.digest ||
+      actual.bytes !== expected.bytes ||
+      actual.producedByAttempt !== expected.producedByAttempt ||
+      actual.contract !== reference.contractId
+    ) {
+      throw new NodeExecutionFailure(
+        runtimeError(
+          "PUBLICATION_INPUT_INTEGRITY",
+          "publication",
+          "The publisher input descriptor changed before publication.",
+        ),
+      );
+    }
+    return input;
   }
 
   private async resolveReduceInputs(
