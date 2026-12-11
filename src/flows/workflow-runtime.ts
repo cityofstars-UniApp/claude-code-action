@@ -217,6 +217,8 @@ export type WorkflowRetryPolicy = (
 export interface WorkflowRuntimeHooks {
   /** Deterministic seam after the parent cancellation listener is attached. */
   readonly afterCancellationListenerAttached?: (parent: AbortSignal) => void;
+  /** Deterministic seam after ready evidence commits and before attempts start. */
+  readonly afterNodeReady?: (nodeId: string) => void;
 }
 
 export interface WorkflowRuntimeOptions {
@@ -1089,6 +1091,7 @@ class RuntimeExecution {
         }
         await this.#store.markReady(node.id, activation.activation);
         this.#executedNodeIds.push(node.id);
+        this.#options.runtimeHooks?.afterNodeReady?.(node.id);
         const outcome = await this.runAttempts(node);
         if (outcome.status === "integrity-failed") {
           failure = outcome.error;
@@ -1430,7 +1433,7 @@ class RuntimeExecution {
     let attemptKind: NodeAttemptKind = "initial";
     while (true) {
       if (this.#options.signal.aborted) {
-        return Object.freeze({ status: "cancelled", error: cancelledError() });
+        return await this.cancelNode(node.id, cancelledError());
       }
       const started = this.#clock.now();
       const deadline = computeAttemptDeadline(
@@ -1808,6 +1811,18 @@ class RuntimeExecution {
       "directory",
       [runRoot],
     );
+    if (
+      this.#seenStageRoots.has(stageRoot) ||
+      this.#seenResultSockets.has(environment.resultSocket)
+    ) {
+      throw new NodeExecutionFailure(
+        runtimeError(
+          "ATTEMPT_RESOURCE_CONFLICT",
+          "context",
+          "Attempt resources must be unique.",
+        ),
+      );
+    }
     if (!samePath(stageRoot, expectedStageRoot)) {
       environmentFailure(
         "The stage root does not match the owned attempt path.",
@@ -1927,18 +1942,6 @@ class RuntimeExecution {
     } else if (!isAbsolute(environment.cwd) || !cwdMatchesMount) {
       environmentFailure(
         "The Agent cwd is neither run-owned nor a declared mount target.",
-      );
-    }
-    if (
-      this.#seenStageRoots.has(stageRoot) ||
-      this.#seenResultSockets.has(environment.resultSocket)
-    ) {
-      throw new NodeExecutionFailure(
-        runtimeError(
-          "ATTEMPT_RESOURCE_CONFLICT",
-          "context",
-          "Attempt resources must be unique.",
-        ),
       );
     }
     this.#seenStageRoots.add(stageRoot);

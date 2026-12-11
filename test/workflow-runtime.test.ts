@@ -1349,6 +1349,39 @@ describe("declarative workflow runtime", () => {
       expect(result.nodes[0]?.attempts[0]?.resumeCount).toBe(1);
     });
 
+    test("does not resume a missing result when the session backend is incompatible", async () => {
+      const { fixture, contract, plan } = oneAgentFixture(
+        "resume-backend-guard@1",
+      );
+      const transports = memoryTransports();
+      let turns = 0;
+      const result = await runDeclarativeWorkflow(
+        plan,
+        runtimeOptions({
+          fixture,
+          plan,
+          contracts: { [contract.id]: cloneContract(contract) },
+          transports,
+          agentExecutor: {
+            async execute() {
+              turns += 1;
+              return {
+                status: "success",
+                session: { backend: "claude", id: "incompatible-session" },
+              };
+            },
+          },
+        }),
+      );
+      expect(result.status).toBe("failed");
+      expect(result.nodes[0]?.status).toBe("failed");
+      expect(turns).toBe(1);
+      expect(transports.transports).toHaveLength(1);
+      expect(transports.transports[0]?.closed).toBe(true);
+      expect(result.nodes[0]?.attempts).toHaveLength(1);
+      expect(result.nodes[0]?.attempts[0]?.resumeCount).toBe(0);
+    });
+
     test("uses a new attempt, environment, draft, and socket only for explicit retry", async () => {
       const { fixture, contract, plan } = oneAgentFixture("retry-agent@1");
       const transports = memoryTransports();
@@ -1474,6 +1507,126 @@ describe("declarative workflow runtime", () => {
         expect(transport.closed).toBe(true);
       for (const stageRoot of stageRoots)
         expect(existsSync(stageRoot)).toBe(false);
+    });
+
+    test("stops retries at the policy decision and max-attempt budget", async () => {
+      for (const scenario of [
+        { retry: true, expectedAttempts: 2 },
+        { retry: false, expectedAttempts: 1 },
+      ]) {
+        const { fixture, contract, plan } = oneAgentFixture(
+          `retry-budget-${scenario.retry}@1`,
+        );
+        const transports = memoryTransports();
+        let executorCalls = 0;
+        let environmentCalls = 0;
+        const baseEnvironment = agentEnvironmentFactory({
+          runRoot: fixture.runRoot,
+          runtimeRoot: fixture.runtimeRoot,
+          headPath: fixture.headPath,
+        });
+        const result = await runDeclarativeWorkflow(
+          plan,
+          runtimeOptions({
+            fixture,
+            plan,
+            contracts: { [contract.id]: cloneContract(contract) },
+            transports,
+            maxAttempts: 2,
+            retryPolicy: () => scenario.retry,
+            prepareAgentEnvironment: async (input) => {
+              environmentCalls += 1;
+              return await baseEnvironment(input);
+            },
+            agentExecutor: {
+              async execute() {
+                executorCalls += 1;
+                return { status: "failure" };
+              },
+            },
+          }),
+        );
+        expect(result.status).toBe("failed");
+        expect(executorCalls).toBe(scenario.expectedAttempts);
+        expect(environmentCalls).toBe(scenario.expectedAttempts);
+        expect(transports.transports).toHaveLength(scenario.expectedAttempts);
+        expect(result.nodes[0]?.attempts).toHaveLength(
+          scenario.expectedAttempts,
+        );
+        expect(
+          result.nodes[0]?.attempts.every(({ status }) => status === "failed"),
+        ).toBe(true);
+        expect(result.nodes[0]?.attempts.map(({ kind }) => kind)).toEqual(
+          scenario.expectedAttempts === 2 ? ["initial", "retry"] : ["initial"],
+        );
+      }
+    });
+
+    test("rejects a retry that reuses another attempt's stage and socket", async () => {
+      const { fixture, contract, plan } = oneAgentFixture(
+        "retry-resource-conflict@1",
+      );
+      const baseEnvironment = agentEnvironmentFactory({
+        runRoot: fixture.runRoot,
+        runtimeRoot: fixture.runtimeRoot,
+        headPath: fixture.headPath,
+      });
+      let firstStageRoot: string | undefined;
+      let firstSocket: string | undefined;
+      let executorCalls = 0;
+      const result = await runDeclarativeWorkflow(
+        plan,
+        runtimeOptions({
+          fixture,
+          plan,
+          contracts: { [contract.id]: cloneContract(contract) },
+          maxAttempts: 2,
+          retryPolicy: () => true,
+          prepareAgentEnvironment: async (input) => {
+            const prepared = await baseEnvironment(input);
+            if (input.attemptIndex === 1) {
+              firstStageRoot = prepared.environment.stageRoot;
+              firstSocket = prepared.environment.resultSocket;
+              return prepared;
+            }
+            if (firstStageRoot === undefined || firstSocket === undefined)
+              throw new Error("missing first attempt resources");
+            mkdirSync(join(firstStageRoot, "home"), { recursive: true });
+            mkdirSync(join(firstStageRoot, "temp"));
+            mkdirSync(join(firstStageRoot, "ipc"));
+            mkdirSync(join(firstStageRoot, "worktree"));
+            mkdirSync(join(firstStageRoot, "diagnostics"));
+            return {
+              ...prepared,
+              environment: {
+                ...prepared.environment,
+                stageRoot: firstStageRoot,
+                homeRoot: join(firstStageRoot, "home"),
+                tempRoot: join(firstStageRoot, "temp"),
+                ipcDirectory: join(firstStageRoot, "ipc"),
+                worktreeRoot: join(firstStageRoot, "worktree"),
+                diagnosticsDirectory: join(firstStageRoot, "diagnostics"),
+                resultSocket: firstSocket,
+                cleanup: async () => {
+                  rmSync(firstStageRoot!, { recursive: true, force: true });
+                  await prepared.environment.cleanup();
+                },
+              },
+            };
+          },
+          agentExecutor: {
+            async execute() {
+              executorCalls += 1;
+              return { status: "failure" };
+            },
+          },
+        }),
+      );
+      expect(result.status).toBe("failed");
+      expect(result.nodes[0]?.error?.code).toBe("ATTEMPT_RESOURCE_CONFLICT");
+      expect(executorCalls).toBe(1);
+      expect(result.nodes[0]?.attempts).toHaveLength(2);
+      expect(result.nodes[0]?.attempts[1]?.status).toBe("failed");
     });
 
     test("maps node timeout to NODE_TIMEOUT and cleans the live attempt", async () => {
@@ -1921,6 +2074,44 @@ describe("declarative workflow runtime", () => {
     expect(calls).toEqual(["first"]);
   });
 
+  test("rejects a factory stage root outside the run root before Agent startup", async () => {
+    const { fixture, contract, plan } = oneAgentFixture(
+      "environment-outside-stage@1",
+    );
+    const baseEnvironment = agentEnvironmentFactory({
+      runRoot: fixture.runRoot,
+      runtimeRoot: fixture.runtimeRoot,
+      headPath: fixture.headPath,
+    });
+    const outsideStage = join(fixture.root, "outside-stage");
+    mkdirSync(outsideStage);
+    let executorCalls = 0;
+    const result = await runDeclarativeWorkflow(
+      plan,
+      runtimeOptions({
+        fixture,
+        plan,
+        contracts: { [contract.id]: cloneContract(contract) },
+        prepareAgentEnvironment: async (input) => {
+          const prepared = await baseEnvironment(input);
+          return {
+            ...prepared,
+            environment: { ...prepared.environment, stageRoot: outsideStage },
+          };
+        },
+        agentExecutor: {
+          async execute() {
+            executorCalls += 1;
+            return { status: "success" };
+          },
+        },
+      }),
+    );
+    expect(result.status).toBe("failed");
+    expect(result.nodes[0]?.error?.code).toBe("WF_ENVIRONMENT_INVALID");
+    expect(executorCalls).toBe(0);
+  });
+
   test("rejects malicious injected environment paths before Agent startup", async () => {
     const scenarios: ReadonlyArray<{
       readonly name: string;
@@ -1929,14 +2120,6 @@ describe("declarative workflow runtime", () => {
         fixture: ReturnType<typeof runtimeFixture>,
       ) => NodeExecutionContextPlan;
     }> = [
-      {
-        name: "stage-root",
-        mutate(environment, fixture) {
-          const path = join(fixture.root, "outside-stage");
-          mkdirSync(path);
-          return { ...environment, stageRoot: path };
-        },
-      },
       {
         name: "runtime-root",
         mutate: (environment, fixture) => ({
@@ -2576,5 +2759,60 @@ describe("declarative workflow runtime", () => {
     expect(result.nodes[1]?.status).toBe("failed");
     expect(result.nodes[1]?.error?.code).toBe("PUBLICATION_INPUT_INTEGRITY");
     expect(publishCalls).toBe(0);
+  });
+  test("persists a ready node as cancelled when abort lands after markReady before attempt resources", async () => {
+    const fixture = runtimeFixture();
+    const firstContract = valueContract("ready-cancel-first@1");
+    const secondContract = valueContract("ready-cancel-second@1");
+    const plan = planFixture([
+      agentNode({ id: "first", contract: firstContract.id }),
+      agentNode({ id: "second", contract: secondContract.id }),
+    ]);
+    const controller = new AbortController();
+    const baseEnvironment = agentEnvironmentFactory({
+      runRoot: fixture.runRoot,
+      runtimeRoot: fixture.runtimeRoot,
+      headPath: fixture.headPath,
+    });
+    let environmentCalls = 0;
+    let executorCalls = 0;
+    const result = await runDeclarativeWorkflow(
+      plan,
+      runtimeOptions({
+        fixture,
+        plan,
+        contracts: {
+          [firstContract.id]: cloneContract(firstContract),
+          [secondContract.id]: cloneContract(secondContract),
+        },
+        signal: controller.signal,
+        runtimeHooks: {
+          afterNodeReady(nodeId) {
+            if (nodeId === "first") controller.abort();
+          },
+        },
+        prepareAgentEnvironment: async (input) => {
+          environmentCalls += 1;
+          return await baseEnvironment(input);
+        },
+        agentExecutor: {
+          async execute() {
+            executorCalls += 1;
+            return { status: "success" };
+          },
+        },
+      }),
+    );
+    expect(result.status).toBe("cancelled");
+    expect(result.failure?.code).toBe("WORKFLOW_CANCELLED");
+    expect(result.nodes.map(({ status }) => status)).toEqual([
+      "cancelled",
+      "pending",
+    ]);
+    expect(result.nodes[0]?.attempts).toEqual([]);
+    expect(result.executedNodeIds).toEqual(["first"]);
+    expect(result.unstartedNodeIds).toEqual(["second"]);
+    expect(environmentCalls).toBe(0);
+    expect(executorCalls).toBe(0);
   });
 });
