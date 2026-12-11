@@ -3,6 +3,7 @@ import {
   chmodSync,
   existsSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -18,6 +19,8 @@ import {
   NODE_META_MODE,
   NODE_TERMINAL_MODE,
   NodeResultStore,
+  verifyNodeOutputs,
+  type NodeResultStoreHooks,
 } from "../src/flows/node-result-store";
 import type { NodeErrorRecord } from "../src/flows/node-meta";
 
@@ -28,7 +31,10 @@ afterEach(() => {
     rmSync(root, { recursive: true, force: true });
 });
 
-function makeStore(): { store: NodeResultStore; root: string } {
+function makeStore(hooks?: NodeResultStoreHooks): {
+  store: NodeResultStore;
+  root: string;
+} {
   const root = mkdtempSync(join(tmpdir(), "node-result-store-"));
   roots.push(root);
   return {
@@ -38,6 +44,7 @@ function makeStore(): { store: NodeResultStore; root: string } {
       workflowRunId: "run-store-1",
       workflowId: "pr-review",
       workflowVersion: 1,
+      ...(hooks === undefined ? {} : { hooks }),
     }),
   };
 }
@@ -205,6 +212,97 @@ describe("NodeResultStore lifecycle", () => {
     expect(resumed.attempts[1]!.resumeCount).toBe(1);
   });
 
+  test("recovers zero-attempt failed and cancelled nodes through prepareRetry", async () => {
+    const { store } = makeStore();
+    await store.createNode({ nodeId: "pending-failure", nodeType: "agent" });
+    await store.fail("pending-failure", { error: errorRecord });
+    expect((await store.readMeta("pending-failure")).attempts).toEqual([]);
+    await expect(
+      store.beginAttempt("pending-failure", {
+        kind: "retry",
+        backend: "codex",
+      }),
+    ).rejects.toThrow("prepareRetry");
+    await store.prepareRetry("pending-failure", activation);
+    const pendingRecovered = await store.beginAttempt("pending-failure", {
+      kind: "initial",
+      backend: "codex",
+    });
+    expect(pendingRecovered.currentAttempt).toBe(1);
+    expect(pendingRecovered.attempts[0]!.kind).toBe("initial");
+
+    await store.createNode({ nodeId: "ready-failure", nodeType: "agent" });
+    await store.markReady("ready-failure", activation);
+    await store.fail("ready-failure", { error: errorRecord });
+    await store.prepareRetry("ready-failure", activation);
+    const readyRecovered = await store.beginAttempt("ready-failure", {
+      kind: "initial",
+      backend: "codex",
+    });
+    expect(readyRecovered.currentAttempt).toBe(1);
+
+    await store.createNode({ nodeId: "pre-attempt-cancel", nodeType: "agent" });
+    await store.markReady("pre-attempt-cancel", activation);
+    await store.cancel("pre-attempt-cancel", {
+      error: { ...errorRecord, code: "NODE_CANCELLED", retryable: false },
+    });
+    await store.prepareRetry("pre-attempt-cancel", activation);
+    const cancelRecovered = await store.beginAttempt("pre-attempt-cancel", {
+      kind: "initial",
+      backend: "codex",
+    });
+    expect(cancelRecovered.currentAttempt).toBe(1);
+    expect(cancelRecovered.attempts[0]!.kind).toBe("initial");
+  });
+
+  test("preserves a succeeded attempt when Host finalization fails", async () => {
+    const { store } = makeStore();
+    await readyStore(store);
+    const finished = await store.finishAttempt("router", {
+      status: "succeeded",
+      durationMs: 5,
+    });
+    expect(finished.attempts[0]!.status).toBe("succeeded");
+    const failed = await store.fail("router", { error: errorRecord });
+    expect(failed.status).toBe("failed");
+    expect(failed.attempts[0]!.status).toBe("succeeded");
+    await expect(store.fail("router", { error: errorRecord })).rejects.toThrow(
+      "Only pending, ready or running",
+    );
+    await expect(
+      store.cancel("router", { error: errorRecord }),
+    ).rejects.toThrow("Only pending, ready or running");
+  });
+
+  test("rejects ready-to-skipped transitions", async () => {
+    const { store } = makeStore();
+    await store.createNode({ nodeId: "ready-skip", nodeType: "agent" });
+    await store.markReady("ready-skip", activation);
+    await expect(store.skip("ready-skip")).rejects.toThrow(
+      "Only pending nodes",
+    );
+    await store.createNode({ nodeId: "pending-skip", nodeType: "agent" });
+    expect((await store.skip("pending-skip")).status).toBe("skipped");
+  });
+
+  test("cleans up an exclusively created node directory when initial meta write fails", async () => {
+    let failWrite = true;
+    const { store } = makeStore({
+      beforeWrite(path) {
+        if (failWrite && path.includes("meta.json.tmp-")) {
+          failWrite = false;
+          throw new Error("injected initial write failure");
+        }
+      },
+    });
+    await expect(
+      store.createNode({ nodeId: "retry-create", nodeType: "agent" }),
+    ).rejects.toMatchObject({ code: "STORE_IO" });
+    expect(existsSync(store.nodeDirectory("retry-create"))).toBe(false);
+    await expect(
+      store.createNode({ nodeId: "retry-create", nodeType: "agent" }),
+    ).resolves.toMatchObject({ status: "pending" });
+  });
   test("does not reopen succeeded nodes or overwrite terminal outputs", async () => {
     const { store } = makeStore();
     await succeededStore(store);
@@ -230,6 +328,137 @@ describe("NodeResultStore lifecycle", () => {
 });
 
 describe("NodeResultStore outputs and integrity", () => {
+  test("atomically rolls back before meta commit and preserves the committed result after it", async () => {
+    for (const label of ["write", "chmod", "rename"] as const) {
+      let armed = false;
+      const hooks: NodeResultStoreHooks = {
+        beforeWrite(path) {
+          if (armed && label === "write" && path.includes("meta.json.tmp-"))
+            throw new Error("injected write failure");
+        },
+        beforeChmod(path) {
+          if (armed && label === "chmod" && path.includes("meta.json.tmp-"))
+            throw new Error("injected chmod failure");
+        },
+        beforeRename(_temporary, destination) {
+          if (armed && label === "rename" && destination.endsWith("meta.json"))
+            throw new Error("injected rename failure");
+        },
+      };
+      const { store } = makeStore(hooks);
+      await readyStore(store);
+      armed = true;
+      await expect(
+        store.finalizeSucceeded("router", {
+          outputs: [
+            {
+              name: "selection",
+              contract: "review-selection@1",
+              canonical: true,
+              value: { correctness: true },
+            },
+          ],
+        }),
+      ).rejects.toMatchObject({ code: "STORE_IO" });
+      expect(existsSync(store.outputPath("router", "selection"))).toBe(false);
+      expect((await store.readMeta("router")).status).toBe("running");
+    }
+    const warnings: string[] = [];
+    const { store: committedStore } = makeStore({
+      afterMetaRename() {
+        throw new Error("injected post-commit audit failure");
+      },
+      onWarning(message) {
+        warnings.push(message);
+      },
+    });
+    await readyStore(committedStore);
+    await expect(
+      committedStore.finalizeSucceeded("router", {
+        outputs: [
+          {
+            name: "selection",
+            contract: "review-selection@1",
+            canonical: true,
+            value: { correctness: true },
+          },
+        ],
+      }),
+    ).resolves.toMatchObject({ status: "succeeded" });
+    expect(existsSync(committedStore.outputPath("router", "selection"))).toBe(
+      true,
+    );
+    expect(warnings).toHaveLength(1);
+  });
+
+  test("maps undefined, function and symbol output roots to STORE_OUTPUT_INVALID", async () => {
+    for (const value of [undefined, () => 1, Symbol("bad")]) {
+      const { store } = makeStore();
+      await readyStore(store);
+      await expect(
+        store.finalizeSucceeded("router", {
+          outputs: [
+            {
+              name: "selection",
+              contract: "review-selection@1",
+              canonical: true,
+              value,
+            },
+          ],
+        }),
+      ).rejects.toMatchObject({ code: "STORE_OUTPUT_INVALID" });
+    }
+  });
+
+  test("rejects supplied metadata that differs from the on-disk meta", async () => {
+    const { store } = makeStore();
+    await succeededStore(store);
+    const meta = await store.readMeta("router");
+    const directory = store.nodeDirectory("router");
+
+    const alteredRevision = structuredClone(meta) as any;
+    alteredRevision.revision += 1;
+    await expect(
+      verifyNodeOutputs(alteredRevision, directory),
+    ).rejects.toMatchObject({
+      code: "META_REVISION_INVALID",
+    });
+
+    const alteredBytes = structuredClone(meta) as any;
+    alteredBytes.outputs.selection.bytes += 1;
+    await expect(
+      verifyNodeOutputs(alteredBytes, directory),
+    ).rejects.toMatchObject({
+      code: "META_OUTPUT_BYTES_MISMATCH",
+    });
+
+    const alteredDigest = structuredClone(meta) as any;
+    alteredDigest.outputs.selection.digest = `sha256:${"b".repeat(64)}`;
+    await expect(
+      verifyNodeOutputs(alteredDigest, directory),
+    ).rejects.toMatchObject({
+      code: "META_OUTPUT_DIGEST_MISMATCH",
+    });
+  });
+
+  test("rejects symlinked directory traversal before creating a node", async () => {
+    if (process.platform === "win32") return;
+    const root = mkdtempSync(join(tmpdir(), "node-result-store-symlink-"));
+    roots.push(root);
+    const outside = join(root, "outside");
+    const runRoot = join(root, "run");
+    mkdirSync(outside);
+    symlinkSync(outside, runRoot, "dir");
+    const store = new NodeResultStore({
+      runRoot,
+      workflowRunId: "run-symlink",
+      workflowId: "pr-review",
+      workflowVersion: 1,
+    });
+    await expect(
+      store.createNode({ nodeId: "router", nodeType: "agent" }),
+    ).rejects.toMatchObject({ code: "STORE_PATH_INVALID" });
+  });
   test("writes canonical and derived sibling JSON files with verified digests", async () => {
     const { store } = makeStore();
     await succeededStore(store);
@@ -324,6 +553,15 @@ describe("NodeResultStore outputs and integrity", () => {
         ),
       }),
     ).rejects.toMatchObject({ code: "META_TOO_LARGE" });
+    expect(existsSync(largeMetaStore.store.nodeDirectory("large-meta"))).toBe(
+      false,
+    );
+    await expect(
+      largeMetaStore.store.createNode({
+        nodeId: "large-meta",
+        nodeType: "agent",
+      }),
+    ).resolves.toMatchObject({ status: "pending" });
   });
 
   test.skipIf(process.platform === "win32")(

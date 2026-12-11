@@ -11,7 +11,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 
 import { canonicalWorkflowPlanJson } from "./workflow-plan";
 import {
@@ -41,11 +41,21 @@ export const NODE_TERMINAL_MODE = 0o400;
 export const NODE_META_MODE = 0o600;
 export const NODE_DIRECTORY_MODE = 0o700;
 
+export interface NodeResultStoreHooks {
+  beforeWrite?(path: string, contents: string | Buffer): void | Promise<void>;
+  beforeChmod?(path: string, mode: number): void | Promise<void>;
+  beforeRename?(temporary: string, destination: string): void | Promise<void>;
+  afterMetaRename?(path: string): void | Promise<void>;
+  onWarning?(message: string): void;
+}
+
 export interface NodeResultStoreOptions {
   readonly runRoot: string;
   readonly workflowRunId: string;
   readonly workflowId: string;
   readonly workflowVersion: number;
+  /** Host-only deterministic fault-injection hooks; never supplied by callers. */
+  readonly hooks?: NodeResultStoreHooks;
 }
 
 export interface CreateNodeInput {
@@ -198,18 +208,62 @@ async function assertRealDirectory(path: string): Promise<string> {
   }
 }
 
-async function ensureRealDirectory(path: string): Promise<string> {
-  try {
-    await mkdir(path, { recursive: true, mode: NODE_DIRECTORY_MODE });
-    return await assertRealDirectory(path);
-  } catch (error) {
-    if (error instanceof NodeResultStoreError) throw error;
-    storeError("STORE_IO", "Node state directory could not be created", {
-      cause: error,
-    });
+async function ensureSafeDirectoryPath(path: string): Promise<string> {
+  const target = resolve(path);
+  const missing: string[] = [];
+  let current = target;
+  while (true) {
+    try {
+      await assertRealDirectory(current);
+      break;
+    } catch (error) {
+      if (
+        !(error instanceof NodeResultStoreError) ||
+        error.code !== "STORE_IO"
+      ) {
+        throw error;
+      }
+      try {
+        await lstat(current);
+        throw error;
+      } catch (inspectionError) {
+        if (inspectionError instanceof NodeResultStoreError)
+          throw inspectionError;
+        if ((inspectionError as NodeJS.ErrnoException).code !== "ENOENT") {
+          storeError(
+            "STORE_IO",
+            "Node directory ancestor could not be inspected",
+            {
+              cause: inspectionError,
+            },
+          );
+        }
+      }
+      const parent = dirname(current);
+      if (parent === current) {
+        storeError(
+          "STORE_PATH_INVALID",
+          "Node directory path has no valid ancestor",
+        );
+      }
+      missing.unshift(current);
+      current = parent;
+    }
   }
+  for (const segment of missing) {
+    try {
+      await mkdir(segment, { mode: NODE_DIRECTORY_MODE });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+        storeError("STORE_IO", "Node directory could not be created", {
+          cause: error,
+        });
+      }
+    }
+    await assertRealDirectory(segment);
+  }
+  return target;
 }
-
 async function readRegularFile(
   path: string,
   maximumBytes: number,
@@ -246,27 +300,60 @@ async function readRegularFile(
   }
 }
 
-async function atomicWrite(
+async function stageTemporaryFile(
   path: string,
   contents: string | Buffer,
   mode: number,
-): Promise<void> {
+  hooks?: NodeResultStoreHooks,
+): Promise<string> {
   const parent = resolve(path, "..");
   await assertRealDirectory(parent);
   const temporary = `${path}.tmp-${randomUUID()}`;
   try {
+    await hooks?.beforeWrite?.(temporary, contents);
     await writeFile(temporary, contents, { flag: "wx", mode });
+    await hooks?.beforeChmod?.(temporary, mode);
     await chmod(temporary, mode);
-    await rename(temporary, path);
-    await chmod(path, mode);
+    return temporary;
   } catch (error) {
     await rm(temporary, { force: true }).catch(() => {});
-    storeError("STORE_IO", "Node state file could not be written atomically", {
+    if (error instanceof NodeResultStoreError) throw error;
+    storeError("STORE_IO", "Node state temporary file could not be prepared", {
       cause: error,
     });
   }
 }
 
+async function commitTemporaryFile(
+  temporary: string,
+  destination: string,
+  hooks?: NodeResultStoreHooks,
+): Promise<void> {
+  try {
+    await hooks?.beforeRename?.(temporary, destination);
+    await rename(temporary, destination);
+  } catch (error) {
+    if (error instanceof NodeResultStoreError) throw error;
+    storeError("STORE_IO", "Node state file could not be committed", {
+      cause: error,
+    });
+  }
+}
+
+async function atomicWrite(
+  path: string,
+  contents: string | Buffer,
+  mode: number,
+  hooks?: NodeResultStoreHooks,
+): Promise<void> {
+  const temporary = await stageTemporaryFile(path, contents, mode, hooks);
+  try {
+    await commitTemporaryFile(temporary, path, hooks);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => {});
+    throw error;
+  }
+}
 function executionDuration(
   attempts: readonly NodeAttemptRecord[],
 ): number | null {
@@ -337,6 +424,7 @@ export class NodeResultStore {
   readonly workflowRunId: string;
   readonly workflowId: string;
   readonly workflowVersion: number;
+  readonly #hooks: NodeResultStoreHooks | undefined;
 
   constructor(options: NodeResultStoreOptions) {
     if (!isAbsolute(options.runRoot) || options.runRoot.includes("\0")) {
@@ -355,6 +443,7 @@ export class NodeResultStore {
     this.workflowRunId = options.workflowRunId;
     this.workflowId = options.workflowId;
     this.workflowVersion = options.workflowVersion;
+    this.#hooks = options.hooks;
   }
 
   nodeDirectory(nodeId: string): string {
@@ -380,17 +469,11 @@ export class NodeResultStore {
   async createNode(input: CreateNodeInput): Promise<NodeMeta> {
     const nodeId = safeNodeId(input.nodeId);
     const directory = this.nodeDirectory(nodeId);
-    try {
-      await lstat(directory);
-      storeError("STORE_EXISTS", `Node directory already exists for ${nodeId}`);
-    } catch (error) {
-      if (error instanceof NodeResultStoreError) throw error;
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT")
-        storeError("STORE_IO", "Node directory could not be inspected", {
-          cause: error,
-        });
-    }
-    await ensureRealDirectory(directory);
+    const nodesRoot = join(
+      this.runRoot,
+      NODE_STATE_DIRECTORY,
+      NODE_NODES_DIRECTORY,
+    );
     const timestamp = now();
     const meta = {
       format: "node-meta@1",
@@ -420,9 +503,42 @@ export class NodeResultStore {
       currentAttempt: 0,
       attempts: [],
     };
-    return await this.writeMeta(nodeId, meta, true);
+    const parsed = parseNodeMeta(meta);
+    const bytes = Buffer.from(JSON.stringify(parsed), "utf8");
+    if (bytes.byteLength > NODE_META_MAX_BYTES) {
+      storeError("META_TOO_LARGE", "meta.json exceeds the 256 KiB limit");
+    }
+    await ensureSafeDirectoryPath(nodesRoot);
+    try {
+      await mkdir(directory, { mode: NODE_DIRECTORY_MODE });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+        storeError(
+          "STORE_EXISTS",
+          `Node directory already exists for ${nodeId}`,
+        );
+      }
+      storeError(
+        "STORE_IO",
+        "Node directory could not be created exclusively",
+        {
+          cause: error,
+        },
+      );
+    }
+    try {
+      await atomicWrite(
+        this.metaPath(nodeId),
+        bytes,
+        NODE_META_MODE,
+        this.#hooks,
+      );
+      return parsed;
+    } catch (error) {
+      await rm(directory, { recursive: true, force: true }).catch(() => {});
+      throw error;
+    }
   }
-
   async readMeta(nodeId: string): Promise<NodeMeta> {
     const path = this.metaPath(nodeId);
     const bytes = await readRegularFile(path, NODE_META_MAX_BYTES);
@@ -472,10 +588,10 @@ export class NodeResultStore {
     },
   ): Promise<NodeMeta> {
     const meta = await this.readMeta(nodeId);
-    if (meta.status !== "pending" && meta.status !== "ready")
+    if (meta.status !== "pending")
       storeError(
         "STORE_TRANSITION_INVALID",
-        "Only pending or ready nodes can be skipped",
+        "Only pending nodes can be skipped",
       );
     const finishedAt = now();
     return await this.writeMeta(nodeId, {
@@ -499,15 +615,26 @@ export class NodeResultStore {
   ): Promise<NodeMeta> {
     const meta = await this.readMeta(nodeId);
     const retrying = meta.status === "failed" || meta.status === "cancelled";
+    const hasAttempts = meta.attempts.length > 0;
     if (meta.status !== "ready" && !retrying)
       storeError(
         "STORE_ATTEMPT_INVALID",
         "Attempts require a ready or retryable failed/cancelled node",
       );
+    if (retrying && !hasAttempts)
+      storeError(
+        "STORE_ATTEMPT_INVALID",
+        "Zero-attempt failed/cancelled nodes must use prepareRetry first",
+      );
     if (input.kind === "initial" && meta.status !== "ready")
       storeError(
         "STORE_ATTEMPT_INVALID",
         "Initial attempts require a ready node",
+      );
+    if (retrying && hasAttempts && input.kind !== "retry")
+      storeError(
+        "STORE_ATTEMPT_INVALID",
+        "Recovered nodes with attempts require a retry attempt",
       );
     if (input.kind === "retry" && !retrying)
       storeError(
@@ -547,6 +674,36 @@ export class NodeResultStore {
     return await this.writeMeta(nodeId, next);
   }
 
+  async prepareRetry(
+    nodeId: string,
+    activation: NodeActivation,
+  ): Promise<NodeMeta> {
+    const meta = await this.readMeta(nodeId);
+    if (meta.status !== "failed" && meta.status !== "cancelled")
+      storeError(
+        "STORE_TRANSITION_INVALID",
+        "Only failed or cancelled nodes can prepare a retry",
+      );
+    if (meta.attempts.length > 0)
+      storeError(
+        "STORE_ATTEMPT_INVALID",
+        "Nodes with attempts must use beginAttempt(kind=retry)",
+      );
+    await chmod(this.metaPath(nodeId), NODE_META_MODE).catch(() => {});
+    return await this.writeMeta(nodeId, {
+      ...meta,
+      status: "ready",
+      activation,
+      readyAt: now(),
+      startedAt: null,
+      finishedAt: null,
+      timing: { totalMs: null, executionMs: null },
+      outputs: {},
+      error: null,
+      currentAttempt: 0,
+      attempts: [],
+    });
+  }
   async startAttempt(
     nodeId: string,
     input: StartAttemptInput,
@@ -626,15 +783,20 @@ export class NodeResultStore {
 
   async fail(nodeId: string, input: NodeFailureInput): Promise<NodeMeta> {
     const meta = await this.readMeta(nodeId);
-    if (meta.status === "succeeded" || meta.status === "skipped")
+    if (
+      meta.status === "succeeded" ||
+      meta.status === "skipped" ||
+      meta.status === "failed" ||
+      meta.status === "cancelled"
+    )
       storeError(
         "STORE_TRANSITION_INVALID",
-        "Succeeded or skipped nodes cannot fail",
+        "Only pending, ready or running nodes can fail",
       );
     const attempts = [...meta.attempts];
     if (meta.status === "running") {
       const current = attempts.at(-1);
-      if (current !== undefined)
+      if (current?.status === "running")
         attempts[attempts.length - 1] = finishAttemptRecord(current, {
           status: "failed",
           errorCode: input.error.code,
@@ -660,15 +822,20 @@ export class NodeResultStore {
 
   async cancel(nodeId: string, input: NodeFailureInput): Promise<NodeMeta> {
     const meta = await this.readMeta(nodeId);
-    if (meta.status === "succeeded" || meta.status === "skipped")
+    if (
+      meta.status === "succeeded" ||
+      meta.status === "skipped" ||
+      meta.status === "failed" ||
+      meta.status === "cancelled"
+    )
       storeError(
         "STORE_TRANSITION_INVALID",
-        "Succeeded or skipped nodes cannot be cancelled",
+        "Only pending, ready or running nodes can be cancelled",
       );
     const attempts = [...meta.attempts];
     if (meta.status === "running") {
       const current = attempts.at(-1);
-      if (current !== undefined)
+      if (current?.status === "running")
         attempts[attempts.length - 1] = finishAttemptRecord(current, {
           status: "cancelled",
           errorCode: input.error.code,
@@ -711,7 +878,11 @@ export class NodeResultStore {
       let json: string;
       try {
         json = canonicalWorkflowPlanJson(output.value);
+        if (typeof json !== "string") {
+          storeError("STORE_OUTPUT_INVALID", `Output ${name} is not JSON`);
+        }
       } catch (error) {
+        if (error instanceof NodeResultStoreError) throw error;
         storeError(
           "STORE_OUTPUT_INVALID",
           `Output ${name} is not canonical JSON`,
@@ -777,60 +948,116 @@ export class NodeResultStore {
         },
       ]),
     );
-    const written: string[] = [];
+    const attempts = [...meta.attempts];
+    attempts[attempts.length - 1] =
+      attempt.status === "succeeded"
+        ? attempt
+        : finishAttemptRecord(attempt, {
+            status: "succeeded",
+            ...(input.durationMs === undefined
+              ? {}
+              : { durationMs: input.durationMs }),
+          });
+    const finishedAt = now();
+    const parsed = parseNodeMeta({
+      ...meta,
+      revision: meta.revision + 1,
+      status: "succeeded",
+      finishedAt,
+      updatedAt: now(),
+      timing: {
+        totalMs: elapsedMs(meta.enteredAt),
+        executionMs: executionDuration(attempts),
+      },
+      outputs: records,
+      error: null,
+      attempts,
+    });
+    const metaBytes = Buffer.from(JSON.stringify(parsed), "utf8");
+    if (metaBytes.byteLength > NODE_META_MAX_BYTES)
+      storeError("META_TOO_LARGE", "meta.json exceeds the 256 KiB limit");
+
+    const staged: Array<{ temporary: string; destination: string }> = [];
+    let metaTemporary: string | undefined;
+    let metaCommitted = false;
     try {
       for (const output of serialized) {
-        const path = this.outputPath(nodeId, output.name);
+        const destination = this.outputPath(nodeId, output.name);
         try {
-          await lstat(path);
+          await lstat(destination);
           storeError(
             "STORE_OUTPUT_INVALID",
             `Output ${output.name} already exists`,
           );
         } catch (error) {
           if (error instanceof NodeResultStoreError) throw error;
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
             storeError("STORE_IO", "Output path could not be inspected", {
               cause: error,
             });
+          }
         }
-        await atomicWrite(path, output.json, NODE_META_MODE);
-        written.push(path);
+        const temporary = await stageTemporaryFile(
+          destination,
+          output.json,
+          NODE_TERMINAL_MODE,
+          this.#hooks,
+        );
+        staged.push({ temporary, destination });
       }
-      const attempts = [...meta.attempts];
-      attempts[attempts.length - 1] =
-        attempt.status === "succeeded"
-          ? attempt
-          : finishAttemptRecord(attempt, {
-              status: "succeeded",
-              ...(input.durationMs === undefined
-                ? {}
-                : { durationMs: input.durationMs }),
-            });
-      const finishedAt = now();
-      const next = {
-        ...meta,
-        status: "succeeded" as const,
-        finishedAt,
-        timing: {
-          totalMs: elapsedMs(meta.enteredAt),
-          executionMs: executionDuration(attempts),
-        },
-        outputs: records,
-        error: null,
-        attempts,
-      };
-      const committed = await this.writeMeta(nodeId, next);
-      for (const path of written) await chmod(path, NODE_TERMINAL_MODE);
-      await chmod(this.metaPath(nodeId), NODE_TERMINAL_MODE);
-      return committed;
+      metaTemporary = await stageTemporaryFile(
+        this.metaPath(nodeId),
+        metaBytes,
+        NODE_TERMINAL_MODE,
+        this.#hooks,
+      );
+      for (const item of staged) {
+        await commitTemporaryFile(
+          item.temporary,
+          item.destination,
+          this.#hooks,
+        );
+        item.temporary = "";
+      }
+      await commitTemporaryFile(
+        metaTemporary,
+        this.metaPath(nodeId),
+        this.#hooks,
+      );
+      metaTemporary = undefined;
+      metaCommitted = true;
     } catch (error) {
-      for (const path of written)
-        await rm(path, { force: true }).catch(() => {});
+      if (metaTemporary !== undefined) {
+        await rm(metaTemporary, { force: true }).catch(() => {});
+      }
+      for (const item of staged) {
+        if (item.temporary)
+          await rm(item.temporary, { force: true }).catch(() => {});
+        if (!metaCommitted)
+          await rm(item.destination, { force: true }).catch(() => {});
+      }
+      if (metaCommitted) {
+        this.#warn("Workflow node finalized, but post-commit cleanup failed.");
+        return parsed;
+      }
       throw error;
     }
+
+    try {
+      await this.#hooks?.afterMetaRename?.(this.metaPath(nodeId));
+    } catch {
+      this.#warn("Workflow node finalized, but post-commit hook failed.");
+    }
+    return parsed;
   }
 
+  #warn(message: string): void {
+    try {
+      this.#hooks?.onWarning?.(message);
+    } catch {
+      // Diagnostics must not change the committed business result.
+    }
+  }
   async readResult<T = unknown>(nodeId: string): Promise<NodeResult<T>> {
     const meta = await this.readMeta(nodeId);
     if (meta.status === "succeeded") {
@@ -926,9 +1153,10 @@ export class NodeResultStore {
     if (bytes.byteLength > NODE_META_MAX_BYTES)
       storeError("META_TOO_LARGE", "meta.json exceeds the 256 KiB limit");
     try {
-      await atomicWrite(path, bytes, NODE_META_MODE);
-      if (NODE_TERMINAL_STATUSES.includes(next.status as never))
-        await chmod(path, NODE_TERMINAL_MODE);
+      const mode = NODE_TERMINAL_STATUSES.includes(next.status as never)
+        ? NODE_TERMINAL_MODE
+        : NODE_META_MODE;
+      await atomicWrite(path, bytes, mode, this.#hooks);
     } catch (error) {
       if (error instanceof NodeResultStoreError) throw error;
       storeError("STORE_IO", "meta.json could not be persisted", {
@@ -960,7 +1188,53 @@ export async function verifyNodeOutputs(
       cause: error,
     });
   }
-  parseNodeMeta(onDiskMeta, metaPath);
+  const diskMeta = parseNodeMeta(onDiskMeta, metaPath);
+  if (diskMeta.nodeId !== canonicalMeta.nodeId) {
+    storeError(
+      "META_SCHEMA_INVALID",
+      "Supplied meta does not match the on-disk node identity",
+    );
+  }
+  if (diskMeta.revision !== canonicalMeta.revision) {
+    storeError(
+      "META_REVISION_INVALID",
+      "Supplied meta revision does not match meta.json",
+    );
+  }
+  for (const name of new Set([
+    ...Object.keys(diskMeta.outputs),
+    ...Object.keys(canonicalMeta.outputs),
+  ])) {
+    const diskOutput = diskMeta.outputs[name];
+    const suppliedOutput = canonicalMeta.outputs[name];
+    if (diskOutput === undefined || suppliedOutput === undefined) {
+      storeError(
+        "META_OUTPUT_MISSING",
+        `Supplied meta output ${name} is not on disk`,
+      );
+    }
+    if (diskOutput.bytes !== suppliedOutput.bytes) {
+      storeError(
+        "META_OUTPUT_BYTES_MISMATCH",
+        `Supplied meta output ${name} byte count does not match meta.json`,
+      );
+    }
+    if (diskOutput.digest !== suppliedOutput.digest) {
+      storeError(
+        "META_OUTPUT_DIGEST_MISMATCH",
+        `Supplied meta output ${name} digest does not match meta.json`,
+      );
+    }
+  }
+  if (
+    canonicalWorkflowPlanJson(diskMeta) !==
+    canonicalWorkflowPlanJson(canonicalMeta)
+  ) {
+    storeError(
+      "META_SCHEMA_INVALID",
+      "Supplied meta does not match on-disk meta.json",
+    );
+  }
   if (
     canonicalMeta.status !== "succeeded" &&
     Object.keys(canonicalMeta.outputs).length === 0

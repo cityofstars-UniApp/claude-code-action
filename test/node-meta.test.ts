@@ -290,6 +290,50 @@ describe("NodeMeta shape and semantics", () => {
     );
   });
 
+  test("enforces timestamp chronology and no running attempts on terminal nodes", () => {
+    const badReady = clone(succeededMeta());
+    badReady.readyAt = "2026-12-11T01:59:00.000Z";
+    expect(parseError(badReady).issues.map(({ code }) => code)).toContain(
+      "META_STATUS_TIMING_INVALID",
+    );
+
+    const badStarted = clone(succeededMeta());
+    badStarted.startedAt = "2026-12-11T01:59:00.000Z";
+    expect(parseError(badStarted).issues.map(({ code }) => code)).toContain(
+      "META_STATUS_TIMING_INVALID",
+    );
+
+    const badFinished = clone(succeededMeta());
+    badFinished.finishedAt = "2026-12-11T01:59:00.000Z";
+    expect(parseError(badFinished).issues.map(({ code }) => code)).toContain(
+      "META_STATUS_TIMING_INVALID",
+    );
+
+    const badAttemptFinished = clone(succeededMeta());
+    (badAttemptFinished.attempts as Record<string, unknown>[])[0]!.finishedAt =
+      "2026-12-11T01:59:00.000Z";
+    expect(
+      parseError(badAttemptFinished).issues.map(({ code }) => code),
+    ).toContain("META_ATTEMPT_INVALID");
+
+    const runningInSucceeded = clone(succeededMeta());
+    (runningInSucceeded.attempts as Record<string, unknown>[])[0]!.status =
+      "running";
+    (runningInSucceeded.attempts as Record<string, unknown>[])[0]!.finishedAt =
+      null;
+    expect(
+      parseError(runningInSucceeded).issues.map(({ code }) => code),
+    ).toContain("META_ATTEMPT_INVALID");
+
+    const runningInFailed = clone(failedMeta());
+    (runningInFailed.attempts as Record<string, unknown>[])[0]!.status =
+      "running";
+    (runningInFailed.attempts as Record<string, unknown>[])[0]!.finishedAt =
+      null;
+    expect(
+      parseError(runningInFailed).issues.map(({ code }) => code),
+    ).toContain("META_ATTEMPT_INVALID");
+  });
   test("parseNodeMeta freezes successful metadata", () => {
     const parsed = parseNodeMeta(succeededMeta());
     expect(parsed.status).toBe("succeeded");

@@ -520,6 +520,65 @@ function validateNodeMetaSemantics(
     );
   }
 
+  const enteredMs = Date.parse(meta.enteredAt);
+  const readyMs = meta.readyAt === null ? null : Date.parse(meta.readyAt);
+  const startedMs = meta.startedAt === null ? null : Date.parse(meta.startedAt);
+  const finishedMs =
+    meta.finishedAt === null ? null : Date.parse(meta.finishedAt);
+  if (readyMs !== null && readyMs < enteredMs) {
+    addMetaIssue(
+      context,
+      "META_STATUS_TIMING_INVALID",
+      ["readyAt"],
+      "readyAt must not precede enteredAt",
+    );
+  }
+  if (startedMs !== null && startedMs < (readyMs ?? enteredMs)) {
+    addMetaIssue(
+      context,
+      "META_STATUS_TIMING_INVALID",
+      ["startedAt"],
+      "startedAt must not precede readyAt or enteredAt",
+    );
+  }
+  if (
+    finishedMs !== null &&
+    finishedMs <
+      Math.max(enteredMs, readyMs ?? enteredMs, startedMs ?? enteredMs)
+  ) {
+    addMetaIssue(
+      context,
+      "META_STATUS_TIMING_INVALID",
+      ["finishedAt"],
+      "finishedAt must follow enteredAt, readyAt and startedAt",
+    );
+  }
+  for (const [index, attempt] of meta.attempts.entries()) {
+    if (
+      attempt.finishedAt !== null &&
+      Date.parse(attempt.finishedAt) < Date.parse(attempt.startedAt)
+    ) {
+      addMetaIssue(
+        context,
+        "META_ATTEMPT_INVALID",
+        ["attempts", index, "finishedAt"],
+        "attempt finishedAt must not precede startedAt",
+      );
+    }
+  }
+  if (
+    (meta.status === "succeeded" ||
+      meta.status === "failed" ||
+      meta.status === "cancelled") &&
+    meta.attempts.some((attempt) => attempt.status === "running")
+  ) {
+    addMetaIssue(
+      context,
+      "META_ATTEMPT_INVALID",
+      ["attempts"],
+      "terminal nodes must not retain running attempts",
+    );
+  }
   const indexes = meta.attempts.map(({ index }) => index);
   if (new Set(indexes).size !== indexes.length) {
     addMetaIssue(
