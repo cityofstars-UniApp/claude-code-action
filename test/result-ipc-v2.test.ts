@@ -300,6 +300,57 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
+  "processes individually bounded JSON-RPC lines with an aggregate above 2 MiB",
+  async () => {
+    const store = makeStore();
+    await runningAttempt(store);
+    const lifecycle = await makeLifecycle(store);
+    await lifecycle.start();
+    await lifecycle.openTrustedTurn("initial");
+
+    const request = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
+    });
+    const targetFrameBytes = 1_200_000;
+    const line = `${request}${" ".repeat(
+      targetFrameBytes - Buffer.byteLength(request, "utf8"),
+    )}\n`;
+    const payload = Buffer.from(`${line}${line}`, "utf8");
+    expect(payload.byteLength).toBeGreaterThan(DEFAULT_MAX_JSONRPC_FRAME_BYTES);
+    const socket = createConnection(lifecycle.socketPath);
+    sockets.push(socket);
+    let received = "";
+    socket.on("data", (chunk) => {
+      received += chunk.toString("utf8");
+    });
+    await new Promise<void>((resolve, reject) => {
+      socket.once("connect", resolve);
+      socket.once("error", reject);
+    });
+    socket.write(payload);
+    for (let index = 0; index < 400; index += 1) {
+      if ((received.match(/\n/g) ?? []).length >= 2) break;
+      await Bun.sleep(5);
+    }
+    const lines = received.trimEnd().split("\n");
+    expect(lines).toHaveLength(2);
+    for (const responseLine of lines) {
+      const response = JSON.parse(responseLine) as JsonRpcResponse;
+      expect("error" in response).toBe(false);
+      if (!("error" in response)) {
+        expect(
+          (response.result as { tools: readonly unknown[] }).tools,
+        ).toHaveLength(2);
+      }
+    }
+    socket.destroy();
+    await lifecycle.close();
+  },
+  10_000,
+);
+test.skipIf(process.platform === "win32")(
   "rejects JSON-RPC frames above the 2 MiB limit",
   async () => {
     const store = makeStore();

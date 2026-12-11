@@ -381,7 +381,7 @@ test.skipIf(process.platform === "win32")(
   },
   10_000,
 );
-test("trusted broker context alone authorizes and request metadata cannot elevate", async () => {
+test("legacy Codex authorization keeps the main-thread metadata compatibility filter", async () => {
   const draft = new ResultDraft({
     contract: commentReplyContract,
     itemContext: undefined,
@@ -390,7 +390,7 @@ test("trusted broker context alone authorizes and request metadata cannot elevat
   const handler = new ResultJsonRpcHandler(draft, {
     authorize: createResultCallerAuthorizer("codex"),
   });
-  const request = (id: number, metadata: Record<string, unknown> = {}) => ({
+  const request = (id: number, threadSource?: string) => ({
     jsonrpc: "2.0" as const,
     id,
     method: "tools/call",
@@ -400,40 +400,36 @@ test("trusted broker context alone authorizes and request metadata cannot elevat
         requestId: `request-${id}`,
         item: { kind: "reply", body: `result-${id}` },
       },
-      ...metadata,
+      ...(threadSource === undefined
+        ? {}
+        : {
+            _meta: {
+              "x-codex-turn-metadata": { thread_source: threadSource },
+            },
+          }),
     },
   });
 
-  const trustedWithoutMetadata = callResult(await handle(handler, request(1)));
-  const trustedWithSpoofedMetadata = callResult(
-    await handle(
-      handler,
-      request(2, {
-        _meta: {
-          "x-codex-turn-metadata": { thread_source: "subagent" },
-        },
-      }),
-    ),
+  expect(
+    callResult(await handle(handler, request(1, "subagent"))).isError,
+  ).toBe(true);
+  expect(callResult(await handle(handler, request(2))).isError).toBe(true);
+  expect(callResult(await handle(handler, request(3, "user"))).isError).toBe(
+    false,
   );
-  const untrusted = callResult(
-    await handler.handle(
-      request(3, {
-        _meta: {
-          "x-codex-turn-metadata": { thread_source: "user" },
-        },
+  expect(
+    callResult(
+      await handler.handle(request(4, "user"), {
+        trustedMainConnection: false,
+        turnId: "forged",
+        epoch: 99,
       }),
-      { trustedMainConnection: false, turnId: "forged", epoch: 99 },
-    ),
-  );
-
-  expect(trustedWithoutMetadata.isError).toBe(false);
-  expect(trustedWithSpoofedMetadata.isError).toBe(false);
-  expect(untrusted.isError).toBe(true);
-  expect(untrusted.structuredContent.error?.code).toBe("forbidden");
-  expect(draft.entryCount).toBe(2);
+    ).isError,
+  ).toBe(true);
+  expect(draft.entryCount).toBe(1);
 });
 
-test("trusted caller authorization ignores request metadata", () => {
+test("v2 trusted authorization uses only the Host-issued lease", () => {
   const request = (metadata: unknown) => ({
     jsonrpc: "2.0" as const,
     id: 1,
@@ -460,25 +456,39 @@ test("trusted caller authorization ignores request metadata", () => {
   ).toBe(false);
 });
 
-test("all backends authorize only the host-issued trusted connection", () => {
-  const request = {
+test("legacy backend authorizers preserve v1 Codex and native behavior", () => {
+  const request = (metadata?: Record<string, unknown>) => ({
     jsonrpc: "2.0" as const,
     id: 1,
     method: "tools/call",
     params: {
-      arguments: {
-        _meta: { thread_source: "subagent" },
-      },
-      metadata: { thread_source: "user" },
+      ...(metadata === undefined ? {} : { _meta: metadata }),
     },
-  };
+  });
 
+  expect(
+    createResultCallerAuthorizer("codex")(
+      request({ "x-codex-turn-metadata": { thread_source: "user" } }),
+      TRUSTED_CONTEXT,
+    ),
+  ).toBe(true);
+  expect(
+    createResultCallerAuthorizer("codex")(
+      request({ "x-codex-turn-metadata": { thread_source: "subagent" } }),
+      TRUSTED_CONTEXT,
+    ),
+  ).toBe(false);
+  expect(
+    createResultCallerAuthorizer("codex")(request(), TRUSTED_CONTEXT),
+  ).toBe(false);
+  for (const backend of ["claude", "codebuddy"] as const) {
+    expect(
+      createResultCallerAuthorizer(backend)(request(), TRUSTED_CONTEXT),
+    ).toBe(true);
+  }
   for (const backend of ["codex", "claude", "codebuddy"] as const) {
     expect(
-      createResultCallerAuthorizer(backend)(request, TRUSTED_CONTEXT),
-    ).toBe(true);
-    expect(
-      createResultCallerAuthorizer(backend)(request, {
+      createResultCallerAuthorizer(backend)(request(), {
         trustedMainConnection: false,
         turnId: "forged",
         epoch: 99,

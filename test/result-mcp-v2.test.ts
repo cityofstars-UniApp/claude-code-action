@@ -48,7 +48,10 @@ afterEach(() => {
 class MemoryTransport implements NodeResultMcpTransport {
   started = false;
   closed = false;
+  lastIdleTimeout: number | undefined;
   #epoch = 0;
+
+  constructor(private readonly idleResult = true) {}
 
   async start(): Promise<void> {
     this.started = true;
@@ -60,8 +63,9 @@ class MemoryTransport implements NodeResultMcpTransport {
     return Object.freeze({ turnId, epoch: this.#epoch });
   }
 
-  async waitForIdle(): Promise<boolean> {
-    return true;
+  async waitForIdle(timeoutMs?: number): Promise<boolean> {
+    this.lastIdleTimeout = timeoutMs;
+    return this.idleResult;
   }
 
   async close(): Promise<void> {
@@ -151,9 +155,10 @@ async function makeLifecycle(
   store: NodeResultStore,
   nodeId = "router",
   limits?: Partial<ResultDraftLimits>,
+  testOptions: { idleResult?: boolean; idleTimeoutMs?: number } = {},
 ) {
   const meta = await store.readMeta(nodeId);
-  const transport = new MemoryTransport();
+  const transport = new MemoryTransport(testOptions.idleResult ?? true);
   const lifecycle = new NodeResultMcpLifecycle<
     CommentReplyItem,
     CommentReplyResult,
@@ -173,6 +178,9 @@ async function makeLifecycle(
       resultContext: undefined,
     },
     ...(limits === undefined ? {} : { limits }),
+    ...(testOptions.idleTimeoutMs === undefined
+      ? {}
+      : { idleTimeoutMs: testOptions.idleTimeoutMs }),
     transportFactory: () => transport,
   });
   return { lifecycle, transport };
@@ -1150,5 +1158,96 @@ describe("NodeResultMcpLifecycle post-commit cancellation", () => {
     expect(
       await Bun.file(store.outputPath("router", "selection")).exists(),
     ).toBe(true);
+  });
+});
+
+describe("NodeResultMcpLifecycle negative paths", () => {
+  test("pre-aborted and cancelled-turn outcomes produce non-retryable cancellation", async () => {
+    for (const scenario of ["pre-aborted", "cancelled-turn"] as const) {
+      const store = makeStore();
+      await runningAttempt(store);
+      const { lifecycle } = await makeLifecycle(store);
+      const controller = new AbortController();
+      if (scenario === "pre-aborted") controller.abort();
+      let calls = 0;
+      const result = await lifecycle.execute(async () => {
+        calls += 1;
+        return { status: "cancelled" as const };
+      }, controller.signal);
+
+      expect(calls).toBe(scenario === "pre-aborted" ? 0 : 1);
+      expect(result.status).toBe("failed");
+      if (result.status === "failed") {
+        expect(result.error).toMatchObject({
+          code: "NODE_CANCELLED",
+          retryable: false,
+        });
+      }
+      const meta = await store.readMeta("router");
+      expect(meta.status).toBe("cancelled");
+      expect(meta.outputs).toEqual({});
+      expect(
+        await Bun.file(store.outputPath("router", "selection")).exists(),
+      ).toBe(false);
+    }
+  });
+
+  test("finalize rejects a busy transport without committing terminal state", async () => {
+    const store = makeStore();
+    await runningAttempt(store);
+    const { lifecycle, transport } = await makeLifecycle(
+      store,
+      "router",
+      undefined,
+      { idleResult: false, idleTimeoutMs: 1_234 },
+    );
+    await lifecycle.start();
+
+    await expect(lifecycle.finalize()).rejects.toMatchObject({
+      code: "request-conflict",
+    });
+    expect(transport.lastIdleTimeout).toBe(1_234);
+    const meta = await store.readMeta("router");
+    expect(meta.status).toBe("running");
+    expect(meta.outputs).toEqual({});
+    expect(
+      await Bun.file(store.outputPath("router", "selection")).exists(),
+    ).toBe(false);
+  });
+
+  test("stale-attempt lifecycle fails start and execute without mutation", async () => {
+    const store = makeStore();
+    await runningAttempt(store);
+    const stale = await makeLifecycle(store);
+    await store.fail("router", {
+      error: {
+        code: "RESULT_EXECUTION_FAILED",
+        phase: "execution",
+        message: "Force retry.",
+        retryable: true,
+        issues: [],
+      },
+    });
+    await store.beginAttempt("router", { kind: "retry", backend: "codex" });
+    const before = await store.readMeta("router");
+
+    await expect(stale.lifecycle.start()).rejects.toMatchObject({
+      code: "request-conflict",
+    });
+    await expect(
+      stale.lifecycle.execute(
+        async () => ({ status: "success" as const }),
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ code: "request-conflict" });
+
+    const after = await store.readMeta("router");
+    expect(after.revision).toBe(before.revision);
+    expect(after.status).toBe("running");
+    expect(after.currentAttempt).toBe(2);
+    expect(after.outputs).toEqual({});
+    expect(
+      await Bun.file(store.outputPath("router", "selection")).exists(),
+    ).toBe(false);
   });
 });

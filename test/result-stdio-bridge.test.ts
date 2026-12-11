@@ -109,7 +109,7 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
-  "stdio bridge ignores nested metadata and uses the host-issued connection window",
+  "legacy Codex stdio bridge still requires main-thread metadata",
   async () => {
     const root = mkdtempSync(join(tmpdir(), "result-bridge-auth-"));
     roots.push(root);
@@ -165,15 +165,18 @@ test.skipIf(process.platform === "win32")(
         name: SUBMIT_RESULT_TOOL_NAME,
         arguments: {
           requestId: "nested-meta",
-          item: { kind: "reply", body: "trusted by connection" },
-          _meta: { thread_source: "subagent" },
+          item: { kind: "reply", body: "must not be written" },
+          _meta: { thread_source: "user" },
         },
       },
     });
-    expect(nestedMetadata.result.isError).toBe(false);
-    expect(draft.entryCount).toBe(1);
+    expect(nestedMetadata.result.isError).toBe(true);
+    expect(nestedMetadata.result.structuredContent?.error?.code).toBe(
+      "forbidden",
+    );
+    expect(draft.entryCount).toBe(0);
 
-    const withoutMetadata = await send({
+    const trustedMainTurn = await send({
       jsonrpc: "2.0",
       id: 2,
       method: "tools/call",
@@ -183,10 +186,11 @@ test.skipIf(process.platform === "win32")(
           requestId: "trusted",
           item: { kind: "reply", body: "trusted" },
         },
+        _meta: { "x-codex-turn-metadata": { thread_source: "user" } },
       },
     });
-    expect(withoutMetadata.result.isError).toBe(false);
-    expect(draft.entryCount).toBe(2);
+    expect(trustedMainTurn.result.isError).toBe(false);
+    expect(draft.entryCount).toBe(1);
 
     bridge.disconnect();
     expect(await broker.waitForIdle()).toBe(true);
