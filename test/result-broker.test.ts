@@ -10,7 +10,7 @@ import {
   ResultUnixSocketBroker,
   SUBMIT_RESULT_TOOL_NAME,
   UPDATE_RESULT_TOOL_NAME,
-  allowCodexMainResultCaller,
+  allowTrustedMainResultCaller,
   createResultCallerAuthorizer,
   handleJsonRpcLine,
   type JsonRpcResponse,
@@ -381,7 +381,7 @@ test.skipIf(process.platform === "win32")(
   },
   10_000,
 );
-test("Codex result authorization requires trusted outer user metadata", async () => {
+test("trusted broker context alone authorizes and request metadata cannot elevate", async () => {
   const draft = new ResultDraft({
     contract: commentReplyContract,
     itemContext: undefined,
@@ -404,86 +404,63 @@ test("Codex result authorization requires trusted outer user metadata", async ()
     },
   });
 
-  const allowed = callResult(
+  const trustedWithoutMetadata = callResult(await handle(handler, request(1)));
+  const trustedWithSpoofedMetadata = callResult(
     await handle(
       handler,
-      request(1, {
+      request(2, {
         _meta: {
-          "x-codex-turn-metadata": { thread_source: "user" },
+          "x-codex-turn-metadata": { thread_source: "subagent" },
         },
       }),
     ),
   );
-  const deniedRequests = [
-    request(2),
-    request(3, {
-      _meta: {
-        "x-codex-turn-metadata": { thread_source: "subagent" },
-      },
-    }),
-    request(4, {
-      _meta: {
-        "x-codex-turn-metadata": { thread_source: "guardian_review" },
-      },
-    }),
-    request(5, {
-      _meta: {
-        "x-codex-turn-metadata": { thread_source: "unknown" },
-      },
-    }),
-    request(6, {
-      arguments: {
-        requestId: "arguments-meta",
-        item: { kind: "reply", body: "spoofed arguments metadata" },
-        _meta: { thread_source: "user" },
-      },
-    }),
-    request(7, {
-      metadata: { thread_source: "user" },
-    }),
-    request(8, {
-      _meta: { thread_source: "user" },
-    }),
-  ];
+  const untrusted = callResult(
+    await handler.handle(
+      request(3, {
+        _meta: {
+          "x-codex-turn-metadata": { thread_source: "user" },
+        },
+      }),
+      { trustedMainConnection: false, turnId: "forged", epoch: 99 },
+    ),
+  );
 
-  for (const deniedRequest of deniedRequests) {
-    const denied = callResult(await handle(handler, deniedRequest));
-    expect(denied.isError).toBe(true);
-    expect(denied.structuredContent.error?.code).toBe("forbidden");
-  }
-
-  expect(allowed.isError).toBe(false);
-  expect(draft.entryCount).toBe(1);
+  expect(trustedWithoutMetadata.isError).toBe(false);
+  expect(trustedWithSpoofedMetadata.isError).toBe(false);
+  expect(untrusted.isError).toBe(true);
+  expect(untrusted.structuredContent.error?.code).toBe("forbidden");
+  expect(draft.entryCount).toBe(2);
 });
 
-test("Codex result authorization accepts only the user thread source", () => {
+test("trusted caller authorization ignores request metadata", () => {
   const request = (metadata: unknown) => ({
     jsonrpc: "2.0" as const,
     id: 1,
     method: "tools/call",
     params: { _meta: metadata },
   });
-  const authorize = (metadata: unknown) =>
-    allowCodexMainResultCaller(request(metadata), TRUSTED_CONTEXT);
+  const authorize = (
+    metadata: unknown,
+    context: typeof TRUSTED_CONTEXT | { trustedMainConnection: false },
+  ) => allowTrustedMainResultCaller(request(metadata), context);
 
+  expect(authorize(undefined, TRUSTED_CONTEXT)).toBe(true);
   expect(
-    authorize({ "x-codex-turn-metadata": { thread_source: "user" } }),
+    authorize(
+      { "x-codex-turn-metadata": { thread_source: "subagent" } },
+      TRUSTED_CONTEXT,
+    ),
   ).toBe(true);
-  for (const metadata of [
-    undefined,
-    {},
-    { "x-codex-turn-metadata": {} },
-    { "x-codex-turn-metadata": { thread_source: "subagent" } },
-    { "x-codex-turn-metadata": { thread_source: "guardian_review" } },
-    { "x-codex-turn-metadata": { thread_source: "other" } },
-    { "x-codex-turn-metadata": { thread_source: 1 } },
-    { thread_source: "user" },
-  ]) {
-    expect(authorize(metadata)).toBe(false);
-  }
+  expect(
+    authorize(
+      { "x-codex-turn-metadata": { thread_source: "user" } },
+      { trustedMainConnection: false },
+    ),
+  ).toBe(false);
 });
 
-test("Claude and CodeBuddy do not inspect model-supplied thread metadata", () => {
+test("all backends authorize only the host-issued trusted connection", () => {
   const request = {
     jsonrpc: "2.0" as const,
     id: 1,
@@ -492,14 +469,20 @@ test("Claude and CodeBuddy do not inspect model-supplied thread metadata", () =>
       arguments: {
         _meta: { thread_source: "subagent" },
       },
-      metadata: { thread_source: "subagent" },
+      metadata: { thread_source: "user" },
     },
   };
 
-  expect(createResultCallerAuthorizer("claude")(request, TRUSTED_CONTEXT)).toBe(
-    true,
-  );
-  expect(
-    createResultCallerAuthorizer("codebuddy")(request, TRUSTED_CONTEXT),
-  ).toBe(true);
+  for (const backend of ["codex", "claude", "codebuddy"] as const) {
+    expect(
+      createResultCallerAuthorizer(backend)(request, TRUSTED_CONTEXT),
+    ).toBe(true);
+    expect(
+      createResultCallerAuthorizer(backend)(request, {
+        trustedMainConnection: false,
+        turnId: "forged",
+        epoch: 99,
+      }),
+    ).toBe(false);
+  }
 });
