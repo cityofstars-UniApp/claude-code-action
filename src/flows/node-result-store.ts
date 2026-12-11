@@ -91,6 +91,10 @@ export interface NodeOutputInput {
 export interface FinalizeSucceededInput {
   readonly outputs: readonly NodeOutputInput[];
   readonly durationMs?: number;
+  /** When supplied, finalization must still target this current attempt. */
+  readonly attemptIndex?: number;
+  /** Host cancellation is observed through the pre-commit finalize stages. */
+  readonly signal?: AbortSignal;
 }
 
 export interface NodeFailureInput {
@@ -328,12 +332,15 @@ async function commitTemporaryFile(
   temporary: string,
   destination: string,
   hooks?: NodeResultStoreHooks,
+  signal?: AbortSignal,
 ): Promise<void> {
   try {
     await hooks?.beforeRename?.(temporary, destination);
+    signal?.throwIfAborted();
     await rename(temporary, destination);
   } catch (error) {
     if (error instanceof NodeResultStoreError) throw error;
+    if (signal?.aborted) throw signal.reason;
     storeError("STORE_IO", "Node state file could not be committed", {
       cause: error,
     });
@@ -432,6 +439,7 @@ export class NodeResultStore {
   readonly workflowId: string;
   readonly workflowVersion: number;
   readonly #hooks: NodeResultStoreHooks | undefined;
+  readonly #nodeMutationQueues = new Map<string, Promise<void>>();
 
   constructor(options: NodeResultStoreOptions) {
     if (!isAbsolute(options.runRoot) || options.runRoot.includes("\0")) {
@@ -455,6 +463,29 @@ export class NodeResultStore {
 
   private async assertNodeDirectory(nodeId: string): Promise<string> {
     return await assertRealDirectory(this.nodeDirectory(nodeId));
+  }
+
+  private async withNodeMutation<T>(
+    nodeId: string,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    const key = safeNodeId(nodeId);
+    const previous = this.#nodeMutationQueues.get(key) ?? Promise.resolve();
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const queued = previous.catch(() => {}).then(() => gate);
+    this.#nodeMutationQueues.set(key, queued);
+    await previous.catch(() => {});
+    try {
+      return await operation();
+    } finally {
+      release();
+      if (this.#nodeMutationQueues.get(key) === queued) {
+        this.#nodeMutationQueues.delete(key);
+      }
+    }
   }
 
   nodeDirectory(nodeId: string): string {
@@ -575,50 +606,54 @@ export class NodeResultStore {
     nodeId: string,
     activation: NodeActivation,
   ): Promise<NodeMeta> {
-    const meta = await this.readMeta(nodeId);
-    if (meta.status !== "pending")
-      storeError(
-        "STORE_TRANSITION_INVALID",
-        "Only pending nodes can become ready",
-      );
-    return await this.writeMeta(nodeId, {
-      ...meta,
-      status: "ready",
-      activation,
-      readyAt: now(),
+    return await this.withNodeMutation(nodeId, async () => {
+      const meta = await this.readMeta(nodeId);
+      if (meta.status !== "pending")
+        storeError(
+          "STORE_TRANSITION_INVALID",
+          "Only pending nodes can become ready",
+        );
+      return await this.writeMeta(nodeId, {
+        ...meta,
+        status: "ready",
+        activation,
+        readyAt: now(),
+      });
     });
   }
 
   async skip(nodeId: string, activation?: NodeActivation): Promise<NodeMeta> {
-    const meta = await this.readMeta(nodeId);
-    if (meta.status !== "pending")
-      storeError(
-        "STORE_TRANSITION_INVALID",
-        "Only pending nodes can be skipped",
-      );
-    const finishedAt = now();
-    const resolvedActivation = activation ?? {
-      evaluated: true,
-      result: false,
-      evaluatedAt: finishedAt,
-      reason: "when",
-      conditionDigest: null,
-    };
-    return await this.writeMeta(nodeId, {
-      ...meta,
-      status: "skipped",
-      activation: resolvedActivation,
-      readyAt: null,
-      startedAt: null,
-      finishedAt,
-      timing: {
-        totalMs: elapsedMs(meta.enteredAt, finishedAt),
-        executionMs: null,
-      },
-      outputs: {},
-      error: null,
-      currentAttempt: 0,
-      attempts: [],
+    return await this.withNodeMutation(nodeId, async () => {
+      const meta = await this.readMeta(nodeId);
+      if (meta.status !== "pending")
+        storeError(
+          "STORE_TRANSITION_INVALID",
+          "Only pending nodes can be skipped",
+        );
+      const finishedAt = now();
+      const resolvedActivation = activation ?? {
+        evaluated: true,
+        result: false,
+        evaluatedAt: finishedAt,
+        reason: "when",
+        conditionDigest: null,
+      };
+      return await this.writeMeta(nodeId, {
+        ...meta,
+        status: "skipped",
+        activation: resolvedActivation,
+        readyAt: null,
+        startedAt: null,
+        finishedAt,
+        timing: {
+          totalMs: elapsedMs(meta.enteredAt, finishedAt),
+          executionMs: null,
+        },
+        outputs: {},
+        error: null,
+        currentAttempt: 0,
+        attempts: [],
+      });
     });
   }
 
@@ -626,98 +661,102 @@ export class NodeResultStore {
     nodeId: string,
     input: StartAttemptInput,
   ): Promise<NodeMeta> {
-    const meta = await this.readMeta(nodeId);
-    const retrying = meta.status === "failed" || meta.status === "cancelled";
-    const hasAttempts = meta.attempts.length > 0;
-    if (meta.status !== "ready" && !retrying)
-      storeError(
-        "STORE_ATTEMPT_INVALID",
-        "Attempts require a ready or retryable failed/cancelled node",
-      );
-    if (retrying && !hasAttempts)
-      storeError(
-        "STORE_ATTEMPT_INVALID",
-        "Zero-attempt failed/cancelled nodes must use prepareRetry first",
-      );
-    if (input.kind === "initial" && meta.status !== "ready")
-      storeError(
-        "STORE_ATTEMPT_INVALID",
-        "Initial attempts require a ready node",
-      );
-    if (retrying && hasAttempts && input.kind !== "retry")
-      storeError(
-        "STORE_ATTEMPT_INVALID",
-        "Recovered nodes with attempts require a retry attempt",
-      );
-    if (input.kind === "retry" && !retrying)
-      storeError(
-        "STORE_ATTEMPT_INVALID",
-        "Retry attempts require a failed or cancelled node",
-      );
-    if (retrying) await this.cleanupBusinessOutputFiles(nodeId);
-    const startedAt = now();
-    const attempt: NodeAttemptRecord = {
-      index: meta.currentAttempt + 1,
-      kind: input.kind,
-      status: "running",
-      startedAt,
-      finishedAt: null,
-      backend: input.backend ?? null,
-      sessionId: input.sessionId ?? null,
-      resumeCount: 0,
-      durationMs: null,
-      exitCode: null,
-      signal: null,
-      errorCode: null,
-    };
-    const next = {
-      ...meta,
-      status: "running" as const,
-      readyAt: meta.readyAt ?? startedAt,
-      startedAt,
-      finishedAt: null,
-      timing: { totalMs: null, executionMs: null },
-      outputs: {},
-      error: null,
-      currentAttempt: attempt.index,
-      attempts: [...meta.attempts, attempt],
-    };
-    if (retrying) {
-      await this.assertNodeDirectory(nodeId);
-      await chmod(this.metaPath(nodeId), NODE_META_MODE).catch(() => {});
-    }
-    return await this.writeMeta(nodeId, next);
+    return await this.withNodeMutation(nodeId, async () => {
+      const meta = await this.readMeta(nodeId);
+      const retrying = meta.status === "failed" || meta.status === "cancelled";
+      const hasAttempts = meta.attempts.length > 0;
+      if (meta.status !== "ready" && !retrying)
+        storeError(
+          "STORE_ATTEMPT_INVALID",
+          "Attempts require a ready or retryable failed/cancelled node",
+        );
+      if (retrying && !hasAttempts)
+        storeError(
+          "STORE_ATTEMPT_INVALID",
+          "Zero-attempt failed/cancelled nodes must use prepareRetry first",
+        );
+      if (input.kind === "initial" && meta.status !== "ready")
+        storeError(
+          "STORE_ATTEMPT_INVALID",
+          "Initial attempts require a ready node",
+        );
+      if (retrying && hasAttempts && input.kind !== "retry")
+        storeError(
+          "STORE_ATTEMPT_INVALID",
+          "Recovered nodes with attempts require a retry attempt",
+        );
+      if (input.kind === "retry" && !retrying)
+        storeError(
+          "STORE_ATTEMPT_INVALID",
+          "Retry attempts require a failed or cancelled node",
+        );
+      if (retrying) await this.cleanupBusinessOutputFiles(nodeId);
+      const startedAt = now();
+      const attempt: NodeAttemptRecord = {
+        index: meta.currentAttempt + 1,
+        kind: input.kind,
+        status: "running",
+        startedAt,
+        finishedAt: null,
+        backend: input.backend ?? null,
+        sessionId: input.sessionId ?? null,
+        resumeCount: 0,
+        durationMs: null,
+        exitCode: null,
+        signal: null,
+        errorCode: null,
+      };
+      const next = {
+        ...meta,
+        status: "running" as const,
+        readyAt: meta.readyAt ?? startedAt,
+        startedAt,
+        finishedAt: null,
+        timing: { totalMs: null, executionMs: null },
+        outputs: {},
+        error: null,
+        currentAttempt: attempt.index,
+        attempts: [...meta.attempts, attempt],
+      };
+      if (retrying) {
+        await this.assertNodeDirectory(nodeId);
+        await chmod(this.metaPath(nodeId), NODE_META_MODE).catch(() => {});
+      }
+      return await this.writeMeta(nodeId, next);
+    });
   }
 
   async prepareRetry(
     nodeId: string,
     activation: NodeActivation,
   ): Promise<NodeMeta> {
-    const meta = await this.readMeta(nodeId);
-    if (meta.status !== "failed" && meta.status !== "cancelled")
-      storeError(
-        "STORE_TRANSITION_INVALID",
-        "Only failed or cancelled nodes can prepare a retry",
-      );
-    if (meta.attempts.length > 0)
-      storeError(
-        "STORE_ATTEMPT_INVALID",
-        "Nodes with attempts must use beginAttempt(kind=retry)",
-      );
-    await this.assertNodeDirectory(nodeId);
-    await chmod(this.metaPath(nodeId), NODE_META_MODE).catch(() => {});
-    return await this.writeMeta(nodeId, {
-      ...meta,
-      status: "ready",
-      activation,
-      readyAt: now(),
-      startedAt: null,
-      finishedAt: null,
-      timing: { totalMs: null, executionMs: null },
-      outputs: {},
-      error: null,
-      currentAttempt: 0,
-      attempts: [],
+    return await this.withNodeMutation(nodeId, async () => {
+      const meta = await this.readMeta(nodeId);
+      if (meta.status !== "failed" && meta.status !== "cancelled")
+        storeError(
+          "STORE_TRANSITION_INVALID",
+          "Only failed or cancelled nodes can prepare a retry",
+        );
+      if (meta.attempts.length > 0)
+        storeError(
+          "STORE_ATTEMPT_INVALID",
+          "Nodes with attempts must use beginAttempt(kind=retry)",
+        );
+      await this.assertNodeDirectory(nodeId);
+      await chmod(this.metaPath(nodeId), NODE_META_MODE).catch(() => {});
+      return await this.writeMeta(nodeId, {
+        ...meta,
+        status: "ready",
+        activation,
+        readyAt: now(),
+        startedAt: null,
+        finishedAt: null,
+        timing: { totalMs: null, executionMs: null },
+        outputs: {},
+        error: null,
+        currentAttempt: 0,
+        attempts: [],
+      });
     });
   }
   async startAttempt(
@@ -728,179 +767,187 @@ export class NodeResultStore {
   }
 
   async recordResume(nodeId: string): Promise<NodeMeta> {
-    const meta = await this.readMeta(nodeId);
-    if (meta.status !== "running")
-      storeError("STORE_ATTEMPT_INVALID", "Only running nodes can resume");
-    const attempt = meta.attempts.at(-1);
-    if (attempt === undefined || attempt.status !== "running")
-      storeError(
-        "STORE_ATTEMPT_INVALID",
-        "A running attempt is required to resume",
-      );
-    if (attempt.resumeCount >= 1)
-      storeError(
-        "STORE_ATTEMPT_INVALID",
-        "A Result MCP attempt may resume at most once",
-      );
-    const attempts = [...meta.attempts];
-    attempts[attempts.length - 1] = {
-      ...attempt,
-      resumeCount: attempt.resumeCount + 1,
-    };
-    await this.assertNodeDirectory(nodeId);
-    return await this.writeMeta(nodeId, { ...meta, attempts });
+    return await this.withNodeMutation(nodeId, async () => {
+      const meta = await this.readMeta(nodeId);
+      if (meta.status !== "running")
+        storeError("STORE_ATTEMPT_INVALID", "Only running nodes can resume");
+      const attempt = meta.attempts.at(-1);
+      if (attempt === undefined || attempt.status !== "running")
+        storeError(
+          "STORE_ATTEMPT_INVALID",
+          "A running attempt is required to resume",
+        );
+      if (attempt.resumeCount >= 1)
+        storeError(
+          "STORE_ATTEMPT_INVALID",
+          "A Result MCP attempt may resume at most once",
+        );
+      const attempts = [...meta.attempts];
+      attempts[attempts.length - 1] = {
+        ...attempt,
+        resumeCount: attempt.resumeCount + 1,
+      };
+      await this.assertNodeDirectory(nodeId);
+      return await this.writeMeta(nodeId, { ...meta, attempts });
+    });
   }
 
   async finishAttempt(
     nodeId: string,
     input: FinishAttemptInput,
   ): Promise<NodeMeta> {
-    const meta = await this.readMeta(nodeId);
-    if (meta.status !== "running")
-      storeError(
-        "STORE_ATTEMPT_INVALID",
-        "Only running nodes can finish an attempt",
+    return await this.withNodeMutation(nodeId, async () => {
+      const meta = await this.readMeta(nodeId);
+      if (meta.status !== "running")
+        storeError(
+          "STORE_ATTEMPT_INVALID",
+          "Only running nodes can finish an attempt",
+        );
+      const attempt = meta.attempts.at(-1);
+      if (attempt === undefined || attempt.status !== "running")
+        storeError(
+          "STORE_ATTEMPT_INVALID",
+          "A running attempt is required to finish",
+        );
+      const finishedAt = now();
+      const attempts = [...meta.attempts];
+      attempts[attempts.length - 1] = finishAttemptRecord(
+        attempt,
+        input,
+        finishedAt,
       );
-    const attempt = meta.attempts.at(-1);
-    if (attempt === undefined || attempt.status !== "running")
-      storeError(
-        "STORE_ATTEMPT_INVALID",
-        "A running attempt is required to finish",
-      );
-    const finishedAt = now();
-    const attempts = [...meta.attempts];
-    attempts[attempts.length - 1] = finishAttemptRecord(
-      attempt,
-      input,
-      finishedAt,
-    );
-    if (input.status === "succeeded") {
+      if (input.status === "succeeded") {
+        await this.assertNodeDirectory(nodeId);
+        return await this.writeMeta(nodeId, { ...meta, attempts });
+      }
+      const error =
+        input.error ??
+        ({
+          code: input.status === "cancelled" ? "NODE_CANCELLED" : "NODE_FAILED",
+          phase: "execution",
+          message:
+            input.status === "cancelled"
+              ? "The node attempt was cancelled."
+              : "The node attempt failed.",
+          retryable: input.status === "failed",
+          issues: [],
+        } satisfies NodeErrorRecord);
       await this.assertNodeDirectory(nodeId);
-      return await this.writeMeta(nodeId, { ...meta, attempts });
-    }
-    const error =
-      input.error ??
-      ({
-        code: input.status === "cancelled" ? "NODE_CANCELLED" : "NODE_FAILED",
-        phase: "execution",
-        message:
-          input.status === "cancelled"
-            ? "The node attempt was cancelled."
-            : "The node attempt failed.",
-        retryable: input.status === "failed",
-        issues: [],
-      } satisfies NodeErrorRecord);
-    await this.assertNodeDirectory(nodeId);
-    return await this.writeMeta(nodeId, {
-      ...meta,
-      status: input.status,
-      finishedAt,
-      timing: {
-        totalMs: elapsedMs(meta.enteredAt, finishedAt),
-        executionMs: executionDuration(attempts),
-      },
-      outputs: {},
-      error,
-      attempts,
+      return await this.writeMeta(nodeId, {
+        ...meta,
+        status: input.status,
+        finishedAt,
+        timing: {
+          totalMs: elapsedMs(meta.enteredAt, finishedAt),
+          executionMs: executionDuration(attempts),
+        },
+        outputs: {},
+        error,
+        attempts,
+      });
     });
   }
 
   async fail(nodeId: string, input: NodeFailureInput): Promise<NodeMeta> {
-    const meta = await this.readMeta(nodeId);
-    if (
-      meta.status === "succeeded" ||
-      meta.status === "skipped" ||
-      meta.status === "failed" ||
-      meta.status === "cancelled"
-    )
-      storeError(
-        "STORE_TRANSITION_INVALID",
-        "Only pending, ready or running nodes can fail",
-      );
-    const finishedAt = now();
-    const attempts = [...meta.attempts];
-    if (meta.status === "running") {
-      const current = attempts.at(-1);
-      if (current?.status === "running")
-        attempts[attempts.length - 1] = finishAttemptRecord(
-          current,
-          {
-            status: "failed",
-            errorCode: input.error.code,
-            ...(input.durationMs === undefined
-              ? {}
-              : { durationMs: input.durationMs }),
-          },
-          finishedAt,
+    return await this.withNodeMutation(nodeId, async () => {
+      const meta = await this.readMeta(nodeId);
+      if (
+        meta.status === "succeeded" ||
+        meta.status === "skipped" ||
+        meta.status === "failed" ||
+        meta.status === "cancelled"
+      )
+        storeError(
+          "STORE_TRANSITION_INVALID",
+          "Only pending, ready or running nodes can fail",
         );
-    }
-    await this.assertNodeDirectory(nodeId);
-    return await this.writeMeta(nodeId, {
-      ...meta,
-      status: "failed",
-      finishedAt,
-      timing: {
-        totalMs: elapsedMs(meta.enteredAt, finishedAt),
-        executionMs: executionDuration(attempts),
-      },
-      outputs: {},
-      error: input.error,
-      attempts,
+      const finishedAt = now();
+      const attempts = [...meta.attempts];
+      if (meta.status === "running") {
+        const current = attempts.at(-1);
+        if (current?.status === "running")
+          attempts[attempts.length - 1] = finishAttemptRecord(
+            current,
+            {
+              status: "failed",
+              errorCode: input.error.code,
+              ...(input.durationMs === undefined
+                ? {}
+                : { durationMs: input.durationMs }),
+            },
+            finishedAt,
+          );
+      }
+      await this.assertNodeDirectory(nodeId);
+      return await this.writeMeta(nodeId, {
+        ...meta,
+        status: "failed",
+        finishedAt,
+        timing: {
+          totalMs: elapsedMs(meta.enteredAt, finishedAt),
+          executionMs: executionDuration(attempts),
+        },
+        outputs: {},
+        error: input.error,
+        attempts,
+      });
     });
   }
 
   async cancel(nodeId: string, input: NodeFailureInput): Promise<NodeMeta> {
-    const meta = await this.readMeta(nodeId);
-    if (
-      meta.status === "succeeded" ||
-      meta.status === "skipped" ||
-      meta.status === "failed" ||
-      meta.status === "cancelled"
-    )
-      storeError(
-        "STORE_TRANSITION_INVALID",
-        "Only pending, ready or running nodes can be cancelled",
-      );
-    const finishedAt = now();
-    const attempts = [...meta.attempts];
-    if (meta.status === "running") {
-      const current = attempts.at(-1);
-      if (current?.status === "running")
-        attempts[attempts.length - 1] = finishAttemptRecord(
-          current,
-          {
-            status: "cancelled",
-            errorCode: input.error.code,
-            ...(input.durationMs === undefined
-              ? {}
-              : { durationMs: input.durationMs }),
-          },
-          finishedAt,
+    return await this.withNodeMutation(nodeId, async () => {
+      const meta = await this.readMeta(nodeId);
+      if (
+        meta.status === "succeeded" ||
+        meta.status === "skipped" ||
+        meta.status === "failed" ||
+        meta.status === "cancelled"
+      )
+        storeError(
+          "STORE_TRANSITION_INVALID",
+          "Only pending, ready or running nodes can be cancelled",
         );
-    }
-    const activation =
-      meta.status === "pending"
-        ? {
-            evaluated: false,
-            result: null,
-            evaluatedAt: null,
-            reason: "cancelled-before-evaluation",
-            conditionDigest: null,
-          }
-        : meta.activation;
-    await this.assertNodeDirectory(nodeId);
-    return await this.writeMeta(nodeId, {
-      ...meta,
-      status: "cancelled",
-      activation,
-      finishedAt,
-      timing: {
-        totalMs: elapsedMs(meta.enteredAt, finishedAt),
-        executionMs: executionDuration(attempts),
-      },
-      outputs: {},
-      error: input.error,
-      attempts,
+      const finishedAt = now();
+      const attempts = [...meta.attempts];
+      if (meta.status === "running") {
+        const current = attempts.at(-1);
+        if (current?.status === "running")
+          attempts[attempts.length - 1] = finishAttemptRecord(
+            current,
+            {
+              status: "cancelled",
+              errorCode: input.error.code,
+              ...(input.durationMs === undefined
+                ? {}
+                : { durationMs: input.durationMs }),
+            },
+            finishedAt,
+          );
+      }
+      const activation =
+        meta.status === "pending"
+          ? {
+              evaluated: false,
+              result: null,
+              evaluatedAt: null,
+              reason: "cancelled-before-evaluation",
+              conditionDigest: null,
+            }
+          : meta.activation;
+      await this.assertNodeDirectory(nodeId);
+      return await this.writeMeta(nodeId, {
+        ...meta,
+        status: "cancelled",
+        activation,
+        finishedAt,
+        timing: {
+          totalMs: elapsedMs(meta.enteredAt, finishedAt),
+          executionMs: executionDuration(attempts),
+        },
+        outputs: {},
+        error: input.error,
+        attempts,
+      });
     });
   }
 
@@ -908,198 +955,219 @@ export class NodeResultStore {
     nodeId: string,
     input: FinalizeSucceededInput,
   ): Promise<NodeMeta> {
-    const meta = await this.readMeta(nodeId);
-    if (meta.status !== "running")
-      storeError(
-        "STORE_TRANSITION_INVALID",
-        "Only running nodes can finalize successfully",
-      );
-    const names = new Set<string>();
-    const serialized = input.outputs.map((output) => {
-      const name = safeOutputName(output.name);
-      if (names.has(name))
-        storeError("STORE_OUTPUT_INVALID", `Duplicate output name ${name}`);
-      names.add(name);
-      let json: string;
-      try {
-        json = canonicalWorkflowPlanJson(output.value);
-        if (typeof json !== "string") {
-          storeError("STORE_OUTPUT_INVALID", `Output ${name} is not JSON`);
-        }
-      } catch (error) {
-        if (error instanceof NodeResultStoreError) throw error;
+    return await this.withNodeMutation(nodeId, async () => {
+      const meta = await this.readMeta(nodeId);
+      if (
+        input.attemptIndex !== undefined &&
+        (!Number.isSafeInteger(input.attemptIndex) ||
+          input.attemptIndex <= 0 ||
+          meta.currentAttempt !== input.attemptIndex)
+      ) {
         storeError(
-          "STORE_OUTPUT_INVALID",
-          `Output ${name} is not canonical JSON`,
-          { cause: error },
+          "STORE_ATTEMPT_INVALID",
+          "The finalizing attempt is not the current node attempt",
         );
       }
-      const bytes = Buffer.byteLength(json, "utf8");
-      if (bytes > NODE_OUTPUT_MAX_BYTES)
+      input.signal?.throwIfAborted();
+      if (meta.status !== "running")
         storeError(
-          "META_OUTPUT_TOO_LARGE",
-          `Output ${name} exceeds the 5 MiB limit`,
+          "STORE_TRANSITION_INVALID",
+          "Only running nodes can finalize successfully",
         );
-      return { ...output, name, json, bytes, digest: sha256(json) };
-    });
-    const totalBytes = serialized.reduce(
-      (total, output) => total + output.bytes,
-      0,
-    );
-    if (totalBytes > NODE_OUTPUT_TOTAL_MAX_BYTES)
-      storeError(
-        "META_OUTPUT_TOTAL_TOO_LARGE",
-        "Node outputs exceed the 16 MiB limit",
-      );
-    const canonical = serialized.filter((output) => output.canonical);
-    if (canonical.length !== 1)
-      storeError(
-        "META_CANONICAL_COUNT",
-        "Succeeded nodes require exactly one canonical output",
-      );
-    for (const output of serialized) {
-      if (!output.canonical && output.derivedFrom === undefined)
-        storeError(
-          "META_DERIVED_INVALID",
-          "Derived outputs require derivedFrom",
-        );
-      if (output.canonical && output.derivedFrom !== undefined)
-        storeError(
-          "META_DERIVED_INVALID",
-          "Canonical outputs cannot declare derivedFrom",
-        );
-    }
-    const attempt = meta.attempts.at(-1);
-    if (
-      attempt === undefined ||
-      (attempt.status !== "running" && attempt.status !== "succeeded")
-    )
-      storeError(
-        "STORE_ATTEMPT_INVALID",
-        "A running or completed attempt is required to finalize",
-      );
-    const records: Record<string, NodeOutputRecord> = Object.fromEntries(
-      serialized.map((output) => [
-        output.name,
-        {
-          contract: output.contract,
-          canonical: output.canonical,
-          ...(output.derivedFrom === undefined
-            ? {}
-            : { derivedFrom: output.derivedFrom }),
-          digest: output.digest,
-          bytes: output.bytes,
-          producedByAttempt: meta.currentAttempt,
-        },
-      ]),
-    );
-    const finishedAt = now();
-    const attempts = [...meta.attempts];
-    attempts[attempts.length - 1] =
-      attempt.status === "succeeded"
-        ? attempt
-        : finishAttemptRecord(
-            attempt,
-            {
-              status: "succeeded",
-              ...(input.durationMs === undefined
-                ? {}
-                : { durationMs: input.durationMs }),
-            },
-            finishedAt,
-          );
-    const parsed = parseNodeMeta({
-      ...meta,
-      revision: meta.revision + 1,
-      status: "succeeded",
-      finishedAt,
-      updatedAt: finishedAt,
-      timing: {
-        totalMs: elapsedMs(meta.enteredAt, finishedAt),
-        executionMs: executionDuration(attempts),
-      },
-      outputs: records,
-      error: null,
-      attempts,
-    });
-    const metaBytes = Buffer.from(JSON.stringify(parsed), "utf8");
-    if (metaBytes.byteLength > NODE_META_MAX_BYTES)
-      storeError("META_TOO_LARGE", "meta.json exceeds the 256 KiB limit");
-
-    const staged: Array<{ temporary: string; destination: string }> = [];
-    let metaTemporary: string | undefined;
-    let metaCommitted = false;
-    try {
-      for (const output of serialized) {
-        await this.assertNodeDirectory(nodeId);
-        const destination = this.outputPath(nodeId, output.name);
+      const names = new Set<string>();
+      const serialized = input.outputs.map((output) => {
+        const name = safeOutputName(output.name);
+        if (names.has(name))
+          storeError("STORE_OUTPUT_INVALID", `Duplicate output name ${name}`);
+        names.add(name);
+        let json: string;
         try {
-          await lstat(destination);
-          storeError(
-            "STORE_OUTPUT_INVALID",
-            `Output ${output.name} already exists`,
-          );
+          json = canonicalWorkflowPlanJson(output.value);
+          if (typeof json !== "string") {
+            storeError("STORE_OUTPUT_INVALID", `Output ${name} is not JSON`);
+          }
         } catch (error) {
           if (error instanceof NodeResultStoreError) throw error;
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-            storeError("STORE_IO", "Output path could not be inspected", {
-              cause: error,
-            });
-          }
+          storeError(
+            "STORE_OUTPUT_INVALID",
+            `Output ${name} is not canonical JSON`,
+            { cause: error },
+          );
         }
-        const temporary = await stageTemporaryFile(
-          destination,
-          output.json,
+        const bytes = Buffer.byteLength(json, "utf8");
+        if (bytes > NODE_OUTPUT_MAX_BYTES)
+          storeError(
+            "META_OUTPUT_TOO_LARGE",
+            `Output ${name} exceeds the 5 MiB limit`,
+          );
+        return { ...output, name, json, bytes, digest: sha256(json) };
+      });
+      const totalBytes = serialized.reduce(
+        (total, output) => total + output.bytes,
+        0,
+      );
+      if (totalBytes > NODE_OUTPUT_TOTAL_MAX_BYTES)
+        storeError(
+          "META_OUTPUT_TOTAL_TOO_LARGE",
+          "Node outputs exceed the 16 MiB limit",
+        );
+      const canonical = serialized.filter((output) => output.canonical);
+      if (canonical.length !== 1)
+        storeError(
+          "META_CANONICAL_COUNT",
+          "Succeeded nodes require exactly one canonical output",
+        );
+      for (const output of serialized) {
+        if (!output.canonical && output.derivedFrom === undefined)
+          storeError(
+            "META_DERIVED_INVALID",
+            "Derived outputs require derivedFrom",
+          );
+        if (output.canonical && output.derivedFrom !== undefined)
+          storeError(
+            "META_DERIVED_INVALID",
+            "Canonical outputs cannot declare derivedFrom",
+          );
+      }
+      const attempt = meta.attempts.at(-1);
+      if (
+        attempt === undefined ||
+        (attempt.status !== "running" && attempt.status !== "succeeded")
+      )
+        storeError(
+          "STORE_ATTEMPT_INVALID",
+          "A running or completed attempt is required to finalize",
+        );
+      const records: Record<string, NodeOutputRecord> = Object.fromEntries(
+        serialized.map((output) => [
+          output.name,
+          {
+            contract: output.contract,
+            canonical: output.canonical,
+            ...(output.derivedFrom === undefined
+              ? {}
+              : { derivedFrom: output.derivedFrom }),
+            digest: output.digest,
+            bytes: output.bytes,
+            producedByAttempt: meta.currentAttempt,
+          },
+        ]),
+      );
+      const finishedAt = now();
+      const attempts = [...meta.attempts];
+      attempts[attempts.length - 1] =
+        attempt.status === "succeeded"
+          ? attempt
+          : finishAttemptRecord(
+              attempt,
+              {
+                status: "succeeded",
+                ...(input.durationMs === undefined
+                  ? {}
+                  : { durationMs: input.durationMs }),
+              },
+              finishedAt,
+            );
+      const parsed = parseNodeMeta({
+        ...meta,
+        revision: meta.revision + 1,
+        status: "succeeded",
+        finishedAt,
+        updatedAt: finishedAt,
+        timing: {
+          totalMs: elapsedMs(meta.enteredAt, finishedAt),
+          executionMs: executionDuration(attempts),
+        },
+        outputs: records,
+        error: null,
+        attempts,
+      });
+      const metaBytes = Buffer.from(JSON.stringify(parsed), "utf8");
+      if (metaBytes.byteLength > NODE_META_MAX_BYTES)
+        storeError("META_TOO_LARGE", "meta.json exceeds the 256 KiB limit");
+
+      const staged: Array<{ temporary: string; destination: string }> = [];
+      let metaTemporary: string | undefined;
+      let metaCommitted = false;
+      try {
+        for (const output of serialized) {
+          await this.assertNodeDirectory(nodeId);
+          const destination = this.outputPath(nodeId, output.name);
+          try {
+            await lstat(destination);
+            storeError(
+              "STORE_OUTPUT_INVALID",
+              `Output ${output.name} already exists`,
+            );
+          } catch (error) {
+            if (error instanceof NodeResultStoreError) throw error;
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+              storeError("STORE_IO", "Output path could not be inspected", {
+                cause: error,
+              });
+            }
+          }
+          const temporary = await stageTemporaryFile(
+            destination,
+            output.json,
+            NODE_TERMINAL_MODE,
+            this.#hooks,
+          );
+          staged.push({ temporary, destination });
+        }
+        await this.assertNodeDirectory(nodeId);
+        input.signal?.throwIfAborted();
+        metaTemporary = await stageTemporaryFile(
+          this.metaPath(nodeId),
+          metaBytes,
           NODE_TERMINAL_MODE,
           this.#hooks,
         );
-        staged.push({ temporary, destination });
-      }
-      await this.assertNodeDirectory(nodeId);
-      metaTemporary = await stageTemporaryFile(
-        this.metaPath(nodeId),
-        metaBytes,
-        NODE_TERMINAL_MODE,
-        this.#hooks,
-      );
-      for (const item of staged) {
+        input.signal?.throwIfAborted();
+        for (const item of staged) {
+          await commitTemporaryFile(
+            item.temporary,
+            item.destination,
+            this.#hooks,
+            input.signal,
+          );
+          item.temporary = "";
+        }
+        input.signal?.throwIfAborted();
         await commitTemporaryFile(
-          item.temporary,
-          item.destination,
+          metaTemporary,
+          this.metaPath(nodeId),
           this.#hooks,
+          input.signal,
         );
-        item.temporary = "";
+        metaTemporary = undefined;
+        metaCommitted = true;
+      } catch (error) {
+        if (metaTemporary !== undefined) {
+          await rm(metaTemporary, { force: true }).catch(() => {});
+        }
+        for (const item of staged) {
+          if (item.temporary)
+            await rm(item.temporary, { force: true }).catch(() => {});
+          if (!metaCommitted)
+            await rm(item.destination, { force: true }).catch(() => {});
+        }
+        if (metaCommitted) {
+          this.#warn(
+            "Workflow node finalized, but post-commit cleanup failed.",
+          );
+          return parsed;
+        }
+        throw error;
       }
-      await commitTemporaryFile(
-        metaTemporary,
-        this.metaPath(nodeId),
-        this.#hooks,
-      );
-      metaTemporary = undefined;
-      metaCommitted = true;
-    } catch (error) {
-      if (metaTemporary !== undefined) {
-        await rm(metaTemporary, { force: true }).catch(() => {});
-      }
-      for (const item of staged) {
-        if (item.temporary)
-          await rm(item.temporary, { force: true }).catch(() => {});
-        if (!metaCommitted)
-          await rm(item.destination, { force: true }).catch(() => {});
-      }
-      if (metaCommitted) {
-        this.#warn("Workflow node finalized, but post-commit cleanup failed.");
-        return parsed;
-      }
-      throw error;
-    }
 
-    try {
-      await this.#hooks?.afterMetaRename?.(this.metaPath(nodeId));
-    } catch {
-      this.#warn("Workflow node finalized, but post-commit hook failed.");
-    }
-    return parsed;
+      try {
+        await this.#hooks?.afterMetaRename?.(this.metaPath(nodeId));
+      } catch {
+        this.#warn("Workflow node finalized, but post-commit hook failed.");
+      }
+      return parsed;
+    });
   }
 
   #warn(message: string): void {

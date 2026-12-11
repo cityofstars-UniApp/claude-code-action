@@ -106,6 +106,12 @@ export interface NodeResultMcpDiagnosticEvent {
   readonly resumeCount?: number;
 }
 
+export interface NodeResultMcpDiagnosticsSnapshot {
+  readonly events: readonly NodeResultMcpDiagnosticEvent[];
+  readonly droppedEvents: number;
+  readonly serializedBytes: number;
+}
+
 export interface NodeResultMcpFinalized<TItem, TResult> {
   readonly finalized: FinalizedResult<TItem, TResult>;
   readonly meta: NodeMeta;
@@ -147,6 +153,11 @@ const RESULT_ERROR_TO_META_ERROR: Readonly<Record<ResultErrorCode, string>> = {
 };
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2_000;
+/** Retain at most 1,000 control-plane events or 256 KiB of event JSON. */
+export const MAX_NODE_RESULT_MCP_DIAGNOSTIC_EVENTS = 1_000;
+export const MAX_NODE_RESULT_MCP_DIAGNOSTIC_BYTES = 256 * 1024;
+const CONTROL_PLANE_TOKEN_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:@-]*$/;
+const INVALID_CONTROL_PLANE_ID = "[invalid-control-plane-id]";
 
 /**
  * Host-owned Result MCP lifecycle for exactly one logical node attempt.
@@ -179,6 +190,8 @@ export class NodeResultMcpLifecycle<
   readonly #now: () => string;
   readonly #idleTimeoutMs: number;
   readonly #diagnostics: NodeResultMcpDiagnosticEvent[] = [];
+  #diagnosticBytes = 2;
+  #droppedDiagnosticEvents = 0;
   #transport: NodeResultMcpTransport | undefined;
   #started = false;
   #closed = false;
@@ -266,10 +279,14 @@ export class NodeResultMcpLifecycle<
     return this.#currentLease;
   }
 
-  getDiagnostics(): readonly NodeResultMcpDiagnosticEvent[] {
-    return Object.freeze(
-      this.#diagnostics.map((event) => Object.freeze({ ...event })),
-    );
+  getDiagnostics(): NodeResultMcpDiagnosticsSnapshot {
+    return Object.freeze({
+      events: Object.freeze(
+        this.#diagnostics.map((event) => Object.freeze({ ...event })),
+      ),
+      droppedEvents: this.#droppedDiagnosticEvents,
+      serializedBytes: this.#diagnosticBytes,
+    });
   }
 
   async start(): Promise<void> {
@@ -337,9 +354,12 @@ export class NodeResultMcpLifecycle<
     });
   }
 
-  async finalize(): Promise<NodeResultMcpFinalized<TItem, TResult>> {
+  async finalize(
+    signal?: AbortSignal,
+  ): Promise<NodeResultMcpFinalized<TItem, TResult>> {
     if (this.#finalized !== undefined) return this.#finalized;
     if (this.#started) await this.#waitUntilIdle();
+    signal?.throwIfAborted();
     if (this.#finalizing) {
       throw new ResultServiceError(
         "request-conflict",
@@ -355,6 +375,8 @@ export class NodeResultMcpLifecycle<
     try {
       const finalized = await this.#draft.finalize();
       const meta = await this.#store.finalizeSucceeded(this.nodeId, {
+        attemptIndex: this.attemptIndex,
+        ...(signal === undefined ? {} : { signal }),
         outputs: [
           {
             name: this.outputName,
@@ -417,13 +439,15 @@ export class NodeResultMcpLifecycle<
         return await this.#cancel(signal, resumeCount, outcome);
       await this.openTrustedTurn("initial");
       outcome = await runTurn(undefined);
+      signal.throwIfAborted();
       await this.#waitUntilIdle();
+      signal.throwIfAborted();
       if (outcome.status !== "success") {
         return await this.#failOutcome(outcome, resumeCount);
       }
 
       try {
-        const finalized = await this.finalize();
+        const finalized = await this.finalize(signal);
         return Object.freeze({
           status: "succeeded" as const,
           ...finalized,
@@ -431,6 +455,8 @@ export class NodeResultMcpLifecycle<
           resumeCount,
         });
       } catch (error) {
+        if (signal.aborted)
+          return await this.#cancel(signal, resumeCount, outcome);
         if (
           !canAutomaticallyResume(error, outcome.session, signal, resumeCount)
         ) {
@@ -447,9 +473,12 @@ export class NodeResultMcpLifecycle<
         resumeCount,
       });
       await this.openTrustedTurn("resume");
+      signal.throwIfAborted();
       try {
         outcome = await runTurn(outcome.session);
+        signal.throwIfAborted();
         await this.#waitUntilIdle();
+        signal.throwIfAborted();
       } catch (error) {
         this.#record({
           type: "resume",
@@ -473,7 +502,7 @@ export class NodeResultMcpLifecycle<
       }
 
       try {
-        const finalized = await this.finalize();
+        const finalized = await this.finalize(signal);
         this.#record({
           type: "resume",
           phase: "succeeded",
@@ -494,6 +523,8 @@ export class NodeResultMcpLifecycle<
           resumeCount,
           errorCode: diagnosticErrorCode(error),
         });
+        if (signal.aborted)
+          return await this.#cancel(signal, resumeCount, outcome);
         return await this.#failFinalize(error, outcome, resumeCount);
       }
     } catch (error) {
@@ -667,16 +698,16 @@ export class NodeResultMcpLifecycle<
     this.#record({
       type: "tool",
       at: this.#now(),
-      toolName: controlPlaneText(event.toolName, 64),
+      toolName: controlPlaneToken(event.toolName, 64),
       ...(event.requestId === undefined
         ? {}
-        : { requestId: controlPlaneText(event.requestId, 128) }),
+        : { requestId: controlPlaneToken(event.requestId, 128) }),
       ...(event.resultId === undefined
         ? {}
-        : { resultId: controlPlaneText(event.resultId, 64) }),
+        : { resultId: controlPlaneToken(event.resultId, 64) }),
       ...(event.operation === undefined
         ? {}
-        : { operation: controlPlaneText(event.operation, 32) }),
+        : { operation: controlPlaneToken(event.operation, 32) }),
       ...(event.state === undefined ? {} : { receiptState: event.state }),
       ...(event.revision === undefined ? {} : { revision: event.revision }),
       ...(event.errorCode === undefined ? {} : { errorCode: event.errorCode }),
@@ -689,9 +720,24 @@ export class NodeResultMcpLifecycle<
 
   #record(event: NodeResultMcpDiagnosticEvent): void {
     try {
-      this.#diagnostics.push(Object.freeze({ ...event }));
+      if (this.#diagnostics.length >= MAX_NODE_RESULT_MCP_DIAGNOSTIC_EVENTS) {
+        this.#droppedDiagnosticEvents += 1;
+        return;
+      }
+      const frozen = Object.freeze({ ...event });
+      const eventBytes = Buffer.byteLength(JSON.stringify(frozen), "utf8");
+      const addedBytes = eventBytes + (this.#diagnostics.length === 0 ? 0 : 1);
+      if (
+        this.#diagnosticBytes + addedBytes >
+        MAX_NODE_RESULT_MCP_DIAGNOSTIC_BYTES
+      ) {
+        this.#droppedDiagnosticEvents += 1;
+        return;
+      }
+      this.#diagnostics.push(frozen);
+      this.#diagnosticBytes += addedBytes;
     } catch {
-      // Diagnostics must never change the result lifecycle.
+      this.#droppedDiagnosticEvents += 1;
     }
   }
 }
@@ -755,4 +801,16 @@ function diagnosticErrorCode(error: unknown): string {
 
 function controlPlaneText(value: string, maximum: number): string {
   return redactSecrets(sanitizeContent(value)).trim().slice(0, maximum);
+}
+
+function controlPlaneToken(value: string, maximum: number): string {
+  const sanitized = redactSecrets(sanitizeContent(value)).trim();
+  if (
+    sanitized.length === 0 ||
+    sanitized.length > maximum ||
+    !CONTROL_PLANE_TOKEN_PATTERN.test(sanitized)
+  ) {
+    return INVALID_CONTROL_PLANE_ID;
+  }
+  return sanitized;
 }

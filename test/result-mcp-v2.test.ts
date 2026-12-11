@@ -26,11 +26,16 @@ import {
   type ResultDraftLimits,
 } from "../src/mcp/result-draft";
 import {
+  MAX_NODE_RESULT_MCP_DIAGNOSTIC_BYTES,
+  MAX_NODE_RESULT_MCP_DIAGNOSTIC_EVENTS,
   NodeResultMcpLifecycle,
   type NodeResultMcpConnectionLease,
   type NodeResultMcpTransport,
 } from "../src/flows/node-result-mcp";
-import { NodeResultStore } from "../src/flows/node-result-store";
+import {
+  NodeResultStore,
+  type NodeResultStoreHooks,
+} from "../src/flows/node-result-store";
 
 const roots: string[] = [];
 
@@ -114,7 +119,7 @@ const blobContract: ResultContract<BlobItem, BlobResult, undefined, undefined> =
     },
   });
 
-function makeStore(): NodeResultStore {
+function makeStore(hooks?: NodeResultStoreHooks): NodeResultStore {
   const root = mkdtempSync(join(tmpdir(), "result-mcp-v2-"));
   roots.push(root);
   return new NodeResultStore({
@@ -122,6 +127,7 @@ function makeStore(): NodeResultStore {
     workflowRunId: "run-result-mcp-v2",
     workflowId: "pr-review",
     workflowVersion: 2,
+    ...(hooks === undefined ? {} : { hooks }),
   });
 }
 
@@ -202,6 +208,51 @@ async function makeBlobLifecycle(
   return { lifecycle, transport };
 }
 
+async function makeAbortingLifecycle(
+  store: NodeResultStore,
+  controller: AbortController,
+  id: string,
+  missingOnFirstValidation = false,
+) {
+  let validations = 0;
+  const contract = Object.freeze({
+    ...commentReplyContract,
+    id,
+    validateResult: async (
+      items: readonly CommentReplyItem[],
+    ): Promise<ValidationResult<CommentReplyResult>> => {
+      validations += 1;
+      if (missingOnFirstValidation && validations === 1) {
+        return await commentReplyContract.validateResult([], undefined);
+      }
+      controller.abort();
+      return await commentReplyContract.validateResult(items, undefined);
+    },
+  });
+  const meta = await store.readMeta("router");
+  const transport = new MemoryTransport();
+  const lifecycle = new NodeResultMcpLifecycle<
+    CommentReplyItem,
+    CommentReplyResult,
+    undefined,
+    undefined
+  >({
+    store,
+    nodeId: "router",
+    attemptIndex: meta.currentAttempt,
+    socketPath: join(store.runRoot, `router-${meta.currentAttempt}.sock`),
+    outputName: "selection",
+    contract,
+    binding: {
+      itemContractId: contract.id,
+      resultContractId: contract.id,
+      itemContext: undefined,
+      resultContext: undefined,
+    },
+    transportFactory: () => transport,
+  });
+  return { lifecycle, transport };
+}
 function responseBody(response: JsonRpcResponse | undefined) {
   if (response === undefined || "error" in response) {
     throw new Error("expected a successful JSON-RPC envelope");
@@ -813,13 +864,15 @@ describe("NodeResultMcpLifecycle limits and diagnostics", () => {
     await lifecycle.finalize();
 
     const diagnostics = lifecycle.getDiagnostics();
-    const serialized = JSON.stringify(diagnostics);
+    const serialized = JSON.stringify(diagnostics.events);
     expect(serialized).not.toContain(secret);
     expect(serialized).not.toContain("super-secret-item-value");
     expect(serialized).not.toContain("private prompt body");
     expect(serialized).not.toContain("Authorization");
-    expect(diagnostics.some(({ type }) => type === "tool")).toBe(true);
-    expect(diagnostics.some(({ type }) => type === "finalize")).toBe(true);
+    expect(diagnostics.events.some(({ type }) => type === "tool")).toBe(true);
+    expect(diagnostics.events.some(({ type }) => type === "finalize")).toBe(
+      true,
+    );
     const allowed = new Set([
       "type",
       "at",
@@ -836,7 +889,7 @@ describe("NodeResultMcpLifecycle limits and diagnostics", () => {
       "issueCount",
       "resumeCount",
     ]);
-    for (const event of diagnostics) {
+    for (const event of diagnostics.events) {
       for (const key of Object.keys(event)) expect(allowed.has(key)).toBe(true);
     }
   });
@@ -857,5 +910,245 @@ describe("NodeResultMcpLifecycle limits and diagnostics", () => {
     );
     expect(legacy.ok).toBe(true);
     if (legacy.ok) expect(legacy.value.summary.body).toBe("Legacy summary");
+  });
+});
+
+describe("NodeResultMcpLifecycle review regressions", () => {
+  test("stale attempt cannot finalize after a retry becomes current", async () => {
+    const store = makeStore();
+    await runningAttempt(store);
+    const oldAttempt = await makeLifecycle(store);
+    await oldAttempt.lifecycle.start();
+    const lease = await oldAttempt.lifecycle.openTrustedTurn("initial");
+    await call(
+      oldAttempt.lifecycle,
+      lease,
+      submitRequest(1, "old-submit", "Old attempt result"),
+    );
+    await store.fail("router", {
+      error: {
+        code: "RESULT_EXECUTION_FAILED",
+        phase: "execution",
+        message: "Force retry.",
+        retryable: true,
+        issues: [],
+      },
+    });
+    await store.beginAttempt("router", { kind: "retry", backend: "codex" });
+
+    await expect(oldAttempt.lifecycle.finalize()).rejects.toMatchObject({
+      code: "STORE_ATTEMPT_INVALID",
+    });
+    const meta = await store.readMeta("router");
+    expect(meta.status).toBe("running");
+    expect(meta.currentAttempt).toBe(2);
+    expect(meta.outputs).toEqual({});
+    expect(
+      await Bun.file(store.outputPath("router", "selection")).exists(),
+    ).toBe(false);
+    const entries = await Array.fromAsync(
+      new Bun.Glob("*").scan(store.nodeDirectory("router")),
+    );
+    expect(entries.sort()).toEqual(["meta.json"]);
+  });
+
+  test("initial-turn abort before meta commit cancels without output", async () => {
+    const store = makeStore();
+    await runningAttempt(store);
+    const controller = new AbortController();
+    const { lifecycle } = await makeAbortingLifecycle(
+      store,
+      controller,
+      "abort-initial@1",
+    );
+    const result = await lifecycle.execute(async () => {
+      await call(
+        lifecycle,
+        lifecycle.currentConnectionLease,
+        submitRequest(1, "abort-initial", "Valid but aborted"),
+      );
+      return { status: "success" as const, session: resumeSession() };
+    }, controller.signal);
+    expect(result.status).toBe("failed");
+    if (result.status === "failed") {
+      expect(result.error.code).toBe("NODE_CANCELLED");
+    }
+    const meta = await store.readMeta("router");
+    expect(meta.status).toBe("cancelled");
+    expect(meta.outputs).toEqual({});
+    expect(
+      await Bun.file(store.outputPath("router", "selection")).exists(),
+    ).toBe(false);
+  });
+
+  test("resume-turn abort before meta commit cancels without output", async () => {
+    const store = makeStore();
+    await runningAttempt(store);
+    const controller = new AbortController();
+    const { lifecycle } = await makeAbortingLifecycle(
+      store,
+      controller,
+      "abort-resume@1",
+      true,
+    );
+    const result = await lifecycle.execute(async (resume) => {
+      if (resume !== undefined) {
+        await call(
+          lifecycle,
+          lifecycle.currentConnectionLease,
+          submitRequest(1, "abort-resume", "Valid but aborted"),
+        );
+      }
+      return { status: "success" as const, session: resumeSession() };
+    }, controller.signal);
+    expect(result.status).toBe("failed");
+    if (result.status === "failed") {
+      expect(result.error.code).toBe("NODE_CANCELLED");
+      expect(result.resumeCount).toBe(1);
+    }
+    const meta = await store.readMeta("router");
+    expect(meta.status).toBe("cancelled");
+    expect(meta.attempts[0]!.resumeCount).toBe(1);
+    expect(meta.outputs).toEqual({});
+    expect(
+      await Bun.file(store.outputPath("router", "selection")).exists(),
+    ).toBe(false);
+  });
+
+  test("unsafe diagnostic IDs use a placeholder without partial credentials", async () => {
+    const store = makeStore();
+    await runningAttempt(store);
+    const { lifecycle } = await makeLifecycle(store);
+    await lifecycle.start();
+    const credential = `ghp_${"a".repeat(36)}`;
+    const splitCandidate = `${"a".repeat(120)}${credential}`;
+    const ids = [
+      "safe-request-1",
+      "prompt body should not be recorded",
+      credential,
+      splitCandidate,
+    ];
+    for (const [index, requestId] of ids.entries()) {
+      await call(
+        lifecycle,
+        undefined,
+        toolRequest(index + 1, SUBMIT_RESULT_TOOL_NAME, {
+          requestId,
+          item: { kind: "reply", body: "not recorded" },
+        }),
+      );
+    }
+    const snapshot = lifecycle.getDiagnostics();
+    const requestIds = snapshot.events
+      .filter(({ type }) => type === "tool")
+      .map(({ requestId }) => requestId);
+    expect(requestIds[0]).toBe("safe-request-1");
+    expect(requestIds.slice(1)).toEqual([
+      "[invalid-control-plane-id]",
+      "[invalid-control-plane-id]",
+      "[invalid-control-plane-id]",
+    ]);
+    const serialized = JSON.stringify(snapshot.events);
+    expect(serialized).not.toContain(credential);
+    expect(serialized).not.toContain("prompt body");
+  });
+
+  test("bounds unauthorized diagnostics by event count without changing success", async () => {
+    const store = makeStore();
+    await runningAttempt(store);
+    const { lifecycle } = await makeLifecycle(store);
+    await lifecycle.start();
+    const lease = await lifecycle.openTrustedTurn("initial");
+    for (
+      let index = 0;
+      index <= MAX_NODE_RESULT_MCP_DIAGNOSTIC_EVENTS;
+      index += 1
+    ) {
+      await call(
+        lifecycle,
+        lease,
+        toolRequest(index + 1, SUBMIT_RESULT_TOOL_NAME, {}),
+      );
+    }
+    const flooded = lifecycle.getDiagnostics();
+    expect(flooded.events).toHaveLength(MAX_NODE_RESULT_MCP_DIAGNOSTIC_EVENTS);
+    expect(flooded.droppedEvents).toBe(2);
+    expect(flooded.serializedBytes).toBeLessThanOrEqual(
+      MAX_NODE_RESULT_MCP_DIAGNOSTIC_BYTES,
+    );
+
+    await call(lifecycle, lease, submitRequest(2_000, "business", "business"));
+    expect((await lifecycle.finalize()).meta.status).toBe("succeeded");
+  });
+
+  test("bounds unauthorized diagnostics by serialized bytes", async () => {
+    const store = makeStore();
+    await runningAttempt(store);
+    const { lifecycle } = await makeLifecycle(store);
+    await lifecycle.start();
+    for (
+      let index = 0;
+      index < MAX_NODE_RESULT_MCP_DIAGNOSTIC_EVENTS;
+      index += 1
+    ) {
+      await lifecycle.handleRequest(
+        {
+          jsonrpc: "2.0",
+          id: index + 1,
+          method: "tools/call",
+          params: {
+            name: `unknown-${"t".repeat(56)}`,
+            arguments: {
+              requestId: `r${"r".repeat(127)}`,
+              resultId: `q${"q".repeat(63)}`,
+              operation: `o${"o".repeat(31)}`,
+            },
+          },
+        } as never,
+        undefined,
+      );
+    }
+    const flooded = lifecycle.getDiagnostics();
+    expect(flooded.events.length).toBeLessThan(
+      MAX_NODE_RESULT_MCP_DIAGNOSTIC_EVENTS,
+    );
+    expect(flooded.droppedEvents).toBeGreaterThan(0);
+    expect(flooded.serializedBytes).toBeLessThanOrEqual(
+      MAX_NODE_RESULT_MCP_DIAGNOSTIC_BYTES,
+    );
+    expect(Buffer.byteLength(JSON.stringify(flooded.events), "utf8")).toBe(
+      flooded.serializedBytes,
+    );
+
+    const lease = await lifecycle.openTrustedTurn("initial");
+    await call(lifecycle, lease, submitRequest(2_000, "business", "business"));
+    expect((await lifecycle.finalize()).meta.status).toBe("succeeded");
+  });
+});
+describe("NodeResultMcpLifecycle post-commit cancellation", () => {
+  test("success wins once terminal meta has been renamed", async () => {
+    const controller = new AbortController();
+    const store = makeStore({
+      afterMetaRename() {
+        controller.abort();
+      },
+    });
+    await runningAttempt(store);
+    const { lifecycle } = await makeLifecycle(store);
+    const result = await lifecycle.execute(async () => {
+      await call(
+        lifecycle,
+        lifecycle.currentConnectionLease,
+        submitRequest(1, "post-commit", "Committed result"),
+      );
+      return { status: "success" as const, session: resumeSession() };
+    }, controller.signal);
+
+    expect(controller.signal.aborted).toBe(true);
+    expect(result.status).toBe("succeeded");
+    expect((await store.readMeta("router")).status).toBe("succeeded");
+    expect(
+      await Bun.file(store.outputPath("router", "selection")).exists(),
+    ).toBe(true);
   });
 });
