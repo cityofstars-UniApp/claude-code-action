@@ -1,0 +1,1981 @@
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { z } from "zod";
+
+import { reviewCandidatesContract } from "../src/flows/review-stage-contracts";
+import {
+  SUBMIT_RESULT_TOOL_NAME,
+  type JsonRpcRequest,
+  type ResultTrustedConnectionLease,
+} from "../src/mcp/result-broker";
+import {
+  type ResultContract,
+  type ValidationResult,
+} from "../src/mcp/result-contracts";
+import type { NodeResultMcpTransport } from "../src/flows/node-result-mcp";
+import type { NodeExecutionContextPlan } from "../src/flows/node-environment";
+import type { NodeResultMcpTurnOutcome } from "../src/flows/node-result-mcp";
+import {
+  computeAttemptDeadline,
+  computeWorkflowDeadline,
+  runDeclarativeWorkflow,
+  type WorkflowAgentExecutionRequest,
+  type WorkflowAgentExecutor,
+  type WorkflowRuntimeClock,
+  type WorkflowRuntimeOptions,
+} from "../src/flows/workflow-runtime";
+import {
+  canonicalWorkflowPlanJson,
+  finalizeWorkflowPlan,
+  type CompiledCondition,
+  type CompiledResultReference,
+  type WorkflowAgentNodePlan,
+  type WorkflowNodePlan,
+  type WorkflowPlan,
+  type WorkflowPublishNodePlan,
+  type WorkflowReduceNodePlan,
+} from "../src/flows/workflow-plan";
+import type { WorkflowTool } from "../src/flows/workflow-schema";
+import {
+  buildLineRangeIndex,
+  type LineRangeIndex,
+} from "../src/shared/line-ranges";
+
+const roots: string[] = [];
+
+afterEach(() => {
+  for (const root of roots.splice(0))
+    rmSync(root, { recursive: true, force: true });
+});
+
+interface ValueItem {
+  readonly kind: "value";
+  readonly value: unknown;
+}
+
+interface ValueResult {
+  readonly payload: unknown;
+}
+
+function valueContract(
+  id: string,
+): ResultContract<ValueItem, ValueResult, undefined, undefined> {
+  const itemSchema = z
+    .object({ kind: z.literal("value"), value: z.unknown() })
+    .strict();
+  return Object.freeze({
+    id,
+    descriptor: Object.freeze({
+      id,
+      itemKinds: Object.freeze([
+        Object.freeze({ kind: "value", fields: Object.freeze(["value"]) }),
+      ]),
+      wholeRule: "Requires exactly one value item.",
+      description: "Runtime test value contract.",
+    }),
+    schema: itemSchema as unknown as z.ZodType<ValueItem>,
+    validateItem(item: unknown): ValidationResult<ValueItem> {
+      const parsed = z
+        .object({ kind: z.literal("value"), value: z.unknown() })
+        .strict()
+        .safeParse(item);
+      return parsed.success
+        ? { ok: true, value: Object.freeze(parsed.data as ValueItem) }
+        : {
+            ok: false,
+            code: "invalid-item",
+            message: "The value item is invalid.",
+            issues: [{ path: "item", message: "expected a value item" }],
+          };
+    },
+    validateResult(items: readonly ValueItem[]): ValidationResult<ValueResult> {
+      return items.length !== 1
+        ? {
+            ok: false,
+            code: items.length === 0 ? "missing-result" : "invalid-item",
+            message: "Exactly one value is required.",
+            issues: [],
+          }
+        : { ok: true, value: Object.freeze({ payload: items[0]!.value }) };
+    },
+  });
+}
+
+class MemoryTransport implements NodeResultMcpTransport {
+  started = false;
+  closed = false;
+  #epoch = 0;
+
+  async start(): Promise<void> {
+    this.started = true;
+  }
+
+  openTrustedConnectionWindow(turnId: string): ResultTrustedConnectionLease {
+    if (!this.started || this.closed) throw new Error("transport unavailable");
+    this.#epoch += 1;
+    return Object.freeze({ turnId, epoch: this.#epoch });
+  }
+
+  async waitForIdle(): Promise<boolean> {
+    return true;
+  }
+
+  async close(): Promise<void> {
+    this.closed = true;
+  }
+}
+
+function cloneContract(
+  contract: ResultContract<ValueItem, ValueResult, undefined, undefined>,
+): ResultContract<unknown, unknown, unknown, unknown> {
+  return contract as unknown as ResultContract<
+    unknown,
+    unknown,
+    unknown,
+    unknown
+  >;
+}
+
+function resultRef(
+  nodeId: string,
+  outputName: string,
+  contractId: string,
+  path: readonly (string | number)[] = [],
+): CompiledResultReference {
+  return Object.freeze({
+    raw: `results.${nodeId}.${outputName}${path.length === 0 ? "" : `.${path.join(".")}`}`,
+    nodeId,
+    outputName,
+    path: Object.freeze([...path]),
+    contractId,
+    valueType: path.length === 0 ? "object" : "boolean",
+  });
+}
+
+function agentNode(input: {
+  readonly id: string;
+  readonly contract: string;
+  readonly dependencies?: readonly string[];
+  readonly when?: CompiledCondition;
+  readonly agentName?: string;
+  readonly timeoutSeconds?: number;
+}): WorkflowAgentNodePlan {
+  return Object.freeze({
+    id: input.id,
+    type: "agent",
+    outputs: Object.freeze({
+      result: Object.freeze({
+        name: "result",
+        contractId: input.contract,
+        canonical: true,
+        rootType: "object",
+        pathTypes: Object.freeze({
+          payload: "object",
+          "payload.flag": "boolean",
+        }),
+      }),
+    }),
+    dependencies: Object.freeze([...(input.dependencies ?? [])]),
+    timeoutSeconds: input.timeoutSeconds ?? 1_800,
+    ...(input.when === undefined ? {} : { when: input.when }),
+    agent: Object.freeze({
+      agentName: input.agentName ?? input.id,
+      prompt: Object.freeze({
+        id: "review-test",
+        path: "prompts/review/test.md",
+      }),
+      modelRole: "main",
+      skills: Object.freeze([]),
+      context: Object.freeze({
+        scopes: Object.freeze(["head"] as const),
+        results: Object.freeze([]),
+      }),
+      tools: Object.freeze(["read"] as WorkflowTool[]),
+      sandbox: "read-only",
+    }),
+  });
+}
+
+function reduceNode(input: {
+  readonly id: string;
+  readonly contract: string;
+  readonly handler: string;
+  readonly dependencies?: readonly string[];
+  readonly bindings: Readonly<
+    Record<
+      string,
+      { readonly ref: string | readonly string[]; readonly contract: string }
+    >
+  >;
+  readonly when?: CompiledCondition;
+  readonly timeoutSeconds?: number;
+}): WorkflowReduceNodePlan {
+  const inputs: Record<string, never> = {};
+  for (const [name, binding] of Object.entries(input.bindings)) {
+    if (typeof binding.ref === "string") {
+      const [, nodeId, outputName] = binding.ref.split(".");
+      (inputs as Record<string, CompiledResultReference>)[name] = Object.freeze(
+        {
+          kind: "ref" as const,
+          ...resultRef(nodeId!, outputName!, binding.contract),
+        },
+      );
+    } else {
+      const items = binding.ref.map((raw) => {
+        const [, nodeId, outputName] = raw.split(".");
+        return resultRef(nodeId!, outputName!, binding.contract);
+      });
+      (
+        inputs as Record<
+          string,
+          { kind: "list"; items: readonly CompiledResultReference[] }
+        >
+      )[name] = {
+        kind: "list",
+        items: Object.freeze(items),
+      };
+    }
+  }
+  return Object.freeze({
+    id: input.id,
+    type: "reduce",
+    outputs: Object.freeze({
+      result: Object.freeze({
+        name: "result",
+        contractId: input.contract,
+        canonical: true,
+        rootType: "object",
+        pathTypes: Object.freeze({}),
+      }),
+    }),
+    dependencies: Object.freeze([...(input.dependencies ?? [])]),
+    timeoutSeconds: input.timeoutSeconds ?? 120,
+    ...(input.when === undefined ? {} : { when: input.when }),
+    reduce: Object.freeze({
+      handler: input.handler,
+      inputs: Object.freeze(inputs),
+    }) as unknown as WorkflowReduceNodePlan["reduce"],
+  });
+}
+
+function publishNode(input: {
+  readonly id: string;
+  readonly contract: string;
+  readonly dependencies: readonly string[];
+  readonly inputRef: CompiledResultReference;
+  readonly timeoutSeconds?: number;
+}): WorkflowPublishNodePlan {
+  return Object.freeze({
+    id: input.id,
+    type: "publish",
+    outputs: Object.freeze({
+      result: Object.freeze({
+        name: "result",
+        contractId: input.contract,
+        canonical: true,
+        rootType: "object",
+        pathTypes: Object.freeze({}),
+      }),
+    }),
+    dependencies: Object.freeze([...input.dependencies]),
+    timeoutSeconds: input.timeoutSeconds ?? 120,
+    publish: Object.freeze({
+      handler: "test-publisher",
+      input: input.inputRef,
+    }),
+  });
+}
+
+function planFixture(
+  nodes: readonly WorkflowNodePlan[],
+  evaluationOrder: readonly string[] = nodes.map(({ id }) => id),
+): WorkflowPlan {
+  return finalizeWorkflowPlan({
+    format: "workflow-plan@1",
+    schemaVersion: 2,
+    workflowId: "runtime-test",
+    workflowVersion: 1,
+    runtime: "linux-bubblewrap",
+    scope: ["head"],
+    snapshotPolicy: "once",
+    execution: {
+      mode: "serial-topological",
+      order: "declaration",
+      failFast: true,
+    },
+    nodes,
+    evaluationOrder: [...evaluationOrder],
+    publications: [],
+    limits: {
+      maxNodes: 32,
+      maxEdges: 256,
+      maxOutputsPerNode: 16,
+      maxContextBytes: 2 * 1024 * 1024,
+      workflowTimeoutSeconds: 3_600,
+      agentTimeoutSeconds: 1_800,
+      reduceTimeoutSeconds: 120,
+      publishTimeoutSeconds: 120,
+    },
+  });
+}
+
+function runtimeFixture() {
+  const root = mkdtempSync(join(tmpdir(), "workflow-runtime-"));
+  roots.push(root);
+  const runRoot = join(root, "run");
+  const runtimeRoot = join(root, "runtime");
+  const headPath = join(root, "head");
+  mkdirSync(runRoot);
+  mkdirSync(runtimeRoot);
+  mkdirSync(headPath);
+  writeFileSync(join(headPath, "README.md"), "runtime fixture");
+  return { root, runRoot, runtimeRoot, headPath };
+}
+
+function memoryTransports() {
+  const transports: MemoryTransport[] = [];
+  return {
+    transports,
+    factory: () => {
+      const transport = new MemoryTransport();
+      transports.push(transport);
+      return transport;
+    },
+  };
+}
+
+function agentEnvironmentFactory(input: {
+  readonly runRoot: string;
+  readonly runtimeRoot: string;
+  readonly headPath: string;
+}) {
+  return async ({
+    node,
+    attemptIndex,
+  }: Parameters<
+    NonNullable<WorkflowRuntimeOptions["prepareAgentEnvironment"]>
+  >[0]) => {
+    const stageRoot = join(
+      input.runRoot,
+      "stages",
+      node.id,
+      `attempt-${attemptIndex}`,
+    );
+    const homeRoot = join(stageRoot, "home");
+    const tempRoot = join(stageRoot, "temp");
+    const ipcDirectory = join(stageRoot, "ipc");
+    mkdirSync(homeRoot, { recursive: true });
+    mkdirSync(tempRoot);
+    mkdirSync(ipcDirectory);
+    const environment: NodeExecutionContextPlan = Object.freeze({
+      status: "ready" as const,
+      nodeId: node.id,
+      backend: "codex" as const,
+      attempt: attemptIndex,
+      stageRoot,
+      runtimeRoot: input.runtimeRoot,
+      homeRoot,
+      tempRoot,
+      ipcDirectory,
+      worktreeRoot: join(stageRoot, "worktree"),
+      diagnosticsDirectory: join(stageRoot, "diagnostics"),
+      resultSocket: join(ipcDirectory, "result.sock"),
+      cwd: input.headPath,
+      sandbox: "read-only" as const,
+      tools: node.agent.tools,
+      skills: Object.freeze([]),
+      timeoutMs: node.timeoutSeconds * 1_000,
+      context: Object.freeze({
+        scopes: Object.freeze(["head"] as const),
+        mounts: Object.freeze([]),
+        resultFiles: Object.freeze([]),
+      }),
+      mounts: Object.freeze([]),
+      envAllowlist: Object.freeze({}),
+      ownershipId: `owner-${node.id}-${attemptIndex}`,
+      cleanup: async () => rmSync(stageRoot, { recursive: true, force: true }),
+    });
+    return {
+      environment,
+      contextManifest: Object.freeze({
+        manifestPath: join(input.runRoot, "context", "manifest.json"),
+        manifestDigest: `sha256:${"a".repeat(64)}`,
+        snapshotId: "snapshot-runtime",
+        totalBytes: 0,
+      }),
+    };
+  };
+}
+
+function submitRequest(
+  lifecycle: WorkflowAgentExecutionRequest["lifecycle"],
+  requestId: string,
+  item: unknown,
+): JsonRpcRequest {
+  const lease = lifecycle.currentConnectionLease;
+  if (lease === undefined) throw new Error("missing trusted lease");
+  return Object.freeze({
+    jsonrpc: "2.0" as const,
+    id: 1,
+    method: "tools/call" as const,
+    params: Object.freeze({
+      name: SUBMIT_RESULT_TOOL_NAME,
+      arguments: Object.freeze({ requestId, item }),
+    }),
+  });
+}
+
+async function submit(
+  lifecycle: WorkflowAgentExecutionRequest["lifecycle"],
+  requestId: string,
+  item: unknown,
+) {
+  const response = await lifecycle.handleRequest(
+    submitRequest(lifecycle, requestId, item),
+    lifecycle.currentConnectionLease,
+  );
+  if (response === undefined || "error" in response)
+    throw new Error("submit failed");
+  return response;
+}
+
+function simpleAgentExecutor(
+  values: Readonly<Record<string, unknown>>,
+  behavior?: (
+    input: WorkflowAgentExecutionRequest,
+  ) => Promise<NodeResultMcpTurnOutcome | undefined>,
+): WorkflowAgentExecutor {
+  return {
+    async execute(input) {
+      const override = await behavior?.(input);
+      if (override !== undefined) return override;
+      await submit(
+        input.lifecycle,
+        `submit-${input.node.id}-${input.attemptIndex}`,
+        {
+          kind: "value",
+          value: values[input.node.id],
+        },
+      );
+      return Object.freeze({
+        status: "success",
+        session: {
+          backend: "codex" as const,
+          id: `session-${input.node.id}`,
+        },
+      });
+    },
+  };
+}
+
+function simpleReduceExecutor(
+  value: unknown,
+): NonNullable<WorkflowRuntimeOptions["reduceExecutor"]> {
+  return {
+    async execute(input) {
+      return Object.freeze([
+        Object.freeze({
+          name: "result",
+          contract: input.node.outputs.result!.contractId,
+          canonical: true,
+          value,
+        }),
+      ]);
+    },
+  };
+}
+
+function resolverFor(
+  contracts: Readonly<
+    Record<string, ResultContract<unknown, unknown, unknown, unknown>>
+  >,
+): NonNullable<WorkflowRuntimeOptions["resolveAgentResult"]> {
+  return ({ contractId }) => {
+    const contract = contracts[contractId];
+    if (contract === undefined)
+      throw new Error(`missing contract ${contractId}`);
+    return {
+      contract,
+      binding: Object.freeze({
+        itemContractId: contract.id,
+        resultContractId: contract.id,
+        itemContext: undefined,
+        resultContext: undefined,
+      }),
+    };
+  };
+}
+
+function runtimeOptions(input: {
+  readonly fixture: ReturnType<typeof runtimeFixture>;
+  readonly plan: WorkflowPlan;
+  readonly contracts: Readonly<
+    Record<string, ResultContract<unknown, unknown, unknown, unknown>>
+  >;
+  readonly agentExecutor: WorkflowAgentExecutor;
+  readonly reduceExecutor?: WorkflowRuntimeOptions["reduceExecutor"];
+  readonly publishExecutor?: WorkflowRuntimeOptions["publishExecutor"];
+  readonly clock?: WorkflowRuntimeClock;
+  readonly signal?: AbortSignal;
+  readonly maxAttempts?: number;
+  readonly retryPolicy?: WorkflowRuntimeOptions["retryPolicy"];
+  readonly transports?: ReturnType<typeof memoryTransports>;
+  readonly resolveAgentResult?: WorkflowRuntimeOptions["resolveAgentResult"];
+  readonly prepareAgentEnvironment?: WorkflowRuntimeOptions["prepareAgentEnvironment"];
+  readonly diffLineIndex?: LineRangeIndex;
+  readonly cleanupContext?: WorkflowRuntimeOptions["cleanupContext"];
+}): WorkflowRuntimeOptions {
+  const transports = input.transports ?? memoryTransports();
+  return {
+    runRoot: input.fixture.runRoot,
+    workflowRunId: "workflow-run-runtime",
+    runtimeRoot: input.fixture.runtimeRoot,
+    snapshot: { id: "snapshot-runtime", headPath: input.fixture.headPath },
+    signal: input.signal ?? new AbortController().signal,
+    route: Object.freeze({ backend: "codex", model: "test-model" }),
+    prepareAgentEnvironment:
+      input.prepareAgentEnvironment ??
+      agentEnvironmentFactory({
+        runRoot: input.fixture.runRoot,
+        runtimeRoot: input.fixture.runtimeRoot,
+        headPath: input.fixture.headPath,
+      }),
+    resolveAgentResult:
+      input.resolveAgentResult ?? resolverFor(input.contracts),
+    agentExecutor: input.agentExecutor,
+    ...(input.reduceExecutor === undefined
+      ? {}
+      : { reduceExecutor: input.reduceExecutor }),
+    ...(input.publishExecutor === undefined
+      ? {}
+      : { publishExecutor: input.publishExecutor }),
+    agentTransportFactory: transports.factory,
+    ...(input.clock === undefined ? {} : { clock: input.clock }),
+    ...(input.maxAttempts === undefined
+      ? {}
+      : { maxAttempts: input.maxAttempts }),
+    ...(input.retryPolicy === undefined
+      ? {}
+      : { retryPolicy: input.retryPolicy }),
+    ...(input.diffLineIndex === undefined
+      ? {}
+      : { diffLineIndex: input.diffLineIndex }),
+    ...(input.cleanupContext === undefined
+      ? {}
+      : { cleanupContext: input.cleanupContext }),
+  };
+}
+
+describe("declarative workflow runtime", () => {
+  test("runs agent -> reduce -> agent -> publish serially with independent attempts and outputs", async () => {
+    const fixture = runtimeFixture();
+    const agentA = valueContract("agent-a@1");
+    const reduced = valueContract("reduced@1");
+    const agentB = valueContract("agent-b@1");
+    const publication = valueContract("publication@1");
+    const contracts = {
+      [agentA.id]: cloneContract(agentA),
+      [reduced.id]: cloneContract(reduced),
+      [agentB.id]: cloneContract(agentB),
+      [publication.id]: cloneContract(publication),
+    };
+    const a = agentNode({ id: "a", contract: agentA.id });
+    const r = reduceNode({
+      id: "r",
+      contract: reduced.id,
+      handler: "test-reducer@1",
+      dependencies: ["a"],
+      bindings: { source: { ref: "results.a.result", contract: agentA.id } },
+    });
+    const b = agentNode({ id: "b", contract: agentB.id, dependencies: ["r"] });
+    const p = publishNode({
+      id: "p",
+      contract: publication.id,
+      dependencies: ["b"],
+      inputRef: resultRef("b", "result", agentB.id),
+    });
+    const plan = planFixture([a, r, b, p]);
+    const transports = memoryTransports();
+    const calls: string[] = [];
+    const routes: WorkflowAgentExecutionRequest["route"][] = [];
+    const agentExecutor: WorkflowAgentExecutor = {
+      async execute(input) {
+        calls.push(`agent:${input.node.id}`);
+        routes.push(input.route);
+        await submit(input.lifecycle, `submit-${input.node.id}`, {
+          kind: "value",
+          value: { from: input.node.id },
+        });
+        return {
+          status: "success",
+          session: {
+            backend: "codex" as const,
+            id: `session-${input.node.id}`,
+          },
+        };
+      },
+    };
+    const reduceExecutor: NonNullable<
+      WorkflowRuntimeOptions["reduceExecutor"]
+    > = {
+      async execute(input) {
+        calls.push(`reduce:${input.node.id}`);
+        expect(input.inputs.source).toMatchObject({
+          nodeId: "a",
+          status: "succeeded",
+        });
+        return [
+          {
+            name: "result",
+            contract: reduced.id,
+            canonical: true,
+            value: { reduced: true },
+          },
+        ];
+      },
+    };
+    const publishExecutor: NonNullable<
+      WorkflowRuntimeOptions["publishExecutor"]
+    > = {
+      async execute(input) {
+        calls.push(`publish:${input.node.id}`);
+        expect(input.input.value).toMatchObject({ payload: { from: "b" } });
+        return [
+          {
+            name: "result",
+            contract: publication.id,
+            canonical: true,
+            value: { published: true },
+          },
+        ];
+      },
+    };
+
+    const result = await runDeclarativeWorkflow(
+      plan,
+      runtimeOptions({
+        fixture,
+        plan,
+        contracts,
+        agentExecutor,
+        reduceExecutor,
+        publishExecutor,
+        transports,
+      }),
+    );
+
+    expect(result.status).toBe("succeeded");
+    expect(result.serial).toBe(true);
+    expect(calls).toEqual(["agent:a", "reduce:r", "agent:b", "publish:p"]);
+    expect(routes).toHaveLength(2);
+    expect(routes[0]).toBe(routes[1]);
+    expect(routes[0]).toEqual({ backend: "codex", model: "test-model" });
+    expect(result.nodes.map(({ status }) => status)).toEqual([
+      "succeeded",
+      "succeeded",
+      "succeeded",
+      "succeeded",
+    ]);
+    expect(result.nodes.map(({ currentAttempt }) => currentAttempt)).toEqual([
+      1, 1, 1, 1,
+    ]);
+    expect(result.nodes[0]!.outputs.result).toMatchObject({
+      canonical: true,
+      producedByAttempt: 1,
+    });
+    expect(result.nodes[3]!.outputs.result).toMatchObject({
+      canonical: true,
+      producedByAttempt: 1,
+    });
+    expect(result.contextManifest?.snapshotId).toBe("snapshot-runtime");
+    expect(canonicalWorkflowPlanJson(result)).toBeString();
+    expect(transports.transports).toHaveLength(2);
+    expect(
+      transports.transports.every(({ started, closed }) => started && closed),
+    ).toBe(true);
+  });
+  test("uses the transform registry for a real Result MCP normalizer stage", async () => {
+    const fixture = runtimeFixture();
+    const judgeB = valueContract("judge-b@1");
+    const publication = valueContract("publication-registry@1");
+    const diffLineIndex = buildLineRangeIndex({
+      "src/a.ts": [{ start: 1, end: 20 }],
+    });
+    const specialistContract =
+      reviewCandidatesContract as unknown as ResultContract<
+        unknown,
+        unknown,
+        unknown,
+        unknown
+      >;
+    const contracts = {
+      "review-candidates@1": specialistContract,
+      [judgeB.id]: cloneContract(judgeB),
+      [publication.id]: cloneContract(publication),
+    };
+    const specialist = agentNode({
+      id: "specialist",
+      contract: "review-candidates@1",
+      agentName: "correctness",
+    });
+    const normalize = reduceNode({
+      id: "normalize",
+      contract: "normalized-candidates@1",
+      handler: "review-normalizer@1",
+      dependencies: ["specialist"],
+      bindings: {
+        candidates: {
+          ref: ["results.specialist.result"],
+          contract: "review-candidates@1",
+        },
+      },
+    });
+    const judge = agentNode({
+      id: "judge",
+      contract: judgeB.id,
+      dependencies: ["normalize"],
+    });
+    const publish = publishNode({
+      id: "publish",
+      contract: publication.id,
+      dependencies: ["judge"],
+      inputRef: resultRef("judge", "result", judgeB.id),
+    });
+    const plan = planFixture([specialist, normalize, judge, publish]);
+    let normalizedCandidateCount = -1;
+    const agentExecutor: WorkflowAgentExecutor = {
+      async execute(input) {
+        if (input.node.id === "specialist") {
+          await submit(input.lifecycle, "specialist-summary", {
+            kind: "summary",
+            summary: "One finding.",
+          });
+          await submit(input.lifecycle, "specialist-finding", {
+            kind: "finding",
+            path: "src/a.ts",
+            line: 2,
+            lineEnd: 2,
+            severity: "high",
+            category: "correctness",
+            title: "Concrete runtime defect",
+            body: "The runtime path fails for a concrete input.",
+            evidence: ["src/a.ts:2"],
+            confidence: 0.9,
+          });
+        } else {
+          const stored = await input.store.readResult("normalize");
+          if (stored.status !== "succeeded")
+            throw new Error("normalize not succeeded");
+          const value = (await stored.readCanonical()) as {
+            candidates: readonly unknown[];
+          };
+          normalizedCandidateCount = value.candidates.length;
+          await submit(input.lifecycle, "judge-value", {
+            kind: "value",
+            value: { normalizedCandidateCount },
+          });
+        }
+        return {
+          status: "success",
+          session: {
+            backend: "codex" as const,
+            id: `session-${input.node.id}`,
+          },
+        };
+      },
+    };
+    const resolveAgentResult: NonNullable<
+      WorkflowRuntimeOptions["resolveAgentResult"]
+    > = (input) => {
+      const { contractId } = input;
+      if (contractId === "review-candidates@1") {
+        const context = { role: "correctness" as const, diffLineIndex };
+        return {
+          contract: specialistContract,
+          binding: {
+            itemContractId: specialistContract.id,
+            resultContractId: specialistContract.id,
+            itemContext: context,
+            resultContext: context,
+          },
+        };
+      }
+      return resolverFor(contracts)(input);
+    };
+    const publishExecutor: NonNullable<
+      WorkflowRuntimeOptions["publishExecutor"]
+    > = {
+      async execute(input) {
+        expect(input.input.value).toMatchObject({
+          payload: { normalizedCandidateCount: 1 },
+        });
+        return [
+          {
+            name: "result",
+            contract: publication.id,
+            canonical: true,
+            value: { published: true },
+          },
+        ];
+      },
+    };
+
+    const result = await runDeclarativeWorkflow(
+      plan,
+      runtimeOptions({
+        fixture,
+        plan,
+        contracts,
+        agentExecutor,
+        publishExecutor,
+        resolveAgentResult,
+        diffLineIndex,
+      }),
+    );
+
+    expect(result.status).toBe("succeeded");
+    expect(normalizedCandidateCount).toBe(1);
+    expect(result.nodes.map(({ status }) => status)).toEqual([
+      "succeeded",
+      "succeeded",
+      "succeeded",
+      "succeeded",
+    ]);
+  });
+  test("evaluates ALL-WHEN only after dependencies and persists true, false, and invalid evidence", async () => {
+    const contractId = "activation-source@1";
+    const targetContractId = "activation-target@1";
+    const sourceContract = valueContract(contractId);
+    const targetContract = valueContract(targetContractId);
+    const contracts = {
+      [contractId]: cloneContract(sourceContract),
+      [targetContractId]: cloneContract(targetContract),
+    };
+    const flagRef = resultRef("source", "result", contractId, [
+      "payload",
+      "flag",
+    ]);
+
+    for (const mode of ["true", "false", "invalid"] as const) {
+      const fixture = runtimeFixture();
+      const source = agentNode({ id: "source", contract: contractId });
+      const condition: CompiledCondition =
+        mode === "true"
+          ? {
+              operator: "all",
+              conditions: [
+                { operator: "equals", ref: flagRef, value: true },
+                {
+                  operator: "nodeStatus",
+                  nodeId: "source",
+                  equals: "succeeded",
+                },
+              ],
+            }
+          : mode === "false"
+            ? { operator: "equals", ref: flagRef, value: true }
+            : {
+                operator: "equals",
+                ref: resultRef("source", "result", contractId, [
+                  "payload",
+                  "missing",
+                ]),
+                value: true,
+              };
+      const target = reduceNode({
+        id: "target",
+        contract: targetContractId,
+        handler: "test-activation@1",
+        dependencies: ["source"],
+        bindings: {},
+        when: condition,
+      });
+      const plan = planFixture([source, target]);
+      let environmentCalls = 0;
+      const baseEnvironment = agentEnvironmentFactory({
+        runRoot: fixture.runRoot,
+        runtimeRoot: fixture.runtimeRoot,
+        headPath: fixture.headPath,
+      });
+      let targetCalls = 0;
+      const result = await runDeclarativeWorkflow(
+        plan,
+        runtimeOptions({
+          fixture,
+          plan,
+          contracts,
+          agentExecutor: simpleAgentExecutor({
+            source: { flag: mode !== "false" },
+          }),
+          reduceExecutor: {
+            async execute() {
+              targetCalls += 1;
+              return [
+                {
+                  name: "result",
+                  contract: targetContractId,
+                  canonical: true,
+                  value: { activated: true },
+                },
+              ];
+            },
+          },
+          prepareAgentEnvironment: async (input) => {
+            environmentCalls += 1;
+            return await baseEnvironment(input);
+          },
+        }),
+      );
+
+      expect(environmentCalls).toBe(1);
+      if (mode === "false") {
+        expect(result.status).toBe("succeeded");
+        expect(targetCalls).toBe(0);
+        expect(result.nodes[1]).toMatchObject({
+          status: "skipped",
+          currentAttempt: 0,
+          attempts: [],
+          activation: {
+            evaluated: true,
+            result: false,
+            reason: "when",
+          },
+        });
+        expect(result.nodes[1]!.activation.conditionDigest).not.toBeNull();
+      } else if (mode === "true") {
+        expect(result.status).toBe("succeeded");
+        expect(targetCalls).toBe(1);
+        expect(result.nodes[1]!.activation.result).toBe(true);
+        expect(result.nodes[1]!.activation.conditionDigest).not.toBeNull();
+      } else {
+        expect(result.status).toBe("failed");
+        expect(targetCalls).toBe(0);
+        expect(result.nodes[1]).toMatchObject({
+          status: "failed",
+          currentAttempt: 0,
+          activation: {
+            evaluated: true,
+            result: null,
+            reason: "when",
+          },
+        });
+        expect(result.nodes[1]!.error?.phase).toBe("activation");
+      }
+    }
+  });
+  test("propagates an explicitly skipped dependency through nodeStatus", async () => {
+    const fixture = runtimeFixture();
+    const sourceContract = valueContract("skip-source@1");
+    const targetContract = valueContract("skip-target@1");
+    const downstreamContract = valueContract("skip-downstream@1");
+    const contracts = {
+      [sourceContract.id]: cloneContract(sourceContract),
+      [targetContract.id]: cloneContract(targetContract),
+      [downstreamContract.id]: cloneContract(downstreamContract),
+    };
+    const source = agentNode({ id: "source", contract: sourceContract.id });
+    const skipped = reduceNode({
+      id: "skipped",
+      contract: targetContract.id,
+      handler: "test-skip@1",
+      dependencies: ["source"],
+      bindings: {},
+      when: {
+        operator: "equals",
+        ref: resultRef("source", "result", sourceContract.id, [
+          "payload",
+          "flag",
+        ]),
+        value: true,
+      },
+    });
+    const downstream = reduceNode({
+      id: "downstream",
+      contract: downstreamContract.id,
+      handler: "test-downstream@1",
+      dependencies: ["skipped"],
+      bindings: {
+        values: {
+          ref: ["results.skipped.result"],
+          contract: targetContract.id,
+        },
+      },
+      when: {
+        operator: "nodeStatus",
+        nodeId: "skipped",
+        in: ["skipped"],
+      },
+    });
+    const plan = planFixture([source, skipped, downstream]);
+    let downstreamCalls = 0;
+    const result = await runDeclarativeWorkflow(
+      plan,
+      runtimeOptions({
+        fixture,
+        plan,
+        contracts,
+        agentExecutor: simpleAgentExecutor({ source: { flag: false } }),
+        reduceExecutor: {
+          async execute(input) {
+            if (input.node.id === "skipped")
+              throw new Error("should not execute");
+            expect(input.inputs.values).toEqual([
+              expect.objectContaining({ status: "skipped", value: null }),
+            ]);
+            downstreamCalls += 1;
+            return [
+              {
+                name: "result",
+                contract: downstreamContract.id,
+                canonical: true,
+                value: { downstream: true },
+              },
+            ];
+          },
+        },
+      }),
+    );
+
+    expect(result.status).toBe("succeeded");
+    expect(downstreamCalls).toBe(1);
+    expect(result.nodes.map(({ status }) => status)).toEqual([
+      "succeeded",
+      "skipped",
+      "succeeded",
+    ]);
+    expect(result.nodes[1]!.attempts).toEqual([]);
+  });
+
+  test("uses deterministic topological order across declaration permutations and never overlaps execution", async () => {
+    for (const nodes of [
+      [
+        agentNode({ id: "alpha", contract: "order-alpha@1" }),
+        agentNode({ id: "beta", contract: "order-beta@1" }),
+      ],
+      [
+        agentNode({ id: "beta", contract: "order-beta@1" }),
+        agentNode({ id: "alpha", contract: "order-alpha@1" }),
+      ],
+    ]) {
+      const fixture = runtimeFixture();
+      const alpha = valueContract("order-alpha@1");
+      const beta = valueContract("order-beta@1");
+      const contracts = {
+        [alpha.id]: cloneContract(alpha),
+        [beta.id]: cloneContract(beta),
+      };
+      const plan = planFixture(nodes, ["alpha", "beta"]);
+      const calls: string[] = [];
+      let active = 0;
+      let maxActive = 0;
+      let alphaContracts = 0;
+      let betaContracts = 0;
+      for (const node of nodes) {
+        if (node.id === "alpha") alphaContracts += 1;
+        else betaContracts += 1;
+      }
+      expect(alphaContracts).toBe(1);
+      expect(betaContracts).toBe(1);
+      const agentExecutor: WorkflowAgentExecutor = {
+        async execute(input) {
+          active += 1;
+          maxActive = Math.max(maxActive, active);
+          calls.push(input.node.id);
+          await new Promise((resolve) => setTimeout(resolve, 2));
+          await submit(input.lifecycle, `order-${input.node.id}`, {
+            kind: "value",
+            value: { node: input.node.id },
+          });
+          active -= 1;
+          return {
+            status: "success",
+            session: {
+              backend: "codex" as const,
+              id: `order-session-${input.node.id}`,
+            },
+          };
+        },
+      };
+      const result = await runDeclarativeWorkflow(
+        plan,
+        runtimeOptions({ fixture, plan, contracts, agentExecutor }),
+      );
+      expect(result.status).toBe("succeeded");
+      expect(calls).toEqual(["alpha", "beta"]);
+      expect(result.executedNodeIds).toEqual(["alpha", "beta"]);
+      expect(maxActive).toBe(1);
+    }
+  });
+  class FakeClock implements WorkflowRuntimeClock {
+    time = 0;
+    readonly scheduled: Array<{
+      readonly delayMs: number;
+      readonly callback: () => void;
+      cancelled: boolean;
+    }> = [];
+
+    now(): number {
+      return this.time;
+    }
+
+    nowIso(): string {
+      return new Date(Date.now() + this.time).toISOString();
+    }
+
+    schedule(callback: () => void, delayMs: number): { cancel(): void } {
+      const entry = { delayMs, callback, cancelled: false };
+      this.scheduled.push(entry);
+      return {
+        cancel: () => {
+          entry.cancelled = true;
+        },
+      };
+    }
+
+    fireNext(): void {
+      const entry = this.scheduled.find(({ cancelled }) => !cancelled);
+      if (entry === undefined) throw new Error("no scheduled deadline");
+      entry.cancelled = true;
+      entry.callback();
+    }
+  }
+
+  function oneAgentFixture(contractId = "single-agent@1") {
+    const fixture = runtimeFixture();
+    const contract = valueContract(contractId);
+    const node = agentNode({ id: "agent", contract: contractId });
+    return { fixture, contract, node, plan: planFixture([node]) };
+  }
+
+  describe("workflow runtime agent lifecycle and deadlines", () => {
+    test("handles agent failure without committing output and closes transport", async () => {
+      const { fixture, contract, plan } = oneAgentFixture("failure-agent@1");
+      const transports = memoryTransports();
+      const result = await runDeclarativeWorkflow(
+        plan,
+        runtimeOptions({
+          fixture,
+          plan,
+          contracts: { [contract.id]: cloneContract(contract) },
+          agentExecutor: {
+            async execute() {
+              return { status: "failure" };
+            },
+          },
+          transports,
+        }),
+      );
+      expect(result.status).toBe("failed");
+      expect(result.nodes[0]?.status).toBe("failed");
+      expect(result.nodes[0]?.outputs).toEqual({});
+      expect(result.nodes[0]?.error?.code).toBe("RESULT_EXECUTION_FAILED");
+      expect(transports.transports[0]?.closed).toBe(true);
+    });
+
+    test("allows exactly one resume on the same attempt, draft, socket, and environment", async () => {
+      const { fixture, contract, plan } = oneAgentFixture("resume-agent@1");
+      const transports = memoryTransports();
+      let environmentCalls = 0;
+      const baseEnvironment = agentEnvironmentFactory({
+        runRoot: fixture.runRoot,
+        runtimeRoot: fixture.runtimeRoot,
+        headPath: fixture.headPath,
+      });
+      let turns = 0;
+      const result = await runDeclarativeWorkflow(
+        plan,
+        runtimeOptions({
+          fixture,
+          plan,
+          contracts: { [contract.id]: cloneContract(contract) },
+          transports,
+          prepareAgentEnvironment: async (input) => {
+            environmentCalls += 1;
+            return await baseEnvironment(input);
+          },
+          agentExecutor: {
+            async execute(input) {
+              turns += 1;
+              if (input.resume === undefined)
+                return {
+                  status: "success",
+                  session: { backend: "codex", id: "resume-session" },
+                };
+              await submit(input.lifecycle, "resume-submit", {
+                kind: "value",
+                value: { resumed: true },
+              });
+              return {
+                status: "success",
+                session: { backend: "codex", id: "resume-session" },
+              };
+            },
+          },
+        }),
+      );
+      expect(result.status).toBe("succeeded");
+      expect(turns).toBe(2);
+      expect(environmentCalls).toBe(1);
+      expect(transports.transports).toHaveLength(1);
+      expect(result.nodes[0]?.attempts).toHaveLength(1);
+      expect(result.nodes[0]?.attempts[0]?.resumeCount).toBe(1);
+    });
+
+    test("uses a new attempt, environment, draft, and socket only for explicit retry", async () => {
+      const { fixture, contract, plan } = oneAgentFixture("retry-agent@1");
+      const transports = memoryTransports();
+      const stageRoots: string[] = [];
+      const sockets: string[] = [];
+      const baseEnvironment = agentEnvironmentFactory({
+        runRoot: fixture.runRoot,
+        runtimeRoot: fixture.runtimeRoot,
+        headPath: fixture.headPath,
+      });
+      const result = await runDeclarativeWorkflow(
+        plan,
+        runtimeOptions({
+          fixture,
+          plan,
+          contracts: { [contract.id]: cloneContract(contract) },
+          transports,
+          maxAttempts: 2,
+          retryPolicy: () => true,
+          prepareAgentEnvironment: async (input) => {
+            const prepared = await baseEnvironment(input);
+            stageRoots.push(prepared.environment.stageRoot);
+            sockets.push(prepared.environment.resultSocket);
+            return prepared;
+          },
+          agentExecutor: {
+            async execute(input) {
+              if (input.attemptIndex === 1) return { status: "failure" };
+              await submit(input.lifecycle, "retry-submit", {
+                kind: "value",
+                value: { retried: true },
+              });
+              return {
+                status: "success",
+                session: { backend: "codex", id: "retry-session" },
+              };
+            },
+          },
+        }),
+      );
+      expect(result.status).toBe("succeeded");
+      expect(stageRoots).toHaveLength(2);
+      expect(new Set(stageRoots).size).toBe(2);
+      expect(new Set(sockets).size).toBe(2);
+      expect(transports.transports).toHaveLength(2);
+      expect(
+        result.nodes[0]?.attempts.map(({ kind, status }) => ({ kind, status })),
+      ).toEqual([
+        { kind: "initial", status: "failed" },
+        { kind: "retry", status: "succeeded" },
+      ]);
+      expect(result.nodes[0]?.outputs.result?.producedByAttempt).toBe(2);
+      for (const stageRoot of stageRoots)
+        expect(existsSync(stageRoot)).toBe(false);
+      expect(
+        existsSync(
+          join(fixture.runRoot, "state", "nodes", "agent", "meta.json"),
+        ),
+      ).toBe(true);
+      expect(
+        existsSync(
+          join(fixture.runRoot, "state", "nodes", "agent", "result.json"),
+        ),
+      ).toBe(true);
+    });
+
+    test("maps node timeout to NODE_TIMEOUT and cleans the live attempt", async () => {
+      const { fixture, contract, plan } = oneAgentFixture("timeout-agent@1");
+      const clock = new FakeClock();
+      const transports = memoryTransports();
+      let cleaned = false;
+      const baseEnvironment = agentEnvironmentFactory({
+        runRoot: fixture.runRoot,
+        runtimeRoot: fixture.runtimeRoot,
+        headPath: fixture.headPath,
+      });
+      const result = await runDeclarativeWorkflow(
+        plan,
+        runtimeOptions({
+          fixture,
+          plan,
+          contracts: { [contract.id]: cloneContract(contract) },
+          transports,
+          clock,
+          prepareAgentEnvironment: async (input) => {
+            const prepared = await baseEnvironment(input);
+            const original = prepared.environment.cleanup;
+            return {
+              ...prepared,
+              environment: {
+                ...prepared.environment,
+                cleanup: async () => {
+                  cleaned = true;
+                  await original();
+                },
+              },
+            };
+          },
+          agentExecutor: {
+            async execute(input) {
+              await new Promise<void>((_resolve, reject) => {
+                input.signal.addEventListener(
+                  "abort",
+                  () => reject(new Error("aborted")),
+                  { once: true },
+                );
+                clock.fireNext();
+              });
+              return { status: "success" };
+            },
+          },
+        }),
+      );
+      expect(result.status).toBe("failed");
+      expect(result.nodes[0]?.status).toBe("failed");
+      expect(result.nodes[0]?.error?.code).toBe("NODE_TIMEOUT");
+      expect(cleaned).toBe(true);
+      expect(transports.transports[0]?.closed).toBe(true);
+    });
+
+    test("distinguishes workflow cancellation from timeout and leaves unstarted nodes pending", async () => {
+      const fixture = runtimeFixture();
+      const firstContract = valueContract("cancel-first@1");
+      const secondContract = valueContract("cancel-second@1");
+      const plan = planFixture([
+        agentNode({ id: "first", contract: firstContract.id }),
+        agentNode({ id: "second", contract: secondContract.id }),
+      ]);
+      const controller = new AbortController();
+      const transports = memoryTransports();
+      let cleaned = false;
+      const baseEnvironment = agentEnvironmentFactory({
+        runRoot: fixture.runRoot,
+        runtimeRoot: fixture.runtimeRoot,
+        headPath: fixture.headPath,
+      });
+      const result = await runDeclarativeWorkflow(
+        plan,
+        runtimeOptions({
+          fixture,
+          plan,
+          contracts: {
+            [firstContract.id]: cloneContract(firstContract),
+            [secondContract.id]: cloneContract(secondContract),
+          },
+          signal: controller.signal,
+          transports,
+          prepareAgentEnvironment: async (input) => {
+            const prepared = await baseEnvironment(input);
+            const original = prepared.environment.cleanup;
+            return {
+              ...prepared,
+              environment: {
+                ...prepared.environment,
+                cleanup: async () => {
+                  cleaned = true;
+                  await original();
+                },
+              },
+            };
+          },
+          agentExecutor: {
+            async execute(input) {
+              const aborted = new Promise<void>((_resolve, reject) => {
+                input.signal.addEventListener(
+                  "abort",
+                  () => reject(new Error("cancelled")),
+                  { once: true },
+                );
+              });
+              controller.abort();
+              await aborted;
+              return { status: "success" };
+            },
+          },
+        }),
+      );
+      expect(result.status).toBe("cancelled");
+      expect(result.nodes[0]?.status).toBe("cancelled");
+      expect(result.nodes[1]?.status).toBe("pending");
+      expect(result.unstartedNodeIds).toEqual(["second"]);
+      expect(cleaned).toBe(true);
+      expect(transports.transports[0]?.closed).toBe(true);
+    });
+
+    test("computes exact workflow, agent, reduce, and publish deadlines with remaining-time clamping", () => {
+      const fixture = runtimeFixture();
+      const agent = agentNode({ id: "agent", contract: "deadline-agent@1" });
+      const reduce = reduceNode({
+        id: "reduce",
+        contract: "deadline-reduce@1",
+        handler: "deadline@1",
+        bindings: {},
+      });
+      const publish = publishNode({
+        id: "publish",
+        contract: "deadline-publish@1",
+        dependencies: [],
+        inputRef: resultRef("reduce", "result", "deadline-reduce@1"),
+      });
+      void fixture;
+      const plan = planFixture([agent, reduce, publish]);
+      const workflowDeadline = computeWorkflowDeadline(plan, 0);
+      expect(workflowDeadline).toBe(3_600_000);
+      expect(
+        computeAttemptDeadline(plan, agent, 0, workflowDeadline).timeoutMs,
+      ).toBe(1_800_000);
+      expect(
+        computeAttemptDeadline(plan, reduce, 0, workflowDeadline).timeoutMs,
+      ).toBe(120_000);
+      expect(
+        computeAttemptDeadline(plan, publish, 0, workflowDeadline).timeoutMs,
+      ).toBe(120_000);
+      expect(
+        computeAttemptDeadline(plan, agent, 3_500_000, workflowDeadline),
+      ).toEqual({
+        workflowDeadlineAt: 3_600_000,
+        attemptDeadlineAt: 3_600_000,
+        timeoutMs: 100_000,
+        clampedByWorkflow: true,
+      });
+    });
+  });
+  test("rejects reduce failure, timeout, and missing declared output", async () => {
+    const modes = ["failure", "timeout", "missing"] as const;
+    for (const mode of modes) {
+      const fixture = runtimeFixture();
+      const contract = valueContract(`reduce-${mode}@1`);
+      const reduce = reduceNode({
+        id: "reduce",
+        contract: contract.id,
+        handler: `reduce-${mode}@1`,
+        bindings: {},
+      });
+      const plan = planFixture([reduce]);
+      const clock = new FakeClock();
+      const result = await runDeclarativeWorkflow(
+        plan,
+        runtimeOptions({
+          fixture,
+          plan,
+          contracts: { [contract.id]: cloneContract(contract) },
+          agentExecutor: simpleAgentExecutor({}),
+          clock,
+          reduceExecutor: {
+            async execute(input) {
+              if (mode === "failure") throw new Error("reduce failed");
+              if (mode === "missing") return [];
+              await new Promise<void>((_resolve, reject) => {
+                input.signal.addEventListener(
+                  "abort",
+                  () => reject(new Error("reduce timeout")),
+                  { once: true },
+                );
+                clock.fireNext();
+              });
+              return [];
+            },
+          },
+        }),
+      );
+      expect(result.status).toBe("failed");
+      expect(result.nodes[0]?.status).toBe("failed");
+      expect(result.nodes[0]?.outputs).toEqual({});
+      expect(result.nodes[0]?.error?.code).toBe(
+        mode === "failure"
+          ? "NODE_EXECUTION_FAILED"
+          : mode === "timeout"
+            ? "NODE_TIMEOUT"
+            : "MISSING_NODE_OUTPUT",
+      );
+    }
+  });
+
+  test("rejects publish failure, timeout, and missing declared output", async () => {
+    const modes = ["failure", "timeout", "missing"] as const;
+    for (const mode of modes) {
+      const fixture = runtimeFixture();
+      const sourceContract = valueContract(`publish-source-${mode}@1`);
+      const outputContract = valueContract(`publish-output-${mode}@1`);
+      const source = reduceNode({
+        id: "source",
+        contract: sourceContract.id,
+        handler: `source-${mode}@1`,
+        bindings: {},
+      });
+      const publish = publishNode({
+        id: "publish",
+        contract: outputContract.id,
+        dependencies: ["source"],
+        inputRef: resultRef("source", "result", sourceContract.id),
+      });
+      const plan = planFixture([source, publish]);
+      const clock = new FakeClock();
+      const result = await runDeclarativeWorkflow(
+        plan,
+        runtimeOptions({
+          fixture,
+          plan,
+          contracts: {
+            [sourceContract.id]: cloneContract(sourceContract),
+            [outputContract.id]: cloneContract(outputContract),
+          },
+          agentExecutor: simpleAgentExecutor({}),
+          reduceExecutor: simpleReduceExecutor({ source: true }),
+          clock,
+          publishExecutor: {
+            async execute(input) {
+              if (mode === "failure") throw new Error("publish failed");
+              if (mode === "missing") return [];
+              await new Promise<void>((_resolve, reject) => {
+                input.signal.addEventListener(
+                  "abort",
+                  () => reject(new Error("publish timeout")),
+                  { once: true },
+                );
+                clock.fireNext();
+              });
+              return [];
+            },
+          },
+        }),
+      );
+      expect(result.status).toBe("failed");
+      expect(result.nodes[1]?.status).toBe("failed");
+      expect(result.nodes[1]?.outputs).toEqual({});
+      expect(result.nodes[1]?.error?.code).toBe(
+        mode === "failure"
+          ? "NODE_EXECUTION_FAILED"
+          : mode === "timeout"
+            ? "NODE_TIMEOUT"
+            : "MISSING_NODE_OUTPUT",
+      );
+    }
+  });
+  test("fails fast and leaves later roots and publication pending", async () => {
+    const fixture = runtimeFixture();
+    const firstContract = valueContract("fail-first@1");
+    const secondContract = valueContract("fail-second@1");
+    const publicationContract = valueContract("fail-publication@1");
+    const plan = planFixture([
+      agentNode({ id: "first", contract: firstContract.id }),
+      agentNode({ id: "second", contract: secondContract.id }),
+      publishNode({
+        id: "publish",
+        contract: publicationContract.id,
+        dependencies: ["second"],
+        inputRef: resultRef("second", "result", secondContract.id),
+      }),
+    ]);
+    let environmentCalls = 0;
+    let publishCalls = 0;
+    const baseEnvironment = agentEnvironmentFactory({
+      runRoot: fixture.runRoot,
+      runtimeRoot: fixture.runtimeRoot,
+      headPath: fixture.headPath,
+    });
+    const result = await runDeclarativeWorkflow(
+      plan,
+      runtimeOptions({
+        fixture,
+        plan,
+        contracts: {
+          [firstContract.id]: cloneContract(firstContract),
+          [secondContract.id]: cloneContract(secondContract),
+          [publicationContract.id]: cloneContract(publicationContract),
+        },
+        prepareAgentEnvironment: async (input) => {
+          environmentCalls += 1;
+          return await baseEnvironment(input);
+        },
+        agentExecutor: {
+          async execute() {
+            return { status: "failure" };
+          },
+        },
+        publishExecutor: {
+          async execute() {
+            publishCalls += 1;
+            return [
+              {
+                name: "result",
+                contract: publicationContract.id,
+                canonical: true,
+                value: { published: true },
+              },
+            ];
+          },
+        },
+      }),
+    );
+    expect(result.status).toBe("failed");
+    expect(result.nodes[0]?.status).toBe("failed");
+    expect(result.nodes[1]?.status).toBe("pending");
+    expect(result.nodes[2]?.status).toBe("pending");
+    expect(result.unstartedNodeIds).toEqual(["second", "publish"]);
+    expect(environmentCalls).toBe(1);
+    expect(publishCalls).toBe(0);
+  });
+
+  test("maps remaining workflow deadline exhaustion to WORKFLOW_TIMEOUT", async () => {
+    const { fixture, contract } = oneAgentFixture("workflow-timeout@1");
+    const plan = finalizeWorkflowPlan({
+      ...structuredClone(
+        planFixture([
+          agentNode({ id: "agent", contract: "workflow-timeout@1" }),
+        ]),
+      ),
+      limits: {
+        maxNodes: 32,
+        maxEdges: 256,
+        maxOutputsPerNode: 16,
+        maxContextBytes: 2 * 1024 * 1024,
+        workflowTimeoutSeconds: 1,
+        agentTimeoutSeconds: 1_800,
+        reduceTimeoutSeconds: 120,
+        publishTimeoutSeconds: 120,
+      },
+    } as never);
+    const clock = new FakeClock();
+    const result = await runDeclarativeWorkflow(
+      plan,
+      runtimeOptions({
+        fixture,
+        plan,
+        contracts: { [contract.id]: cloneContract(contract) },
+        clock,
+        agentExecutor: {
+          async execute(input) {
+            await new Promise<void>((_resolve, reject) => {
+              input.signal.addEventListener(
+                "abort",
+                () => reject(new Error("workflow timeout")),
+                { once: true },
+              );
+              clock.fireNext();
+            });
+            return { status: "success" };
+          },
+        },
+      }),
+    );
+    expect(result.status).toBe("failed");
+    expect(result.nodes[0]?.error?.code).toBe("WORKFLOW_TIMEOUT");
+  });
+
+  test("removes run-owned context and attempt resources while preserving terminal evidence", async () => {
+    const { fixture, contract, plan } = oneAgentFixture("cleanup-agent@1");
+    const contextRoot = join(fixture.runRoot, "context");
+    mkdirSync(contextRoot);
+    writeFileSync(join(contextRoot, "manifest.json"), "{}");
+    const fetchSpy = spyOn(globalThis, "fetch");
+    try {
+      const result = await runDeclarativeWorkflow(
+        plan,
+        runtimeOptions({
+          fixture,
+          plan,
+          contracts: { [contract.id]: cloneContract(contract) },
+          agentExecutor: simpleAgentExecutor({ agent: { cleaned: true } }),
+        }),
+      );
+      expect(result.status).toBe("succeeded");
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(existsSync(contextRoot)).toBe(false);
+      expect(
+        existsSync(join(fixture.runRoot, "stages", "agent", "attempt-1")),
+      ).toBe(false);
+      expect(
+        existsSync(
+          join(fixture.runRoot, "state", "nodes", "agent", "meta.json"),
+        ),
+      ).toBe(true);
+      expect(
+        existsSync(
+          join(fixture.runRoot, "state", "nodes", "agent", "result.json"),
+        ),
+      ).toBe(true);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+  test("fails closed for unsupported node types and missing agent executors", async () => {
+    const { fixture, contract, node, plan } = oneAgentFixture(
+      "unsupported-agent@1",
+    );
+    const unsupportedInput = structuredClone(plan) as unknown as {
+      digest?: string;
+      nodes: unknown[];
+      evaluationOrder: string[];
+    };
+    delete unsupportedInput.digest;
+    unsupportedInput.nodes = [
+      { ...structuredClone(node), type: "unsupported" },
+    ];
+    unsupportedInput.evaluationOrder = [node.id];
+    const unsupported = finalizeWorkflowPlan(unsupportedInput as never);
+    await expect(
+      runDeclarativeWorkflow(
+        unsupported,
+        runtimeOptions({
+          fixture,
+          plan: unsupported,
+          contracts: { [contract.id]: cloneContract(contract) },
+          agentExecutor: simpleAgentExecutor({}),
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "UNSUPPORTED_NODE_TYPE" });
+
+    const secondFixture = runtimeFixture();
+    const result = await runDeclarativeWorkflow(
+      plan,
+      runtimeOptions({
+        fixture: secondFixture,
+        plan,
+        contracts: { [contract.id]: cloneContract(contract) },
+        agentExecutor: undefined as never,
+      }),
+    );
+    expect(result.status).toBe("failed");
+    expect(result.nodes[0]?.error?.code).toBe("UNSUPPORTED_NODE_EXECUTOR");
+  });
+
+  test("treats pre-publication cleanup failure as a workflow failure without losing terminal agent evidence", async () => {
+    const fixture = runtimeFixture();
+    const agentContract = valueContract("cleanup-fail-agent@1");
+    const publicationContract = valueContract("cleanup-fail-publication@1");
+    const agent = agentNode({ id: "agent", contract: agentContract.id });
+    const publish = publishNode({
+      id: "publish",
+      contract: publicationContract.id,
+      dependencies: ["agent"],
+      inputRef: resultRef("agent", "result", agentContract.id),
+    });
+    const plan = planFixture([agent, publish]);
+    const baseEnvironment = agentEnvironmentFactory({
+      runRoot: fixture.runRoot,
+      runtimeRoot: fixture.runtimeRoot,
+      headPath: fixture.headPath,
+    });
+    let publishCalls = 0;
+    const result = await runDeclarativeWorkflow(
+      plan,
+      runtimeOptions({
+        fixture,
+        plan,
+        contracts: {
+          [agentContract.id]: cloneContract(agentContract),
+          [publicationContract.id]: cloneContract(publicationContract),
+        },
+        agentExecutor: simpleAgentExecutor({ agent: { complete: true } }),
+        prepareAgentEnvironment: async (input) => {
+          const prepared = await baseEnvironment(input);
+          return {
+            ...prepared,
+            environment: {
+              ...prepared.environment,
+              cleanup: async () => {
+                throw new Error("cleanup failed");
+              },
+            },
+          };
+        },
+        publishExecutor: {
+          async execute() {
+            publishCalls += 1;
+            return [
+              {
+                name: "result",
+                contract: publicationContract.id,
+                canonical: true,
+                value: { published: true },
+              },
+            ];
+          },
+        },
+      }),
+    );
+    expect(result.status).toBe("failed");
+    expect(result.nodes[0]?.status).toBe("succeeded");
+    expect(result.nodes[1]?.status).toBe("pending");
+    expect(result.failure?.code).toBe("NODE_CLEANUP_FAILED");
+    expect(publishCalls).toBe(0);
+    expect(
+      existsSync(join(fixture.runRoot, "state", "nodes", "agent", "meta.json")),
+    ).toBe(true);
+    expect(
+      existsSync(
+        join(fixture.runRoot, "state", "nodes", "agent", "result.json"),
+      ),
+    ).toBe(true);
+  });
+  test("creates no attempt resources for an activation-false agent", async () => {
+    const fixture = runtimeFixture();
+    const sourceContract = valueContract("skip-agent-source@1");
+    const targetContract = valueContract("skip-agent-target@1");
+    const source = agentNode({ id: "source", contract: sourceContract.id });
+    const target = agentNode({
+      id: "target",
+      contract: targetContract.id,
+      dependencies: ["source"],
+      when: {
+        operator: "equals",
+        ref: resultRef("source", "result", sourceContract.id, [
+          "payload",
+          "flag",
+        ]),
+        value: true,
+      },
+    });
+    const plan = planFixture([source, target]);
+    let environmentCalls = 0;
+    const baseEnvironment = agentEnvironmentFactory({
+      runRoot: fixture.runRoot,
+      runtimeRoot: fixture.runtimeRoot,
+      headPath: fixture.headPath,
+    });
+    const transports = memoryTransports();
+    const result = await runDeclarativeWorkflow(
+      plan,
+      runtimeOptions({
+        fixture,
+        plan,
+        contracts: {
+          [sourceContract.id]: cloneContract(sourceContract),
+          [targetContract.id]: cloneContract(targetContract),
+        },
+        transports,
+        agentExecutor: simpleAgentExecutor({ source: { flag: false } }),
+        prepareAgentEnvironment: async (input) => {
+          environmentCalls += 1;
+          return await baseEnvironment(input);
+        },
+      }),
+    );
+    expect(result.status).toBe("succeeded");
+    expect(environmentCalls).toBe(1);
+    expect(transports.transports).toHaveLength(1);
+    expect(result.nodes[1]).toMatchObject({
+      status: "skipped",
+      currentAttempt: 0,
+      attempts: [],
+    });
+  });
+  test("does not let an abort-ignoring executor block timeout completion", async () => {
+    const { fixture, contract, plan } = oneAgentFixture("timeout-ignore@1");
+    const clock = new FakeClock();
+    const transports = memoryTransports();
+    const result = await runDeclarativeWorkflow(
+      plan,
+      runtimeOptions({
+        fixture,
+        plan,
+        contracts: { [contract.id]: cloneContract(contract) },
+        transports,
+        clock,
+        agentExecutor: {
+          async execute() {
+            clock.fireNext();
+            return await new Promise<NodeResultMcpTurnOutcome>(() => {});
+          },
+        },
+      }),
+    );
+    expect(result.status).toBe("failed");
+    expect(result.nodes[0]?.error?.code).toBe("NODE_TIMEOUT");
+    expect(transports.transports[0]?.closed).toBe(true);
+  });
+  test("evaluates every compiled condition operator without short-circuiting invalid refs", async () => {
+    const fixture = runtimeFixture();
+    const sourceContract = valueContract("condition-all-source@1");
+    const targetContract = valueContract("condition-all-target@1");
+    const source = agentNode({ id: "source", contract: sourceContract.id });
+    const flag = resultRef("source", "result", sourceContract.id, [
+      "payload",
+      "flag",
+    ]);
+    const tags = resultRef("source", "result", sourceContract.id, [
+      "payload",
+      "tags",
+    ]);
+    const nested = resultRef("source", "result", sourceContract.id, [
+      "payload",
+      "nested",
+      "value",
+    ]);
+    const missing = resultRef("source", "result", sourceContract.id, [
+      "payload",
+      "missing",
+    ]);
+    const target = reduceNode({
+      id: "target",
+      contract: targetContract.id,
+      handler: "condition-all@1",
+      dependencies: ["source"],
+      bindings: {},
+      when: {
+        operator: "all",
+        conditions: [
+          { operator: "equals", ref: flag, value: true },
+          { operator: "notEquals", ref: flag, value: false },
+          { operator: "contains", ref: tags, value: "a" },
+          { operator: "exists", ref: nested, value: true },
+          {
+            operator: "not",
+            condition: { operator: "exists", ref: missing, value: true },
+          },
+          {
+            operator: "any",
+            conditions: [
+              { operator: "nodeStatus", nodeId: "source", equals: "succeeded" },
+              { operator: "exists", ref: missing, value: true },
+            ],
+          },
+        ],
+      },
+    });
+    const plan = planFixture([source, target]);
+    let calls = 0;
+    const result = await runDeclarativeWorkflow(
+      plan,
+      runtimeOptions({
+        fixture,
+        plan,
+        contracts: {
+          [sourceContract.id]: cloneContract(sourceContract),
+          [targetContract.id]: cloneContract(targetContract),
+        },
+        agentExecutor: simpleAgentExecutor({
+          source: { flag: true, tags: ["a"], nested: { value: 1 } },
+        }),
+        reduceExecutor: {
+          async execute() {
+            calls += 1;
+            return [
+              {
+                name: "result",
+                contract: targetContract.id,
+                canonical: true,
+                value: { conditions: true },
+              },
+            ];
+          },
+        },
+      }),
+    );
+    expect(result.status).toBe("succeeded");
+    expect(calls).toBe(1);
+  });
+});
