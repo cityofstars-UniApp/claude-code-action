@@ -1,600 +1,381 @@
 {
+  "$ref": "#/$defs/DeclarativeAgentWorkflow",
+  "$defs": {
+    "DeclarativeAgentWorkflow": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": { "type": "number", "const": 2 },
+        "workflow": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+        },
+        "version": { "type": "integer", "minimum": 1 },
+        "runtime": { "type": "string", "const": "linux-bubblewrap" },
+        "scope": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["head", "base", "diff", "worktree"]
+          },
+          "minItems": 1
+        },
+        "settings": {
+          "type": "object",
+          "properties": {
+            "totalTimeoutSeconds": { "type": "integer", "minimum": 1 },
+            "execution": {
+              "type": "object",
+              "properties": {
+                "mode": { "type": "string", "const": "serial-topological" },
+                "order": { "type": "string", "const": "declaration" }
+              },
+              "required": ["mode", "order"],
+              "additionalProperties": false
+            },
+            "failFast": { "type": "boolean", "const": true }
+          },
+          "required": ["totalTimeoutSeconds", "execution", "failFast"],
+          "additionalProperties": false
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "meta": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 96,
+                        "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+                      },
+                      "type": {
+                        "type": "string",
+                        "enum": ["agent", "reduce", "publish"]
+                      },
+                      "when": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "all": {
+                                "type": "array",
+                                "items": {
+                                  "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/meta/properties/when"
+                                },
+                                "minItems": 1
+                              }
+                            },
+                            "required": ["all"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "any": {
+                                "type": "array",
+                                "items": {
+                                  "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/meta/properties/when"
+                                },
+                                "minItems": 1
+                              }
+                            },
+                            "required": ["any"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "not": {
+                                "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/meta/properties/when"
+                              }
+                            },
+                            "required": ["not"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "nodeStatus": {
+                                "type": "object",
+                                "properties": {
+                                  "node": {
+                                    "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/meta/properties/id"
+                                  },
+                                  "equals": {
+                                    "type": "string",
+                                    "enum": ["succeeded", "skipped"]
+                                  },
+                                  "in": {
+                                    "type": "array",
+                                    "items": {
+                                      "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/meta/properties/when/anyOf/3/properties/nodeStatus/properties/equals"
+                                    },
+                                    "minItems": 1
+                                  }
+                                },
+                                "required": ["node"],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": ["nodeStatus"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "ref": {
+                                "type": "string",
+                                "minLength": 11,
+                                "maxLength": 320,
+                                "pattern": "^results\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:\\.[A-Za-z_][A-Za-z0-9_-]*|\\.[0-9]+)*$"
+                              },
+                              "equals": {
+                                "anyOf": [
+                                  { "type": "null" },
+                                  { "type": "boolean" },
+                                  { "type": "number" },
+                                  { "type": "string" },
+                                  {
+                                    "type": "array",
+                                    "items": {
+                                      "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/meta/properties/when/anyOf/4/properties/equals"
+                                    }
+                                  },
+                                  {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/meta/properties/when/anyOf/4/properties/equals"
+                                    }
+                                  }
+                                ]
+                              }
+                            },
+                            "required": ["ref", "equals"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "ref": {
+                                "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/meta/properties/when/anyOf/4/properties/ref"
+                              },
+                              "notEquals": {
+                                "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/meta/properties/when/anyOf/4/properties/equals"
+                              }
+                            },
+                            "required": ["ref", "notEquals"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "ref": {
+                                "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/meta/properties/when/anyOf/4/properties/ref"
+                              },
+                              "contains": {
+                                "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/meta/properties/when/anyOf/4/properties/equals"
+                              }
+                            },
+                            "required": ["ref", "contains"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "ref": {
+                                "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/meta/properties/when/anyOf/4/properties/ref"
+                              },
+                              "exists": { "type": "boolean" }
+                            },
+                            "required": ["ref", "exists"],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "outputs": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "object",
+                          "properties": {
+                            "contract": {
+                              "type": "string",
+                              "minLength": 3,
+                              "maxLength": 128,
+                              "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*@[1-9][0-9]*$"
+                            },
+                            "canonical": { "type": "boolean" },
+                            "derivedFrom": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64,
+                              "pattern": "^(?!meta$)[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+                            }
+                          },
+                          "required": ["contract", "canonical"],
+                          "additionalProperties": false
+                        },
+                        "propertyNames": {
+                          "minLength": 1,
+                          "maxLength": 64,
+                          "pattern": "^(?!meta$)[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+                        }
+                      },
+                      "timeoutSeconds": { "type": "integer", "minimum": 1 }
+                    },
+                    "required": ["id", "type", "outputs"],
+                    "additionalProperties": false
+                  },
+                  "agent": {
+                    "type": "object",
+                    "properties": {
+                      "agentName": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 96,
+                        "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+                      },
+                      "prompt": {
+                        "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/agent/properties/agentName"
+                      },
+                      "modelRole": {
+                        "type": "string",
+                        "enum": ["main", "subagent"]
+                      },
+                      "skills": {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/agent/properties/agentName"
+                        }
+                      },
+                      "context": {
+                        "type": "object",
+                        "properties": {
+                          "scopes": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/scope/items"
+                            },
+                            "minItems": 1
+                          },
+                          "results": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 11,
+                              "maxLength": 192,
+                              "pattern": "^results\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
+                            }
+                          }
+                        },
+                        "required": ["scopes"],
+                        "additionalProperties": false
+                      },
+                      "tools": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": ["read", "glob", "grep", "write"]
+                        },
+                        "minItems": 1
+                      }
+                    },
+                    "required": ["agentName", "prompt", "modelRole"],
+                    "additionalProperties": false
+                  }
+                },
+                "required": ["meta", "agent"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "meta": {
+                    "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/meta"
+                  },
+                  "reduce": {
+                    "type": "object",
+                    "properties": {
+                      "handler": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 128,
+                        "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*@[1-9][0-9]*$"
+                      },
+                      "inputs": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "anyOf": [
+                            {
+                              "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/meta/properties/when/anyOf/4/properties/ref"
+                            },
+                            {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/meta/properties/when/anyOf/4/properties/ref"
+                              },
+                              "minItems": 1
+                            }
+                          ]
+                        },
+                        "propertyNames": { "minLength": 1 }
+                      }
+                    },
+                    "required": ["handler", "inputs"],
+                    "additionalProperties": false
+                  }
+                },
+                "required": ["meta", "reduce"],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "meta": {
+                    "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/meta"
+                  },
+                  "publish": {
+                    "type": "object",
+                    "properties": {
+                      "handler": {
+                        "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/agent/properties/agentName"
+                      },
+                      "input": {
+                        "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/meta/properties/when/anyOf/4/properties/ref"
+                      }
+                    },
+                    "required": ["handler", "input"],
+                    "additionalProperties": false
+                  }
+                },
+                "required": ["meta", "publish"],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "workflow",
+        "version",
+        "runtime",
+        "scope",
+        "settings",
+        "nodes"
+      ],
+      "additionalProperties": false
+    }
+  },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cityofstars-UniApp/claude-code-action/design/workflow.schema.json",
   "title": "Declarative Agent Workflow",
-  "description": "Generated shape-only JSON Schema for the declarative workflow DSL. Runtime Zod validation is the source of truth; registry-aware semantics and compilation rules are documented in workflow-compilation.md.",
-  "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "schemaVersion",
-    "workflow",
-    "version",
-    "runtime",
-    "scope",
-    "settings",
-    "nodes"
-  ],
-  "properties": {
-    "schemaVersion": {
-      "const": 2
-    },
-    "workflow": {
-      "$ref": "#/$defs/workflowId"
-    },
-    "version": {
-      "type": "integer",
-      "minimum": 1
-    },
-    "runtime": {
-      "const": "linux-bubblewrap"
-    },
-    "scope": {
-      "type": "array",
-      "minItems": 1,
-      "uniqueItems": true,
-      "items": {
-        "enum": ["head", "base", "diff", "worktree"]
-      },
-      "contains": {
-        "const": "head"
-      },
-      "allOf": [
-        {
-          "if": {
-            "contains": {
-              "const": "worktree"
-            }
-          },
-          "then": {
-            "maxItems": 1,
-            "contains": {
-              "const": "worktree"
-            }
-          }
-        },
-        {
-          "if": {
-            "not": {
-              "contains": {
-                "const": "worktree"
-              }
-            }
-          },
-          "then": {
-            "contains": {
-              "const": "head"
-            }
-          }
-        }
-      ]
-    },
-    "settings": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["totalTimeoutSeconds", "execution", "failFast"],
-      "properties": {
-        "totalTimeoutSeconds": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "execution": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["mode", "order"],
-          "properties": {
-            "mode": {
-              "const": "serial-topological"
-            },
-            "order": {
-              "const": "declaration"
-            }
-          }
-        },
-        "failFast": {
-          "const": true
-        }
-      }
-    },
-    "nodes": {
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "oneOf": [
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["meta", "agent"],
-            "properties": {
-              "meta": {
-                "allOf": [
-                  {
-                    "$ref": "#/$defs/nodeMeta"
-                  },
-                  {
-                    "type": "object",
-                    "required": ["type"],
-                    "properties": {
-                      "type": {
-                        "const": "agent"
-                      }
-                    }
-                  }
-                ]
-              },
-              "agent": {
-                "$ref": "#/$defs/agentPayload"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["meta", "reduce"],
-            "properties": {
-              "meta": {
-                "allOf": [
-                  {
-                    "$ref": "#/$defs/nodeMeta"
-                  },
-                  {
-                    "type": "object",
-                    "required": ["type"],
-                    "properties": {
-                      "type": {
-                        "const": "reduce"
-                      }
-                    }
-                  }
-                ]
-              },
-              "reduce": {
-                "$ref": "#/$defs/reducePayload"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["meta", "publish"],
-            "properties": {
-              "meta": {
-                "allOf": [
-                  {
-                    "$ref": "#/$defs/nodeMeta"
-                  },
-                  {
-                    "type": "object",
-                    "required": ["type"],
-                    "properties": {
-                      "type": {
-                        "const": "publish"
-                      }
-                    }
-                  }
-                ]
-              },
-              "publish": {
-                "$ref": "#/$defs/publishPayload"
-              }
-            }
-          }
-        ]
-      }
-    }
-  },
-  "$defs": {
-    "workflowId": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
-      "minLength": 1,
-      "maxLength": 64
-    },
-    "nodeId": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
-      "minLength": 1,
-      "maxLength": 96
-    },
-    "executionStatus": {
-      "description": "Terminal states that v1 may use as explicit control handoffs. failed and cancelled terminate the workflow globally.",
-      "enum": ["succeeded", "skipped"]
-    },
-    "resourceId": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
-      "minLength": 1,
-      "maxLength": 96
-    },
-    "contractId": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*@[1-9][0-9]*$",
-      "minLength": 3,
-      "maxLength": 128
-    },
-    "outputName": {
-      "type": "string",
-      "pattern": "^(?!meta$)[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
-      "minLength": 1,
-      "maxLength": 64
-    },
-    "relativePath": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 240,
-      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\).+$"
-    },
-    "tool": {
-      "enum": ["read", "glob", "grep", "write"]
-    },
-    "jsonValue": {
-      "oneOf": [
-        {
-          "type": "null"
-        },
-        {
-          "type": "boolean"
-        },
-        {
-          "type": "number"
-        },
-        {
-          "type": "string"
-        },
-        {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/jsonValue"
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": {
-            "$ref": "#/$defs/jsonValue"
-          }
-        }
-      ]
-    },
-    "resultRef": {
-      "type": "string",
-      "pattern": "^results\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:\\.[A-Za-z_][A-Za-z0-9_-]*|\\.[0-9]+)*$",
-      "minLength": 11,
-      "maxLength": 320
-    },
-    "wholeResultRef": {
-      "type": "string",
-      "pattern": "^results\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
-      "minLength": 11,
-      "maxLength": 192
-    },
-    "resultRefList": {
-      "type": "array",
-      "minItems": 1,
-      "uniqueItems": true,
-      "items": {
-        "$ref": "#/$defs/resultRef"
-      }
-    },
-    "inputBinding": {
-      "oneOf": [
-        {
-          "$ref": "#/$defs/resultRef"
-        },
-        {
-          "$ref": "#/$defs/resultRefList"
-        }
-      ]
-    },
-    "condition": {
-      "oneOf": [
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["all"],
-          "properties": {
-            "all": {
-              "type": "array",
-              "minItems": 1,
-              "items": {
-                "$ref": "#/$defs/condition"
-              }
-            }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["any"],
-          "properties": {
-            "any": {
-              "type": "array",
-              "minItems": 1,
-              "items": {
-                "$ref": "#/$defs/condition"
-              }
-            }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["not"],
-          "properties": {
-            "not": {
-              "$ref": "#/$defs/condition"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["nodeStatus"],
-          "properties": {
-            "nodeStatus": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["node"],
-              "properties": {
-                "node": {
-                  "$ref": "#/$defs/nodeId"
-                },
-                "equals": {
-                  "$ref": "#/$defs/executionStatus"
-                },
-                "in": {
-                  "type": "array",
-                  "minItems": 1,
-                  "uniqueItems": true,
-                  "items": {
-                    "$ref": "#/$defs/executionStatus"
-                  }
-                }
-              },
-              "anyOf": [
-                {
-                  "properties": {
-                    "equals": {
-                      "$ref": "#/$defs/executionStatus"
-                    }
-                  },
-                  "required": ["equals"]
-                },
-                {
-                  "properties": {
-                    "in": {
-                      "type": "array",
-                      "minItems": 1,
-                      "uniqueItems": true,
-                      "items": {
-                        "$ref": "#/$defs/executionStatus"
-                      }
-                    }
-                  },
-                  "required": ["in"]
-                }
-              ]
-            }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["ref", "equals"],
-          "properties": {
-            "ref": {
-              "$ref": "#/$defs/resultRef"
-            },
-            "equals": {
-              "$ref": "#/$defs/jsonValue"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["ref", "notEquals"],
-          "properties": {
-            "ref": {
-              "$ref": "#/$defs/resultRef"
-            },
-            "notEquals": {
-              "$ref": "#/$defs/jsonValue"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["ref", "contains"],
-          "properties": {
-            "ref": {
-              "$ref": "#/$defs/resultRef"
-            },
-            "contains": {
-              "$ref": "#/$defs/jsonValue"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["ref", "exists"],
-          "properties": {
-            "ref": {
-              "$ref": "#/$defs/resultRef"
-            },
-            "exists": {
-              "type": "boolean"
-            }
-          }
-        }
-      ]
-    },
-    "outputSpec": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["contract", "canonical"],
-      "properties": {
-        "contract": {
-          "$ref": "#/$defs/contractId"
-        },
-        "canonical": {
-          "type": "boolean"
-        },
-        "derivedFrom": {
-          "$ref": "#/$defs/outputName"
-        }
-      },
-      "allOf": [
-        {
-          "if": {
-            "properties": {
-              "canonical": {
-                "const": true
-              }
-            },
-            "required": ["canonical"]
-          },
-          "then": {
-            "not": {
-              "required": ["derivedFrom"]
-            }
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "canonical": {
-                "const": false
-              }
-            },
-            "required": ["canonical"]
-          },
-          "then": {
-            "required": ["derivedFrom"]
-          }
-        }
-      ]
-    },
-    "outputs": {
-      "description": "Shape only. The compiler enforces exactly one canonical output for a successful node; every other declared output must be derived.",
-      "type": "object",
-      "minProperties": 1,
-      "maxProperties": 16,
-      "additionalProperties": {
-        "$ref": "#/$defs/outputSpec"
-      },
-      "propertyNames": {
-        "$ref": "#/$defs/outputName"
-      }
-    },
-    "agentContext": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["scopes"],
-      "properties": {
-        "scopes": {
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": {
-            "enum": ["head", "base", "diff", "worktree"]
-          }
-        },
-        "results": {
-          "type": "array",
-          "uniqueItems": true,
-          "items": {
-            "$ref": "#/$defs/wholeResultRef"
-          }
-        }
-      }
-    },
-    "nodeMeta": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "type", "outputs"],
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/nodeId"
-        },
-        "type": {
-          "enum": ["agent", "reduce", "publish"]
-        },
-        "when": {
-          "$ref": "#/$defs/condition"
-        },
-        "outputs": {
-          "$ref": "#/$defs/outputs"
-        },
-        "timeoutSeconds": {
-          "type": "integer",
-          "minimum": 1
-        }
-      }
-    },
-    "agentPayload": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["agentName", "prompt", "modelRole"],
-      "properties": {
-        "agentName": {
-          "$ref": "#/$defs/resourceId"
-        },
-        "prompt": {
-          "$ref": "#/$defs/resourceId"
-        },
-        "modelRole": {
-          "enum": ["main", "subagent"]
-        },
-        "skills": {
-          "type": "array",
-          "uniqueItems": true,
-          "items": {
-            "$ref": "#/$defs/resourceId"
-          }
-        },
-        "context": {
-          "$ref": "#/$defs/agentContext"
-        },
-        "tools": {
-          "type": "array",
-          "minItems": 1,
-          "uniqueItems": true,
-          "items": {
-            "$ref": "#/$defs/tool"
-          }
-        }
-      }
-    },
-    "reducePayload": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["handler", "inputs"],
-      "properties": {
-        "handler": {
-          "$ref": "#/$defs/resourceId"
-        },
-        "inputs": {
-          "type": "object",
-          "minProperties": 1,
-          "additionalProperties": {
-            "$ref": "#/$defs/inputBinding"
-          }
-        }
-      }
-    },
-    "publishPayload": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["handler", "input"],
-      "properties": {
-        "handler": {
-          "$ref": "#/$defs/resourceId"
-        },
-        "input": {
-          "$ref": "#/$defs/resultRef"
-        }
-      }
-    }
-  }
+  "description": "Generated shape-only JSON Schema for the declarative workflow DSL. Runtime Zod validation is the source of truth; registry-aware semantics and compilation rules are documented in workflow-compilation.md."
 }
