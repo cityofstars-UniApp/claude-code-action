@@ -171,6 +171,13 @@ export interface WorkflowPlan {
 }
 
 function canonicalize(value: unknown, ancestors = new Set<object>()): unknown {
+  if (
+    value === undefined ||
+    typeof value === "function" ||
+    typeof value === "symbol"
+  ) {
+    throw new Error("Workflow plans must contain only JSON values");
+  }
   if (value === null || typeof value !== "object") {
     if (typeof value === "number" && !Number.isFinite(value)) {
       throw new Error("Workflow plans must contain only finite JSON numbers");
@@ -205,7 +212,11 @@ function canonicalize(value: unknown, ancestors = new Set<object>()): unknown {
 }
 
 export function canonicalWorkflowPlanJson(value: unknown): string {
-  return JSON.stringify(canonicalize(value));
+  const json = JSON.stringify(canonicalize(value));
+  if (typeof json !== "string") {
+    throw new Error("Workflow plans must serialize to a JSON string");
+  }
+  return json;
 }
 
 export function computeWorkflowPlanDigest(
