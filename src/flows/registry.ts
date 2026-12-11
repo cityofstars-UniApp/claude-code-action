@@ -546,6 +546,13 @@ export interface WorkflowLimitsRegistration {
   readonly maxContextBytes: number;
 }
 
+export interface WorkflowTimeoutLimitsRegistration {
+  readonly workflowSeconds: number;
+  readonly agentSeconds: number;
+  readonly reduceSeconds: number;
+  readonly publishSeconds: number;
+}
+
 export interface WorkflowRegistry {
   readonly workflows: readonly WorkflowRegistration[];
   readonly prompts: readonly WorkflowPromptRegistration[];
@@ -557,6 +564,7 @@ export interface WorkflowRegistry {
   readonly handlers: readonly WorkflowHandlerRegistration[];
   readonly publishers: readonly WorkflowPublisherRegistration[];
   readonly limits: WorkflowLimitsRegistration;
+  readonly timeouts: WorkflowTimeoutLimitsRegistration;
 }
 
 const REVIEW_SELECTION_CONTRACT_ID = "review-selection@1";
@@ -583,6 +591,14 @@ const WORKFLOW_LIMITS: WorkflowLimitsRegistration = Object.freeze({
   maxOutputsPerNode: 16,
   maxContextBytes: 2 * 1024 * 1024,
 });
+
+export const WORKFLOW_TIMEOUT_LIMITS: WorkflowTimeoutLimitsRegistration =
+  Object.freeze({
+    workflowSeconds: 3_600,
+    agentSeconds: 1_800,
+    reduceSeconds: 120,
+    publishSeconds: 120,
+  });
 
 export const WORKFLOW_REGISTRY: WorkflowRegistry = Object.freeze({
   workflows: workflowEntries<WorkflowRegistration>([
@@ -825,6 +841,7 @@ export const WORKFLOW_REGISTRY: WorkflowRegistry = Object.freeze({
       freshness: "pull-request-required",
     },
   ]),
+  timeouts: WORKFLOW_TIMEOUT_LIMITS,
   limits: WORKFLOW_LIMITS,
 });
 
@@ -882,8 +899,19 @@ export function validateWorkflowRegistry(
       );
     }
   }
-  if (registry.limits.maxNodes <= 0 || registry.limits.maxEdges <= 0) {
-    throw new FlowRegistryError("Workflow limits must be positive");
+  for (const [name, value] of Object.entries(registry.limits)) {
+    if (!Number.isSafeInteger(value) || value <= 0) {
+      throw new FlowRegistryError(
+        `Workflow limit ${name} must be a positive safe integer`,
+      );
+    }
+  }
+  for (const [name, value] of Object.entries(registry.timeouts)) {
+    if (!Number.isSafeInteger(value) || value <= 0) {
+      throw new FlowRegistryError(
+        `Workflow timeout limit ${name} must be a positive safe integer`,
+      );
+    }
   }
 }
 

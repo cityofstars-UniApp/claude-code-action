@@ -80,7 +80,9 @@ describe("workflow DSL shape", () => {
     expect(schema.$schema).toBe("https://json-schema.org/draft/2020-12/schema");
     expect(schema.$ref).toBe("#/$defs/DeclarativeAgentWorkflow");
     expect(schema.$defs).toBeObject();
-    expect(() => new Ajv2020({ strict: false }).compile(schema)).not.toThrow();
+    expect(() =>
+      new Ajv2020({ strict: true, strictRequired: false }).compile(schema),
+    ).not.toThrow();
   });
 
   test("rejects unknown fields and malformed payloads", () => {
@@ -130,6 +132,28 @@ describe("workflow DSL shape", () => {
     );
   });
 
+  test("reports duplicate node IDs as the primary structured schema issue", () => {
+    const duplicate = clone(loadFixture("comment"));
+    duplicate.nodes[1]!.meta.id = duplicate.nodes[0]!.meta.id;
+    const error = parseError(duplicate);
+    expect(error.code).toBe("WF_DUPLICATE_NODE_ID");
+    expect(error.issues[0]).toMatchObject({
+      code: "WF_DUPLICATE_NODE_ID",
+      path: ["nodes", 1, "meta", "id"],
+    });
+  });
+
+  test("rejects self-targeting nodeStatus as a self dependency", () => {
+    const self = clone(loadFixture("comment"));
+    self.nodes[1]!.meta.when = {
+      nodeStatus: { node: "publish-reply", equals: "succeeded" },
+    };
+    const error = parseError(self);
+    expect(error.code).toBe("WF_SELF_DEPENDENCY");
+    expect(error.issues.map(({ code }) => code)).toContain(
+      "WF_SELF_DEPENDENCY",
+    );
+  });
   test("checks condition status targets and AST shape", () => {
     const unknownStatus = clone(loadFixture("comment"));
     unknownStatus.nodes[1]!.meta.when = {

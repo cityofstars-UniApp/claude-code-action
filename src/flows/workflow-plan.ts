@@ -144,6 +144,10 @@ export interface WorkflowPlanLimits {
   readonly maxEdges: number;
   readonly maxOutputsPerNode: number;
   readonly maxContextBytes: number;
+  readonly workflowTimeoutSeconds: number;
+  readonly agentTimeoutSeconds: number;
+  readonly reduceTimeoutSeconds: number;
+  readonly publishTimeoutSeconds: number;
 }
 
 export interface WorkflowPlan {
@@ -185,12 +189,14 @@ function canonicalize(value: unknown, ancestors = new Set<object>()): unknown {
     if (prototype !== Object.prototype && prototype !== null) {
       throw new Error("Workflow plans must contain only plain JSON objects");
     }
-    const result: Record<string, unknown> = {};
+    const result = Object.create(null) as Record<string, unknown>;
     for (const key of Object.keys(value).sort()) {
-      result[key] = canonicalize(
-        (value as Record<string, unknown>)[key],
-        ancestors,
-      );
+      Object.defineProperty(result, key, {
+        value: canonicalize((value as Record<string, unknown>)[key], ancestors),
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
     }
     return result;
   } finally {
@@ -210,15 +216,56 @@ export function computeWorkflowPlanDigest(
     .digest("hex")}`;
 }
 
-export function deepFreezeWorkflowPlan<T>(value: T): T {
-  if (value === null || typeof value !== "object" || Object.isFrozen(value)) {
-    return value;
+export function deepFreezeWorkflowPlan<T>(
+  value: T,
+  seen = new Set<object>(),
+): T {
+  if (value === null || typeof value !== "object") return value;
+  if (seen.has(value)) return value;
+  seen.add(value);
+  for (const nested of Object.values(value as Record<string, unknown>)) {
+    deepFreezeWorkflowPlan(nested, seen);
   }
   Object.freeze(value);
-  for (const nested of Object.values(value as Record<string, unknown>)) {
-    deepFreezeWorkflowPlan(nested);
-  }
   return value;
+}
+
+function cloneFrozenJson<T>(value: T, seen = new Map<object, unknown>()): T {
+  if (value === null || typeof value !== "object") return value;
+  const existing = seen.get(value);
+  if (existing !== undefined) return existing as T;
+  if (Array.isArray(value)) {
+    const result: unknown[] = [];
+    seen.set(value, result);
+    for (const entry of value) result.push(cloneFrozenJson(entry, seen));
+    return Object.freeze(result) as T;
+  }
+  const result = Object.create(null) as Record<string, unknown>;
+  seen.set(value, result);
+  for (const key of Object.keys(value)) {
+    Object.defineProperty(result, key, {
+      value: cloneFrozenJson((value as Record<string, unknown>)[key], seen),
+      enumerable: true,
+      configurable: false,
+      writable: false,
+    });
+  }
+  return Object.freeze(result) as T;
+}
+
+export function freezeWorkflowPathTypes(
+  values: Readonly<Record<string, WorkflowPathType>>,
+): Readonly<Record<string, WorkflowPathType>> {
+  const result = Object.create(null) as Record<string, WorkflowPathType>;
+  for (const key of Object.keys(values).sort()) {
+    Object.defineProperty(result, key, {
+      value: values[key],
+      enumerable: true,
+      configurable: false,
+      writable: false,
+    });
+  }
+  return Object.freeze(result);
 }
 
 export function finalizeWorkflowPlan(
@@ -322,21 +369,21 @@ export function conditionFromDsl(
     return Object.freeze({
       operator: "equals" as const,
       ref: resolveReference(condition.ref),
-      value: condition.equals,
+      value: cloneFrozenJson(condition.equals),
     });
   }
   if ("notEquals" in condition) {
     return Object.freeze({
       operator: "notEquals" as const,
       ref: resolveReference(condition.ref),
-      value: condition.notEquals,
+      value: cloneFrozenJson(condition.notEquals),
     });
   }
   if ("contains" in condition) {
     return Object.freeze({
       operator: "contains" as const,
       ref: resolveReference(condition.ref),
-      value: condition.contains,
+      value: cloneFrozenJson(condition.contains),
     });
   }
   return Object.freeze({
