@@ -867,6 +867,35 @@ describe("review report compiler", () => {
     ).rejects.toMatchObject({ code: "TRANSFORM_INVARIANT_VIOLATION" });
   });
 
+  test("revalidates tampered line ranges against the immutable diff before compilation", async () => {
+    const normalized = normalize([
+      resolvedCandidate(
+        "correctness",
+        candidatesResult("correctness", [finding("correctness")]),
+      ),
+    ]);
+    const candidate = {
+      ...normalized.candidates[0]!,
+      lineEnd: 2_001,
+      candidateId: "",
+    };
+    candidate.candidateId = computeNormalizedCandidateId(candidate);
+    const tampered: NormalizedCandidatesResult = {
+      ...normalized,
+      candidates: [candidate],
+    };
+
+    await expect(
+      compileReviewReport(
+        compilerInput(
+          tampered,
+          judgeReport({ accepted: [acceptedFor(candidate)] }),
+        ),
+        transformContext(),
+      ),
+    ).rejects.toMatchObject({ code: "TRANSFORM_INVARIANT_VIOLATION" });
+  });
+
   test("compiles summary-only output without invoking any GitHub publication", async () => {
     const normalized = normalize([
       resolvedCandidate(
@@ -935,22 +964,37 @@ describe("review report compiler", () => {
     expect(JSON.stringify(thrown)).not.toContain(secret);
   });
 
-  test("keeps the v1 eight-finding contract unchanged", () => {
-    const items = Array.from({ length: 9 }, (_, index) =>
-      finding("correctness", {
-        line: index + 1,
-        lineEnd: index + 1,
-        title: `v1 finding ${index + 1}`,
-      }),
+  test("keeps the specialist Result MCP contract aligned at 20 findings", async () => {
+    const itemsFor = (count: number) =>
+      Array.from({ length: count }, (_, index) =>
+        finding("correctness", {
+          line: index + 1,
+          lineEnd: index + 1,
+          title: `contract finding ${index + 1}`,
+        }),
+      );
+    const context = {
+      role: "correctness" as const,
+      diffLineIndex: transformContext().diffLineIndex,
+    };
+    const twenty = await reviewCandidatesContract.validateResult(
+      [
+        { kind: "summary", summary: "contract summary" } as const,
+        ...itemsFor(MAX_REVIEW_CANDIDATES_PER_SPECIALIST),
+      ],
+      context,
     );
-    const result = reviewCandidatesContract.validateResult(
-      [{ kind: "summary", summary: "v1 summary" } as const, ...items],
-      {
-        role: "correctness",
-        diffLineIndex: transformContext().diffLineIndex,
-      },
+    expect(twenty).toMatchObject({ ok: true });
+    if (twenty.ok) expect(twenty.value.findings).toHaveLength(20);
+
+    const twentyOne = await reviewCandidatesContract.validateResult(
+      [
+        { kind: "summary", summary: "contract summary" } as const,
+        ...itemsFor(MAX_REVIEW_CANDIDATES_PER_SPECIALIST + 1),
+      ],
+      context,
     );
-    expect(result).toMatchObject({ ok: false, code: "limit-exceeded" });
+    expect(twentyOne).toMatchObject({ ok: false, code: "limit-exceeded" });
   });
 });
 

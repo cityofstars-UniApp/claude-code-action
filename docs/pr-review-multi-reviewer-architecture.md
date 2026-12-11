@@ -658,8 +658,8 @@ output: pr-review-report@1
 publish: github-pr-review
 
 budgets:
-  maxCandidatesPerSpecialist: 8
-  maxJudgeCandidates: 56
+  maxCandidatesPerSpecialist: 20
+  maxJudgeCandidates: 140
   maxToolCallsPerStage: 40
   stageTimeoutSeconds: 900
   totalTimeoutSeconds: 1800
