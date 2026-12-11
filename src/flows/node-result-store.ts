@@ -11,7 +11,7 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import { canonicalWorkflowPlanJson } from "./workflow-plan";
 import {
@@ -156,8 +156,8 @@ function now(): string {
   return new Date().toISOString();
 }
 
-function elapsedMs(startedAt: string): number {
-  return Math.max(0, Date.now() - Date.parse(startedAt));
+function elapsedMs(startedAt: string, finishedAt: string): number {
+  return Math.max(0, Date.parse(finishedAt) - Date.parse(startedAt));
 }
 
 function sha256(bytes: Buffer | string): string {
@@ -368,13 +368,13 @@ function executionDuration(
 function finishAttemptRecord(
   attempt: NodeAttemptRecord,
   input: FinishAttemptInput,
+  finishedAt: string,
 ): NodeAttemptRecord {
-  const finishedAt = now();
   return {
     ...attempt,
     status: input.status,
     finishedAt,
-    durationMs: input.durationMs ?? elapsedMs(attempt.startedAt),
+    durationMs: input.durationMs ?? elapsedMs(attempt.startedAt, finishedAt),
     exitCode: input.exitCode ?? null,
     signal: input.signal ?? null,
     errorCode: input.errorCode ?? null,
@@ -405,6 +405,13 @@ function outputRefs(
       ]),
     ),
   );
+}
+
+function registeredOutput(
+  meta: NodeMeta,
+  name: string,
+): NodeOutputRecord | undefined {
+  return Object.hasOwn(meta.outputs, name) ? meta.outputs[name] : undefined;
 }
 
 function canonicalOutputName(meta: NodeMeta): string {
@@ -444,6 +451,10 @@ export class NodeResultStore {
     this.workflowId = options.workflowId;
     this.workflowVersion = options.workflowVersion;
     this.#hooks = options.hooks;
+  }
+
+  private async assertNodeDirectory(nodeId: string): Promise<string> {
+    return await assertRealDirectory(this.nodeDirectory(nodeId));
   }
 
   nodeDirectory(nodeId: string): string {
@@ -540,7 +551,8 @@ export class NodeResultStore {
     }
   }
   async readMeta(nodeId: string): Promise<NodeMeta> {
-    const path = this.metaPath(nodeId);
+    const directory = await this.assertNodeDirectory(nodeId);
+    const path = join(directory, NODE_META_FILE_NAME);
     const bytes = await readRegularFile(path, NODE_META_MAX_BYTES);
     let value: unknown;
     try {
@@ -577,16 +589,7 @@ export class NodeResultStore {
     });
   }
 
-  async skip(
-    nodeId: string,
-    activation: NodeActivation = {
-      evaluated: true,
-      result: false,
-      evaluatedAt: now(),
-      reason: "when",
-      conditionDigest: null,
-    },
-  ): Promise<NodeMeta> {
+  async skip(nodeId: string, activation?: NodeActivation): Promise<NodeMeta> {
     const meta = await this.readMeta(nodeId);
     if (meta.status !== "pending")
       storeError(
@@ -594,14 +597,24 @@ export class NodeResultStore {
         "Only pending nodes can be skipped",
       );
     const finishedAt = now();
+    const resolvedActivation = activation ?? {
+      evaluated: true,
+      result: false,
+      evaluatedAt: finishedAt,
+      reason: "when",
+      conditionDigest: null,
+    };
     return await this.writeMeta(nodeId, {
       ...meta,
       status: "skipped",
-      activation,
+      activation: resolvedActivation,
       readyAt: null,
       startedAt: null,
       finishedAt,
-      timing: { totalMs: elapsedMs(meta.enteredAt), executionMs: null },
+      timing: {
+        totalMs: elapsedMs(meta.enteredAt, finishedAt),
+        executionMs: null,
+      },
       outputs: {},
       error: null,
       currentAttempt: 0,
@@ -669,8 +682,10 @@ export class NodeResultStore {
       currentAttempt: attempt.index,
       attempts: [...meta.attempts, attempt],
     };
-    if (retrying)
+    if (retrying) {
+      await this.assertNodeDirectory(nodeId);
       await chmod(this.metaPath(nodeId), NODE_META_MODE).catch(() => {});
+    }
     return await this.writeMeta(nodeId, next);
   }
 
@@ -689,6 +704,7 @@ export class NodeResultStore {
         "STORE_ATTEMPT_INVALID",
         "Nodes with attempts must use beginAttempt(kind=retry)",
       );
+    await this.assertNodeDirectory(nodeId);
     await chmod(this.metaPath(nodeId), NODE_META_MODE).catch(() => {});
     return await this.writeMeta(nodeId, {
       ...meta,
@@ -731,6 +747,7 @@ export class NodeResultStore {
       ...attempt,
       resumeCount: attempt.resumeCount + 1,
     };
+    await this.assertNodeDirectory(nodeId);
     return await this.writeMeta(nodeId, { ...meta, attempts });
   }
 
@@ -750,11 +767,17 @@ export class NodeResultStore {
         "STORE_ATTEMPT_INVALID",
         "A running attempt is required to finish",
       );
-    const attempts = [...meta.attempts];
-    attempts[attempts.length - 1] = finishAttemptRecord(attempt, input);
-    if (input.status === "succeeded")
-      return await this.writeMeta(nodeId, { ...meta, attempts });
     const finishedAt = now();
+    const attempts = [...meta.attempts];
+    attempts[attempts.length - 1] = finishAttemptRecord(
+      attempt,
+      input,
+      finishedAt,
+    );
+    if (input.status === "succeeded") {
+      await this.assertNodeDirectory(nodeId);
+      return await this.writeMeta(nodeId, { ...meta, attempts });
+    }
     const error =
       input.error ??
       ({
@@ -767,12 +790,13 @@ export class NodeResultStore {
         retryable: input.status === "failed",
         issues: [],
       } satisfies NodeErrorRecord);
+    await this.assertNodeDirectory(nodeId);
     return await this.writeMeta(nodeId, {
       ...meta,
       status: input.status,
       finishedAt,
       timing: {
-        totalMs: elapsedMs(meta.enteredAt),
+        totalMs: elapsedMs(meta.enteredAt, finishedAt),
         executionMs: executionDuration(attempts),
       },
       outputs: {},
@@ -793,25 +817,30 @@ export class NodeResultStore {
         "STORE_TRANSITION_INVALID",
         "Only pending, ready or running nodes can fail",
       );
+    const finishedAt = now();
     const attempts = [...meta.attempts];
     if (meta.status === "running") {
       const current = attempts.at(-1);
       if (current?.status === "running")
-        attempts[attempts.length - 1] = finishAttemptRecord(current, {
-          status: "failed",
-          errorCode: input.error.code,
-          ...(input.durationMs === undefined
-            ? {}
-            : { durationMs: input.durationMs }),
-        });
+        attempts[attempts.length - 1] = finishAttemptRecord(
+          current,
+          {
+            status: "failed",
+            errorCode: input.error.code,
+            ...(input.durationMs === undefined
+              ? {}
+              : { durationMs: input.durationMs }),
+          },
+          finishedAt,
+        );
     }
-    const finishedAt = now();
+    await this.assertNodeDirectory(nodeId);
     return await this.writeMeta(nodeId, {
       ...meta,
       status: "failed",
       finishedAt,
       timing: {
-        totalMs: elapsedMs(meta.enteredAt),
+        totalMs: elapsedMs(meta.enteredAt, finishedAt),
         executionMs: executionDuration(attempts),
       },
       outputs: {},
@@ -832,25 +861,41 @@ export class NodeResultStore {
         "STORE_TRANSITION_INVALID",
         "Only pending, ready or running nodes can be cancelled",
       );
+    const finishedAt = now();
     const attempts = [...meta.attempts];
     if (meta.status === "running") {
       const current = attempts.at(-1);
       if (current?.status === "running")
-        attempts[attempts.length - 1] = finishAttemptRecord(current, {
-          status: "cancelled",
-          errorCode: input.error.code,
-          ...(input.durationMs === undefined
-            ? {}
-            : { durationMs: input.durationMs }),
-        });
+        attempts[attempts.length - 1] = finishAttemptRecord(
+          current,
+          {
+            status: "cancelled",
+            errorCode: input.error.code,
+            ...(input.durationMs === undefined
+              ? {}
+              : { durationMs: input.durationMs }),
+          },
+          finishedAt,
+        );
     }
-    const finishedAt = now();
+    const activation =
+      meta.status === "pending"
+        ? {
+            evaluated: false,
+            result: null,
+            evaluatedAt: null,
+            reason: "cancelled-before-evaluation",
+            conditionDigest: null,
+          }
+        : meta.activation;
+    await this.assertNodeDirectory(nodeId);
     return await this.writeMeta(nodeId, {
       ...meta,
       status: "cancelled",
+      activation,
       finishedAt,
       timing: {
-        totalMs: elapsedMs(meta.enteredAt),
+        totalMs: elapsedMs(meta.enteredAt, finishedAt),
         executionMs: executionDuration(attempts),
       },
       outputs: {},
@@ -948,25 +993,29 @@ export class NodeResultStore {
         },
       ]),
     );
+    const finishedAt = now();
     const attempts = [...meta.attempts];
     attempts[attempts.length - 1] =
       attempt.status === "succeeded"
         ? attempt
-        : finishAttemptRecord(attempt, {
-            status: "succeeded",
-            ...(input.durationMs === undefined
-              ? {}
-              : { durationMs: input.durationMs }),
-          });
-    const finishedAt = now();
+        : finishAttemptRecord(
+            attempt,
+            {
+              status: "succeeded",
+              ...(input.durationMs === undefined
+                ? {}
+                : { durationMs: input.durationMs }),
+            },
+            finishedAt,
+          );
     const parsed = parseNodeMeta({
       ...meta,
       revision: meta.revision + 1,
       status: "succeeded",
       finishedAt,
-      updatedAt: now(),
+      updatedAt: finishedAt,
       timing: {
-        totalMs: elapsedMs(meta.enteredAt),
+        totalMs: elapsedMs(meta.enteredAt, finishedAt),
         executionMs: executionDuration(attempts),
       },
       outputs: records,
@@ -982,6 +1031,7 @@ export class NodeResultStore {
     let metaCommitted = false;
     try {
       for (const output of serialized) {
+        await this.assertNodeDirectory(nodeId);
         const destination = this.outputPath(nodeId, output.name);
         try {
           await lstat(destination);
@@ -1005,6 +1055,7 @@ export class NodeResultStore {
         );
         staged.push({ temporary, destination });
       }
+      await this.assertNodeDirectory(nodeId);
       metaTemporary = await stageTemporaryFile(
         this.metaPath(nodeId),
         metaBytes,
@@ -1066,9 +1117,9 @@ export class NodeResultStore {
       const canonical = outputs[canonicalName]!;
       const readOutput = async <R = unknown>(name: string): Promise<R> => {
         safeOutputName(name);
-        const output = meta.outputs[name];
-        if (output === undefined)
+        if (registeredOutput(meta, name) === undefined)
           storeError("META_OUTPUT_MISSING", `Output ${name} is not registered`);
+        await this.assertNodeDirectory(nodeId);
         const bytes = await readRegularFile(
           this.outputPath(nodeId, name),
           NODE_OUTPUT_MAX_BYTES,
@@ -1120,7 +1171,7 @@ export class NodeResultStore {
   }
 
   private async cleanupBusinessOutputFiles(nodeId: string): Promise<void> {
-    const directory = this.nodeDirectory(nodeId);
+    const directory = await this.assertNodeDirectory(nodeId);
     const entries = await readdir(directory, { withFileTypes: true });
     for (const entry of entries) {
       if (entry.name === NODE_META_FILE_NAME) continue;
@@ -1131,6 +1182,7 @@ export class NodeResultStore {
           "STORE_OUTPUT_INVALID",
           "A business output path is a directory",
         );
+      await this.assertNodeDirectory(nodeId);
       await unlink(path);
     }
   }
@@ -1178,6 +1230,16 @@ export async function verifyNodeOutputs(
 ): Promise<Readonly<Record<string, NodeOutputRef<unknown>>>> {
   const canonicalMeta = parseNodeMeta(meta);
   const directory = await assertRealDirectory(nodeDirectory);
+  const directoryNodeId = basename(directory);
+  const sameNodeIdentity =
+    process.platform === "win32"
+      ? directoryNodeId.toLowerCase() === canonicalMeta.nodeId.toLowerCase()
+      : directoryNodeId === canonicalMeta.nodeId;
+  if (!sameNodeIdentity)
+    storeError(
+      "STORE_PATH_INVALID",
+      "Node directory basename does not match meta.nodeId",
+    );
   const metaPath = join(directory, NODE_META_FILE_NAME);
   const metaBytes = await readRegularFile(metaPath, NODE_META_MAX_BYTES);
   let onDiskMeta: unknown;
@@ -1205,14 +1267,17 @@ export async function verifyNodeOutputs(
     ...Object.keys(diskMeta.outputs),
     ...Object.keys(canonicalMeta.outputs),
   ])) {
-    const diskOutput = diskMeta.outputs[name];
-    const suppliedOutput = canonicalMeta.outputs[name];
-    if (diskOutput === undefined || suppliedOutput === undefined) {
+    if (
+      !Object.hasOwn(diskMeta.outputs, name) ||
+      !Object.hasOwn(canonicalMeta.outputs, name)
+    ) {
       storeError(
         "META_OUTPUT_MISSING",
         `Supplied meta output ${name} is not on disk`,
       );
     }
+    const diskOutput = diskMeta.outputs[name]!;
+    const suppliedOutput = canonicalMeta.outputs[name]!;
     if (diskOutput.bytes !== suppliedOutput.bytes) {
       storeError(
         "META_OUTPUT_BYTES_MISMATCH",
@@ -1235,13 +1300,25 @@ export async function verifyNodeOutputs(
       "Supplied meta does not match on-disk meta.json",
     );
   }
-  if (
-    canonicalMeta.status !== "succeeded" &&
-    Object.keys(canonicalMeta.outputs).length === 0
-  ) {
-    const entries = await readdir(directory);
+  const directoryEntries = await readdir(directory);
+  if (canonicalMeta.status === "succeeded") {
+    const registeredFiles = new Set(
+      Object.keys(canonicalMeta.outputs).map((name) => `${name}.json`),
+    );
+    const unregistered = directoryEntries.find(
+      (name) =>
+        name !== NODE_META_FILE_NAME &&
+        name.endsWith(".json") &&
+        !registeredFiles.has(name),
+    );
+    if (unregistered !== undefined)
+      storeError(
+        "META_NONTERMINAL_RESIDUAL",
+        `Succeeded node contains unregistered business output ${unregistered}`,
+      );
+  } else if (Object.keys(canonicalMeta.outputs).length === 0) {
     if (
-      entries.some(
+      directoryEntries.some(
         (name) => name !== NODE_META_FILE_NAME && name.endsWith(".json"),
       )
     )

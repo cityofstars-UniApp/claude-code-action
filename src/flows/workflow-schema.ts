@@ -450,8 +450,7 @@ function validateOutputs(node: WorkflowNode, context: z.RefinementCtx): void {
       seen.add(currentName);
       const parentName = current.derivedFrom;
       if (parentName === undefined) break;
-      const parent = node.meta.outputs[parentName];
-      if (parent === undefined) {
+      if (!Object.hasOwn(node.meta.outputs, parentName)) {
         addIssue(
           context,
           "WF_DERIVED_OUTPUT_INVALID",
@@ -460,6 +459,7 @@ function validateOutputs(node: WorkflowNode, context: z.RefinementCtx): void {
         );
         break;
       }
+      const parent = node.meta.outputs[parentName]!;
       currentName = parentName;
       current = parent;
     }

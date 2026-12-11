@@ -22,7 +22,7 @@ import {
   verifyNodeOutputs,
   type NodeResultStoreHooks,
 } from "../src/flows/node-result-store";
-import type { NodeErrorRecord } from "../src/flows/node-meta";
+import type { NodeErrorRecord, NodeMeta } from "../src/flows/node-meta";
 
 const roots: string[] = [];
 
@@ -49,13 +49,15 @@ function makeStore(hooks?: NodeResultStoreHooks): {
   };
 }
 
-const activation = {
-  evaluated: true as const,
-  result: true as const,
-  evaluatedAt: "2026-12-11T02:00:00.000Z",
-  reason: "always" as const,
-  conditionDigest: null,
-};
+function makeActivation() {
+  return {
+    evaluated: true as const,
+    result: true as const,
+    evaluatedAt: new Date().toISOString(),
+    reason: "always" as const,
+    conditionDigest: null,
+  };
+}
 
 const errorRecord: NodeErrorRecord = {
   code: "NODE_FAILED",
@@ -65,12 +67,18 @@ const errorRecord: NodeErrorRecord = {
   issues: [],
 };
 
+function expectConsistentTerminalTiming(meta: NodeMeta): void {
+  expect(meta.finishedAt).not.toBeNull();
+  expect(meta.timing.totalMs).toBe(
+    Math.max(0, Date.parse(meta.finishedAt!) - Date.parse(meta.enteredAt)),
+  );
+}
 async function readyStore(
   store: NodeResultStore,
   nodeId = "router",
 ): Promise<void> {
   await store.createNode({ nodeId, nodeType: "agent" });
-  await store.markReady(nodeId, activation);
+  await store.markReady(nodeId, makeActivation());
   await store.beginAttempt(nodeId, { kind: "initial", backend: "codex" });
 }
 
@@ -110,7 +118,7 @@ describe("NodeResultStore lifecycle", () => {
     expect(pending.outputs).toEqual({});
     expect(pending.currentAttempt).toBe(0);
 
-    const ready = await store.markReady("router", activation);
+    const ready = await store.markReady("router", makeActivation());
     expect(ready.status).toBe("ready");
     expect(ready.revision).toBe(2);
 
@@ -188,6 +196,40 @@ describe("NodeResultStore lifecycle", () => {
     expect(cancelled.status).toBe("cancelled");
   });
 
+  test("derives each terminal totalMs from its persisted finishedAt", async () => {
+    const { store } = makeStore();
+
+    await store.createNode({ nodeId: "skip-timing", nodeType: "agent" });
+    expectConsistentTerminalTiming(await store.skip("skip-timing"));
+
+    await store.createNode({ nodeId: "fail-timing", nodeType: "agent" });
+    await store.markReady("fail-timing", makeActivation());
+    expectConsistentTerminalTiming(
+      await store.fail("fail-timing", { error: errorRecord }),
+    );
+
+    await store.createNode({ nodeId: "cancel-timing", nodeType: "agent" });
+    await store.markReady("cancel-timing", makeActivation());
+    expectConsistentTerminalTiming(
+      await store.cancel("cancel-timing", {
+        error: { ...errorRecord, code: "NODE_CANCELLED", retryable: false },
+      }),
+    );
+
+    await readyStore(store, "finish-timing");
+    const finishedAttempt = await store.finishAttempt("finish-timing", {
+      status: "failed",
+    });
+    expectConsistentTerminalTiming(finishedAttempt);
+    expect(finishedAttempt.attempts[0]!.finishedAt).toBe(
+      finishedAttempt.finishedAt,
+    );
+
+    await succeededStore(store, "success-timing");
+    const succeeded = await store.readMeta("success-timing");
+    expectConsistentTerminalTiming(succeeded);
+    expect(succeeded.attempts[0]!.finishedAt).toBe(succeeded.finishedAt);
+  });
   test("retry creates a new attempt while resume reuses the current attempt", async () => {
     const { store } = makeStore();
     await readyStore(store);
@@ -223,7 +265,7 @@ describe("NodeResultStore lifecycle", () => {
         backend: "codex",
       }),
     ).rejects.toThrow("prepareRetry");
-    await store.prepareRetry("pending-failure", activation);
+    await store.prepareRetry("pending-failure", makeActivation());
     const pendingRecovered = await store.beginAttempt("pending-failure", {
       kind: "initial",
       backend: "codex",
@@ -232,21 +274,43 @@ describe("NodeResultStore lifecycle", () => {
     expect(pendingRecovered.attempts[0]!.kind).toBe("initial");
 
     await store.createNode({ nodeId: "ready-failure", nodeType: "agent" });
-    await store.markReady("ready-failure", activation);
+    const readyFailureActivation = makeActivation();
+    await store.markReady("ready-failure", readyFailureActivation);
     await store.fail("ready-failure", { error: errorRecord });
-    await store.prepareRetry("ready-failure", activation);
+    await store.prepareRetry("ready-failure", makeActivation());
     const readyRecovered = await store.beginAttempt("ready-failure", {
       kind: "initial",
       backend: "codex",
     });
     expect(readyRecovered.currentAttempt).toBe(1);
 
-    await store.createNode({ nodeId: "pre-attempt-cancel", nodeType: "agent" });
-    await store.markReady("pre-attempt-cancel", activation);
-    await store.cancel("pre-attempt-cancel", {
+    await store.createNode({ nodeId: "pending-cancel", nodeType: "agent" });
+    const pendingCancelled = await store.cancel("pending-cancel", {
       error: { ...errorRecord, code: "NODE_CANCELLED", retryable: false },
     });
-    await store.prepareRetry("pre-attempt-cancel", activation);
+    expect(pendingCancelled.activation).toEqual({
+      evaluated: false,
+      result: null,
+      evaluatedAt: null,
+      reason: "cancelled-before-evaluation",
+      conditionDigest: null,
+    });
+    await store.prepareRetry("pending-cancel", makeActivation());
+    const pendingCancelRecovered = await store.beginAttempt("pending-cancel", {
+      kind: "initial",
+      backend: "codex",
+    });
+    expect(pendingCancelRecovered.currentAttempt).toBe(1);
+    expect(pendingCancelRecovered.attempts[0]!.kind).toBe("initial");
+
+    await store.createNode({ nodeId: "pre-attempt-cancel", nodeType: "agent" });
+    const readyCancellationActivation = makeActivation();
+    await store.markReady("pre-attempt-cancel", readyCancellationActivation);
+    const readyCancelled = await store.cancel("pre-attempt-cancel", {
+      error: { ...errorRecord, code: "NODE_CANCELLED", retryable: false },
+    });
+    expect(readyCancelled.activation).toEqual(readyCancellationActivation);
+    await store.prepareRetry("pre-attempt-cancel", makeActivation());
     const cancelRecovered = await store.beginAttempt("pre-attempt-cancel", {
       kind: "initial",
       backend: "codex",
@@ -277,7 +341,7 @@ describe("NodeResultStore lifecycle", () => {
   test("rejects ready-to-skipped transitions", async () => {
     const { store } = makeStore();
     await store.createNode({ nodeId: "ready-skip", nodeType: "agent" });
-    await store.markReady("ready-skip", activation);
+    await store.markReady("ready-skip", makeActivation());
     await expect(store.skip("ready-skip")).rejects.toThrow(
       "Only pending nodes",
     );
@@ -459,6 +523,37 @@ describe("NodeResultStore outputs and integrity", () => {
       store.createNode({ nodeId: "router", nodeType: "agent" }),
     ).rejects.toMatchObject({ code: "STORE_PATH_INVALID" });
   });
+  test.skipIf(process.platform === "win32")(
+    "rechecks replaced node directories before reads and retry cleanup",
+    async () => {
+      const { root, store } = makeStore();
+      await readyStore(store);
+      await store.fail("router", { error: errorRecord });
+      const directory = store.nodeDirectory("router");
+      const outside = join(root, "outside-node");
+      mkdirSync(outside);
+      writeFileSync(
+        join(outside, "meta.json"),
+        readFileSync(store.metaPath("router")),
+      );
+      writeFileSync(join(outside, "sentinel.json"), "{}", "utf8");
+
+      chmodSync(store.metaPath("router"), NODE_META_MODE);
+      rmSync(directory, { recursive: true, force: true });
+      symlinkSync(outside, directory, "dir");
+
+      await expect(store.readResult("router")).rejects.toMatchObject({
+        code: "STORE_PATH_INVALID",
+      });
+      await expect(
+        store.beginAttempt("router", { kind: "retry", backend: "codex" }),
+      ).rejects.toMatchObject({
+        code: "STORE_PATH_INVALID",
+      });
+      expect(existsSync(join(outside, "meta.json"))).toBe(true);
+      expect(existsSync(join(outside, "sentinel.json"))).toBe(true);
+    },
+  );
   test("writes canonical and derived sibling JSON files with verified digests", async () => {
     const { store } = makeStore();
     await succeededStore(store);
@@ -474,6 +569,63 @@ describe("NodeResultStore outputs and integrity", () => {
     );
   });
 
+  test("does not resolve unregistered output names through Object.prototype", async () => {
+    const { store } = makeStore();
+    await succeededStore(store);
+    writeFileSync(
+      join(store.nodeDirectory("router"), "constructor.json"),
+      JSON.stringify({ inherited: true }),
+      "utf8",
+    );
+
+    const result = await store.readResult("router");
+    expect(result.status).toBe("succeeded");
+    if (result.status === "succeeded") {
+      await expect(result.readOutput("constructor")).rejects.toMatchObject({
+        code: "META_OUTPUT_MISSING",
+      });
+    }
+  });
+
+  test("rejects extra unregistered JSON outputs for succeeded nodes", async () => {
+    const { store } = makeStore();
+    await succeededStore(store);
+    writeFileSync(
+      join(store.nodeDirectory("router"), "stray.json"),
+      JSON.stringify({ stray: true }),
+      "utf8",
+    );
+
+    await expect(store.verifyNodeOutputs("router")).rejects.toMatchObject({
+      code: "META_NONTERMINAL_RESIDUAL",
+    });
+  });
+
+  test("binds output verification to the supplied meta node identity", async () => {
+    const { store } = makeStore();
+    await succeededStore(store);
+    const meta = await store.readMeta("router");
+    const otherDirectory = store.nodeDirectory("other");
+    mkdirSync(otherDirectory);
+    writeFileSync(
+      join(otherDirectory, "meta.json"),
+      readFileSync(store.metaPath("router")),
+    );
+    for (const name of ["selection", "summary"]) {
+      writeFileSync(
+        join(otherDirectory, `${name}.json`),
+        readFileSync(store.outputPath("router", name)),
+      );
+      chmodSync(join(otherDirectory, `${name}.json`), NODE_TERMINAL_MODE);
+    }
+    chmodSync(join(otherDirectory, "meta.json"), NODE_TERMINAL_MODE);
+
+    await expect(verifyNodeOutputs(meta, otherDirectory)).rejects.toMatchObject(
+      {
+        code: "STORE_PATH_INVALID",
+      },
+    );
+  });
   test("ordinary ResultStore reads do not recompute output digests", async () => {
     const { store } = makeStore();
     await succeededStore(store);

@@ -181,14 +181,14 @@ function contractForOutput(
   outputName: string,
   path: readonly (string | number)[],
 ): WorkflowContractRegistration {
-  const output = node.meta.outputs[outputName];
-  if (output === undefined) {
+  if (!Object.hasOwn(node.meta.outputs, outputName)) {
     fail(
       "WF_UNKNOWN_OUTPUT",
       ["nodes", node.meta.id, "outputs", outputName],
       `Node ${node.meta.id} does not declare output ${outputName}`,
     );
   }
+  const output = node.meta.outputs[outputName]!;
   const contract = state.contracts.get(output.contract);
   if (contract === undefined) {
     fail(
