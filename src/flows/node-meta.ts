@@ -205,7 +205,7 @@ export const attemptRecordSchema = z
     finishedAt: nullableDateTimeSchema,
     backend: z.enum(["codex", "claude", "codebuddy"]).nullable(),
     sessionId: z.string().max(256).nullable(),
-    resumeCount: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    resumeCount: z.number().int().min(0).max(1),
     durationMs: nonNegativeSafeIntegerSchema().nullable(),
     exitCode: z.number().int().nullable(),
     signal: z.string().max(64).nullable(),
@@ -377,9 +377,9 @@ function derivedOutputError(
     seen.add(currentName);
     const parentName = current.derivedFrom;
     if (parentName === undefined) return `derived output ${name} has no parent`;
-    const parent = outputs[parentName];
-    if (parent === undefined)
+    if (!Object.hasOwn(outputs, parentName))
       return `derived output ${name} references unknown output ${parentName}`;
+    const parent = outputs[parentName]!;
     currentName = parentName;
     current = parent;
   }
@@ -472,7 +472,8 @@ function validateNodeMetaSemantics(
     (meta.activation.evaluated ||
       meta.activation.result !== null ||
       meta.activation.evaluatedAt !== null ||
-      meta.activation.reason !== null)
+      meta.activation.reason !== null ||
+      meta.activation.conditionDigest !== null)
   ) {
     addMetaIssue(
       context,
@@ -507,6 +508,27 @@ function validateNodeMetaSemantics(
       "skipped nodes require when=false",
     );
   }
+  if (meta.status === "cancelled") {
+    const cancelledBeforeEvaluation =
+      meta.readyAt === null &&
+      !meta.activation.evaluated &&
+      meta.activation.result === null &&
+      meta.activation.evaluatedAt === null &&
+      meta.activation.reason === "cancelled-before-evaluation" &&
+      meta.activation.conditionDigest === null;
+    const cancelledAfterActivation =
+      meta.readyAt !== null &&
+      meta.activation.evaluated &&
+      meta.activation.result === true;
+    if (!cancelledBeforeEvaluation && !cancelledAfterActivation) {
+      addMetaIssue(
+        context,
+        "META_STATUS_TIMING_INVALID",
+        ["activation"],
+        "cancelled nodes require either pending-cancellation activation or an actual activation",
+      );
+    }
+  }
   if (
     meta.status === "succeeded" &&
     canonical.length === 1 &&
@@ -525,6 +547,11 @@ function validateNodeMetaSemantics(
   const startedMs = meta.startedAt === null ? null : Date.parse(meta.startedAt);
   const finishedMs =
     meta.finishedAt === null ? null : Date.parse(meta.finishedAt);
+  const activationEvaluatedMs =
+    meta.activation.evaluatedAt === null
+      ? null
+      : Date.parse(meta.activation.evaluatedAt);
+  const updatedMs = Date.parse(meta.updatedAt);
   if (readyMs !== null && readyMs < enteredMs) {
     addMetaIssue(
       context,
@@ -553,16 +580,83 @@ function validateNodeMetaSemantics(
       "finishedAt must follow enteredAt, readyAt and startedAt",
     );
   }
+  if (activationEvaluatedMs !== null && activationEvaluatedMs < enteredMs) {
+    addMetaIssue(
+      context,
+      "META_STATUS_TIMING_INVALID",
+      ["activation", "evaluatedAt"],
+      "activation evaluatedAt must not precede enteredAt",
+    );
+  }
+  if (
+    activationEvaluatedMs !== null &&
+    readyMs !== null &&
+    activationEvaluatedMs > readyMs
+  ) {
+    addMetaIssue(
+      context,
+      "META_STATUS_TIMING_INVALID",
+      ["activation", "evaluatedAt"],
+      "activation evaluatedAt must not follow readyAt",
+    );
+  }
   for (const [index, attempt] of meta.attempts.entries()) {
-    if (
-      attempt.finishedAt !== null &&
-      Date.parse(attempt.finishedAt) < Date.parse(attempt.startedAt)
-    ) {
+    const attemptStartedMs = Date.parse(attempt.startedAt);
+    const attemptFinishedMs =
+      attempt.finishedAt === null ? null : Date.parse(attempt.finishedAt);
+    if (attemptStartedMs < enteredMs) {
+      addMetaIssue(
+        context,
+        "META_ATTEMPT_INVALID",
+        ["attempts", index, "startedAt"],
+        "attempt startedAt must not precede enteredAt",
+      );
+    }
+    if (attemptFinishedMs !== null && attemptFinishedMs < attemptStartedMs) {
       addMetaIssue(
         context,
         "META_ATTEMPT_INVALID",
         ["attempts", index, "finishedAt"],
         "attempt finishedAt must not precede startedAt",
+      );
+    }
+    const previous = meta.attempts[index - 1];
+    if (previous !== undefined) {
+      if (previous.finishedAt === null) {
+        addMetaIssue(
+          context,
+          "META_ATTEMPT_INVALID",
+          ["attempts", index, "startedAt"],
+          "an attempt cannot start before the previous attempt finishes",
+        );
+      } else if (attemptStartedMs < Date.parse(previous.finishedAt)) {
+        addMetaIssue(
+          context,
+          "META_ATTEMPT_INVALID",
+          ["attempts", index, "startedAt"],
+          "attempt startedAt must not precede the previous attempt finishedAt",
+        );
+      }
+    }
+  }
+  if (finishedMs !== null) {
+    const latestAttemptFinishedMs = meta.attempts.reduce<number | null>(
+      (latest, attempt) => {
+        if (attempt.finishedAt === null) return latest;
+        const attemptMs = Date.parse(attempt.finishedAt);
+        return latest === null ? attemptMs : Math.max(latest, attemptMs);
+      },
+      null,
+    );
+    if (
+      latestAttemptFinishedMs !== null &&
+      finishedMs < latestAttemptFinishedMs
+    ) {
+      addMetaIssue(
+        context,
+        "META_STATUS_TIMING_INVALID",
+        ["finishedAt"],
+        "finishedAt must not precede the latest attempt finishedAt",
       );
     }
   }
@@ -639,6 +733,18 @@ function validateNodeMetaSemantics(
     (attempt) => attempt.status !== "running",
   );
   if (
+    (meta.status === "failed" || meta.status === "cancelled") &&
+    meta.attempts.length === 0 &&
+    meta.timing.executionMs !== null
+  ) {
+    addMetaIssue(
+      context,
+      "META_STATUS_TIMING_INVALID",
+      ["timing", "executionMs"],
+      "zero-attempt failed or cancelled nodes require executionMs=null",
+    );
+  }
+  if (
     (meta.status === "succeeded" ||
       meta.status === "failed" ||
       meta.status === "cancelled") &&
@@ -695,25 +801,58 @@ function validateNodeMetaSemantics(
       );
     }
   }
-  if (meta.status === "succeeded" && meta.timing.executionMs === null) {
+  const terminal =
+    meta.status === "succeeded" ||
+    meta.status === "failed" ||
+    meta.status === "skipped" ||
+    meta.status === "cancelled";
+  if (terminal && meta.timing.totalMs === null) {
     addMetaIssue(
       context,
       "META_STATUS_TIMING_INVALID",
-      ["timing", "executionMs"],
-      "succeeded nodes require executionMs",
+      ["timing", "totalMs"],
+      "terminal nodes require totalMs",
     );
+  } else if (terminal && finishedMs !== null) {
+    const expectedTotalMs = Math.max(0, finishedMs - enteredMs);
+    if (meta.timing.totalMs !== expectedTotalMs) {
+      addMetaIssue(
+        context,
+        "META_STATUS_TIMING_INVALID",
+        ["timing", "totalMs"],
+        "totalMs must equal finishedAt minus enteredAt",
+      );
+    }
   }
   if (
-    !active &&
-    meta.error !== null &&
     meta.status !== "failed" &&
-    meta.status !== "cancelled"
+    meta.status !== "cancelled" &&
+    meta.error !== null
   ) {
     addMetaIssue(
       context,
       "META_STATUS_TIMING_INVALID",
       ["error"],
-      "terminal status cannot carry an error",
+      "only failed or cancelled statuses may carry an error",
+    );
+  }
+  const latestLifecycleMs = Math.max(
+    enteredMs,
+    readyMs ?? enteredMs,
+    startedMs ?? enteredMs,
+    finishedMs ?? enteredMs,
+    activationEvaluatedMs ?? enteredMs,
+    ...meta.attempts.flatMap((attempt) => [
+      Date.parse(attempt.startedAt),
+      attempt.finishedAt === null ? enteredMs : Date.parse(attempt.finishedAt),
+    ]),
+  );
+  if (updatedMs < latestLifecycleMs) {
+    addMetaIssue(
+      context,
+      "META_STATUS_TIMING_INVALID",
+      ["updatedAt"],
+      "updatedAt must not precede the latest lifecycle or attempt timestamp",
     );
   }
 }

@@ -60,7 +60,7 @@ function succeededMeta(): Record<string, unknown> {
     startedAt: timestamp,
     finishedAt: timestamp,
     updatedAt: timestamp,
-    timing: { totalMs: 1, executionMs: 1 },
+    timing: { totalMs: 0, executionMs: 1 },
     outputs: {
       selection: {
         contract: "review-selection@1",
@@ -91,7 +91,7 @@ function skippedMeta(): Record<string, unknown> {
     readyAt: null,
     startedAt: null,
     finishedAt: timestamp,
-    timing: { totalMs: 1, executionMs: null },
+    timing: { totalMs: 0, executionMs: null },
     outputs: {},
     currentAttempt: 0,
     attempts: [],
@@ -128,6 +128,10 @@ function parseError(value: unknown): NodeMetaError {
     return error as NodeMetaError;
   }
   throw new Error("Expected node meta parsing to fail");
+}
+
+function errorCodes(value: unknown): string[] {
+  return parseError(value).issues.map(({ code }) => code);
 }
 
 describe("NodeMeta shape and semantics", () => {
@@ -333,6 +337,145 @@ describe("NodeMeta shape and semantics", () => {
     expect(
       parseError(runningInFailed).issues.map(({ code }) => code),
     ).toContain("META_ATTEMPT_INVALID");
+  });
+  test("rejects malformed status, timing, activation and lifecycle fixtures", () => {
+    const pending = {
+      ...clone(succeededMeta()),
+      revision: 1,
+      status: "pending",
+      activation: {
+        evaluated: false,
+        result: null,
+        evaluatedAt: null,
+        reason: null,
+        conditionDigest: null,
+      },
+      readyAt: null,
+      startedAt: null,
+      finishedAt: null,
+      timing: { totalMs: null, executionMs: null },
+      outputs: {},
+      currentAttempt: 0,
+      attempts: [],
+    };
+
+    const pendingDigest = clone(pending);
+    (pendingDigest.activation as Record<string, unknown>).conditionDigest =
+      digest;
+    expect(errorCodes(pendingDigest)).toContain("META_STATUS_TIMING_INVALID");
+
+    const activeError = clone(pending);
+    activeError.error = {
+      code: "NODE_FAILED",
+      phase: "host",
+      message: "Active nodes cannot carry an error.",
+      retryable: true,
+      issues: [],
+    };
+    expect(errorCodes(activeError)).toContain("META_STATUS_TIMING_INVALID");
+
+    const succeededError = clone(succeededMeta());
+    succeededError.error = {
+      code: "NODE_FAILED",
+      phase: "host",
+      message: "Succeeded nodes cannot carry an error.",
+      retryable: true,
+      issues: [],
+    };
+    expect(errorCodes(succeededError)).toContain("META_STATUS_TIMING_INVALID");
+    const missingTotal = clone(succeededMeta());
+    (missingTotal.timing as Record<string, unknown>).totalMs = null;
+    expect(errorCodes(missingTotal)).toContain("META_STATUS_TIMING_INVALID");
+
+    const zeroAttemptExecution = clone(failedMeta());
+    zeroAttemptExecution.attempts = [];
+    zeroAttemptExecution.currentAttempt = 0;
+    (zeroAttemptExecution.timing as Record<string, unknown>).executionMs = 1;
+    expect(errorCodes(zeroAttemptExecution)).toContain(
+      "META_STATUS_TIMING_INVALID",
+    );
+
+    const wrongExecution = clone(succeededMeta());
+    (wrongExecution.timing as Record<string, unknown>).executionMs = 2;
+    expect(errorCodes(wrongExecution)).toContain("META_STATUS_TIMING_INVALID");
+
+    const tooManyResumes = clone(succeededMeta());
+    (tooManyResumes.attempts as Record<string, unknown>[])[0]!.resumeCount = 2;
+    expect(errorCodes(tooManyResumes)).toContain("META_SCHEMA_INVALID");
+
+    const runningWithSucceededAttempt = {
+      ...clone(succeededMeta()),
+      status: "running",
+      finishedAt: null,
+      timing: { totalMs: null, executionMs: null },
+      outputs: {},
+      error: null,
+    };
+    expect(NodeMetaSchema.safeParse(runningWithSucceededAttempt).success).toBe(
+      true,
+    );
+  });
+
+  test("rejects malformed chronology at activation, attempt and updatedAt boundaries", () => {
+    const priorUpdatedAt = clone(succeededMeta());
+    priorUpdatedAt.updatedAt = "2026-12-11T01:59:59.000Z";
+    expect(errorCodes(priorUpdatedAt)).toContain("META_STATUS_TIMING_INVALID");
+
+    const activationBeforeEntry = clone(succeededMeta());
+    (activationBeforeEntry.activation as Record<string, unknown>).evaluatedAt =
+      "2026-12-11T01:59:59.000Z";
+    expect(errorCodes(activationBeforeEntry)).toContain(
+      "META_STATUS_TIMING_INVALID",
+    );
+
+    const activationAfterReady = clone(succeededMeta());
+    (activationAfterReady.activation as Record<string, unknown>).evaluatedAt =
+      "2026-12-11T02:00:01.000Z";
+    activationAfterReady.updatedAt = "2026-12-11T02:00:01.000Z";
+    expect(errorCodes(activationAfterReady)).toContain(
+      "META_STATUS_TIMING_INVALID",
+    );
+
+    const attemptBeforeEntry = clone(succeededMeta());
+    (attemptBeforeEntry.attempts as Record<string, unknown>[])[0]!.startedAt =
+      "2026-12-11T01:59:59.000Z";
+    expect(errorCodes(attemptBeforeEntry)).toContain("META_ATTEMPT_INVALID");
+
+    const overlappingAttempts = clone(succeededMeta());
+    overlappingAttempts.currentAttempt = 2;
+    overlappingAttempts.finishedAt = "2026-12-11T02:00:03.000Z";
+    overlappingAttempts.updatedAt = "2026-12-11T02:00:03.000Z";
+    overlappingAttempts.timing = { totalMs: 3000, executionMs: 2 };
+    overlappingAttempts.attempts = [
+      {
+        ...attempt(),
+        startedAt: "2026-12-11T02:00:00.000Z",
+        finishedAt: "2026-12-11T02:00:02.000Z",
+      },
+      {
+        ...attempt(),
+        index: 2,
+        kind: "retry",
+        startedAt: "2026-12-11T02:00:01.000Z",
+        finishedAt: "2026-12-11T02:00:03.000Z",
+      },
+    ];
+    expect(errorCodes(overlappingAttempts)).toContain("META_ATTEMPT_INVALID");
+
+    const finalBeforeAttempt = clone(succeededMeta());
+    finalBeforeAttempt.finishedAt = "2026-12-11T02:00:01.000Z";
+    finalBeforeAttempt.updatedAt = "2026-12-11T02:00:02.000Z";
+    finalBeforeAttempt.timing = { totalMs: 1000, executionMs: 2 };
+    finalBeforeAttempt.attempts = [
+      {
+        ...attempt(),
+        finishedAt: "2026-12-11T02:00:02.000Z",
+        durationMs: 2,
+      },
+    ];
+    expect(errorCodes(finalBeforeAttempt)).toContain(
+      "META_STATUS_TIMING_INVALID",
+    );
   });
   test("parseNodeMeta freezes successful metadata", () => {
     const parsed = parseNodeMeta(succeededMeta());
