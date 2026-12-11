@@ -100,6 +100,8 @@ export interface FinalizeSucceededInput {
 export interface NodeFailureInput {
   readonly error: NodeErrorRecord;
   readonly durationMs?: number;
+  /** Host-owned activation evidence, including evaluated errors. */
+  readonly activation?: NodeActivation;
 }
 
 export interface NodeOutputRef<T = unknown> {
@@ -882,6 +884,9 @@ export class NodeResultStore {
       return await this.writeMeta(nodeId, {
         ...meta,
         status: "failed",
+        ...(input.activation === undefined
+          ? {}
+          : { activation: input.activation }),
         finishedAt,
         timing: {
           totalMs: elapsedMs(meta.enteredAt, finishedAt),
