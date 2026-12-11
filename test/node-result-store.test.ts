@@ -455,6 +455,65 @@ describe("NodeResultStore outputs and integrity", () => {
     expect(warnings).toHaveLength(1);
   });
 
+  test("rejects stale expected attempts before writing final output", async () => {
+    const { store } = makeStore();
+    await readyStore(store);
+    await store.fail("router", { error: errorRecord });
+    await store.beginAttempt("router", { kind: "retry", backend: "codex" });
+
+    await expect(
+      store.finalizeSucceeded("router", {
+        attemptIndex: 1,
+        outputs: [
+          {
+            name: "selection",
+            contract: "review-selection@1",
+            canonical: true,
+            value: { stale: true },
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "STORE_ATTEMPT_INVALID" });
+    const meta = await store.readMeta("router");
+    expect(meta.status).toBe("running");
+    expect(meta.currentAttempt).toBe(2);
+    expect(meta.outputs).toEqual({});
+    expect(existsSync(store.outputPath("router", "selection"))).toBe(false);
+  });
+
+  test("aborts after staging and before commit without changing running state", async () => {
+    const controller = new AbortController();
+    const { store } = makeStore({
+      beforeChmod(path) {
+        if (path.includes("meta.json.tmp-")) controller.abort();
+      },
+    });
+    await readyStore(store);
+
+    await expect(
+      store.finalizeSucceeded("router", {
+        attemptIndex: 1,
+        signal: controller.signal,
+        outputs: [
+          {
+            name: "selection",
+            contract: "review-selection@1",
+            canonical: true,
+            value: { aborted: true },
+          },
+        ],
+      }),
+    ).rejects.toBeDefined();
+    const meta = await store.readMeta("router");
+    expect(meta.status).toBe("running");
+    expect(meta.outputs).toEqual({});
+    expect(existsSync(store.outputPath("router", "selection"))).toBe(false);
+    expect(
+      readdirSync(store.nodeDirectory("router")).filter((name) =>
+        name.includes(".tmp-"),
+      ),
+    ).toEqual([]);
+  });
   test("maps undefined, function and symbol output roots to STORE_OUTPUT_INVALID", async () => {
     for (const value of [undefined, () => 1, Symbol("bad")]) {
       const { store } = makeStore();

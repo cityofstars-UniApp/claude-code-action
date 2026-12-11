@@ -231,9 +231,9 @@ export class ResultJsonRpcHandler {
 
     const auditBase = {
       toolName: params.name,
-      requestId: boundedAuditText(args.requestId),
-      resultId: boundedAuditText(args.resultId),
-      operation: boundedAuditText(args.operation),
+      requestId: auditText(args.requestId),
+      resultId: auditText(args.resultId),
+      operation: auditText(args.operation),
     };
     try {
       let receipt: SubmitResultReceipt | UpdateResultReceipt;
@@ -294,9 +294,9 @@ export class ResultJsonRpcHandler {
         params !== undefined && typeof params.name === "string"
           ? params.name
           : "unknown",
-      requestId: boundedAuditText(args?.requestId),
-      resultId: boundedAuditText(args?.resultId),
-      operation: boundedAuditText(args?.operation),
+      requestId: auditText(args?.requestId),
+      resultId: auditText(args?.resultId),
+      operation: auditText(args?.operation),
       errorCode: error.code,
       issueCount: error.issues.length,
     });
@@ -754,9 +754,9 @@ function assertUnixSocketPath(socketPath: string): void {
   }
 }
 
-function boundedAuditText(value: unknown): string | undefined {
+function auditText(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length === 0) return undefined;
-  return value.slice(0, 128);
+  return value;
 }
 function utf8Bytes(value: string): number {
   return Buffer.byteLength(value, "utf8");
