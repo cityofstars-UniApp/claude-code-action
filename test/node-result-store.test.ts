@@ -107,6 +107,31 @@ async function succeededStore(
 }
 
 describe("NodeResultStore lifecycle", () => {
+  test("persists evaluated activation evidence atomically with activation failure", async () => {
+    const { store } = makeStore();
+    await store.createNode({ nodeId: "router", nodeType: "agent" });
+    const activation = {
+      evaluated: true as const,
+      result: null,
+      evaluatedAt: new Date().toISOString(),
+      reason: "when" as const,
+      conditionDigest: `sha256:${"a".repeat(64)}`,
+    };
+    const failed = await store.fail("router", {
+      error: {
+        code: "ACTIVATION_INVALID",
+        phase: "activation",
+        message: "The activation condition is invalid.",
+        retryable: false,
+        issues: [],
+      },
+      activation,
+    });
+    expect(failed.status).toBe("failed");
+    expect(failed.activation).toEqual(activation);
+    expect(failed.attempts).toEqual([]);
+    expect((await store.readMeta("router")).activation).toEqual(activation);
+  });
   test("creates pending nodes and advances revisions through ready, running and success", async () => {
     const { store } = makeStore();
     const pending = await store.createNode({
