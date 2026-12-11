@@ -3,6 +3,7 @@ import {
   lstat,
   mkdir,
   readFile,
+  readdir,
   realpath,
   rm,
   writeFile,
@@ -42,6 +43,7 @@ export interface InstalledNodeSkill {
 export interface NodeEnvironmentFsHooks {
   lstat(path: string): Promise<Awaited<ReturnType<typeof lstat>>>;
   realpath(path: string): Promise<string>;
+  readdir(path: string): Promise<string[]>;
   mkdir(
     path: string,
     options: { recursive?: boolean; mode?: number },
@@ -134,13 +136,14 @@ export class WorkflowEnvironmentError extends Error {
 const DEFAULT_HOOKS: NodeEnvironmentFsHooks = Object.freeze({
   lstat,
   realpath,
+  readdir,
   mkdir,
   readFile,
   writeFile,
   rm,
 });
 
-const SAFE_ENV_NAMES = new Set(["PATH", "CI", "NO_COLOR", "LANG", "LC_ALL"]);
+const SAFE_ENV_NAMES = new Set(["CI", "NO_COLOR", "LANG", "LC_ALL"]);
 
 const BACKEND_ENV_NAMES: Readonly<Record<NodeBackend, readonly string[]>> =
   Object.freeze({
@@ -289,6 +292,203 @@ function environmentAllowlist(
   return Object.freeze(env);
 }
 
+interface ValidatedSkillFile {
+  readonly relativePath: string;
+  readonly sourcePath: string;
+}
+
+interface ValidatedSkillTree {
+  readonly directoryPath: string;
+  readonly directories: readonly string[];
+  readonly files: readonly ValidatedSkillFile[];
+}
+
+async function assertRealSkillEntry(
+  path: string,
+  kind: "directory" | "file",
+  skillId: string,
+  hooks: NodeEnvironmentFsHooks,
+): Promise<string> {
+  let info: Awaited<ReturnType<typeof lstat>>;
+  try {
+    info = await hooks.lstat(path);
+  } catch {
+    fail("WF_ENVIRONMENT_INVALID", `Skill ${skillId} is unavailable`);
+  }
+  if (
+    info.isSymbolicLink() ||
+    (kind === "directory" ? !info.isDirectory() : !info.isFile())
+  )
+    fail(
+      "WF_ENVIRONMENT_INVALID",
+      `Skill ${skillId} must contain only real ${kind === "directory" ? "directories" : "files"}`,
+    );
+  let canonical: string;
+  try {
+    canonical = resolve(await hooks.realpath(path));
+  } catch {
+    fail("WF_ENVIRONMENT_INVALID", `Skill ${skillId} is unavailable`);
+  }
+  if (!samePath(canonical, resolve(path)))
+    fail(
+      "WF_ENVIRONMENT_INVALID",
+      `Skill ${skillId} must not traverse a symlink or junction`,
+    );
+  return canonical;
+}
+
+async function validateSkillSourcePath(
+  root: string,
+  skill: WorkflowAgentNodePlan["agent"]["skills"][number],
+  hooks: NodeEnvironmentFsHooks,
+): Promise<{ readonly sourcePath: string; readonly directoryPath: string }> {
+  if (
+    isAbsolute(skill.path) ||
+    skill.path.includes("\\") ||
+    skill.path.includes("\0")
+  )
+    fail("WF_ENVIRONMENT_INVALID", `Skill ${skill.id} escapes its source root`);
+  const segments = skill.path.split("/");
+  if (
+    segments.some(
+      (segment) => segment.length === 0 || segment === "." || segment === "..",
+    )
+  )
+    fail("WF_ENVIRONMENT_INVALID", `Skill ${skill.id} escapes its source root`);
+  const sourceCandidate = resolve(root, ...segments);
+  if (!isWithin(root, sourceCandidate))
+    fail("WF_ENVIRONMENT_INVALID", `Skill ${skill.id} escapes its source root`);
+
+  let current = root;
+  let sourcePath = "";
+  for (let index = 0; index < segments.length; index += 1) {
+    current = join(current, segments[index]!);
+    const kind = index === segments.length - 1 ? "file" : "directory";
+    const canonical = await assertRealSkillEntry(
+      current,
+      kind,
+      skill.id,
+      hooks,
+    );
+    if (!isWithin(root, canonical))
+      fail(
+        "WF_ENVIRONMENT_INVALID",
+        `Skill ${skill.id} escapes its source root`,
+      );
+    if (kind === "file") sourcePath = canonical;
+  }
+  return Object.freeze({
+    sourcePath,
+    directoryPath: resolve(dirname(sourcePath)),
+  });
+}
+
+async function validateSkillResourceTree(
+  directoryPath: string,
+  skillId: string,
+  hooks: NodeEnvironmentFsHooks,
+): Promise<ValidatedSkillTree> {
+  const directories: string[] = [];
+  const files: ValidatedSkillFile[] = [];
+
+  const walk = async (
+    currentDirectory: string,
+    relativeDirectory: string,
+  ): Promise<void> => {
+    let names: string[];
+    try {
+      names = await hooks.readdir(currentDirectory);
+    } catch {
+      fail("WF_ENVIRONMENT_INVALID", `Skill ${skillId} is unavailable`);
+    }
+    for (const name of names.slice().sort()) {
+      if (
+        name.length === 0 ||
+        name === "." ||
+        name === ".." ||
+        name.includes("/") ||
+        name.includes("\\") ||
+        name.includes("\0")
+      )
+        fail(
+          "WF_ENVIRONMENT_INVALID",
+          `Skill ${skillId} contains an invalid resource path`,
+        );
+      const sourcePath = join(currentDirectory, name);
+      let info: Awaited<ReturnType<typeof lstat>>;
+      try {
+        info = await hooks.lstat(sourcePath);
+      } catch {
+        fail("WF_ENVIRONMENT_INVALID", `Skill ${skillId} is unavailable`);
+      }
+      if (info.isSymbolicLink())
+        fail(
+          "WF_ENVIRONMENT_INVALID",
+          `Skill ${skillId} must not contain symlinks or junctions`,
+        );
+
+      const canonical = await assertRealSkillEntry(
+        sourcePath,
+        info.isDirectory() ? "directory" : "file",
+        skillId,
+        hooks,
+      );
+      if (!isWithin(directoryPath, canonical))
+        fail(
+          "WF_ENVIRONMENT_INVALID",
+          `Skill ${skillId} resource escapes its source directory`,
+        );
+      const relativePath =
+        relativeDirectory.length === 0
+          ? name
+          : posix.join(relativeDirectory, name);
+      if (info.isDirectory()) {
+        directories.push(relativePath);
+        await walk(sourcePath, relativePath);
+      } else if (info.isFile()) {
+        files.push(Object.freeze({ relativePath, sourcePath }));
+      } else {
+        fail(
+          "WF_ENVIRONMENT_INVALID",
+          `Skill ${skillId} must contain only regular files and directories`,
+        );
+      }
+    }
+  };
+
+  await walk(directoryPath, "");
+  return Object.freeze({
+    directoryPath,
+    directories: Object.freeze(directories),
+    files: Object.freeze(files),
+  });
+}
+
+async function copyValidatedSkillTree(
+  tree: ValidatedSkillTree,
+  destinationRoot: string,
+  skillId: string,
+  hooks: NodeEnvironmentFsHooks,
+): Promise<void> {
+  await hooks.mkdir(destinationRoot, { recursive: true, mode: 0o700 });
+  for (const directory of tree.directories) {
+    await hooks.mkdir(join(destinationRoot, ...directory.split("/")), {
+      recursive: false,
+      mode: 0o700,
+    });
+  }
+  for (const file of tree.files) {
+    await assertRealSkillEntry(file.sourcePath, "file", skillId, hooks);
+    const content = await hooks.readFile(file.sourcePath);
+    await assertRealSkillEntry(file.sourcePath, "file", skillId, hooks);
+    await hooks.writeFile(
+      join(destinationRoot, ...file.relativePath.split("/")),
+      content,
+      { flag: "wx", mode: 0o400 },
+    );
+  }
+}
+
 async function installNodeSkills(
   node: WorkflowAgentNodePlan,
   skillSourceRoot: string,
@@ -303,48 +503,27 @@ async function installNodeSkills(
   if (!validSuffix(suffix))
     fail("WF_ENVIRONMENT_INVALID", "Skill suffix is invalid");
   for (const skill of node.agent.skills) {
-    const sourceCandidate = resolve(root, skill.path);
-    if (!isWithin(root, sourceCandidate))
-      fail(
-        "WF_ENVIRONMENT_INVALID",
-        `Skill ${skill.id} escapes its source root`,
-      );
-    let source: string;
-    try {
-      const info = await hooks.lstat(sourceCandidate);
-      if (info.isSymbolicLink() || !info.isFile())
-        fail(
-          "WF_ENVIRONMENT_INVALID",
-          `Skill ${skill.id} must be a regular file`,
-        );
-      source = resolve(await hooks.realpath(sourceCandidate));
-      if (!isWithin(root, source))
-        fail(
-          "WF_ENVIRONMENT_INVALID",
-          `Skill ${skill.id} escapes its source root`,
-        );
-    } catch (error) {
-      if (error instanceof WorkflowEnvironmentError) throw error;
-      fail("WF_ENVIRONMENT_INVALID", `Skill ${skill.id} is unavailable`);
-    }
-    const content = await hooks.readFile(source);
-    const installedName = `${node.agent.agentName}-${skill.id}-${suffix}`;
-    const relativePath = posix.join(
-      ".agents",
-      "skills",
-      installedName,
-      "SKILL.md",
+    const source = await validateSkillSourcePath(root, skill, hooks);
+    const tree = await validateSkillResourceTree(
+      source.directoryPath,
+      skill.id,
+      hooks,
     );
-    const destination = join(homeRoot, relativePath);
-    await hooks.mkdir(dirname(destination), { recursive: true, mode: 0o700 });
-    await hooks.writeFile(destination, content, { flag: "wx", mode: 0o400 });
+    const installedName = `${node.agent.agentName}-${skill.id}-${suffix}`;
+    const installedRoot = join(homeRoot, ".agents", "skills", installedName);
+    await copyValidatedSkillTree(tree, installedRoot, skill.id, hooks);
     installed.push(
       Object.freeze({
         id: skill.id,
         agentName: node.agent.agentName,
         installedName,
-        sourcePath: source,
-        relativePath,
+        sourcePath: source.sourcePath,
+        relativePath: posix.join(
+          ".agents",
+          "skills",
+          installedName,
+          "SKILL.md",
+        ),
       }),
     );
   }

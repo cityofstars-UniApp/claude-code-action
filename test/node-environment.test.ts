@@ -111,6 +111,29 @@ function fixture() {
   return { root, runRoot, runtimeRoot, skillRoot };
 }
 
+function createDirectoryLinkOrReportUnsupported(
+  target: string,
+  path: string,
+): boolean {
+  try {
+    symlinkSync(
+      target,
+      path,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    return true;
+  } catch (error) {
+    if (
+      process.platform === "win32" &&
+      ["EACCES", "ENOTSUP", "EPERM"].includes(
+        (error as NodeJS.ErrnoException).code ?? "",
+      )
+    )
+      return false;
+    throw error;
+  }
+}
+
 function contextView(
   scopes: readonly Exclude<WorkflowScope, "worktree">[] = ["head"],
 ): NodeContextViewPlan {
@@ -218,6 +241,15 @@ test("copies only declared agent skills into the isolated .agents view", async (
   const skillPath = join(f.skillRoot, "skills", "review", "SKILL.md");
   mkdirSync(join(skillPath, ".."), { recursive: true });
   writeFileSync(skillPath, "# Declared skill\n", { mode: 0o600 });
+  const resourcePath = join(
+    f.skillRoot,
+    "skills",
+    "review",
+    "references",
+    "checklist.md",
+  );
+  mkdirSync(join(resourcePath, ".."), { recursive: true });
+  writeFileSync(resourcePath, "- verify the result\n", { mode: 0o600 });
   const plan = planFixture({
     skills: [{ id: "review-skill", path: "skills/review/SKILL.md" }],
   });
@@ -235,8 +267,19 @@ test("copies only declared agent skills into the isolated .agents view", async (
   ]);
   const installed = join(prepared.homeRoot, prepared.skills[0]!.relativePath);
   expect(readFileSync(installed, "utf8")).toBe("# Declared skill\n");
-  if (process.platform !== "win32")
+  const installedResource = join(
+    prepared.homeRoot,
+    ".agents",
+    "skills",
+    "worker-agent-review-skill-abcd",
+    "references",
+    "checklist.md",
+  );
+  expect(readFileSync(installedResource, "utf8")).toBe("- verify the result\n");
+  if (process.platform !== "win32") {
     expect(lstatSync(installed).mode & 0o777).toBe(0o400);
+    expect(lstatSync(installedResource).mode & 0o777).toBe(0o400);
+  }
   const allHomeFiles = readdirSync(prepared.homeRoot, { recursive: true }).map(
     String,
   );
@@ -299,6 +342,15 @@ test("environment allowlist keeps only current-backend runtime values and creden
     });
     expect(prepared.status).toBe("ready");
     if (prepared.status !== "ready") continue;
+    expect(prepared.envAllowlist.PATH).toBe(
+      [
+        join(prepared.runtimeRoot, "bin"),
+        "/usr/local/bin",
+        "/usr/bin",
+        "/bin",
+      ].join(":"),
+    );
+    expect(prepared.envAllowlist.PATH).not.toContain("/safe/bin");
     for (const [name, value] of Object.entries(required))
       expect(prepared.envAllowlist[name]).toBe(value);
     expect(
@@ -375,6 +427,68 @@ test("rejects unsafe skill paths, symlinked roots and non-directory roots", asyn
       runtimeRoot: join(f.root, "missing"),
     }),
   ).rejects.toMatchObject({ code: "WF_ENVIRONMENT_INVALID" });
+});
+
+test("rejects skill paths traversing an internal symlinked parent", async () => {
+  const f = fixture();
+  const realSkillDirectory = join(f.skillRoot, "skills", "review-real");
+  mkdirSync(realSkillDirectory, { recursive: true });
+  writeFileSync(join(realSkillDirectory, "SKILL.md"), "# Linked parent\n");
+  const linkedSkillDirectory = join(f.skillRoot, "skills", "review-link");
+  if (
+    !createDirectoryLinkOrReportUnsupported(
+      realSkillDirectory,
+      linkedSkillDirectory,
+    )
+  )
+    return;
+  const plan = planFixture({
+    skills: [{ id: "linked-parent", path: "skills/review-link/SKILL.md" }],
+  });
+
+  await expect(
+    prepareNodeEnvironment(environmentOptions(f, plan)),
+  ).rejects.toMatchObject({ code: "WF_ENVIRONMENT_INVALID" });
+  expect(existsSync(join(f.runRoot, "stages", "worker", "attempt-1"))).toBe(
+    false,
+  );
+});
+
+test("rejects symlinks in a declared skill resource tree before copying", async () => {
+  const f = fixture();
+  const skillDirectory = join(f.skillRoot, "skills", "review");
+  mkdirSync(join(skillDirectory, "references"), { recursive: true });
+  writeFileSync(join(skillDirectory, "SKILL.md"), "# Resource tree\n");
+  if (process.platform === "win32") {
+    const outsideDirectory = join(f.root, "outside-resources");
+    mkdirSync(outsideDirectory);
+    writeFileSync(join(outsideDirectory, "secret.md"), "must not be copied");
+    if (
+      !createDirectoryLinkOrReportUnsupported(
+        outsideDirectory,
+        join(skillDirectory, "linked-resources"),
+      )
+    )
+      return;
+  } else {
+    const outsideFile = join(f.root, "outside-resource.md");
+    writeFileSync(outsideFile, "must not be copied");
+    symlinkSync(
+      outsideFile,
+      join(skillDirectory, "references", "leak.md"),
+      "file",
+    );
+  }
+  const plan = planFixture({
+    skills: [{ id: "linked-resource", path: "skills/review/SKILL.md" }],
+  });
+
+  await expect(
+    prepareNodeEnvironment(environmentOptions(f, plan)),
+  ).rejects.toMatchObject({ code: "WF_ENVIRONMENT_INVALID" });
+  expect(existsSync(join(f.runRoot, "stages", "worker", "attempt-1"))).toBe(
+    false,
+  );
 });
 
 test("same-attempt creation is exclusive and leaves existing ownership intact", async () => {
