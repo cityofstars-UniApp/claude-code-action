@@ -34,6 +34,7 @@
     "@types/node-fetch": "^2.6.12",
     "@types/shell-quote": "^1.7.5",
     "prettier": "3.5.3",
-    "typescript": "^5.8.3"
+    "typescript": "^5.8.3",
+    "zod-to-json-schema": "3.24.6"
   }
 }
