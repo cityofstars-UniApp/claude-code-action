@@ -102,10 +102,17 @@ export type ResultCallerAuthorizer = (
 export const UNTRUSTED_RESULT_CALLER_CONTEXT: ResultCallerAuthorizationContext =
   Object.freeze({ trustedMainConnection: false });
 
-/**
- * Mutation authority comes only from the Host-issued trusted connection
- * context. Request payload metadata is untrusted and never grants access.
- */
+function callerThreadSource(request: JsonRpcRequest): string | undefined {
+  if (!isRecord(request.params)) return undefined;
+  if (!isRecord(request.params._meta)) return undefined;
+  const codexMetadata = request.params._meta["x-codex-turn-metadata"];
+  if (!isRecord(codexMetadata)) return undefined;
+  return typeof codexMetadata.thread_source === "string"
+    ? codexMetadata.thread_source
+    : undefined;
+}
+
+/** v2 authority is only the Host-issued trusted connection lease. */
 export function allowTrustedMainResultCaller(
   _request: JsonRpcRequest,
   context: ResultCallerAuthorizationContext,
@@ -113,17 +120,41 @@ export function allowTrustedMainResultCaller(
   return context.trustedMainConnection;
 }
 
-/** @deprecated Use allowTrustedMainResultCaller. */
-export const allowCodexMainResultCaller = allowTrustedMainResultCaller;
+/**
+ * Temporary v1 compatibility: the legacy Codex flow still enables native
+ * subagents, so its main-turn metadata filter remains until the slice 10
+ * production cutover.
+ */
+export function allowLegacyCodexMainResultCaller(
+  request: JsonRpcRequest,
+  context: ResultCallerAuthorizationContext,
+): boolean {
+  return (
+    context.trustedMainConnection && callerThreadSource(request) === "user"
+  );
+}
 
-/** @deprecated Use allowTrustedMainResultCaller. */
+/** Temporary v1 compatibility for backends whose subagents are filtered. */
+export function allowLegacyNativeSubagentFilteredResultCaller(
+  _request: JsonRpcRequest,
+  context: ResultCallerAuthorizationContext,
+): boolean {
+  return context.trustedMainConnection;
+}
+
+/** @deprecated Legacy v1 alias retained until the slice 10 cutover. */
+export const allowCodexMainResultCaller = allowLegacyCodexMainResultCaller;
+
+/** @deprecated Legacy v1 alias retained until the slice 10 cutover. */
 export const allowNativeSubagentFilteredResultCaller =
-  allowTrustedMainResultCaller;
+  allowLegacyNativeSubagentFilteredResultCaller;
 
 export function createResultCallerAuthorizer(
-  _backend: ResultMcpBackend,
+  backend: ResultMcpBackend,
 ): ResultCallerAuthorizer {
-  return allowTrustedMainResultCaller;
+  return backend === "codex"
+    ? allowLegacyCodexMainResultCaller
+    : allowLegacyNativeSubagentFilteredResultCaller;
 }
 
 export interface ResultToolCallAuditEvent {

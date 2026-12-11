@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { ResumeHandle, RunStatus } from "../../base-action/src/contracts";
 import { redactSecrets, sanitizeContent } from "../github/utils/sanitizer";
 import {
+  allowTrustedMainResultCaller,
   ResultJsonRpcHandler,
   ResultUnixSocketBroker,
   UNTRUSTED_RESULT_CALLER_CONTEXT,
@@ -248,7 +249,9 @@ export class NodeResultMcpLifecycle<
         : { resultIdFactory: options.resultIdFactory }),
     });
     this.#handler = new ResultJsonRpcHandler(this.#draft, {
-      authorize: (_request, context) => this.#authorizesContext(context),
+      authorize: (request, context) =>
+        allowTrustedMainResultCaller(request, context) &&
+        this.#authorizesContext(context),
       onToolCall: (event) => this.#recordToolEvent(event),
     });
     this.#transportFactory =
