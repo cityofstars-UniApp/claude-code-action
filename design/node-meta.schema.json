@@ -1,0 +1,655 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cityofstars-UniApp/claude-code-action/design/node-meta.schema.json",
+  "title": "Agent Workflow Node Meta",
+  "description": "Generated shape-only JSON Schema for state/nodes/<nodeId>/meta.json. Runtime Zod validation is the source of truth; semantic and filesystem checks are documented in node-meta.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "workflowRunId",
+    "workflowId",
+    "workflowVersion",
+    "nodeId",
+    "nodeType",
+    "revision",
+    "status",
+    "dependencies",
+    "activation",
+    "enteredAt",
+    "readyAt",
+    "startedAt",
+    "finishedAt",
+    "updatedAt",
+    "timing",
+    "outputs",
+    "error",
+    "currentAttempt",
+    "attempts"
+  ],
+  "properties": {
+    "format": {
+      "const": "node-meta@1"
+    },
+    "workflowRunId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "workflowId": {
+      "$ref": "#/$defs/workflowId"
+    },
+    "workflowVersion": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "nodeId": {
+      "$ref": "#/$defs/nodeId"
+    },
+    "nodeType": {
+      "enum": ["agent", "reduce", "publish"]
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "status": {
+      "$ref": "#/$defs/nodeStatus"
+    },
+    "dependencies": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/nodeId"
+      }
+    },
+    "activation": {
+      "$ref": "#/$defs/activation"
+    },
+    "enteredAt": {
+      "$ref": "#/$defs/dateTime"
+    },
+    "readyAt": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/dateTime"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "startedAt": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/dateTime"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "finishedAt": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/dateTime"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "updatedAt": {
+      "$ref": "#/$defs/dateTime"
+    },
+    "timing": {
+      "$ref": "#/$defs/timing"
+    },
+    "outputs": {
+      "type": "object",
+      "maxProperties": 16,
+      "additionalProperties": {
+        "$ref": "#/$defs/outputRecord"
+      },
+      "propertyNames": {
+        "$ref": "#/$defs/outputName"
+      }
+    },
+    "error": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/errorRecord"
+        }
+      ]
+    },
+    "currentAttempt": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "attempts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/attemptRecord"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "succeeded"
+          }
+        },
+        "required": ["status"]
+      },
+      "then": {
+        "properties": {
+          "outputs": {
+            "minProperties": 1,
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "pending",
+              "ready",
+              "running",
+              "failed",
+              "skipped",
+              "cancelled"
+            ]
+          }
+        },
+        "required": ["status"]
+      },
+      "then": {
+        "properties": {
+          "outputs": {
+            "maxProperties": 0,
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": ["succeeded", "failed", "skipped", "cancelled"]
+          }
+        },
+        "required": ["status"]
+      },
+      "then": {
+        "properties": {
+          "finishedAt": {
+            "$ref": "#/$defs/dateTime"
+          },
+          "timing": {
+            "properties": {
+              "totalMs": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": ["pending", "ready", "running"]
+          }
+        },
+        "required": ["status"]
+      },
+      "then": {
+        "properties": {
+          "finishedAt": {
+            "type": "null"
+          },
+          "timing": {
+            "properties": {
+              "totalMs": {
+                "type": "null"
+              },
+              "executionMs": {
+                "type": "null"
+              }
+            },
+            "type": "object"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "workflowId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "nodeId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+      "minLength": 1,
+      "maxLength": 96
+    },
+    "outputName": {
+      "type": "string",
+      "pattern": "^(?!meta$)[a-z][a-z0-9]*(?:-[a-z0-9]+)*$",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "contractId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*@[1-9][0-9]*$",
+      "minLength": 3,
+      "maxLength": 128
+    },
+    "dateTime": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "nodeStatus": {
+      "enum": [
+        "pending",
+        "ready",
+        "running",
+        "succeeded",
+        "failed",
+        "skipped",
+        "cancelled"
+      ]
+    },
+    "activation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evaluated",
+        "result",
+        "evaluatedAt",
+        "reason",
+        "conditionDigest"
+      ],
+      "properties": {
+        "evaluated": {
+          "type": "boolean"
+        },
+        "result": {
+          "oneOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "evaluatedAt": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/dateTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "oneOf": [
+            {
+              "enum": ["always", "when", "cancelled-before-evaluation"]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "conditionDigest": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^sha256:[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "timing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["totalMs", "executionMs"],
+      "properties": {
+        "totalMs": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "executionMs": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "outputRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contract",
+        "canonical",
+        "digest",
+        "bytes",
+        "producedByAttempt"
+      ],
+      "properties": {
+        "contract": {
+          "$ref": "#/$defs/contractId"
+        },
+        "canonical": {
+          "type": "boolean"
+        },
+        "derivedFrom": {
+          "$ref": "#/$defs/outputName"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5242880
+        },
+        "producedByAttempt": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "errorRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "phase", "message", "retryable", "issues"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "minLength": 1,
+          "maxLength": 96
+        },
+        "phase": {
+          "enum": [
+            "activation",
+            "context",
+            "execution",
+            "finalize",
+            "publication",
+            "host"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "issues": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/errorIssue"
+          }
+        },
+        "details": {
+          "$ref": "#/$defs/errorDetails"
+        }
+      }
+    },
+    "diagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["directory", "mode", "manifestDigest"],
+      "properties": {
+        "directory": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,239}$"
+        },
+        "mode": {
+          "enum": ["summary", "full"]
+        },
+        "manifestDigest": {
+          "type": "string",
+          "pattern": "^sha256:[a-f0-9]{64}$"
+        }
+      }
+    },
+    "errorIssue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "path", "message"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "minLength": 1,
+          "maxLength": 96
+        },
+        "path": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "oneOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "integer",
+                "minimum": 0
+              }
+            ]
+          }
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
+      }
+    },
+    "errorDetails": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "exitCode": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "signal": {
+          "oneOf": [
+            {
+              "type": "string",
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "oneOf": [
+            {
+              "type": "string",
+              "maxLength": 256
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "attemptStatus": {
+      "enum": ["running", "succeeded", "failed", "cancelled"]
+    },
+    "attemptKind": {
+      "enum": ["initial", "retry"]
+    },
+    "backendName": {
+      "enum": ["codex", "claude", "codebuddy"]
+    },
+    "attemptRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "kind",
+        "status",
+        "startedAt",
+        "finishedAt",
+        "backend",
+        "sessionId",
+        "resumeCount",
+        "durationMs",
+        "exitCode",
+        "signal",
+        "errorCode"
+      ],
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "kind": {
+          "$ref": "#/$defs/attemptKind"
+        },
+        "status": {
+          "$ref": "#/$defs/attemptStatus"
+        },
+        "startedAt": {
+          "$ref": "#/$defs/dateTime"
+        },
+        "finishedAt": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/dateTime"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "backend": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/backendName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sessionId": {
+          "oneOf": [
+            {
+              "type": "string",
+              "maxLength": 256
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resumeCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "durationMs": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exitCode": {
+          "oneOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "signal": {
+          "oneOf": [
+            {
+              "type": "string",
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "errorCode": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9_]*$",
+              "minLength": 1,
+              "maxLength": 96
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "diagnostics": {
+          "$ref": "#/$defs/diagnostics"
+        }
+      }
+    }
+  }
+}

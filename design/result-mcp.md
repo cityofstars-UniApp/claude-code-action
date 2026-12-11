@@ -1,0 +1,421 @@
+# Result MCP 交互与校验设计
+
+> 状态：D03 已确认。当前基线来自 `src/mcp/result-contracts.ts`、`result-draft.ts`、`result-broker.ts` 和 `src/flows/stage-result.ts`。
+>
+> 关联设计：[node-meta.md](node-meta.md) · [workflow-compilation.md](workflow-compilation.md)
+>
+> Discussion status：[MULTI_AGENT_DECLARATIVE_WORKFLOW_TODO.md](../MULTI_AGENT_DECLARATIVE_WORKFLOW_TODO.md)
+
+## 1. 目标
+
+Result MCP 是 Agent 向 Host 提交结构化结果的唯一写通道：
+
+```text
+Agent
+  -> submit_result / update_result
+  -> Host-owned ResultDraft
+  -> Host-owned finalize
+  -> canonical named output
+  -> meta.json
+```
+
+它不负责 Agent 间读取，不承担 Context projection，也不是通用数据库。
+
+## 2. 非目标
+
+Result MCP 永不提供：
+
+- `finalize` tool；
+- `read_result` / `list_results` / `get_node_result`；
+- 任意文件读取；
+- 任意 JSON path 查询；
+- 跨节点 ResultStore 访问；
+- Agent 自定义 contract；
+- Agent 指定 output 文件名；
+- 任意 MCP server 注册。
+
+Agent 间数据交换只能通过 Host materialize 的只读 Context。
+
+## 3. 信任边界
+
+每次 active attempt 拥有独立：
+
+- ResultDraft；
+- Unix domain socket；
+- JSON-RPC handler；
+- contract binding；
+- trusted connection lease；
+- diagnostics 记录。
+
+规则：
+
+- socket 权限为 `0600`；
+- 每个节点只监听自己的 socket；
+- 默认 authorizer 为 deny；
+- 只有 Host 开出的 trusted main connection lease 可以调用 `tools/call`；
+- subagent、其他 stage 或未知连接不能写入 draft；
+- connection disconnect 不会自动 finalize；
+- Host 在 CLI 正常退出后才执行 finalize。
+
+## 4. Agent-facing Tools
+
+Result MCP 只有两个工具：
+
+```text
+submit_result
+update_result
+```
+
+qualified names 为：
+
+```text
+mcp__result__submit_result
+mcp__result__update_result
+```
+
+### `submit_result`
+
+输入：
+
+```json
+{
+  "requestId": "req-001",
+  "item": {}
+}
+```
+
+行为：
+
+1. 校验 `requestId`；
+2. 生成 canonical request signature；
+3. 同 requestId + 同内容返回原 receipt；
+4. 同 requestId + 不同内容返回 `request-conflict`；
+5. item-level validator 失败时不写入 draft；
+6. 校验通过后追加 entry，递增 draft revision，返回 resultId/receipt。
+
+成功 receipt：
+
+```json
+{
+  "ok": true,
+  "receipt": {
+    "operation": "submit",
+    "requestId": "req-001",
+    "resultId": "result-1",
+    "state": "accepted",
+    "revision": 1
+  }
+}
+```
+
+### `update_result`
+
+输入：
+
+```json
+{
+  "requestId": "req-002",
+  "resultId": "result-1",
+  "operation": "replace",
+  "item": {}
+}
+```
+
+支持：
+
+```text
+replace  -> 用完整的新 item 替换已有 entry
+withdraw -> 删除已有 entry，且不得携带 item
+```
+
+不支持：
+
+- partial patch；
+- merge；
+- reorder；
+- 客户端传入 revision；
+- 重开 locked draft；
+- 修改其他 attempt 的 draft。
+
+成功 receipt：
+
+```json
+{
+  "ok": true,
+  "receipt": {
+    "operation": "update",
+    "requestId": "req-002",
+    "resultId": "result-1",
+    "state": "replaced",
+    "revision": 2
+  }
+}
+```
+
+`state` 只允许 `replaced` 或 `withdrawn`。
+
+## 5. Contract Binding
+
+每个 agent/reduce 输入节点在开始前绑定：
+
+```ts
+interface AgentValidationBinding<TItem, TResult, TItemContext, TResultContext> {
+  itemContractId: string;
+  resultContractId: string;
+  itemContext: TItemContext;
+  resultContext: TResultContext;
+}
+```
+
+校验职责：
+
+```text
+submit_result / update_result
+  -> item validator
+  -> itemContext
+
+Host finalize
+  -> full result validator
+  -> resultContext
+```
+
+`itemContext` 与 `resultContext` 由 Host 提供，Agent 不能覆盖。示例：
+
+- diff line ranges；
+- candidate role；
+- node attempt；
+- result limits。
+
+contract 必须由 registry 注册；Agent 不能提交 contract ID。
+
+## 6. Draft 状态与限额
+
+ResultDraft 生命周期：
+
+```text
+open
+  -> validating
+  -> locked
+```
+
+- `open`：允许 submit/update。
+- `validating`：finalize 进行中，拒绝写请求。
+- `locked`：完整结果验证成功，永久拒绝写请求。
+
+默认限额：
+
+| Limit             | Value                 |
+| ----------------- | --------------------- |
+| requestId length  | 128 chars             |
+| resultId length   | 64 chars              |
+| accepted requests | 1,000                 |
+| active items      | 256                   |
+| per-item bytes    | 64 KiB                |
+| total draft bytes | 512 KiB               |
+| JSON-RPC frame    | 2 MiB                 |
+| automatic resumes | 1 per logical attempt |
+
+这些限制必须由 Host 强制执行，不能只写在 tool description。
+
+## 7. 幂等与 Revision
+
+- `requestId` 作用域是单个 ResultDraft/attempt。
+- 同一个 requestId 重放相同 canonical request 返回相同 receipt。
+- 同一个 requestId 携带不同内容返回 `request-conflict`。
+- resultId 由 Host 生成，默认 `result-<sequence>`，Agent 不能自行选择。
+- update replace/withdraw 会递增 draft revision。
+- receipt revision 表示 draft 内逻辑写 revision，不是 node meta revision。
+- retry 创建新 draft，requestId/resultId 历史重置；`producedByAttempt` 区分最终文件来源。
+
+## 8. Result Tool Error Envelope
+
+Tool 业务错误使用成功 JSON-RPC response 中的结构化结果：
+
+```json
+{
+  "ok": false,
+  "error": {
+    "code": "invalid-item",
+    "message": "The submitted item is invalid.",
+    "issues": [
+      {
+        "path": "item.line",
+        "message": "line must be a positive integer"
+      }
+    ]
+  }
+}
+```
+
+允许的 Result error code：
+
+```text
+invalid-request
+invalid-item
+unknown-result
+request-conflict
+forbidden
+missing-result
+locked-result
+limit-exceeded
+internal-error
+```
+
+规则：
+
+- `issues[].path` 使用稳定字段路径；
+- message 必须 sanitized；
+- 不返回 credential、prompt、headers、response body；
+- JSON-RPC protocol error 与 tool business error 分开；
+- internal error 不泄露底层异常。
+
+## 9. JSON-RPC Protocol Errors
+
+协议层使用标准 JSON-RPC error：
+
+| Code     | Meaning          |
+| -------- | ---------------- |
+| `-32600` | Invalid Request  |
+| `-32601` | Method not found |
+| `-32602` | Invalid params   |
+| `-32603` | Internal error   |
+
+未知 tool 和未授权 mutation 使用 tool-level `forbidden`，避免暴露 broker 内部行为。
+
+## 10. Host-owned Finalize
+
+`finalize` 不是 MCP tool：
+
+```text
+managed CLI exits successfully
+  -> Host calls draft.finalize()
+  -> full result validator
+  -> lock draft
+  -> write canonical output
+  -> commit node meta
+```
+
+Finalize 失败时：
+
+- draft 回到 `open`；
+- 记录 finalize error；
+- 不移交 output；
+- 不让 Agent 直接调用 finalize。
+
+Host 将 Result error 映射到节点 `meta.error`：
+
+| Result error          | Meta error code          | Phase      |
+| --------------------- | ------------------------ | ---------- |
+| `missing-result`      | `RESULT_MISSING`         | `finalize` |
+| `invalid-item`        | `RESULT_INVALID`         | `finalize` |
+| `limit-exceeded`      | `RESULT_LIMIT_EXCEEDED`  | `finalize` |
+| `internal-error`      | `RESULT_INTERNAL`        | `finalize` |
+| 其他 finalize failure | `RESULT_FINALIZE_FAILED` | `finalize` |
+
+Result MCP 对 Agent 继续使用 lower-case Result error code；node meta 使用 upper-case `META_*`/`RESULT_*` 错误码。
+
+## 11. Resume
+
+允许一次自动 resume 的条件：
+
+```text
+first CLI outcome = success
+AND finalize error is missing-result or invalid-item
+AND backend returned resumable session
+AND workflow not cancelled
+```
+
+Resume 规则：
+
+- 最多一次；
+- 复用同一 attempt；
+- 复用同一 ResultDraft；
+- 复用同一 Result MCP socket；
+- 复用同一 backend session；
+- Host 重开新的 trusted connection window；
+- Agent 修正后 CLI 再次正常退出；
+- Host 再次 finalize；
+- `resumeCount` 增加。
+
+以下情况不 resume：
+
+- CLI 非成功退出；
+- timeout/cancel；
+- session 不可用；
+- internal/limit/forbidden/locked error；
+- 已经 resume 过一次。
+
+## 12. Session、Socket 与 Cancellation
+
+- socket disconnect 不等于结果完成；
+- Host 不得因 connection idle 自动 finalize；
+- broker close 必须清理自己拥有的 socket inode；
+- cancellation 取消当前 turn，关闭 trusted window，不发布 draft；
+- 新 trusted turn 必须使用新 epoch/lease；
+- 同一时刻只允许一个 trusted main connection；
+- stale connection 的 tools/call 一律拒绝。
+
+## 13. Attempt 集成
+
+- 每个 retry 创建新的 ResultDraft 和 socket。
+- Resume 不创建新 attempt，继续使用当前 draft/socket。
+- Attempt 结束时记录：
+  - backend/session；
+  - resumeCount；
+  - result validation/finalize status；
+  - tool request counts；
+  - final diagnostics manifest digest。
+- Node finalize 成功后 output 写 `producedByAttempt`。
+- Retry 前清理 non-terminal 残留 output，并创建新 draft。
+
+## 14. Diagnostics
+
+Result MCP diagnostics 只记录控制面 metadata：
+
+- JSON-RPC event type；
+- tool name；
+- requestId；
+- resultId；
+- operation；
+- receipt state/revision；
+- error code；
+- issue count；
+- connection epoch；
+- finalize/resume start/end 和 error code。
+
+禁止记录：
+
+- item body；
+- prompt；
+- model output；
+- credentials；
+- Authorization；
+- headers；
+- full validator input/output。
+
+Diagnostics 写入失败不能改变 Result MCP 或节点业务结果。
+
+## 15. 与 Node Meta 的关系
+
+```text
+ResultDraft command + item contract
+  -> finalize
+  -> canonical output file
+  -> digest/bytes/producedByAttempt
+  -> node meta.outputs
+```
+
+- Draft 只存在 Host 内存/临时区。
+- 失败 attempt 不产生 canonical output。
+- Attempt terminal 后旧 request/receipt 历史不再由 Agent 修改。
+- Meta 不保存 draft item body。
+- NodeResult read view从已 committed meta/output 构造，不读取 Result MCP。
+
+## 16. 已确认关键点
+
+- [x] 保留 write-only 双工具 `submit_result/update_result`，不开放 finalize/read/validate_result。
+- [x] 自动 resume 最多一次，且只处理 `missing-result` / `invalid-item`，复用同一 attempt/draft/socket/session。
+- [x] 保留现有 1,000 requests、256 items、64 KiB/item、512 KiB/draft、2 MiB/frame 限额。
+- [x] `update_result` 只支持完整 replace 和 withdraw，不支持 partial patch。
+- [x] trusted main connection 才能调用 tools；默认 deny，disconnect 不自动 finalize。
+- [x] Result diagnostics 只记录控制面 metadata，不记录 item/prompt/response 正文。

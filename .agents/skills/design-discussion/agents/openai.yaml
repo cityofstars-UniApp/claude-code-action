@@ -1,0 +1,6 @@
+interface:
+  display_name: "Design Discussion"
+  short_description: "Structured design decisions before implementation"
+  default_prompt: "Use $design-discussion to work through this architecture decision before editing code."
+policy:
+  allow_implicit_invocation: true
