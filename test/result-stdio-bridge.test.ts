@@ -109,7 +109,7 @@ test.skipIf(process.platform === "win32")(
 );
 
 test.skipIf(process.platform === "win32")(
-  "stdio bridge preserves trusted authorization and rejects nested metadata",
+  "stdio bridge ignores nested metadata and uses the host-issued connection window",
   async () => {
     const root = mkdtempSync(join(tmpdir(), "result-bridge-auth-"));
     roots.push(root);
@@ -157,7 +157,7 @@ test.skipIf(process.platform === "win32")(
       throw new Error("bridge response timed out");
     };
 
-    const denied = await send({
+    const nestedMetadata = await send({
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
@@ -165,16 +165,15 @@ test.skipIf(process.platform === "win32")(
         name: SUBMIT_RESULT_TOOL_NAME,
         arguments: {
           requestId: "nested-meta",
-          item: { kind: "reply", body: "spoofed" },
-          _meta: { thread_source: "user" },
+          item: { kind: "reply", body: "trusted by connection" },
+          _meta: { thread_source: "subagent" },
         },
       },
     });
-    expect(denied.result.isError).toBe(true);
-    expect(denied.result.structuredContent?.error?.code).toBe("forbidden");
-    expect(draft.entryCount).toBe(0);
+    expect(nestedMetadata.result.isError).toBe(false);
+    expect(draft.entryCount).toBe(1);
 
-    const allowed = await send({
+    const withoutMetadata = await send({
       jsonrpc: "2.0",
       id: 2,
       method: "tools/call",
@@ -184,11 +183,10 @@ test.skipIf(process.platform === "win32")(
           requestId: "trusted",
           item: { kind: "reply", body: "trusted" },
         },
-        _meta: { "x-codex-turn-metadata": { thread_source: "user" } },
       },
     });
-    expect(allowed.result.isError).toBe(false);
-    expect(draft.entryCount).toBe(1);
+    expect(withoutMetadata.result.isError).toBe(false);
+    expect(draft.entryCount).toBe(2);
 
     bridge.disconnect();
     expect(await broker.waitForIdle()).toBe(true);

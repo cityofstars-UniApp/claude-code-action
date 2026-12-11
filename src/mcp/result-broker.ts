@@ -102,56 +102,53 @@ export type ResultCallerAuthorizer = (
 export const UNTRUSTED_RESULT_CALLER_CONTEXT: ResultCallerAuthorizationContext =
   Object.freeze({ trustedMainConnection: false });
 
-function callerThreadSource(request: JsonRpcRequest): string | undefined {
-  if (!isRecord(request.params)) return undefined;
-  if (!isRecord(request.params._meta)) return undefined;
-  const codexMetadata = request.params._meta["x-codex-turn-metadata"];
-  if (!isRecord(codexMetadata)) return undefined;
-  return typeof codexMetadata.thread_source === "string"
-    ? codexMetadata.thread_source
-    : undefined;
-}
-
 /**
- * Codex transport metadata identifies the originating thread. Only the main
- * user turn may mutate the host-owned draft; missing and unknown values fail
- * closed.
+ * Mutation authority comes only from the Host-issued trusted connection
+ * context. Request payload metadata is untrusted and never grants access.
  */
-export function allowCodexMainResultCaller(
-  request: JsonRpcRequest,
-  context: ResultCallerAuthorizationContext,
-): boolean {
-  return (
-    context.trustedMainConnection && callerThreadSource(request) === "user"
-  );
-}
-
-/**
- * Claude and CodeBuddy do not emit Codex thread metadata. Their subagents are
- * denied the result tools by host-generated agent configuration.
- */
-export function allowNativeSubagentFilteredResultCaller(
+export function allowTrustedMainResultCaller(
   _request: JsonRpcRequest,
   context: ResultCallerAuthorizationContext,
 ): boolean {
   return context.trustedMainConnection;
 }
 
+/** @deprecated Use allowTrustedMainResultCaller. */
+export const allowCodexMainResultCaller = allowTrustedMainResultCaller;
+
+/** @deprecated Use allowTrustedMainResultCaller. */
+export const allowNativeSubagentFilteredResultCaller =
+  allowTrustedMainResultCaller;
+
 export function createResultCallerAuthorizer(
-  backend: ResultMcpBackend,
+  _backend: ResultMcpBackend,
 ): ResultCallerAuthorizer {
-  return backend === "codex"
-    ? allowCodexMainResultCaller
-    : allowNativeSubagentFilteredResultCaller;
+  return allowTrustedMainResultCaller;
 }
+
+export interface ResultToolCallAuditEvent {
+  readonly toolName: string;
+  readonly requestId?: string;
+  readonly resultId?: string;
+  readonly operation?: string;
+  readonly state?: "accepted" | "replaced" | "withdrawn";
+  readonly revision?: number;
+  readonly errorCode?: ResultErrorCode;
+  readonly issueCount: number;
+}
+
+export type ResultToolCallAuditHook = (event: ResultToolCallAuditEvent) => void;
 
 export interface ResultJsonRpcHandlerOptions {
   readonly authorize?: ResultCallerAuthorizer;
+  /** Host-only control-plane observer. Never receives tool arguments or items. */
+  readonly onToolCall?: ResultToolCallAuditHook;
 }
 
 export class ResultJsonRpcHandler {
   readonly #draft: ResultDraftLike;
   readonly #authorize: ResultCallerAuthorizer;
+  readonly #onToolCall: ResultToolCallAuditHook | undefined;
 
   constructor(
     draft: ResultDraftLike,
@@ -159,6 +156,7 @@ export class ResultJsonRpcHandler {
   ) {
     this.#draft = draft;
     this.#authorize = options.authorize ?? (() => false);
+    this.#onToolCall = options.onToolCall;
   }
 
   async handle(
@@ -174,16 +172,16 @@ export class ResultJsonRpcHandler {
       request.method === "tools/call" &&
       (!context.trustedMainConnection || !this.#authorize(request, context))
     ) {
+      const forbidden = new ResultServiceError(
+        "forbidden",
+        "This caller may not mutate the host result draft.",
+      );
+      this.#auditRequestError(request, forbidden);
       if (notification) return undefined;
       return {
         jsonrpc: "2.0",
         id,
-        result: toolError(
-          new ResultServiceError(
-            "forbidden",
-            "This caller may not mutate the host result draft.",
-          ),
-        ),
+        result: toolError(forbidden),
       };
     }
     let result: unknown;
@@ -231,6 +229,12 @@ export class ResultJsonRpcHandler {
       throw new JsonRpcMethodError(-32602, "Tool arguments must be an object");
     }
 
+    const auditBase = {
+      toolName: params.name,
+      requestId: boundedAuditText(args.requestId),
+      resultId: boundedAuditText(args.resultId),
+      operation: boundedAuditText(args.operation),
+    };
     try {
       let receipt: SubmitResultReceipt | UpdateResultReceipt;
       switch (params.name) {
@@ -248,17 +252,62 @@ export class ResultJsonRpcHandler {
             ...(Object.hasOwn(args, "item") ? { item: args.item } : {}),
           });
           break;
-        default:
-          return toolError(
-            new ResultServiceError(
-              "forbidden",
-              `Tool '${params.name}' is not exposed by the result broker.`,
-            ),
+        default: {
+          const error = new ResultServiceError(
+            "forbidden",
+            `Tool '${params.name}' is not exposed by the result broker.`,
           );
+          this.#emitToolAudit({
+            ...auditBase,
+            errorCode: error.code,
+            issueCount: error.issues.length,
+          });
+          return toolError(error);
+        }
       }
+      this.#emitToolAudit({
+        ...auditBase,
+        state: receipt.state,
+        revision: receipt.revision,
+        issueCount: 0,
+      });
       return toolSuccess(receipt);
     } catch (error) {
-      return toolError(normalizeToolError(error));
+      const normalized = normalizeToolError(error);
+      this.#emitToolAudit({
+        ...auditBase,
+        errorCode: normalized.code,
+        issueCount: normalized.issues.length,
+      });
+      return toolError(normalized);
+    }
+  }
+
+  #auditRequestError(request: JsonRpcRequest, error: ResultServiceError): void {
+    const params = isRecord(request.params) ? request.params : undefined;
+    const args =
+      params !== undefined && isRecord(params.arguments)
+        ? params.arguments
+        : undefined;
+    this.#emitToolAudit({
+      toolName:
+        params !== undefined && typeof params.name === "string"
+          ? params.name
+          : "unknown",
+      requestId: boundedAuditText(args?.requestId),
+      resultId: boundedAuditText(args?.resultId),
+      operation: boundedAuditText(args?.operation),
+      errorCode: error.code,
+      issueCount: error.issues.length,
+    });
+  }
+
+  #emitToolAudit(event: ResultToolCallAuditEvent): void {
+    if (this.#onToolCall === undefined) return;
+    try {
+      this.#onToolCall(Object.freeze({ ...event }));
+    } catch {
+      // Diagnostics must never change the result operation.
     }
   }
 }
@@ -548,6 +597,7 @@ function attachJsonRpcSocket(
   const decoder = new StringDecoder("utf8");
   let pending = "";
   let queue = Promise.resolve();
+  let frameRejected = false;
 
   const enqueueLine = (line: string): void => {
     if (line.trim() === "") return;
@@ -571,37 +621,50 @@ function attachJsonRpcSocket(
       });
   };
 
+  const rejectFrame = (): void => {
+    if (frameRejected) return;
+    frameRejected = true;
+    pending = "";
+    queue = queue.then(() => {
+      if (!socket.destroyed) {
+        socket.end(
+          `${JSON.stringify(
+            jsonRpcError(
+              null,
+              -32600,
+              `JSON-RPC frame exceeds ${maxFrameBytes} bytes`,
+            ),
+          )}\n`,
+        );
+      }
+    });
+  };
+
   socket.on("data", (chunk: Buffer) => {
+    if (frameRejected) return;
     pending += decoder.write(chunk);
-    if (utf8Bytes(pending) > maxFrameBytes) {
-      pending = "";
-      queue = queue.then(() => {
-        if (!socket.destroyed) {
-          socket.end(
-            `${JSON.stringify(
-              jsonRpcError(
-                null,
-                -32600,
-                `JSON-RPC frame exceeds ${maxFrameBytes} bytes`,
-              ),
-            )}\n`,
-          );
-        }
-      });
-      return;
-    }
 
     let newline = pending.indexOf("\n");
     while (newline >= 0) {
       const line = pending.slice(0, newline).replace(/\r$/, "");
       pending = pending.slice(newline + 1);
+      if (utf8Bytes(line) > maxFrameBytes) {
+        rejectFrame();
+        return;
+      }
       enqueueLine(line);
       newline = pending.indexOf("\n");
     }
+    if (utf8Bytes(pending) > maxFrameBytes) rejectFrame();
   });
 
   socket.on("end", () => {
+    if (frameRejected) return;
     pending += decoder.end();
+    if (utf8Bytes(pending) > maxFrameBytes) {
+      rejectFrame();
+      return;
+    }
     if (pending.trim() !== "") enqueueLine(pending);
     void queue.then(() => socket.end());
   });
@@ -691,6 +754,10 @@ function assertUnixSocketPath(socketPath: string): void {
   }
 }
 
+function boundedAuditText(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length === 0) return undefined;
+  return value.slice(0, 128);
+}
 function utf8Bytes(value: string): number {
   return Buffer.byteLength(value, "utf8");
 }
