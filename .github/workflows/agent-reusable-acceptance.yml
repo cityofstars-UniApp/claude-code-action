@@ -1,9 +1,10 @@
-# Event-routed acceptance through the fork's reusable Agent workflow.
+# Event-routed acceptance through the fork's final reusable Agent workflow.
 #
 # Open a same-repository PR from an `accept-reusable/...` branch. This workflow
 # exercises the public `pull_request.opened` route without running for ordinary
 # PRs. The CALLER_PIN below must be moved with examples/agent-run.yml to the
-# final pin-merge SHA after that merge exists.
+# final reused workflow object. Its internal Action steps remain on the reviewed
+# runtime pin rather than self-referencing this merge SHA.
 name: Reusable agent acceptance
 
 on:
@@ -27,7 +28,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@2446890604425b151fe1c112f77602dd54af2735
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@ab3332da663ac7f9c584a32b87936fef53ff662e
     with:
       agent_backend: ${{ vars.AGENT_BACKEND || 'repository-default' }}
       publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number, github.event_name, github.event.pull_request.head.sha) }}
