@@ -318,7 +318,7 @@ describe("run.ts with allow_fork_prs off, the default", () => {
             sender: actor,
             pull_request: { number: 7, user: actor, ...pullRequest(FORK) },
           };
-    const env = { GITHUB_ACTOR: login, PROMPT: "Review this" };
+    const env = { GITHUB_ACTOR: login };
     const result = await run(eventName, event, pullRequest(FORK), env);
     expect(result.exitCode).toBe(0);
     expect(result.log).toContain("No comment or pull_request workflow trigger");
@@ -340,7 +340,7 @@ describe("run.ts with allow_fork_prs off, the default", () => {
         },
       },
       pullRequest(FORK),
-      { GITHUB_ACTOR: bot.login, ALLOWED_BOTS: "*", PROMPT: "Review this" },
+      { GITHUB_ACTOR: bot.login, ALLOWED_BOTS: "*" },
     );
     expect(result.exitCode).toBe(0);
     expect(result.log).toContain("No comment or pull_request workflow trigger");
@@ -366,7 +366,6 @@ describe("run.ts with allow_fork_prs off, the default", () => {
         pullRequest(FORK),
         {
           GITHUB_ACTOR: login,
-          PROMPT: "Review",
           DEFAULT_WORKFLOW_TOKEN: token,
           CODEX_MAIN_API_KEY: key,
         },
@@ -389,7 +388,7 @@ describe("run.ts with allow_fork_prs off, the default", () => {
           pull_request: { number: 7, user: bot, ...pullRequest(FORK) },
         },
         pullRequest(FORK),
-        { GITHUB_ACTOR: bot.login, ALLOWED_BOTS: bots, PROMPT: "Review" },
+        { GITHUB_ACTOR: bot.login, ALLOWED_BOTS: bots },
       );
       expect(result.exitCode).toBe(0);
       expect(result.log).toContain(

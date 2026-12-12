@@ -611,6 +611,26 @@ describe("GitHub PR review publisher", () => {
     expect(client.createCalls).toBe(0);
   });
 
+  test("preserves the stable host-concurrency failure code before any write", async () => {
+    const client = new FakeGitHubClient();
+    const lock = {
+      async acquire(): Promise<GitHubPrReviewLockLease> {
+        throw new GitHubPrReviewPublicationError(
+          "PUBLICATION_CONCURRENCY_KEY_MISMATCH",
+          "The host concurrency marker does not match.",
+        );
+      },
+    };
+
+    await expect(
+      publisher(client, { lock }).publish(publishInput()),
+    ).rejects.toMatchObject({
+      code: "PUBLICATION_CONCURRENCY_KEY_MISMATCH",
+      retryable: false,
+    });
+    expect(client.createCalls).toBe(0);
+  });
+
   test("returns existing with a payload-changed warning when a rerun report differs", async () => {
     const client = new FakeGitHubClient();
     const instance = publisher(client);

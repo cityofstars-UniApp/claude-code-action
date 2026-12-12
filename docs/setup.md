@@ -29,7 +29,7 @@ The repository workflows select `flow_id: comment` for ordinary comments and `fl
 
 The `comment` flow is head-only and publishes one validated Issue, PR, or review-thread reply. It does not create or push a task branch. A writable Issue path is not part of v1 and requires a separately designed write flow.
 
-Flow scope comes only from `config/flows/*.yml`. `AGENT_PR_REVIEW_CONTEXT` is obsolete and is not read by active workflows. `managed_pr_context` remains a legacy-only compatibility input for the pre-flow `managed_pr` path and must not be set with `flow_id`.
+Flow scope comes only from `config/flows/*.yml`. `AGENT_PR_REVIEW_CONTEXT` is obsolete and is not read by active workflows. `managed_pr` and `managed_pr_context` have been removed and now fail explicitly.
 
 ## Security
 

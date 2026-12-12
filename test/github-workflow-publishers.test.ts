@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import type { Octokit } from "@octokit/rest";
 
 import {
@@ -7,22 +7,28 @@ import {
 } from "../src/flows/github-workflow-publishers";
 import {
   GitHubPrReviewClientError,
-  GitHubPrReviewPublicationError,
+  GITHUB_PR_REVIEW_CONCURRENCY_MODE,
+  computeGitHubPrReviewConcurrencyKey,
 } from "../src/flows/github-pr-review-publisher";
-
-const originalActions = process.env.GITHUB_ACTIONS;
-const originalRunId = process.env.GITHUB_RUN_ID;
-
-afterEach(() => {
-  if (originalActions === undefined) delete process.env.GITHUB_ACTIONS;
-  else process.env.GITHUB_ACTIONS = originalActions;
-  if (originalRunId === undefined) delete process.env.GITHUB_RUN_ID;
-  else process.env.GITHUB_RUN_ID = originalRunId;
-});
 
 function octokitWithPulls(pulls: unknown): Octokit {
   return { pulls } as unknown as Octokit;
 }
+
+const concurrencyKey = computeGitHubPrReviewConcurrencyKey({
+  repositoryFullName: "owner/repo",
+  pullRequestNumber: 7,
+  trigger: { kind: "comment", identity: "issue-comment:99" },
+  headSha: "a".repeat(40),
+});
+
+expect(concurrencyKey).toBe("github-pr-review:owner/repo#7:issue_comment:99");
+
+const hostEnvironment = Object.freeze({
+  GITHUB_ACTIONS: "true",
+  GITHUB_RUN_ID: "123",
+  PUBLICATION_CONCURRENCY_MODE: GITHUB_PR_REVIEW_CONCURRENCY_MODE,
+});
 
 describe("production GitHub workflow adapters", () => {
   test("classifies a write server failure as sanitized, retryable, and ambiguous", async () => {
@@ -81,16 +87,47 @@ describe("production GitHub workflow adapters", () => {
     }
   });
 
-  test("requires the Actions-level cross-process concurrency boundary", async () => {
-    delete process.env.GITHUB_ACTIONS;
-    delete process.env.GITHUB_RUN_ID;
-    await expect(
-      new GitHubActionsConcurrencyLock().acquire(),
-    ).rejects.toBeInstanceOf(GitHubPrReviewPublicationError);
-
-    process.env.GITHUB_ACTIONS = "true";
-    process.env.GITHUB_RUN_ID = "123";
-    const lease = await new GitHubActionsConcurrencyLock().acquire();
+  test("accepts only the supported host concurrency mode and matching key", async () => {
+    const lock = new GitHubActionsConcurrencyLock({
+      expectedKey: concurrencyKey,
+      hostKey: concurrencyKey,
+      environment: hostEnvironment,
+    });
+    const lease = await lock.acquire({
+      publicationKey: "sha256:" + "a".repeat(64),
+    });
     await lease.release();
+  });
+
+  test("fails closed when the workflow omits the concurrency key marker", async () => {
+    const lock = new GitHubActionsConcurrencyLock({
+      expectedKey: concurrencyKey,
+      environment: hostEnvironment,
+    });
+    await expect(
+      lock.acquire({ publicationKey: "sha256:" + "a".repeat(64) }),
+    ).rejects.toMatchObject({ code: "PUBLICATION_CONCURRENCY_UNAVAILABLE" });
+  });
+
+  test("rejects a mismatched workflow concurrency key", async () => {
+    const lock = new GitHubActionsConcurrencyLock({
+      expectedKey: concurrencyKey,
+      hostKey: concurrencyKey.replace("#7:", "#8:"),
+      environment: hostEnvironment,
+    });
+    await expect(
+      lock.acquire({ publicationKey: "sha256:" + "a".repeat(64) }),
+    ).rejects.toMatchObject({ code: "PUBLICATION_CONCURRENCY_KEY_MISMATCH" });
+  });
+
+  test("rejects a missing concurrency host mode", async () => {
+    const lock = new GitHubActionsConcurrencyLock({
+      expectedKey: concurrencyKey,
+      hostKey: concurrencyKey,
+      environment: { GITHUB_ACTIONS: "true", GITHUB_RUN_ID: "123" },
+    });
+    await expect(
+      lock.acquire({ publicationKey: "sha256:" + "a".repeat(64) }),
+    ).rejects.toMatchObject({ code: "PUBLICATION_CONCURRENCY_UNAVAILABLE" });
   });
 });

@@ -6,28 +6,22 @@ The root Action is the only public Agent Action in this repository. It runs a fi
 
 ## Inputs
 
-| Input group                                                                                    | Behavior                                                                |
-| ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `flow_id`, `agent_backend`, `diagnostic_mode`, `timeout_seconds`                               | Select the declarative flow, backend, diagnostics, and shared deadline. |
-| `codex_main_model`, `codex_subagent_model`, `codex_main_api_key`, `codex_subagent_api_key`     | Codex role model references and credentials.                            |
-| `claude_main_model`, `claude_subagent_model`, `claude_main_api_key`, `claude_subagent_api_key` | Claude role model references and credentials.                           |
-| `model`, `codebuddy_api_key`, `codebuddy_internet_environment`                                 | Native CodeBuddy model, credential, and network environment.            |
-| `prompt`, `trigger_phrase`, actor controls                                                     | Select the task and apply the trigger and owner-only repository checks. |
-| Legacy branch controls                                                                         | Compatibility-only pre-flow inputs; unused by declarative flows.        |
+| Input group                                                                                     | Behavior                                                                                   |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `flow_id`, `publication_concurrency_key`, `agent_backend`, `diagnostic_mode`, `timeout_seconds` | Select the declarative flow, publication lease, backend, diagnostics, and shared deadline. |
+| `codex_main_model`, `codex_subagent_model`, `codex_main_api_key`, `codex_subagent_api_key`      | Codex role model references and credentials.                                               |
+| `claude_main_model`, `claude_subagent_model`, `claude_main_api_key`, `claude_subagent_api_key`  | Claude role model references and credentials.                                              |
+| `model`, `codebuddy_api_key`, `codebuddy_internet_environment`                                  | Native CodeBuddy model, credential, and network environment.                               |
+| `trigger_phrase`, actor controls                                                                | Apply the leading comment trigger and owner-only repository checks.                        |
+| Legacy branch controls                                                                          | Compatibility-only pre-flow inputs; unused by declarative flows.                           |
 
 `flow_id` accepts only `comment` or `pr-review`. `agent_backend` defaults to `codex`. GitHub operations use the current job's `github.token`; no GitHub credential is an Action input.
 
-The generated row below documents the legacy-only compatibility input used by the pre-flow `managed_pr` path. It must not be set when using `flow_id`; current declarative scope comes from `config/flows/*.yml`.
+`publication_concurrency_key` is required for `pr-review` publication. The reviewed workflow must derive the same repository/PR/trigger key in both job-level `concurrency.group` and this Action input; the action does not introspect GitHub's concurrency configuration. A missing, invalid, or mismatched key fails closed before any GitHub review write.
 
-<!-- BEGIN GENERATED: managed-pr-context-action-mapping -->
+`managed_pr` and `managed_pr_context` have been removed. Current PR scope comes only from `config/flows/pr-review.yml`; passing either legacy input now fails explicitly.
 
-| Input                | Accepted values      | Default | Scope                                                                                         | Description                                    |
-| -------------------- | -------------------- | ------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| `managed_pr_context` | `diff`, `repository` | `diff`  | Legacy-only compatibility input for the pre-flow `managed_pr` path; do not set with `flow_id` | Managed PR review context: diff or repository. |
-
-<!-- END GENERATED: managed-pr-context-action-mapping -->
-
-The repository workflows set `flow_id` to `comment` for ordinary `@agent` Issue and PR comments, and to `pr-review` for automatic opened reviews and explicit `@agent review-pr` commands. The self-repository review workflow uses the checked-out default branch root Action; external reusable workflows remain pinned. `prompt` remains the independent reusable-task path. Actor authorization is an internal invariant. The first composite step requires GitHub actor ID `147187107` and requires the triggering actor to match the initial actor before any setup or secret exposure. Other users, bots, GitHub Apps, and reruns by another actor fail closed.
+The repository workflows set `flow_id` to `comment` for ordinary `@agent` Issue and PR comments, and to `pr-review` for automatic opened reviews and explicit `@agent review-pr` commands. The self-repository review workflow uses the checked-out default branch root Action; external reusable workflows remain pinned. `prompt` remains only for compatibility with the existing pinned caller and is rejected by the current event-routed runtime. Actor authorization is an internal invariant. The first composite step requires GitHub actor ID `147187107` and requires the triggering actor to match the initial actor before any setup or secret exposure. Other users, bots, GitHub Apps, and reruns by another actor fail closed.
 
 <!-- BEGIN GENERATED: diagnostic-action-mapping -->
 

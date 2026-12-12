@@ -1,6 +1,6 @@
 # Hosted acceptance: multi-reviewer PR review
 
-This page records the successful GitHub-hosted acceptance for the managed Codex `pr-review-multi` flow. Local fixtures, failed pre-fix runs, and skipped jobs are not counted as acceptance evidence.
+> **Historical status:** This page records the pre-v2 `pr-review-multi` flow. Those run URLs are not acceptance evidence for the current declarative `pr-review` graph; the final acceptance slice must record new hosted runs and artifacts.
 
 ## Controls
 

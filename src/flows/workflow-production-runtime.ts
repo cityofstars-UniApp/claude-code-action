@@ -31,7 +31,6 @@ import {
 } from "./context-materializer";
 import {
   createGitHubPrReviewPublisher,
-  GitHubActionsConcurrencyLock,
   GitHubReplyPublisher,
 } from "./github-workflow-publishers";
 import type {
@@ -95,6 +94,7 @@ import {
 } from "./workflow-runtime";
 import type { ManagedAgentOutcome } from "../managed-agent";
 import { runManagedAgent } from "../managed-agent";
+import { readActionInput } from "../../base-action/src/action-inputs";
 
 const WORKFLOW_RUN_PREFIX = "agent-workflow-";
 const EMPTY_DIGEST = `sha256:${"0".repeat(64)}`;
@@ -946,6 +946,10 @@ export async function runWorkflowEntrypoint(
   await mkdir(runtimeRoot, { recursive: true, mode: 0o700 });
   const diagnosticsRoot =
     options.diagnosticsRoot ?? join(options.tempRoot, "agent-diagnostics");
+  const publicationConcurrencyKey = readActionInput(
+    options.inputs,
+    "publication_concurrency_key",
+  ).value;
   const collector = new DiagnosticCollector();
   const now = dependencies.now ?? (() => new Date());
 
@@ -1006,8 +1010,12 @@ export async function runWorkflowEntrypoint(
             repositoryId: snapshot.repositoryId,
             repositoryFullName: snapshot.repositoryFullName,
             now,
-            prReviewLock:
-              dependencies.prReviewLock ?? new GitHubActionsConcurrencyLock(),
+            ...(dependencies.prReviewLock === undefined
+              ? {}
+              : { prReviewLock: dependencies.prReviewLock }),
+            ...(publicationConcurrencyKey === undefined
+              ? {}
+              : { publicationConcurrencyKey }),
           }));
     const publishExecutor: WorkflowPublishExecutor = {
       async execute(request) {
