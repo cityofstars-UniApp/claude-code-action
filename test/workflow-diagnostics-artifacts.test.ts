@@ -27,6 +27,7 @@ import type {
 } from "../src/flows/workflow-plan";
 import type { CommandDiagnostic } from "../src/diagnostics/command-diagnostics";
 import type { DelegationEvidence } from "../src/diagnostics/delegation";
+import type { NodeResultMcpDiagnosticEvent } from "../src/flows/node-result-mcp";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -340,10 +341,7 @@ async function createRun(input: {
           },
         ],
         delegation: delegationEvidence(),
-        resultMcp: [
-          { event: "finalize", operation: "submit", state: "locked" },
-          { event: "resume", operation: "finalize" },
-        ],
+        resultMcp: resultMcpEvents(),
         native: [
           {
             type: "event",
@@ -400,6 +398,24 @@ function delegationEvidence(): DelegationEvidence {
     ]),
     markers: Object.freeze({ parentMain: true, parentSubagent: true }),
   });
+}
+
+function resultMcpEvents(): readonly NodeResultMcpDiagnosticEvent[] {
+  return Object.freeze([
+    Object.freeze({
+      type: "finalize" as const,
+      at: "2026-03-04T05:06:08.000Z",
+      phase: "succeeded" as const,
+      operation: "submit",
+      revision: 1,
+    }),
+    Object.freeze({
+      type: "resume" as const,
+      at: "2026-03-04T05:06:09.000Z",
+      phase: "started" as const,
+      resumeCount: 1,
+    }),
+  ]);
 }
 
 function buildInput(
@@ -534,6 +550,9 @@ describe("workflow diagnostics artifacts", () => {
     expect(summary).toContain("judge (agent) status=succeeded");
     expect(summary).toContain("resumes=1");
     expect(summary).toContain("review-tests (agent) status=skipped");
+    expect(summary).toContain("reason=when");
+    expect(summary).toContain("## Recent test commands");
+    expect(summary).toContain("bun test | status=success | exit=0");
     expect(summary).toContain("review-pending (agent) status=pending");
     expect(summary).toContain("Phase: execution");
     expect(summary).toContain("Code: NODE_EXECUTION_FAILED");
@@ -586,17 +605,129 @@ describe("workflow diagnostics artifacts", () => {
     expect(result.redactionCount).toBeGreaterThan(0);
   });
 
+  test("redacts normalized sensitive keys and provider/private-key free text", async () => {
+    const f = await fixture();
+    const privateKey = [
+      "-----BEGIN PRIVATE KEY-----",
+      "MIIEprivatekeymaterial",
+      "-----END PRIVATE KEY-----",
+    ].join("\n");
+    const openai = `sk-proj-${"A".repeat(40)}`;
+    const anthropic = `sk-ant-${"B".repeat(32)}`;
+    const envSecret = "ENV_EXACT_SECRET_123";
+    const sources = f.sources.map((source) =>
+      source.nodeId === "router"
+        ? {
+            ...source,
+            hostLog: [
+              privateKey,
+              `Authorization: Bearer ${openai}`,
+              `api_key=${anthropic}`,
+              "Cookie: session=cookie-secret",
+              "Set-Cookie: auth=cookie-secret",
+              `env=${envSecret}`,
+            ],
+            events: [
+              {
+                type: "event",
+                requestBody: { prompt: "hidden request" },
+                responseHeaders: { Authorization: "Bearer hidden" },
+                responseBody: "hidden response",
+                apiKey: "hidden key",
+                messages: [{ role: "user", content: "hidden message" }],
+                prompt: "hidden prompt",
+                itemBody: "hidden item",
+              },
+            ],
+            native: [
+              {
+                type: "event",
+                requestPayload: "hidden",
+                setCookie: "hidden",
+                text: "hidden text",
+              },
+            ],
+            result: {
+              requestBody: "hidden",
+              responseHeaders: "hidden",
+              responseBody: "hidden",
+              apiKey: "hidden",
+              messages: ["hidden"],
+              safeStatus: "success",
+            },
+          }
+        : source,
+    );
+    const result = await writeWorkflowDiagnosticsArtifact(
+      buildInput(f, {
+        mode: "full",
+        artifactName: "redaction-extra",
+        sources,
+        secrets: [envSecret],
+      }),
+    );
+    const combined = allFiles(result.diagnosticDir)
+      .map((path) => readFileSync(path, "utf8"))
+      .join("\n");
+
+    for (const forbidden of [
+      privateKey,
+      "MIIEprivatekeymaterial",
+      openai,
+      anthropic,
+      envSecret,
+      "cookie-secret",
+      "hidden request",
+      "hidden response",
+      "hidden key",
+      "hidden message",
+      "hidden prompt",
+      "hidden item",
+      "hidden text",
+    ]) {
+      expect(combined).not.toContain(forbidden);
+    }
+  });
+
+  test("redacts a secret before a truncation boundary can split it", async () => {
+    const f = await fixture();
+    const secret = "BOUNDARY_SECRET_ABCDEFGHIJK";
+    const sources = f.sources.map((source) =>
+      source.nodeId === "router"
+        ? {
+            ...source,
+            commands: [
+              command("bun test", `${"x".repeat(53)}${secret}\nTAIL-LINE\n`),
+            ],
+          }
+        : source,
+    );
+    const result = await writeWorkflowDiagnosticsArtifact(
+      buildInput(f, {
+        artifactName: "boundary-redaction",
+        sources,
+        secrets: [secret],
+        limits: { commandTailBytes: 64 },
+      }),
+    );
+    const commands = readFileSync(
+      join(
+        result.diagnosticDir,
+        "nodes/router/diagnostics/attempt-1/commands.jsonl",
+      ),
+      "utf8",
+    );
+
+    expect(commands).not.toContain(secret);
+    expect(commands).not.toContain("BOUNDARY_SECRET");
+    expect(commands).toContain("TAIL-LINE");
+  });
+
   test("copies oversize outputs as bounded previews and keeps the host digest", async () => {
     const f = await fixture();
     const run = structuredClone(f.run);
     const router = run.nodes.find(({ nodeId }) => nodeId === "router")!;
     const output = router.outputs.result!;
-    router.outputs = Object.freeze({
-      result: Object.freeze({
-        ...output,
-        bytes: 5 * 1024 * 1024 + 1,
-      }),
-    });
     const resultReader = {
       async readResult(nodeId: string) {
         const real = await f.store.readResult(nodeId);
@@ -604,7 +735,7 @@ describe("workflow diagnostics artifacts", () => {
         return {
           ...real,
           meta: router,
-          readOutput: async () => ({ preview: "x".repeat(100_000) }),
+          readOutput: async () => ({ preview: "x".repeat(6 * 1024 * 1024) }),
         };
       },
     } as unknown as WorkflowDiagnosticsBuildInput["resultReader"];
@@ -612,9 +743,21 @@ describe("workflow diagnostics artifacts", () => {
       buildInput(f, { artifactName: "large-output", run, resultReader }),
     );
 
-    expect(
-      existsSync(join(result.diagnosticDir, "nodes/router/result.preview.txt")),
-    ).toBe(true);
+    const previewPath = join(
+      result.diagnosticDir,
+      "nodes/router/result.preview.txt",
+    );
+    expect(existsSync(previewPath)).toBe(true);
+    const preview = JSON.parse(readFileSync(previewPath, "utf8")) as {
+      truncated: boolean;
+      reason: string;
+      hostDigest: string;
+    };
+    expect(preview).toMatchObject({
+      truncated: true,
+      reason: "OUTPUT_ARTIFACT_LIMIT",
+      hostDigest: output.digest,
+    });
     expect(
       existsSync(join(result.diagnosticDir, "nodes/router/result.json")),
     ).toBe(false);
@@ -631,11 +774,37 @@ describe("workflow diagnostics artifacts", () => {
     expect(routerStage.outputs[0]?.digest).toBe(output.digest);
   });
 
+  test("writes a valid explicit preview when successful output reading fails", async () => {
+    const f = await fixture();
+    const resultReader = {
+      async readResult(nodeId: string) {
+        if (nodeId === "router") throw new Error("output unavailable");
+        return await f.store.readResult(nodeId);
+      },
+    } as unknown as WorkflowDiagnosticsBuildInput["resultReader"];
+    const result = await writeWorkflowDiagnosticsArtifact(
+      buildInput(f, { artifactName: "read-failure", resultReader }),
+    );
+    const previewPath = join(
+      result.diagnosticDir,
+      "nodes/router/result.preview.txt",
+    );
+    const preview = JSON.parse(readFileSync(previewPath, "utf8")) as {
+      truncated: boolean;
+      reason: string;
+    };
+
+    expect(preview.truncated).toBe(true);
+    expect(preview.reason).toBe("OUTPUT_READ_FAILED");
+  });
+
   test("rebuilds byte-identical artifacts with deterministic clock and id", async () => {
     const f = await fixture();
     const first = await writeWorkflowDiagnosticsArtifact(buildInput(f));
     const firstTree = readTree(first.diagnosticDir);
-    const second = await writeWorkflowDiagnosticsArtifact(buildInput(f));
+    const second = await writeWorkflowDiagnosticsArtifact(
+      buildInput(f, { artifactBuildId: "build-2" }),
+    );
     const secondTree = readTree(second.diagnosticDir);
 
     expect(secondTree).toEqual(firstTree);
@@ -645,15 +814,15 @@ describe("workflow diagnostics artifacts", () => {
 
   test("keeps the previous complete tree and run status when staging fails", async () => {
     const f = await fixture();
-    await writeWorkflowDiagnosticsArtifact(buildInput(f));
-    const target = join(f.diagnosticsRoot, WORKFLOW_DIAGNOSTICS_ARTIFACT_NAME);
-    const before = readTree(target);
+    const first = await writeWorkflowDiagnosticsArtifact(buildInput(f));
+    const before = readTree(first.diagnosticDir);
     const statusBefore = f.run.status;
     let caught: unknown;
 
     try {
       await writeWorkflowDiagnosticsArtifact(
         buildInput(f, {
+          artifactBuildId: "build-2",
           hooks: {
             async beforePublish() {
               throw new Error("injected artifact failure Authorization secret");
@@ -667,8 +836,95 @@ describe("workflow diagnostics artifacts", () => {
 
     expect(caught).toMatchObject({ code: "DIAGNOSTIC_BUILD_FAILED" });
     expect((caught as Error).message).not.toContain("Authorization");
-    expect(readTree(target)).toEqual(before);
+    expect(readTree(first.diagnosticDir)).toEqual(before);
+    expect(
+      existsSync(
+        join(
+          f.diagnosticsRoot,
+          `${WORKFLOW_DIAGNOSTICS_ARTIFACT_NAME}-build-2`,
+        ),
+      ),
+    ).toBe(false);
     expect(f.run.status).toBe(statusBefore);
+  });
+
+  test("keeps a complete tree present across a post-rename mid-publish failure", async () => {
+    const f = await fixture();
+    const first = await writeWorkflowDiagnosticsArtifact(buildInput(f));
+    let caught: unknown;
+    try {
+      await writeWorkflowDiagnosticsArtifact(
+        buildInput(f, {
+          artifactBuildId: "build-mid",
+          hooks: {
+            async afterPublish() {
+              throw new Error("mid publish failure");
+            },
+          },
+        }),
+      );
+    } catch (error) {
+      caught = error;
+    }
+    const secondTarget = join(
+      f.diagnosticsRoot,
+      `${WORKFLOW_DIAGNOSTICS_ARTIFACT_NAME}-build-mid`,
+    );
+
+    expect(caught).toMatchObject({ code: "DIAGNOSTIC_BUILD_FAILED" });
+    expect(existsSync(first.diagnosticDir)).toBe(true);
+    expect(existsSync(secondTarget)).toBe(true);
+    expect(() =>
+      JSON.parse(readFileSync(join(secondTarget, "workflow.json"), "utf8")),
+    ).not.toThrow();
+    expect(() =>
+      JSON.parse(readFileSync(join(secondTarget, "stages.json"), "utf8")),
+    ).not.toThrow();
+    expect(existsSync(join(secondTarget, "summary.md"))).toBe(true);
+  });
+
+  test("fails closed without truncating required evidence when total budget is exhausted", async () => {
+    const f = await fixture();
+    const first = await writeWorkflowDiagnosticsArtifact(buildInput(f));
+    let caught: unknown;
+    try {
+      await writeWorkflowDiagnosticsArtifact(
+        buildInput(f, {
+          artifactBuildId: "build-low-budget",
+          limits: {
+            maxFileBytes: 200,
+            maxTotalBytes: 400,
+            maxSummaryBytes: 200,
+          },
+        }),
+      );
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toMatchObject({
+      code: "DIAGNOSTIC_REQUIRED_EVIDENCE_INCOMPLETE",
+    });
+    expect(existsSync(first.diagnosticDir)).toBe(true);
+    expect(() =>
+      JSON.parse(
+        readFileSync(join(first.diagnosticDir, "workflow.json"), "utf8"),
+      ),
+    ).not.toThrow();
+    expect(() =>
+      JSON.parse(
+        readFileSync(join(first.diagnosticDir, "stages.json"), "utf8"),
+      ),
+    ).not.toThrow();
+    expect(existsSync(join(first.diagnosticDir, "summary.md"))).toBe(true);
+    expect(
+      existsSync(
+        join(
+          f.diagnosticsRoot,
+          `${WORKFLOW_DIAGNOSTICS_ARTIFACT_NAME}-build-low-budget`,
+        ),
+      ),
+    ).toBe(false);
   });
 
   test("best-effort build reports failure without changing the business run", async () => {
@@ -694,21 +950,61 @@ describe("workflow diagnostics artifacts", () => {
     );
   });
 
+  test("ignores phantom attempt sources with warnings and rejects duplicate source identity", async () => {
+    const f = await fixture();
+    const orphan = {
+      nodeId: "router",
+      attempt: 99,
+      hostLog: ["orphan attempt"],
+    };
+    const artifact = await writeWorkflowDiagnosticsArtifact(
+      buildInput(f, {
+        artifactName: "orphan-source",
+        sources: [...f.sources, orphan],
+      }),
+    );
+
+    expect(
+      artifact.warnings.some((warning) =>
+        warning.includes("phantom diagnostic source"),
+      ),
+    ).toBe(true);
+    expect(
+      existsSync(
+        join(artifact.diagnosticDir, "nodes/router/diagnostics/attempt-99"),
+      ),
+    ).toBe(false);
+
+    await expect(
+      writeWorkflowDiagnosticsArtifact(
+        buildInput(f, {
+          artifactName: "duplicate-source",
+          sources: [f.sources[0]!, { ...f.sources[0]! }],
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "DIAGNOSTIC_SOURCE_INVALID" });
+  });
+
   test("enforces file/total limits and records malformed native JSONL", async () => {
     const f = await fixture();
     const sources = f.sources.map((source) =>
       source.nodeId === "router"
         ? {
             ...source,
-            commands: [command("bun test", "x".repeat(2_000))],
+            commands: [
+              command(
+                "bun test",
+                `HEAD-LINE\n${"x".repeat(2_000)}\nTAIL-LINE\n`,
+              ),
+            ],
             native: `{"type":"event"}\nnot-json\n{"type":"event","padding":"${"y".repeat(2_000)}"}\n`,
           }
         : source,
     );
     const limits = {
-      maxFileBytes: 600,
-      maxTotalBytes: 20_000,
-      maxSummaryBytes: 600,
+      maxFileBytes: 20_000,
+      maxTotalBytes: 50_000,
+      maxSummaryBytes: 20_000,
       maxNativeBytes: 300,
       commandTailBytes: 64,
       outputPreviewBytes: 100,
@@ -739,6 +1035,8 @@ describe("workflow diagnostics artifacts", () => {
     expect(native).toContain("TRUNCATED");
     expect(native).toContain("malformed-native-line");
     expect(commands).toContain("TRUNCATED");
+    expect(commands).toContain("TAIL-LINE");
+    expect(commands).not.toContain("HEAD-LINE");
     expect(result.totalBytes).toBeLessThanOrEqual(limits.maxTotalBytes);
     expect(
       result.warnings.some((warning) => warning.includes("malformed JSONL")),
