@@ -1,45 +1,48 @@
-# Manual read-only acceptance through the last reviewed legacy reusable workflow.
-# The bridge follow-up moves this caller and examples/agent-run.yml together to
-# the event-routed reusable workflow after that bridge has a merge SHA.
+# Event-routed acceptance through the fork's reusable Agent workflow.
+#
+# Open a same-repository PR from an `accept-reusable/...` branch. This workflow
+# exercises the public `pull_request.opened` route without running for ordinary
+# PRs. The CALLER_PIN below must be moved with examples/agent-run.yml to the
+# final pin-merge SHA after that merge exists.
 name: Reusable agent acceptance
 
 on:
-  workflow_dispatch:
-    inputs:
-      agent_backend:
-        description: Backend for the reusable read-only task
-        required: true
-        type: choice
-        options:
-          - codex
-          - codebuddy
-        default: codex
-      prompt:
-        description: Read-only task text
-        required: true
-        type: string
+  pull_request:
+    types: [opened]
+
+concurrency:
+  group: ${{ format('github-pr-review:{0}#{1}:{2}:{3}:{4}', github.repository, github.event.pull_request.number, github.event_name, github.event.pull_request.id, github.event.pull_request.head.sha) }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
+  pull-requests: write
 
 jobs:
   reusable-task:
-    if: github.actor_id == '147187107' && github.triggering_actor == github.actor
+    if: |
+      github.actor_id == '147187107' && github.triggering_actor == github.actor &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'accept-reusable/')
     permissions:
       contents: read
-      pull-requests: read
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@cb87d67788bfdca3adb9b3558772abff2b589f1c
+      pull-requests: write
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@2446890604425b151fe1c112f77602dd54af2735
     with:
-      agent_backend: ${{ inputs.agent_backend }}
-      prompt: ${{ inputs.prompt }}
+      agent_backend: ${{ vars.AGENT_BACKEND || 'repository-default' }}
+      publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}:{4}', github.repository, github.event.pull_request.number, github.event_name, github.event.pull_request.id, github.event.pull_request.head.sha) }}
       repository_default_backend: ${{ vars.AGENT_BACKEND }}
-      timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+      claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
+      claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
       codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
       codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
       codebuddy_model: ${{ vars.CODEBUDDY_MODEL }}
       codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
       diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
+      timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
     secrets:
+      claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
+      claude_subagent_api_key: ${{ secrets.CLAUDE_SUBAGENT_API_KEY }}
       codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
       codex_subagent_api_key: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
       codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}

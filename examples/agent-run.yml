@@ -1,76 +1,64 @@
-# Example caller for this fork's reusable agent workflow.
+# Example caller for this fork's reusable event-routed Agent workflow.
 #
 # Copy this file to .github/workflows/agent-run.yml in a business repository.
-# The revision below must name a reviewed commit of this fork that already
-# contains the reusable workflow it calls; it is not the same commit the
-# workflow pins its action to, because a workflow cannot name the commit that
-# adds it. Before the first run:
+# The reusable workflow derives `comment` or `pr-review`, the target and the
+# prompt from the caller's GitHub event. A caller-supplied flow_id is optional,
+# but when present it must match that derived flow.
 #
-#   Repository variables (Settings > Secrets and variables > Actions > Variables)
-#     AGENT_BACKEND              default backend: claude, codex or codebuddy (empty means codex)
-#     CLAUDE_MAIN_MODEL          provider/model reference for the Claude main agent
-#     CLAUDE_SUBAGENT_MODEL      required provider/model reference for Claude subagents
-#     CODEX_MAIN_MODEL           provider/model reference for the Codex main agent
-#     CODEX_SUBAGENT_MODEL       required provider/model reference for Codex subagents
-#     CODEBUDDY_MODEL            native CodeBuddy model ID
-#     CODEBUDDY_INTERNET_ENVIRONMENT  CodeBuddy network environment (default: internal)
-#     AGENT_TIMEOUT_SECONDS      optional managed task timeout
-#     AGENT_DIAGNOSTIC_MODE      managed diagnostics: summary or full (default: summary)
+# PIN SEQUENCING: `2446890604425b151fe1c112f77602dd54af2735` is the reviewed
+# bridge interface. It still contains the earlier internal Action pin. After the
+# final pin-merge PR lands, update this one reusable `uses:` SHA and the matching
+# acceptance caller to that final merge SHA together; do not point them at an
+# unmerged local commit.
 #
-#   Repository secrets
-#     CLAUDE_MAIN_API_KEY        API key for the selected Claude main provider
-#     CLAUDE_SUBAGENT_API_KEY    API key for the selected Claude subagent provider
-#     CODEX_MAIN_API_KEY         API key for the selected Codex main provider
-#     CODEX_SUBAGENT_API_KEY     API key for the selected Codex subagent provider
-#     CODEBUDDY_API_KEY          native CodeBuddy API key
+# Repository variables:
+#   AGENT_BACKEND              default backend: claude, codex or codebuddy (empty means codex)
+#   CLAUDE_MAIN_MODEL          provider/model reference for the Claude main agent
+#   CLAUDE_SUBAGENT_MODEL      required provider/model reference for Claude subagents
+#   CODEX_MAIN_MODEL           provider/model reference for the Codex main agent
+#   CODEX_SUBAGENT_MODEL       required provider/model reference for Codex subagents
+#   CODEBUDDY_MODEL            native CodeBuddy model ID
+#   CODEBUDDY_INTERNET_ENVIRONMENT  CodeBuddy network environment (default: internal)
+#   AGENT_TIMEOUT_SECONDS      optional managed task timeout
+#   AGENT_DIAGNOSTIC_MODE      managed diagnostics: summary or full (default: summary)
 #
-# The run needs a runner that provides ubuntu-24.04-firewall, and this fork's
-# workflows and action must be reachable from this repository (public, or Actions
-# access granted when it is private). The host allow list that applies is this
-# repository's .github/egress-firewall.yaml, not the engine's: it must cover what
-# the action needs, including package hosts and the hosts in the selected
-# catalog entries. The current providers are allincode.top, opencode.ai, and
-# www.codebuddy.ai. This example uses read-only permissions and the engine
-# stages its own fixed CLI versions.
+# Repository secrets:
+#   CLAUDE_MAIN_API_KEY, CLAUDE_SUBAGENT_API_KEY, CODEX_MAIN_API_KEY,
+#   CODEX_SUBAGENT_API_KEY, CODEBUDDY_API_KEY
+#
+# The called workflow supplies ubuntu-24.04-firewall. The calling repository's
+# .github/egress-firewall.yaml must allow the selected model and package hosts.
 name: Agent run
 
 on:
-  workflow_dispatch:
-    inputs:
-      agent_backend:
-        description: "Backend for this run; 'repository-default' uses the AGENT_BACKEND variable"
-        required: true
-        type: choice
-        options:
-          - repository-default
-          - claude
-          - codex
-          - codebuddy
-        default: repository-default
-      prompt:
-        description: "Task for the agent"
-        required: true
-        type: string
+  pull_request:
+    types: [opened]
+  issue_comment:
+    types: [created]
+
+# This same value is passed as publication_concurrency_key. GitHub Actions
+# concurrency groups are shared across workflows for the same repository.
+concurrency:
+  group: ${{ format('github-pr-review:{0}#{1}:{2}:{3}:{4}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.id || github.event.comment.id, github.event.pull_request.head.sha || github.event.comment.id) }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
+  issues: write
+  pull-requests: write
 
 jobs:
   agent:
-    name: Agent
+    name: Reusable event-routed Agent
     if: github.actor_id == '147187107' && github.triggering_actor == github.actor
-    # Read-only: this example does not push. The called workflow keeps its own
-    # firewall runner and checks the trusted owner and fork status again.
     permissions:
       contents: read
-      pull-requests: read
-    # Pin a real workflow revision separately from its internal action revision.
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@cb87d67788bfdca3adb9b3558772abff2b589f1c
-    # Variables are passed explicitly so it is clear that these are this
-    # repository's values, not the engine repository's defaults.
+      issues: write
+      pull-requests: write
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@2446890604425b151fe1c112f77602dd54af2735
     with:
-      agent_backend: ${{ inputs.agent_backend }}
-      prompt: ${{ inputs.prompt }}
+      agent_backend: ${{ vars.AGENT_BACKEND || 'repository-default' }}
+      publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}:{4}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.id || github.event.comment.id, github.event.pull_request.head.sha || github.event.comment.id) }}
       repository_default_backend: ${{ vars.AGENT_BACKEND }}
       claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
       claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
@@ -80,7 +68,6 @@ jobs:
       diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
       codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
       timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
-    # Map each provider secret explicitly.
     secrets:
       claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
       claude_subagent_api_key: ${{ secrets.CLAUDE_SUBAGENT_API_KEY }}
