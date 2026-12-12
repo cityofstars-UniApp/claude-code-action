@@ -25,6 +25,7 @@ type Workflow = {
 
 const root = join(import.meta.dir, "..");
 const bridgeRuntimePin = "2446890604425b151fe1c112f77602dd54af2735";
+const finalCallerPin = "ab3332da663ac7f9c584a32b87936fef53ff662e";
 const parse = (path: string): Workflow =>
   YAML.parse(readFileSync(join(root, path), "utf8")) as Workflow;
 
@@ -316,6 +317,9 @@ describe("caller example", () => {
     });
     expect(caller.concurrency?.["cancel-in-progress"]).toBe(false);
     const withValues = caller.jobs?.agent?.with ?? {};
+    expect(caller.jobs?.agent?.uses).toBe(
+      `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@${finalCallerPin}`,
+    );
     expect(withValues.prompt).toBeUndefined();
     expect(withValues.flow_id).toBeUndefined();
     expect(withValues.publication_concurrency_key).toBe(

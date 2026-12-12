@@ -8,8 +8,7 @@ const root = join(import.meta.dir, "..");
 const configuredBaseRef = process.env.PIN_LIFECYCLE_BASE_REF?.trim();
 const githubBaseRef = process.env.GITHUB_BASE_REF?.trim();
 const finalRuntimePin = "2446890604425b151fe1c112f77602dd54af2735";
-const bridgeObjectInternalActionPin =
-  "dce5d1017eae75c72d10b36ab8cea3203a0f1e02";
+const finalCallerPin = "ab3332da663ac7f9c584a32b87936fef53ff662e";
 const requiredActionWorkflows = [
   ".github/workflows/claude.yml",
   ".github/workflows/claude-review.yml",
@@ -311,16 +310,17 @@ test("direct Action callers and reusable internals use the final runtime pin", (
     new Set([finalRuntimePin]),
   );
   const caller = callerReferences(read("examples/agent-run.yml"))[0];
-  expect(caller?.pin).toBe(finalRuntimePin);
+  expect(caller?.pin).toBe(finalCallerPin);
   expect(caller?.workflowPath).toBe(".github/workflows/agent-run.yml");
   const acceptanceCaller = callerReferences(
     read(".github/workflows/agent-reusable-acceptance.yml"),
   )[0];
-  expect(acceptanceCaller?.pin).toBe(finalRuntimePin);
+  expect(acceptanceCaller?.pin).toBe(finalCallerPin);
   expect(acceptanceCaller?.workflowPath).toBe(
     ".github/workflows/agent-run.yml",
   );
   expectPinnedCommit(finalRuntimePin, "final runtime pin");
+  expectPinnedCommit(finalCallerPin, "final caller pin");
   expect(runtimePin).toMatch(/^[0-9a-f]{40}$/);
   expectPinnedCommit(runtimePin, "runtime pin");
   for (const required of [
@@ -340,15 +340,12 @@ test("direct Action callers and reusable internals use the final runtime pin", (
 
 test("pinned reusable contract and event-routed caller are compatible", () => {
   const caller = callerReferences(read("examples/agent-run.yml"))[0];
-  expect(caller?.pin).toBe(finalRuntimePin);
+  expect(caller?.pin).toBe(finalCallerPin);
   const acceptanceCaller = callerReferences(
     read(".github/workflows/agent-reusable-acceptance.yml"),
   )[0];
   expect(acceptanceCaller).toEqual(caller);
-  const targetText = git([
-    "show",
-    `${finalRuntimePin}:${caller!.workflowPath}`,
-  ]);
+  const targetText = git(["show", `${finalCallerPin}:${caller!.workflowPath}`]);
   const target = YAML.parse(targetText) as {
     readonly on?: {
       readonly workflow_call?: {
@@ -416,9 +413,7 @@ test("pinned reusable contract and event-routed caller are compatible", () => {
     issues: "write",
     "pull-requests": "write",
   });
-  expect(new Set(actionPins(targetText))).toEqual(
-    new Set([bridgeObjectInternalActionPin]),
-  );
+  expect(new Set(actionPins(targetText))).toEqual(new Set([finalRuntimePin]));
   expect(new Set(actionPins(read(".github/workflows/agent-run.yml")))).toEqual(
     new Set([finalRuntimePin]),
   );
@@ -458,7 +453,8 @@ test("pinned reusable contract and event-routed caller are compatible", () => {
 test("current documentation and callers contain no stale pin variants", () => {
   const runtimePin = onePin("action");
   expect(runtimePin).toBe(finalRuntimePin);
-  expect(onePin("caller")).toBe(finalRuntimePin);
+  expect(onePin("caller")).toBe(finalCallerPin);
+  const staleCallerReference = `${repositoryReference}/.github/workflows/agent-run.yml@${finalRuntimePin}`;
   const stalePins = [
     "b70f06a1",
     "cb87d67788bfdca3adb9b3558772abff2b589f1c",
@@ -476,6 +472,8 @@ test("current documentation and callers contain no stale pin variants", () => {
     "docs/workflows/pr-review-multi.md",
     "docs/workflows/agent-run.md",
     "docs/workflows/agent-reusable-acceptance.md",
+    "examples/agent-run.yml",
+    ".github/workflows/agent-reusable-acceptance.yml",
   ]) {
     const source = read(file);
     expect(source, file).not.toMatch(/flow_id:\s*pr-review-multi\b/);
@@ -484,6 +482,9 @@ test("current documentation and callers contain no stale pin variants", () => {
         stale,
       );
     }
+    expect(source, `${file} contains stale caller pin`).not.toContain(
+      staleCallerReference,
+    );
   }
   for (const file of trackedYamlFiles()) {
     expect(read(file), file).not.toMatch(/flow_id:\s*pr-review-multi\b/);
@@ -538,7 +539,9 @@ test("current documentation and callers contain no stale pin variants", () => {
   const reusableDocsPins = [
     ...read("docs/workflows/agent-run.md").matchAll(repositoryPinPattern),
   ].map((match) => match[1]!.toLowerCase());
-  expect(new Set(reusableDocsPins)).toEqual(new Set([finalRuntimePin]));
+  expect(new Set(reusableDocsPins)).toEqual(
+    new Set([finalCallerPin, finalRuntimePin]),
+  );
 });
 
 test("rejects a commit that is not in the accepted codex lineage", () => {
