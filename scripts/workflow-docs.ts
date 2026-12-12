@@ -38,7 +38,7 @@ const workflowGroups: readonly {
       },
       {
         slug: "agent-run",
-        description: "Reusable prompt task for a calling repository",
+        description: "Reusable event-routed v2 Agent workflow",
       },
       {
         slug: "agent-smoke-test",
