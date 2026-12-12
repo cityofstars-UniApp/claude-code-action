@@ -18,10 +18,6 @@ on:
         required: false
         type: string
         default: "repository-default"
-      prompt:
-        description: "Task text for the agent. It travels as an input, never as shell text."
-        required: true
-        type: string
       repository_default_backend:
         description: "The calling repository's default backend, normally its AGENT_BACKEND variable. Empty means 'codex'."
         required: false
@@ -175,7 +171,6 @@ jobs:
         env:
           AGENT_BACKEND_CHOICE: ${{ inputs.agent_backend }}
           REPOSITORY_DEFAULT_BACKEND: ${{ vars.AGENT_BACKEND || inputs.repository_default_backend }}
-          PROMPT: ${{ inputs.prompt }}
           CLAUDE_MAIN_MODEL: ${{ inputs.claude_main_model }}
           CLAUDE_SUBAGENT_MODEL: ${{ inputs.claude_subagent_model }}
           CODEX_MAIN_MODEL: ${{ inputs.codex_main_model }}
@@ -208,11 +203,6 @@ jobs:
                   fail(f"{name} must not contain NUL, CR or LF")
               return text.strip()
 
-
-          # The prompt is only checked for presence: it is never echoed, split or
-          # rewritten, and it reaches the action through its prompt input.
-          if not raw("PROMPT").strip():
-              fail("prompt is required for an agent run")
 
           choice = single_line("agent_backend", raw("AGENT_BACKEND_CHOICE"))
           if not choice:
@@ -307,11 +297,10 @@ jobs:
       - name: Run the Claude backend
         id: claude
         if: steps.select.outputs.backend == 'claude'
-        uses: cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc
+        uses: cityofstars-UniApp/claude-code-action@ae067eac2d10b0a95116798d9f85f250efa9def4
         with:
           agent_backend: claude
           diagnostic_mode: ${{ inputs.diagnostic_mode }}
-          prompt: ${{ inputs.prompt }}
           claude_main_model: ${{ steps.select.outputs.main_model }}
           claude_subagent_model: ${{ steps.select.outputs.subagent_model }}
           claude_main_api_key: ${{ secrets.claude_main_api_key }}
@@ -321,11 +310,10 @@ jobs:
       - name: Run the Codex backend
         id: codex
         if: steps.select.outputs.backend == 'codex'
-        uses: cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc
+        uses: cityofstars-UniApp/claude-code-action@ae067eac2d10b0a95116798d9f85f250efa9def4
         with:
           agent_backend: codex
           diagnostic_mode: ${{ inputs.diagnostic_mode }}
-          prompt: ${{ inputs.prompt }}
           codex_main_model: ${{ steps.select.outputs.main_model }}
           codex_subagent_model: ${{ steps.select.outputs.subagent_model }}
           codex_main_api_key: ${{ secrets.codex_main_api_key }}
@@ -335,13 +323,12 @@ jobs:
       - name: Run the CodeBuddy backend
         id: codebuddy
         if: steps.select.outputs.backend == 'codebuddy'
-        uses: cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc
+        uses: cityofstars-UniApp/claude-code-action@ae067eac2d10b0a95116798d9f85f250efa9def4
         with:
           agent_backend: codebuddy
           diagnostic_mode: ${{ inputs.diagnostic_mode }}
           codebuddy_api_key: ${{ secrets.codebuddy_api_key }}
           codebuddy_internet_environment: ${{ steps.select.outputs.codebuddy_internet_environment }}
-          prompt: ${{ inputs.prompt }}
           timeout_seconds: ${{ inputs.timeout_seconds }}
           model: ${{ steps.select.outputs.model }}
 

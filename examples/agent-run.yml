@@ -35,22 +35,10 @@
 name: Agent run
 
 on:
-  workflow_dispatch:
-    inputs:
-      agent_backend:
-        description: "Backend for this run; 'repository-default' uses the AGENT_BACKEND variable"
-        required: true
-        type: choice
-        options:
-          - repository-default
-          - claude
-          - codex
-          - codebuddy
-        default: repository-default
-      prompt:
-        description: "Task for the agent"
-        required: true
-        type: string
+  issue_comment:
+    types: [created]
+  pull_request:
+    types: [opened]
 
 permissions:
   contents: read
@@ -65,12 +53,11 @@ jobs:
       contents: read
       pull-requests: read
     # Pin a real workflow revision separately from its internal action revision.
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@cb87d67788bfdca3adb9b3558772abff2b589f1c
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@ae067eac2d10b0a95116798d9f85f250efa9def4
     # Variables are passed explicitly so it is clear that these are this
     # repository's values, not the engine repository's defaults.
     with:
-      agent_backend: ${{ inputs.agent_backend }}
-      prompt: ${{ inputs.prompt }}
+      agent_backend: ${{ vars.AGENT_BACKEND || 'repository-default' }}
       repository_default_backend: ${{ vars.AGENT_BACKEND }}
       claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
       claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
