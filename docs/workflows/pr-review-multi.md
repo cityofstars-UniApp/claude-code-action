@@ -2,7 +2,7 @@
 
 [Workflow YAML](../../.github/workflows/pr-review-multi.yml)
 
-This repository-specific workflow invokes the managed `flow_id: pr-review` v2 graph for automatic `pull_request.opened` reviews and explicit `@agent review-pr` commands. It uses the checked-out default branch root Action through `uses: ./`, while external reusable workflows remain pinned to reviewed commits.
+This repository-specific workflow invokes the managed `flow_id: pr-review` v2 graph for automatic `pull_request.opened` reviews and explicit `@agent review-pr` commands. It pins the root Action to `2446890604425b151fe1c112f77602dd54af2735` through full `uses:` references rather than a local `./` Action.
 
 ## Trigger and runner
 
