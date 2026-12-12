@@ -1,4 +1,6 @@
-# Manual read-only acceptance through the fork's local reusable agent workflow.
+# Manual read-only acceptance through the last reviewed legacy reusable workflow.
+# The bridge follow-up moves this caller and examples/agent-run.yml together to
+# the event-routed reusable workflow after that bridge has a merge SHA.
 name: Reusable agent acceptance
 
 on:
@@ -26,7 +28,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: ./.github/workflows/agent-run.yml
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@cb87d67788bfdca3adb9b3558772abff2b589f1c
     with:
       agent_backend: ${{ inputs.agent_backend }}
       prompt: ${{ inputs.prompt }}

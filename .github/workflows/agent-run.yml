@@ -1,13 +1,15 @@
 # Reusable agent workflow for this fork.
 #
 # A business repository keeps only its triggers, a pinned `uses:` line and its
-# repository configuration; this workflow checks the caller out, picks the
-# backend and runs the fork's action. Copy examples/agent-run.yml rather than
-# calling this file by branch: the caller's `uses:`, the action steps below and
-# the checkout step are one set of reviewed revisions.
+# repository configuration; this workflow checks the caller out, derives the
+# flow from the caller's GitHub event, picks the backend and runs the fork's
+# action. Copy examples/agent-run.yml rather than calling this file by branch:
+# the caller's `uses:`, the action steps below and the checkout step are one set
+# of reviewed revisions.
 #
 # `workflow_call` is the only trigger. Every job that runs the agent must stay on
-# the egress-firewall runner and keep its permissions read-only.
+# the egress-firewall runner. The caller must grant the write permissions needed
+# by the comment or PR-review publication selected by the event.
 name: Reusable agent run
 
 on:
@@ -19,9 +21,20 @@ on:
         type: string
         default: "repository-default"
       prompt:
-        description: "Task text for the agent. It travels as an input, never as shell text."
-        required: true
+        description: "Legacy interface compatibility only; event-routed runs derive their prompt from the GitHub event."
+        required: false
         type: string
+        default: ""
+      flow_id:
+        description: "Optional requested flow. When supplied, it must match the flow derived from the GitHub event."
+        required: false
+        type: string
+        default: ""
+      publication_concurrency_key:
+        description: "Host-derived key required for PR review publication; the caller job must use the same concurrency group."
+        required: false
+        type: string
+        default: ""
       repository_default_backend:
         description: "The calling repository's default backend, normally its AGENT_BACKEND variable. Empty means 'codex'."
         required: false
@@ -107,15 +120,21 @@ permissions:
 
 jobs:
   agent-run:
-    name: Agent run
-    if: github.actor_id == '147187107' && github.triggering_actor == github.actor
+    name: Event-routed Agent run
+    if: |
+      github.actor_id == '147187107' && github.triggering_actor == github.actor &&
+      (
+        (github.event_name == 'pull_request' && github.event.action == 'opened') ||
+        (github.event_name == 'issue_comment' && github.event.action == 'created')
+      )
     # This job runs the agent, so it stays on GitHub's egress-firewall runner.
     # The host allow list that applies is the calling repository's
     # .github/egress-firewall.yaml, not this repository's copy.
     runs-on: ubuntu-24.04-firewall
     permissions:
       contents: read
-      pull-requests: read
+      issues: write
+      pull-requests: write
     outputs:
       backend: ${{ steps.select.outputs.backend }}
       conclusion: ${{ steps.claude.outputs.conclusion || steps.codex.outputs.conclusion || steps.codebuddy.outputs.conclusion }}
@@ -123,10 +142,74 @@ jobs:
       session_id: ${{ steps.claude.outputs.session_id || steps.codex.outputs.session_id || steps.codebuddy.outputs.session_id }}
       branch_name: ${{ steps.claude.outputs.branch_name || steps.codex.outputs.branch_name || steps.codebuddy.outputs.branch_name }}
     steps:
+      - name: Route the event
+        id: route
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          IS_PULL_REQUEST_COMMENT: ${{ github.event.issue.pull_request != null }}
+          COMMENT_BODY: ${{ github.event.comment.body || '' }}
+          REQUESTED_FLOW_ID: ${{ inputs.flow_id }}
+          PUBLICATION_CONCURRENCY_KEY: ${{ inputs.publication_concurrency_key }}
+        run: |
+          node - <<'NODE'
+          const fs = require("node:fs");
+
+          function fail(message) {
+            console.error(`::error::${message}`);
+            process.exit(1);
+          }
+
+          function output(values) {
+            const destination = process.env.GITHUB_OUTPUT;
+            if (!destination) {
+              fail("GITHUB_OUTPUT is not set; this step runs only inside GitHub Actions");
+            }
+            const lines = Object.entries(values).map(([key, value]) => `${key}=${value}`);
+            fs.appendFileSync(destination, `${lines.join("\n")}\n`, "utf8");
+          }
+
+          function deriveFlow() {
+            if (process.env.EVENT_NAME === "pull_request" && process.env.EVENT_ACTION === "opened") {
+              return "pr-review";
+            }
+            if (process.env.EVENT_NAME !== "issue_comment" || process.env.EVENT_ACTION !== "created") {
+              return null;
+            }
+            const body = (process.env.COMMENT_BODY ?? "").trimStart();
+            if (!/^@agent(?=\s|$)/.test(body)) return null;
+            const remainder = body.slice("@agent".length).trim();
+            return process.env.IS_PULL_REQUEST_COMMENT === "true" && /^review-pr(?=\s|$)/.test(remainder)
+              ? "pr-review"
+              : "comment";
+          }
+
+          const derived = deriveFlow();
+          if (derived === null) {
+            output({ run: "false" });
+            process.exit(0);
+          }
+
+          const requested = (process.env.REQUESTED_FLOW_ID ?? "").trim();
+          if (requested && requested !== "comment" && requested !== "pr-review") {
+            fail("flow_id must be comment or pr-review");
+          }
+          if (requested && requested !== derived) {
+            fail("flow_id must match the flow derived from the GitHub event");
+          }
+          if (derived === "pr-review" && !(process.env.PUBLICATION_CONCURRENCY_KEY ?? "").trim()) {
+            fail("PR review publication requires publication_concurrency_key");
+          }
+
+          output({ run: "true", flow: derived });
+          NODE
+
       # Fails closed: a fork pull request, an unreadable pull request or an actor
       # without write access never reaches the checkout or the action. A caller
       # that passes a broader event set still gets this check.
       - name: Check the actor and the fork status
+        if: steps.route.outputs.run == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -171,11 +254,11 @@ jobs:
       # and runs this block, so the checks below and their tests cannot drift.
       - name: Select the backend
         id: select
+        if: steps.route.outputs.run == 'true'
         shell: bash
         env:
           AGENT_BACKEND_CHOICE: ${{ inputs.agent_backend }}
           REPOSITORY_DEFAULT_BACKEND: ${{ vars.AGENT_BACKEND || inputs.repository_default_backend }}
-          PROMPT: ${{ inputs.prompt }}
           CLAUDE_MAIN_MODEL: ${{ inputs.claude_main_model }}
           CLAUDE_SUBAGENT_MODEL: ${{ inputs.claude_subagent_model }}
           CODEX_MAIN_MODEL: ${{ inputs.codex_main_model }}
@@ -208,11 +291,6 @@ jobs:
                   fail(f"{name} must not contain NUL, CR or LF")
               return text.strip()
 
-
-          # The prompt is only checked for presence: it is never echoed, split or
-          # rewritten, and it reaches the action through its prompt input.
-          if not raw("PROMPT").strip():
-              fail("prompt is required for an agent run")
 
           choice = single_line("agent_backend", raw("AGENT_BACKEND_CHOICE"))
           if not choice:
@@ -306,12 +384,13 @@ jobs:
       # which arguments and credentials each backend receives.
       - name: Run the Claude backend
         id: claude
-        if: steps.select.outputs.backend == 'claude'
-        uses: cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc
+        if: steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'claude'
+        uses: cityofstars-UniApp/claude-code-action@dce5d1017eae75c72d10b36ab8cea3203a0f1e02
         with:
           agent_backend: claude
+          flow_id: ${{ steps.route.outputs.flow }}
+          publication_concurrency_key: ${{ inputs.publication_concurrency_key }}
           diagnostic_mode: ${{ inputs.diagnostic_mode }}
-          prompt: ${{ inputs.prompt }}
           claude_main_model: ${{ steps.select.outputs.main_model }}
           claude_subagent_model: ${{ steps.select.outputs.subagent_model }}
           claude_main_api_key: ${{ secrets.claude_main_api_key }}
@@ -320,12 +399,13 @@ jobs:
 
       - name: Run the Codex backend
         id: codex
-        if: steps.select.outputs.backend == 'codex'
-        uses: cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc
+        if: steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'codex'
+        uses: cityofstars-UniApp/claude-code-action@dce5d1017eae75c72d10b36ab8cea3203a0f1e02
         with:
           agent_backend: codex
+          flow_id: ${{ steps.route.outputs.flow }}
+          publication_concurrency_key: ${{ inputs.publication_concurrency_key }}
           diagnostic_mode: ${{ inputs.diagnostic_mode }}
-          prompt: ${{ inputs.prompt }}
           codex_main_model: ${{ steps.select.outputs.main_model }}
           codex_subagent_model: ${{ steps.select.outputs.subagent_model }}
           codex_main_api_key: ${{ secrets.codex_main_api_key }}
@@ -334,19 +414,20 @@ jobs:
 
       - name: Run the CodeBuddy backend
         id: codebuddy
-        if: steps.select.outputs.backend == 'codebuddy'
-        uses: cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc
+        if: steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'codebuddy'
+        uses: cityofstars-UniApp/claude-code-action@dce5d1017eae75c72d10b36ab8cea3203a0f1e02
         with:
           agent_backend: codebuddy
+          flow_id: ${{ steps.route.outputs.flow }}
+          publication_concurrency_key: ${{ inputs.publication_concurrency_key }}
           diagnostic_mode: ${{ inputs.diagnostic_mode }}
           codebuddy_api_key: ${{ secrets.codebuddy_api_key }}
           codebuddy_internet_environment: ${{ steps.select.outputs.codebuddy_internet_environment }}
-          prompt: ${{ inputs.prompt }}
           timeout_seconds: ${{ inputs.timeout_seconds }}
           model: ${{ steps.select.outputs.model }}
 
       - name: Upload agent diagnostics
-        if: ${{ always() && steps.select.outcome == 'success' }}
+        if: ${{ always() && steps.route.outputs.run == 'true' && steps.select.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: agent-diagnostics-${{ steps.select.outputs.backend }}-${{ github.run_id }}-${{ github.run_attempt }}
