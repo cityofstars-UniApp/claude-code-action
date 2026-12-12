@@ -1,15 +1,27 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Octokit } from "@octokit/rest";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { ParsedGitHubContext } from "../src/github/context";
 import type { PrAgentReviewSnapshot } from "../src/github/pr-agent-review";
 import {
+  createRuntimeAwareManagedAgentRunner,
   runWorkflowEntrypoint,
   type PreparedWorkflowSnapshot,
 } from "../src/flows/workflow-production-runtime";
+import type {
+  ManagedAgentOutcome,
+  RunManagedAgentOptions,
+} from "../src/managed-agent";
 import type { RepositorySettings } from "../src/flows/schema";
 import type { WorkflowAgentExecutionRequest } from "../src/flows/workflow-runtime";
 import type {
@@ -42,6 +54,69 @@ async function tempRoot(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "workflow-production-runtime-"));
   roots.push(root);
   return root;
+}
+
+function managedOutcome(
+  status: "success" | "failure",
+  backend: RunManagedAgentOptions["backend"] = "codex",
+): ManagedAgentOutcome {
+  return {
+    schemaVersion: 1,
+    runId: `managed-${status}`,
+    backend,
+    status,
+    conclusion: status === "success" ? "success" : "failure",
+    phase: status === "success" ? "execute" : "install",
+    durationMs: 1,
+    ...(status === "failure"
+      ? { error: { code: "INSTALL_ERROR" as const, message: "install failed" } }
+      : {}),
+    artifacts: {},
+  };
+}
+
+function runManagedOptions(
+  root: string,
+  runtimeRoot: string,
+): RunManagedAgentOptions {
+  return {
+    backend: "codex",
+    inputs: {},
+    cwd: root,
+    stageId: "runtime-test",
+    tempRoot: join(root, "temp"),
+    prompt: "test prompt",
+    signal: new AbortController().signal,
+    profile: "read-only",
+    flow: {
+      taskRoot: root,
+      mounts: [],
+      workingDirectory: "/agent/workspace",
+      runtimeRoot,
+      reuseRuntime: false,
+      retainRuntime: false,
+      nativeTools: [],
+      enableSubagents: false,
+      enableSkills: false,
+      shellEnabled: false,
+      applyPatchEnabled: false,
+      workspaceTools: [],
+      homeFiles: [],
+      resultMcp: {
+        serverId: "result",
+        socketPath: "/agent/result/result.sock",
+      },
+    },
+  };
+}
+
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 class MemoryTransport implements NodeResultMcpTransport {
@@ -407,6 +482,92 @@ function prepareOptions(
 }
 
 describe("production v2 workflow runtime", () => {
+  test("reuses one completed runtime and resets a failed first install", async () => {
+    const root = await tempRoot();
+    const runtimeRoot = join(root, "runtime");
+    await mkdir(runtimeRoot, { recursive: true, mode: 0o700 });
+    const observed: Array<{
+      readonly reuseRuntime: boolean;
+      readonly retainRuntime: boolean;
+    }> = [];
+    let calls = 0;
+    const fakeRunManaged = async (
+      options: RunManagedAgentOptions,
+    ): Promise<ManagedAgentOutcome> => {
+      calls += 1;
+      observed.push({
+        reuseRuntime: options.flow!.reuseRuntime,
+        retainRuntime: options.flow!.retainRuntime,
+      });
+      if (calls === 1) {
+        await writeFile(join(runtimeRoot, "partial-install"), "incomplete");
+        return managedOutcome("failure");
+      }
+      expect(await pathExists(join(runtimeRoot, "partial-install"))).toBe(
+        false,
+      );
+      return managedOutcome("success");
+    };
+    const runner = createRuntimeAwareManagedAgentRunner({
+      runManaged: fakeRunManaged,
+      runtimeRoot,
+    });
+    const options = runManagedOptions(root, runtimeRoot);
+
+    expect((await runner(options)).status).toBe("failure");
+    expect(await pathExists(runtimeRoot)).toBe(true);
+    expect(await pathExists(join(runtimeRoot, "partial-install"))).toBe(false);
+    expect((await runner(options)).status).toBe("success");
+    expect((await runner(options)).status).toBe("success");
+    expect(observed).toEqual([
+      { reuseRuntime: false, retainRuntime: true },
+      { reuseRuntime: false, retainRuntime: true },
+      { reuseRuntime: true, retainRuntime: true },
+    ]);
+  });
+
+  test("a router and dependent specialist share the production runtime install", async () => {
+    const root = await tempRoot();
+    const github = fakeGitHub();
+    const calls: Array<{ stageId: string | undefined; reuseRuntime: boolean }> =
+      [];
+    const result = await runWorkflowEntrypoint(
+      prepareOptions(openedContextWithId(), github.octokit, root, "pr-review"),
+      {
+        settings: settings(),
+        prepareSnapshot: async ({ root: runRoot }) =>
+          await prepareSnapshot({ root: runRoot, review: true }),
+        runManaged: async (options) => {
+          calls.push({
+            stageId: options.stageId,
+            reuseRuntime: options.flow!.reuseRuntime,
+          });
+          return managedOutcome("success", options.backend);
+        },
+        wrapAgentExecutor: (production) => ({
+          async execute(request) {
+            const outcome = await production.execute(request);
+            await fakeAgent("one").execute(request);
+            return outcome;
+          },
+        }),
+        agentTransportFactory: () => new MemoryTransport(),
+        prReviewLock: {
+          acquire: async () => ({ release: async () => undefined }),
+        },
+        cleanupRunRoot: false,
+      },
+    );
+
+    expect(result?.run.status).toBe("succeeded");
+    expect(calls).toEqual([
+      { stageId: "router", reuseRuntime: false },
+      { stageId: "review-correctness", reuseRuntime: true },
+      { stageId: "judge", reuseRuntime: true },
+    ]);
+    expect(github.reviews).toHaveLength(1);
+  });
+
   test("runs comment through Result MCP and the GitHub reply publisher", async () => {
     const root = await tempRoot();
     const github = fakeGitHub();
