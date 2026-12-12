@@ -28,8 +28,10 @@ const TRUNCATED_MARKER = "\n[TRUNCATED: artifact limit reached]\n";
 const OMITTED_BODY = "[REDACTED_BODY]";
 const FORBIDDEN_KEYS = new Set([
   "authorization",
+  "authorizationheader",
   "access_token",
   "accesstoken",
+  "apikey",
   "body",
   "content",
   "cookie",
@@ -38,18 +40,27 @@ const FORBIDDEN_KEYS = new Set([
   "credentials",
   "env",
   "finaltext",
+  "header",
   "headers",
   "input",
   "item",
   "itembody",
+  "message",
+  "messages",
   "output",
   "prompt",
   "raw",
   "rawrequest",
   "rawresponse",
   "request",
+  "requestbody",
+  "requestpayload",
   "response",
+  "responsebody",
+  "responseheaders",
+  "responsepayload",
   "secret",
+  "setcookie",
   "stderr",
   "stdout",
   "text",
@@ -121,6 +132,8 @@ export interface WorkflowDiagnosticsBuildHooks {
     stagingDirectory: string,
     targetDirectory: string,
   ): Promise<void>;
+  /** Deterministic mid-publish seam after the immutable directory rename. */
+  afterPublish?(targetDirectory: string): Promise<void>;
 }
 
 export interface WorkflowDiagnosticsBuildInput {
@@ -272,7 +285,25 @@ function sanitizeString(
     if (secret.length === 0) continue;
     sanitized = sanitized.split(secret).join("[REDACTED]");
   }
-  const generic = redactDiagnosticText(sanitized).replace(
+  let generic = redactDiagnosticText(sanitized)
+    .replace(
+      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/gi,
+      "[REDACTED_PRIVATE_KEY]",
+    )
+    .replace(/\b(?:set-)?cookie\s*:\s*[^\r\n]+/gi, "[REDACTED_COOKIE]")
+    .replace(
+      /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}/g,
+      "[REDACTED_PROVIDER_KEY]",
+    )
+    .replace(
+      /\b(?:bearer|basic)\s+[A-Za-z0-9._~+\/=-]{8,}/gi,
+      "[REDACTED_AUTH]",
+    )
+    .replace(
+      /\b(?:proxy-)?authorization\s*:\s*(?:bearer|basic|token)?\s*(?:\[REDACTED\]|[^\s,;]+)/gi,
+      "[REDACTED_HEADER]",
+    );
+  generic = generic.replace(
     /\b(?:proxy-)?authorization\s*:\s*(?:bearer|basic|token)?\s*\[REDACTED\]/gi,
     "[REDACTED_HEADER]",
   );
@@ -320,7 +351,10 @@ function sanitizeValue(
     for (const key of Object.keys(source).sort()) {
       const keyResult = sanitizeString(key, secrets);
       redactions += keyResult.redactions;
-      if (FORBIDDEN_KEYS.has(keyResult.value.toLowerCase())) {
+      const normalizedKey = keyResult.value
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, "");
+      if (FORBIDDEN_KEYS.has(normalizedKey)) {
         output[keyResult.value] = OMITTED_BODY;
         redactions += 1;
         continue;
@@ -378,6 +412,21 @@ function boundedText(value: string, maxBytes: number): string {
   const markerBytes = Buffer.byteLength(TRUNCATED_MARKER, "utf8");
   const take = Math.max(0, maxBytes - markerBytes);
   return utf8Slice(value, take) + TRUNCATED_MARKER;
+}
+
+function boundedTail(value: string, maxBytes: number): string {
+  if (Buffer.byteLength(value, "utf8") <= maxBytes) return value;
+  const marker = "[TRUNCATED: showing tail]\n";
+  const markerBytes = Buffer.byteLength(marker, "utf8");
+  const bytes = Buffer.from(value, "utf8");
+  return (
+    marker +
+    new TextDecoder("utf-8", { fatal: false }).decode(
+      bytes.subarray(
+        Math.max(0, bytes.byteLength - Math.max(0, maxBytes - markerBytes)),
+      ),
+    )
+  );
 }
 
 function parseJsonLines(
@@ -460,7 +509,7 @@ function normalizeCommandRecord(
       typeof entry === "string"
     ) {
       const sanitized = sanitizeString(entry, secrets);
-      const bounded = boundedText(sanitized.value, tailBytes);
+      const bounded = boundedTail(sanitized.value, tailBytes);
       if (bounded !== entry) redactions += 1;
       output[key] = bounded;
     } else {
@@ -511,12 +560,66 @@ class ArtifactWriter {
     return this.#redactions;
   }
 
+  get remainingBytes(): number {
+    return this.#limits.maxTotalBytes - this.#usedBytes;
+  }
+
   get warnings(): readonly string[] {
     return Object.freeze([...this.#warnings]);
   }
 
   get artifactNames(): readonly string[] {
     return Object.freeze(this.#files.map(({ name }) => name));
+  }
+
+  warn(message: string): void {
+    this.#warnings.push(
+      (safeString(message, 500) ?? "diagnostic warning").replace(/\s+/g, " "),
+    );
+  }
+
+  serializeJson(value: unknown): {
+    readonly text: string;
+    readonly bytes: number;
+  } {
+    const sanitized = sanitizeJson(value, this.#secrets);
+    this.#redactions += sanitized.redactions;
+    return Object.freeze({
+      text: sanitized.text,
+      bytes: Buffer.byteLength(sanitized.text, "utf8"),
+    });
+  }
+
+  async writeRequiredText(
+    relativePath: string,
+    value: string,
+    maxBytes = this.#limits.maxFileBytes,
+  ): Promise<void> {
+    if (!SAFE_RELATIVE_FILE.test(relativePath) || relativePath.includes("..")) {
+      artifactError("DIAGNOSTIC_PATH_INVALID", "Artifact path is invalid.");
+    }
+    const sanitized = sanitizeString(value, this.#secrets);
+    this.#redactions += sanitized.redactions;
+    const bytes = Buffer.byteLength(sanitized.value, "utf8");
+    if (
+      bytes > Math.min(maxBytes, this.#limits.maxFileBytes) ||
+      this.#usedBytes + bytes > this.#limits.maxTotalBytes
+    ) {
+      artifactError(
+        "DIAGNOSTIC_REQUIRED_EVIDENCE_INCOMPLETE",
+        `Required artifact evidence ${relativePath} does not fit the configured limits.`,
+      );
+    }
+    await this.#writePrepared(relativePath, sanitized.value, bytes);
+  }
+
+  async writeRequiredJson(
+    relativePath: string,
+    value: unknown,
+    maxBytes = this.#limits.maxFileBytes,
+  ): Promise<void> {
+    const serialized = this.serializeJson(value);
+    await this.writeRequiredText(relativePath, serialized.text, maxBytes);
   }
 
   async writeText(
@@ -540,6 +643,15 @@ class ArtifactWriter {
     }
     text = boundedText(text, remaining);
     const bytes = Buffer.byteLength(text, "utf8");
+    await this.#writePrepared(relativePath, text, bytes);
+    return true;
+  }
+
+  async #writePrepared(
+    relativePath: string,
+    text: string,
+    bytes: number,
+  ): Promise<void> {
     const target = join(this.#staging, ...relativePath.split("/"));
     await mkdir(dirname(target), { recursive: true, mode: 0o700 });
     await writeFile(target, text, { encoding: "utf8", mode: 0o600 });
@@ -547,7 +659,6 @@ class ArtifactWriter {
     this.#files.push(
       Object.freeze({ name: relativePath, bytes, digest: sha256(text) }),
     );
-    return true;
   }
 
   async writeJson(
@@ -648,6 +759,34 @@ function attemptSources(
     result.set(key, source);
   }
   return result;
+}
+
+function validateSourceAuthority(
+  sources: ReadonlyMap<string, WorkflowAttemptDiagnosticSource>,
+  plan: WorkflowPlan,
+  run: WorkflowRunResult,
+  writer: ArtifactWriter,
+): ReadonlyMap<string, WorkflowAttemptDiagnosticSource> {
+  const planIds = new Set(plan.evaluationOrder);
+  const metas = nodeMap(run);
+  const accepted = new Map<string, WorkflowAttemptDiagnosticSource>();
+  for (const [key, source] of sources) {
+    const meta = metas.get(source.nodeId);
+    if (!planIds.has(source.nodeId) || meta === undefined) {
+      writer.warn(
+        `Ignored diagnostic source for unknown node ${source.nodeId}.`,
+      );
+      continue;
+    }
+    if (!meta.attempts.some(({ index }) => index === source.attempt)) {
+      writer.warn(
+        `Ignored phantom diagnostic source ${source.nodeId}/attempt-${source.attempt}.`,
+      );
+      continue;
+    }
+    accepted.set(key, source);
+  }
+  return accepted;
 }
 
 function runtimeForAttempt(
@@ -763,7 +902,11 @@ function resultMcpCounts(sources: readonly WorkflowAttemptDiagnosticSource[]): {
   for (const source of sources) {
     for (const record of sourceRecords(source.resultMcp)) {
       if (!isRecord(record)) continue;
-      const event = (safeString(record.event, 80) ?? "").toLowerCase();
+      const event = (
+        safeString(record.type, 80) ??
+        safeString(record.event, 80) ??
+        ""
+      ).toLowerCase();
       if (event === "finalize") finalize += 1;
       if (event === "resume") resume += 1;
     }
@@ -785,6 +928,53 @@ function publicationSummaries(
     );
   }
   return Object.freeze(summaries);
+}
+
+function recentTestCommands(
+  sources: readonly WorkflowAttemptDiagnosticSource[],
+): readonly string[] {
+  const commands: Array<{
+    readonly command: string;
+    readonly status: string;
+    readonly exitCode: number | null;
+    readonly tail: string;
+  }> = [];
+  for (const source of sources) {
+    for (const raw of sourceRecords(source.commands)) {
+      if (!isRecord(raw)) continue;
+      const command = safeString(raw.command, 240);
+      if (command === null) continue;
+      if (
+        !/(?:^|[\s;&|])(?:test|tests|pytest|vitest|jest|playwright|cypress)(?=$|[\s:;&|])/i.test(
+          command,
+        )
+      ) {
+        continue;
+      }
+      const stdoutTail = safeString(raw.stdoutTail, 4_000) ?? "";
+      const stderrTail = safeString(raw.stderrTail, 4_000) ?? "";
+      const tail = boundedTail(
+        [stdoutTail, stderrTail].filter((value) => value.length > 0).join("\n"),
+        400,
+      );
+      commands.push({
+        command,
+        status: safeString(raw.status, 40) ?? "unknown",
+        exitCode: Number.isSafeInteger(raw.exitCode)
+          ? (raw.exitCode as number)
+          : null,
+        tail,
+      });
+    }
+  }
+  return Object.freeze(
+    commands
+      .slice(-5)
+      .map(
+        ({ command, status, exitCode, tail }) =>
+          `${command} | status=${status} | exit=${exitCode ?? "unknown"}${tail.length === 0 ? "" : ` | tail=${tail.replace(/\s+/g, " ").slice(-400)}`}`,
+      ),
+  );
 }
 
 function renderSummary(input: {
@@ -834,11 +1024,17 @@ function renderSummary(input: {
           : "!!";
     const timing = entry.executionMs === null ? "-" : `${entry.executionMs}ms`;
     const attempts = entry.currentAttempt === null ? 0 : entry.currentAttempt;
-    const resumes = input.run.nodes
-      .find(({ nodeId }) => nodeId === entry.nodeId)!
-      .attempts.reduce((total, attempt) => total + attempt.resumeCount, 0);
+    const nodeMeta = input.run.nodes.find(
+      ({ nodeId }) => nodeId === entry.nodeId,
+    )!;
+    const resumes = nodeMeta.attempts.reduce(
+      (total, attempt) => total + attempt.resumeCount,
+      0,
+    );
+    const activationReason = nodeMeta.activation.reason ?? "none";
+    const conditionDigest = nodeMeta.activation.conditionDigest ?? "none";
     lines.push(
-      `- ${status} ${entry.nodeId} (${entry.type}) status=${entry.status} timing=${timing} attempts=${attempts} resumes=${resumes} activation=${entry.activation}`,
+      `- ${status} ${entry.nodeId} (${entry.type}) status=${entry.status} timing=${timing} attempts=${attempts} resumes=${resumes} activation=${entry.activation} reason=${activationReason} digest=${conditionDigest}`,
     );
     if (entry.outputs.length > 0) {
       for (const output of entry.outputs) {
@@ -867,6 +1063,11 @@ function renderSummary(input: {
     lines.push("", "## Publication", "");
     for (const publication of publications) lines.push(`- ${publication}`);
   }
+  const testCommands = recentTestCommands(input.sources);
+  if (testCommands.length > 0) {
+    lines.push("", "## Recent test commands", "");
+    for (const command of testCommands) lines.push(`- ${command}`);
+  }
   if (input.warnings.length > 0) {
     lines.push("", "## Warnings", "");
     for (const warning of input.warnings.slice(0, 50)) {
@@ -882,7 +1083,11 @@ async function writeNodeMeta(
   writer: ArtifactWriter,
   meta: NodeMeta,
 ): Promise<void> {
-  await writer.writeJson(`nodes/${meta.nodeId}/meta.json`, meta, 256 * 1024);
+  await writer.writeRequiredJson(
+    `nodes/${meta.nodeId}/meta.json`,
+    meta,
+    256 * 1024,
+  );
 }
 
 async function writeAttemptArtifacts(input: {
@@ -993,46 +1198,82 @@ async function writeNodeOutputs(input: {
   readonly limits: WorkflowDiagnosticsLimits;
 }): Promise<readonly NodeOutputDescriptor[]> {
   if (input.meta.status !== "succeeded") return Object.freeze([]);
-  let result;
+  let result: Awaited<
+    ReturnType<Pick<NodeResultStore, "readResult">["readResult"]>
+  > | null = null;
   try {
     result = await input.resultReader.readResult(input.meta.nodeId);
   } catch {
-    return Object.freeze([]);
+    result = null;
   }
-  if (result.status !== "succeeded") return Object.freeze([]);
+  if (result !== null && result.status !== "succeeded") result = null;
   const descriptors: NodeOutputDescriptor[] = [];
   let nodeBytes = 0;
   for (const [name, output] of Object.entries(input.meta.outputs)) {
-    let value: unknown;
-    let previewText = "";
-    try {
-      value = await result.readOutput(name);
-      const serialized = sanitizeJson(value, []);
-      previewText = serialized.text;
-    } catch {
-      previewText = `[OUTPUT_UNAVAILABLE]\n`;
+    let serialized: { readonly text: string; readonly bytes: number } | null =
+      null;
+    let failure: "OUTPUT_READ_FAILED" | "OUTPUT_SERIALIZATION_FAILED" | null =
+      null;
+    if (result === null) {
+      failure = "OUTPUT_READ_FAILED";
+    } else {
+      try {
+        const value = await result.readOutput(name);
+        if (value === undefined) failure = "OUTPUT_SERIALIZATION_FAILED";
+        else serialized = input.writer.serializeJson(value);
+      } catch {
+        failure = "OUTPUT_READ_FAILED";
+      }
     }
-    const descriptorTooLarge =
-      output.bytes > input.limits.maxFileBytes ||
-      nodeBytes + output.bytes > WORKFLOW_DIAGNOSTICS_OUTPUT_NODE_BYTES;
-    const truncated = descriptorTooLarge;
+    const actualBytes = serialized?.bytes ?? 0;
+    const truncated =
+      failure !== null ||
+      actualBytes > input.limits.maxFileBytes ||
+      nodeBytes + actualBytes > WORKFLOW_DIAGNOSTICS_OUTPUT_NODE_BYTES ||
+      actualBytes > input.writer.remainingBytes;
     const artifactPath = artifactPathForOutput(
       input.meta.nodeId,
       name,
       truncated,
     );
     if (truncated) {
-      const preview = boundedText(previewText, input.limits.outputPreviewBytes);
-      const written = await input.writer.writeText(
+      const preview = serialized?.text ?? "";
+      const marker = {
+        truncated: true,
+        reason:
+          failure ??
+          (actualBytes > input.limits.maxFileBytes
+            ? "OUTPUT_ARTIFACT_LIMIT"
+            : "OUTPUT_NODE_BUDGET_EXCEEDED"),
+        outputName: name,
+        hostBytes: output.bytes,
+        hostDigest: output.digest,
+        artifactBytes: actualBytes,
+        preview: boundedTail(preview, input.limits.outputPreviewBytes),
+      };
+      const written = await input.writer.writeJson(
         artifactPath,
-        preview,
-        input.limits.outputPreviewBytes,
+        marker,
+        input.limits.maxFileBytes,
       );
-      if (!written) continue;
+      if (!written) {
+        input.writer.warn(
+          `${input.meta.nodeId}/${name}: output preview could not be retained.`,
+        );
+        continue;
+      }
     } else {
-      const written = await input.writer.writeJson(artifactPath, value);
-      if (!written) continue;
-      nodeBytes += output.bytes;
+      const written = await input.writer.writeJson(
+        artifactPath,
+        serialized!.text,
+      );
+      if (!written) {
+        input.writer.warn(
+          `${input.meta.nodeId}/${name}: output could not be retained.`,
+        );
+        continue;
+      }
+      nodeBytes += actualBytes;
     }
     descriptors.push(
       Object.freeze({
@@ -1189,29 +1430,14 @@ async function assertSafeTarget(root: string, target: string): Promise<void> {
 async function publishStagingDirectory(input: {
   readonly staging: string;
   readonly target: string;
-  readonly id: string;
-}): Promise<string | null> {
-  let backup: string | null = null;
+}): Promise<void> {
   if (await pathExists(input.target)) {
-    backup = `${input.target}.previous-${input.id}`;
-    await rename(input.target, backup);
+    artifactError(
+      "DIAGNOSTIC_TARGET_INVALID",
+      "The immutable artifact target already exists.",
+    );
   }
-  try {
-    await rename(input.staging, input.target);
-  } catch (error) {
-    if (backup !== null && !(await pathExists(input.target))) {
-      await rename(backup, input.target).catch(() => undefined);
-    }
-    throw error;
-  }
-  if (backup !== null) {
-    try {
-      await rm(backup, { recursive: true, force: true });
-    } catch {
-      return "Previous artifact directory could not be removed.";
-    }
-  }
-  return null;
+  await rename(input.staging, input.target);
 }
 
 function workflowManifest(
@@ -1259,8 +1485,8 @@ export async function writeWorkflowDiagnosticsArtifact(
   const artifactName = safeArtifactName(
     input.artifactName ?? WORKFLOW_DIAGNOSTICS_ARTIFACT_NAME,
   );
-  const target = join(root, artifactName);
   const id = safeArtifactName(input.artifactBuildId ?? randomUUID());
+  const target = join(root, `${artifactName}-${id}`);
   const clock = input.clock ?? { now: () => new Date() };
   const now = clock.now();
   if (!(now instanceof Date) || Number.isNaN(now.getTime())) {
@@ -1282,7 +1508,12 @@ export async function writeWorkflowDiagnosticsArtifact(
     limits,
     secrets: input.secrets ?? [],
   });
-  const sources = attemptSources(input.sources);
+  const sources = validateSourceAuthority(
+    attemptSources(input.sources),
+    input.plan,
+    input.run,
+    writer,
+  );
   try {
     await writer.writeJson(
       "workflow.json",
@@ -1303,7 +1534,7 @@ export async function writeWorkflowDiagnosticsArtifact(
       status: stageStatus(input.run, input.run.nodes),
       nodes: Object.freeze(entries),
     });
-    await writer.writeJson("stages.json", stages, limits.maxFileBytes);
+    await writer.writeRequiredJson("stages.json", stages, limits.maxFileBytes);
     const plannedNames = Object.freeze(
       [...new Set([...writer.artifactNames, "summary.md"])].sort(),
     );
@@ -1324,18 +1555,16 @@ export async function writeWorkflowDiagnosticsArtifact(
       warnings: writer.warnings,
       redactions: writer.redactionCount,
     });
-    await writer.writeText("summary.md", summary, limits.maxSummaryBytes);
+    await writer.writeRequiredText(
+      "summary.md",
+      summary,
+      limits.maxSummaryBytes,
+    );
     await input.hooks?.beforePublish?.(staging, target);
-    const cleanupWarning = await publishStagingDirectory({
-      staging,
-      target,
-      id,
-    });
+    await publishStagingDirectory({ staging, target });
+    await input.hooks?.afterPublish?.(target);
     const artifactNames = Object.freeze([...writer.artifactNames].sort());
-    const warnings = Object.freeze([
-      ...writer.warnings,
-      ...(cleanupWarning === null ? [] : [cleanupWarning]),
-    ]);
+    const warnings = Object.freeze([...writer.warnings]);
     return Object.freeze({
       version: 1,
       complete: true,
