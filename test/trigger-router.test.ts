@@ -164,6 +164,31 @@ describe("v2 workflow trigger routing", () => {
     ).toBeNull();
   });
 
+  test("accepts requestedFlowId only when it matches the derived flow", () => {
+    const reviewContext = commentContext(
+      mockPullRequestCommentContext,
+      "@agent review-pr focus on auth",
+    );
+    const derivedReview = routeReusableWorkflow(reviewContext);
+    const requestedReview = routeReusableWorkflow(reviewContext, {
+      requestedFlowId: "pr-review",
+    });
+    expect(requestedReview).toEqual(derivedReview);
+    expect(requestedReview?.flowId).toBe("pr-review");
+    expect(requestedReview?.trigger).toEqual(derivedReview?.trigger);
+
+    const commentContextValue = commentContext(
+      mockIssueCommentContext,
+      "@agent explain the setup",
+    );
+    const derivedComment = routeReusableWorkflow(commentContextValue);
+    const requestedComment = routeReusableWorkflow(commentContextValue, {
+      requestedFlowId: "comment",
+    });
+    expect(requestedComment).toEqual(derivedComment);
+    expect(requestedComment?.flowId).toBe("comment");
+    expect(requestedComment?.trigger).toEqual(derivedComment?.trigger);
+  });
   test("rejects caller YAML, prompt overrides, and unknown flow IDs", () => {
     expect(() =>
       routeReusableWorkflow(mockPullRequestCommentContext, {
