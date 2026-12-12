@@ -38,15 +38,23 @@ test("CI workflows require and execute Linux isolation lifecycle coverage", () =
     expect(workflow, name).not.toContain("continue-on-error");
   }
   expect(workflows.managed).toContain("test/flows-result-ipc.test.ts");
+  expect(workflows.managed).toContain("test/result-ipc-v2.test.ts");
+  expect(workflows.managed).toContain("base-action/test/isolated-cli.test.ts");
 
   const lifecycle = readFileSync(
     join(root, "test/flows-result-ipc.test.ts"),
     "utf8",
   );
-  expect(lifecycle).toContain(
-    "test.skipIf(!isolationAvailable && !isolationRequired)",
+  expect(lifecycle).toContain('test.skipIf(process.platform === "win32")');
+  expect(lifecycle).toContain("ResultUnixSocketBroker");
+
+  const isolatedCli = readFileSync(
+    join(root, "base-action/test/isolated-cli.test.ts"),
+    "utf8",
   );
-  expect(lifecycle).toContain("assertIsolationAvailable()");
-  expect(lifecycle).toContain("spawnIsolatedCli({");
-  expect(lifecycle).not.toContain("test.skipIf(!isolatedAvailable)");
+  expect(isolatedCli).toContain(
+    "test.skipIf(!isolatedAvailable && !isolationRequired)",
+  );
+  expect(isolatedCli).toContain("probeIsolatedCli()");
+  expect(isolatedCli).toContain("spawnIsolatedCli({");
 });

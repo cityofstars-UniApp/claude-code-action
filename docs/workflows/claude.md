@@ -6,11 +6,9 @@
 
 <!-- BEGIN GENERATED: workflow-triggers -->
 
-| Event                         | Activity types | Filters              |
-| ----------------------------- | -------------- | -------------------- |
-| `issue_comment`               | `created`      | All/default activity |
-| `pull_request_review_comment` | `created`      | All/default activity |
-| `pull_request_review`         | `submitted`    | All/default activity |
+| Event           | Activity types | Filters              |
+| --------------- | -------------- | -------------------- |
+| `issue_comment` | `created`      | All/default activity |
 
 <!-- END GENERATED: workflow-triggers -->
 
@@ -26,11 +24,11 @@ The read-only `fork-check` job runs on `ubuntu-latest` to resolve PR identity. A
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
-| Job          | Runner                  | Needs        | Declared permissions                                                                      | Condition / reusable call                                                                                                                                                                                                                                                                                                                                                                   |
-| ------------ | ----------------------- | ------------ | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fork-check` | `ubuntu-latest`         | —            | `pull-requests`: `read`                                                                   | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && ( (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@agent')) \|\| (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@agent')) \|\| (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@agent')) )` |
-| `claude`     | `ubuntu-24.04-firewall` | `fork-check` | `contents`: `write`<br>`pull-requests`: `write`<br>`issues`: `write`<br>`actions`: `read` | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && needs.fork-check.outputs.run-claude == 'true' && github.event.pull_request == null && github.event.issue.pull_request == null`                                                                                                                                                                            |
-| `pr-mention` | `ubuntu-24.04-firewall` | `fork-check` | `contents`: `read`<br>`pull-requests`: `write`                                            | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && needs.fork-check.outputs.run-claude == 'true' && (github.event.pull_request != null \|\| github.event.issue.pull_request != null)`                                                                                                                                                                        |
+| Job          | Runner                  | Needs        | Declared permissions                                                                      | Condition / reusable call                                                                                                                                                                                            |
+| ------------ | ----------------------- | ------------ | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fork-check` | `ubuntu-latest`         | —            | `pull-requests`: `read`                                                                   | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event_name == 'issue_comment' && contains(github.event.comment.body, '@agent')`                                             |
+| `claude`     | `ubuntu-24.04-firewall` | `fork-check` | `contents`: `write`<br>`pull-requests`: `write`<br>`issues`: `write`<br>`actions`: `read` | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && needs.fork-check.outputs.run-claude == 'true' && github.event.pull_request == null && github.event.issue.pull_request == null`     |
+| `pr-mention` | `ubuntu-24.04-firewall` | `fork-check` | `contents`: `read`<br>`pull-requests`: `write`                                            | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && needs.fork-check.outputs.run-claude == 'true' && (github.event.pull_request != null \|\| github.event.issue.pull_request != null)` |
 
 **Action calls**
 
@@ -59,7 +57,7 @@ For ordinary Issue comments, the selector accepts `claude`, `codex`, and `codebu
 
 Codex and Claude accept provider/model role references. Both main and subagent roles are required. The host chooses direct or loopback gateway routing from the catalog provider and effective role keys. There is no gateway switch.
 
-Ordinary comment steps pass `flow_id: comment`; explicit review-pr commands and automatic review run through `pr-review-multi.yml` with `flow_id: pr-review-multi`. Repository variables select only backend, model roles, deadline, and diagnostics.
+Ordinary comment steps pass `flow_id: comment`; explicit review-pr commands and automatic review run through `pr-review-multi.yml` with `flow_id: pr-review`. Repository variables select only backend, model roles, deadline, and diagnostics.
 
 Workspace `Read` is UTF-8 text-only and exposes only `file_path`, `offset`, `limit`, and `allow_large`. PDF, image, and notebook support is tracked by Issue #71.
 
@@ -69,4 +67,4 @@ For an Issue, the read-only `comment` flow publishes one host-validated reply to
 
 For a PR mention, the host publishes one validated reply to the original PR conversation or inline thread. The comment flow reads a read-only head snapshot and cannot write files. Failed, cancelled, invalid, or stale results are not published. The host rechecks PR freshness immediately before its single write; GitHub lacks an atomic compare-and-write operation, so a narrow check-to-write race remains.
 
-Deterministic local and Linux checks cover the current declarative comment and review paths. Older Codex native delegation, gateway connectivity, diff publication, and repository-context runs are hosted component evidence only. Hosted acceptance covers the current `comment` flow and both Codex `pr-review-multi` entry points. See [the Issue #6 matrix](../guides/hosted-acceptance-issue-6.md) for comment-flow evidence, [Hosted acceptance: multi-reviewer PR review](../guides/hosted-acceptance-pr-review-multi.md) for both Codex review entry points, and [Verification status](../README.md#verification-status).
+Deterministic local and Linux checks cover the v2 declarative comment and review paths. Existing hosted records predate the v2 cutover and are component evidence only until new hosted run URLs and artifacts are recorded.

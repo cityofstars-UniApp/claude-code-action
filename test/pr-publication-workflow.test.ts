@@ -51,8 +51,6 @@ test("active multi-review workflow handles opened reviews and review commands", 
   expect(workflow.on).toMatchObject({
     pull_request: { types: ["opened"] },
     issue_comment: { types: ["created"] },
-    pull_request_review_comment: { types: ["created"] },
-    pull_request_review: { types: ["submitted"] },
   });
   expectUpload(uploadStep(workflow, "review-opened"));
   expectUpload(uploadStep(workflow, "review-command"));
@@ -62,7 +60,7 @@ test("active multi-review workflow handles opened reviews and review commands", 
         (step) => step.id === backend,
       );
       expect(action?.uses).toBe("./");
-      expect(action?.with?.flow_id).toBe("pr-review-multi");
+      expect(action?.with?.flow_id).toBe("pr-review");
       expect(action?.with?.diagnostic_mode).toBe(
         "${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}",
       );
@@ -83,7 +81,7 @@ test("legacy single-stage review is disabled and ordinary PR comments skip revie
     (step) => step.id === "select",
   );
   expect(select?.env?.COMMENT_BODY).toBe(
-    "${{ github.event.comment.body || github.event.review.body || '' }}",
+    "${{ github.event.comment.body || '' }}",
   );
   expect(select?.run).toContain("is_review_command=true");
   for (const backend of ["claude", "codex", "codebuddy"]) {

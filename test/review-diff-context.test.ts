@@ -7,18 +7,16 @@ import { rangesContainLine } from "../src/shared/line-ranges";
 
 test("the PR publisher enforces compact review diff membership", () => {
   const publisherSource = readFileSync(
-    resolve(import.meta.dir, "../src/github/pr-agent-review.ts"),
+    resolve(import.meta.dir, "../src/flows/github-pr-review-publisher.ts"),
     "utf8",
   );
   const registrationSource = readFileSync(
-    resolve(import.meta.dir, "../src/flows/result-publication.ts"),
+    resolve(import.meta.dir, "../src/flows/workflow-production-runtime.ts"),
     "utf8",
   );
-
-  expect(publisherSource).toContain("buildLineRangeIndex(snapshot.lineRanges)");
-  expect(publisherSource).toContain("rangesContainLine(ranges, finding.line)");
+  expect(publisherSource).toContain("rangesContainLine");
   expect(registrationSource).toContain(
-    "buildReviewDiffContext(input.reviewSnapshot.lineRanges)",
+    "buildReviewDiffContext(snapshot.reviewSnapshot.lineRanges)",
   );
   expect(publisherSource).not.toMatch(/\.flatMap\(\(\{\s*start,\s*end\s*\}\)/);
   expect(publisherSource).not.toMatch(/for \(let line = start; line <= end;/);

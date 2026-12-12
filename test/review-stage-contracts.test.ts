@@ -68,6 +68,38 @@ describe("internal review stage contracts", () => {
     ).toBe(false);
   });
 
+  test("finalizes the Router plan as the Host-owned boolean selection", async () => {
+    const item = reviewPlanContract.validateItem(
+      plan([
+        {
+          role: "security",
+          mandatory: true,
+          reason: "Security-sensitive diff.",
+          budget: "medium",
+        },
+      ]),
+      undefined,
+    );
+    if (!item.ok) throw new Error("Expected a valid Router item");
+    const result = await reviewPlanContract.validateResult(
+      [item.value],
+      undefined,
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value).toEqual({
+        correctness: false,
+        compatibility: false,
+        tests: false,
+        security: true,
+        performance: false,
+        documentation: false,
+        duplication: false,
+      });
+      expect(Object.isFrozen(result.value)).toBe(true);
+    }
+  });
+
   test("validates candidate paths, right-side lines, and category ownership", () => {
     const base = {
       kind: "finding",

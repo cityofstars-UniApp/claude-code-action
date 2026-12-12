@@ -15,7 +15,7 @@ The root Action is the only public Agent Action in this repository. It runs a fi
 | `prompt`, `trigger_phrase`, actor controls                                                     | Select the task and apply the trigger and owner-only repository checks. |
 | Legacy branch controls                                                                         | Compatibility-only pre-flow inputs; unused by declarative flows.        |
 
-`flow_id` accepts `comment`, `pr-review`, or the internal `pr-review-multi`. `agent_backend` defaults to `codex`. GitHub operations use the current job's `github.token`; no GitHub credential is an Action input.
+`flow_id` accepts only `comment` or `pr-review`. `agent_backend` defaults to `codex`. GitHub operations use the current job's `github.token`; no GitHub credential is an Action input.
 
 The generated row below documents the legacy-only compatibility input used by the pre-flow `managed_pr` path. It must not be set when using `flow_id`; current declarative scope comes from `config/flows/*.yml`.
 
@@ -27,7 +27,7 @@ The generated row below documents the legacy-only compatibility input used by th
 
 <!-- END GENERATED: managed-pr-context-action-mapping -->
 
-The repository workflows set `flow_id` to `comment` for ordinary `@agent` Issue and PR comments, to `pr-review-multi` for automatic opened reviews and explicit `@agent review-pr` commands, and retain `pr-review` for compatibility callers. The self-repository multi-review workflow uses the checked-out default branch root Action; external reusable workflows remain pinned. `prompt` remains the independent reusable-task path. Actor authorization is an internal invariant. The first composite step requires GitHub actor ID `147187107` and requires the triggering actor to match the initial actor before any setup or secret exposure. Other users, bots, GitHub Apps, and reruns by another actor fail closed.
+The repository workflows set `flow_id` to `comment` for ordinary `@agent` Issue and PR comments, and to `pr-review` for automatic opened reviews and explicit `@agent review-pr` commands. The self-repository review workflow uses the checked-out default branch root Action; external reusable workflows remain pinned. `prompt` remains the independent reusable-task path. Actor authorization is an internal invariant. The first composite step requires GitHub actor ID `147187107` and requires the triggering actor to match the initial actor before any setup or secret exposure. Other users, bots, GitHub Apps, and reruns by another actor fail closed.
 
 <!-- BEGIN GENERATED: diagnostic-action-mapping -->
 
@@ -40,7 +40,7 @@ The repository workflows set `flow_id` to `comment` for ordinary `@agent` Issue 
 
 ## Declarative flows
 
-`comment`, `pr-review`, and `pr-review-multi` are versioned host-owned configurations. A GitHub workflow chooses the trigger and `flow_id`. For `comment` and `pr-review`, the selected YAML controls scope, prompt, native subagents, skills, output contract, and publisher. `pr-review-multi` is a fixed Host-owned pipeline: its YAML supplies the registered read-only scope, output, and publisher, while prompt, native-subagent, and skill fields are compatibility metadata and are not used as orchestration controls. Repository settings remain Action inputs.
+`comment` and `pr-review` are the only versioned host-owned v2 configurations. A GitHub workflow chooses the trigger and `flow_id`; callers cannot provide workflow YAML, arbitrary MCP paths, unknown flow IDs, or a per-node backend/model route. The selected YAML controls the declarative node graph, scope, prompts, skills, named outputs, transform handlers, and publisher. Repository settings continue to select one run-level backend/model route for every node.
 
 ### `comment`
 
@@ -48,11 +48,7 @@ The host materializes an exact read-only head snapshot. Codex uses the host-owne
 
 ### `pr-review`
 
-The host materializes read-only head and diff scopes. `base` is supported by the compiler and can be added to the flow when needed. The main agent may delegate test-coverage analysis to the registered native subagent. Results use `pr-review-report@1`, with one summary and zero or more line-anchored findings.
-
-### `pr-review-multi`
-
-The post-merge automatic review and explicit `@agent review-pr` path uses one immutable PR snapshot for a Router, the Router-selected specialists, a Host Normalizer, and a Judge. Each stage is a separate read-only managed run with its own Result MCP socket, draft, contract, authorizer, HOME, temporary directory, and diagnostics. Router failure or an invalid plan records a degraded run and falls back to Correctness plus Tests.
+The host materializes read-only head and diff scopes for one immutable PR snapshot. A Router selects zero or more of the seven registered specialists; each selected specialist runs as a separate read-only managed node with its own Result MCP socket, draft, contract, authorizer, HOME, temporary directory, and diagnostics. The Normalizer validates and deduplicates `review-candidates@1` outputs, the Judge may only adjudicate existing candidates, and the report compiler produces `pr-review-report@1` before the publisher creates one freshness-checked `COMMENT` review.
 
 Specialists submit `review-candidates@1`; the Host validates paths and RIGHT-side diff lines, deduplicates candidates, and writes bounded StageArtifacts under `/agent/context`. The Judge reads `manifest.json` and candidate files itself, emits `review-judge-report@1`, and may only adjudicate existing candidates. The Host maps accepted candidates to the existing `pr-review-report@1` contract and publishes one freshness-checked `COMMENT` review. Native subagents are not used for orchestration in this flow.
 
@@ -72,6 +68,6 @@ The Action exposes normalized `flow_id`, `result_status`, `publication_status`, 
 
 ## Rollout
 
-Deterministic local and Linux checks cover the v1 declarative flows, Result MCP behavior, scope plans, and Bubblewrap multi-mount handling. A real CodeBuddy WSL acceptance run covers the multi-review pipeline, Context consumption, redaction, and zero-write behavior against a local Git PR fixture and fake publisher. Hosted acceptance covers the declarative `comment` flow and both Codex `pr-review-multi` entry points in [the hosted acceptance records](../guides/hosted-acceptance-pr-review-multi.md); Claude and CodeBuddy multi-reviewer runs remain outside this record. Older branch, diff, and repository-context runs are component evidence only; local fixtures and Windows CLI probes are not hosted acceptance.
+Deterministic local and Linux checks cover the v2 declarative graphs, Result MCP behavior, scope plans, Context materialization, publication idempotency, diagnostics, and Bubblewrap multi-mount handling. Existing hosted records still describe the pre-cutover runtime and are not acceptance evidence for the v2 live routing path. Validate the cutover on hosted runners before making a hosted-acceptance claim.
 
 See [Configuration](../guides/configuration.md) and [Security](../security.md).

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -136,16 +136,16 @@ describe("registered v2 workflows", () => {
       "pr-review",
     ]);
     expect(registeredWorkflow("comment")?.configPath).toBe(
-      "config/flows/v2/comment.yml",
+      "config/flows/comment.yml",
     );
     expect(registeredWorkflow("pr-review")?.configPath).toBe(
-      "config/flows/v2/pr-review.yml",
+      "config/flows/pr-review.yml",
     );
   });
 
   test("rejects unsafe workflow registry config paths", () => {
     for (const configPath of [
-      "/config/flows/v2/comment.yml",
+      "/config/flows/comment.yml",
       "../outside.yml",
       "config\\flows\\v2\\comment.yml",
       "config/flows/v2/comment.json",
@@ -166,10 +166,10 @@ describe("registered v2 workflows", () => {
   test.skipIf(process.platform === "win32")(
     "rejects symlinked catalog roots and registered config paths",
     async () => {
-      const source = resolve(repositoryRoot, "config/flows/v2/comment.yml");
+      const source = resolve(repositoryRoot, "config/flows/comment.yml");
 
       const externalRoot = await temporaryRoot();
-      const externalConfig = join(externalRoot, "config/flows/v2/comment.yml");
+      const externalConfig = join(externalRoot, "config/flows/comment.yml");
       await mkdir(dirname(externalConfig), { recursive: true });
       await copyFile(source, externalConfig);
 
@@ -187,7 +187,7 @@ describe("registered v2 workflows", () => {
       const fileRoot = await temporaryRoot();
       const externalFile = join(await temporaryRoot(), "outside.yml");
       await copyFile(source, externalFile);
-      const registeredFile = join(fileRoot, "config/flows/v2/comment.yml");
+      const registeredFile = join(fileRoot, "config/flows/comment.yml");
       await mkdir(dirname(registeredFile), { recursive: true });
       try {
         await symlink(externalFile, registeredFile, "file");
@@ -203,7 +203,7 @@ describe("registered v2 workflows", () => {
 
   test("rejects a directory at the registered workflow path", async () => {
     const directoryRoot = await temporaryRoot();
-    const directoryAtFile = join(directoryRoot, "config/flows/v2/comment.yml");
+    const directoryAtFile = join(directoryRoot, "config/flows/comment.yml");
     await mkdir(directoryAtFile, { recursive: true });
     expect(await catalogCode({ root: directoryRoot, flowId: "comment" })).toBe(
       "WF_SCHEMA_INVALID",
@@ -344,10 +344,16 @@ describe("registered v2 workflows", () => {
   });
 
   test("rejects v1 configuration and old public workflow IDs explicitly", async () => {
-    const v1 = readFileSync(
-      resolve(repositoryRoot, "config/flows/comment.yml"),
-      "utf8",
-    );
+    const v1 = [
+      "schemaVersion: 1",
+      "version: 1",
+      "scope: [head]",
+      "prompt: comment-reply",
+      "agents: {main: {tools: [read]}, subagents: {}}",
+      "skills: []",
+      "output: comment-reply@1",
+      "publish: github-reply",
+    ].join("\n");
     expect(() => compileWorkflowYaml(v1, codexContext())).toThrow(
       WorkflowSchemaError,
     );
@@ -376,10 +382,7 @@ describe("registered v2 workflows", () => {
 
   test("rejects tampered contracts, result refs, publish order, and MCP paths", () => {
     const contract = Bun.YAML.parse(
-      readFileSync(
-        resolve(repositoryRoot, "config/flows/v2/comment.yml"),
-        "utf8",
-      ),
+      readFileSync(resolve(repositoryRoot, "config/flows/comment.yml"), "utf8"),
     ) as { nodes: Array<Record<string, any>> };
     const compiler = contract.nodes.find(
       (node) => node.meta.id === "comment-agent",
@@ -389,7 +392,7 @@ describe("registered v2 workflows", () => {
 
     const unknownRef = Bun.YAML.parse(
       readFileSync(
-        resolve(repositoryRoot, "config/flows/v2/pr-review.yml"),
+        resolve(repositoryRoot, "config/flows/pr-review.yml"),
         "utf8",
       ),
     ) as { nodes: Array<Record<string, any>> };
@@ -400,10 +403,7 @@ describe("registered v2 workflows", () => {
     expect(compilationCode(unknownRef)).toBe("WF_UNKNOWN_RESULT_REF");
 
     const late = Bun.YAML.parse(
-      readFileSync(
-        resolve(repositoryRoot, "config/flows/v2/comment.yml"),
-        "utf8",
-      ),
+      readFileSync(resolve(repositoryRoot, "config/flows/comment.yml"), "utf8"),
     ) as { nodes: Array<Record<string, any>> };
     late.nodes.push({
       meta: {
@@ -424,10 +424,7 @@ describe("registered v2 workflows", () => {
     expect(compilationCode(late)).toBe("WF_PUBLISHER_INVALID");
 
     const mcp = Bun.YAML.parse(
-      readFileSync(
-        resolve(repositoryRoot, "config/flows/v2/comment.yml"),
-        "utf8",
-      ),
+      readFileSync(resolve(repositoryRoot, "config/flows/comment.yml"), "utf8"),
     ) as { nodes: Array<{ agent: Record<string, unknown> }> };
     mcp.nodes[0]!.agent.mcp = { server: "../../outside" };
     expect(compilationCode(mcp)).toBe("WF_SCHEMA_INVALID");
@@ -470,41 +467,50 @@ describe("registered v2 workflows", () => {
     }
 
     const perNodeRoute = Bun.YAML.parse(
-      readFileSync(
-        resolve(repositoryRoot, "config/flows/v2/comment.yml"),
-        "utf8",
-      ),
+      readFileSync(resolve(repositoryRoot, "config/flows/comment.yml"), "utf8"),
     ) as { nodes: Array<{ agent: Record<string, unknown> }> };
     perNodeRoute.nodes[0]!.agent.backend = "claude";
     expect(() =>
       compileWorkflowYaml(Bun.YAML.stringify(perNodeRoute), codexContext()),
     ).toThrow(WorkflowSchemaError);
   });
-
-  test("keeps live routing and v1 files unchanged before cutover", () => {
+  test("uses the canonical v2 configs in the live cutover", () => {
     const runSource = readFileSync(
       resolve(repositoryRoot, "src/entrypoints/run.ts"),
       "utf8",
     );
-    expect(runSource).not.toContain("trigger-router");
-    expect(runSource).not.toContain("workflow-catalog");
-    expect(runSource).not.toContain("config/flows/v2");
+    expect(runSource).toContain("workflow-production-runtime");
+    expect(runSource).toContain("trigger-router");
+    expect(runSource).not.toContain("run-flow");
+    expect(runSource).not.toContain("pr-review-multi");
 
     const reviewWorkflow = readFileSync(
       resolve(repositoryRoot, ".github/workflows/pr-review-multi.yml"),
       "utf8",
     );
-    expect(reviewWorkflow).toContain("flow_id: pr-review-multi");
-    for (const file of [
-      "comment.yml",
-      "pr-review.yml",
-      "pr-review-multi.yml",
-    ]) {
+    expect(reviewWorkflow).toContain("flow_id: pr-review");
+    expect(reviewWorkflow).not.toContain("pr-review-multi");
+
+    for (const file of ["comment.yml", "pr-review.yml"]) {
       expect(
         Bun.YAML.parse(
           readFileSync(resolve(repositoryRoot, "config/flows", file), "utf8"),
         ),
-      ).toMatchObject({ schemaVersion: 1 });
+      ).toMatchObject({ schemaVersion: 2 });
+    }
+    expect(existsSync(resolve(repositoryRoot, "config/flows/v2"))).toBe(false);
+    for (const removed of [
+      "src/flows/compiler.ts",
+      "src/flows/flow-runtime.ts",
+      "src/flows/plan-schema.ts",
+      "src/flows/pr-review-multi.ts",
+      "src/flows/resources.ts",
+      "src/flows/result-publication.ts",
+      "src/flows/run-flow.ts",
+      "src/flows/stage-result.ts",
+      "config/flows/pr-review-multi.yml",
+    ]) {
+      expect(existsSync(resolve(repositoryRoot, removed))).toBe(false);
     }
   });
 });
