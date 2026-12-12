@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  assertFlowCallerInputs,
   hasManagedTrigger,
   hasRepositoryCredentials,
   routeManagedInvocation,
@@ -76,6 +77,28 @@ describe("managed v2 entrypoint", () => {
     expect(() => selectedFlowId({ INPUT_FLOW_ID: "pr-review-multi" })).toThrow(
       "flow_id must be comment or pr-review",
     );
+  });
+
+  test("rejects caller prompt, managed_pr, and legacy context overrides", () => {
+    const context = withComment(
+      mockIssueCommentContext,
+      "@agent explain the setup",
+    );
+    expect(() =>
+      assertFlowCallerInputs({ INPUT_PROMPT: "caller prompt" }, context),
+    ).toThrow("prompt overrides are not supported");
+    expect(() =>
+      assertFlowCallerInputs({ INPUT_MANAGED_PR: "review" }, context),
+    ).toThrow("managed_pr is not supported with flow_id");
+    expect(() =>
+      assertFlowCallerInputs(
+        { INPUT_MANAGED_PR_CONTEXT: "repository" },
+        context,
+      ),
+    ).toThrow("managed_pr_context is legacy-only");
+    expect(() =>
+      assertFlowCallerInputs({ INPUT_MANAGED_PR_CONTEXT: "diff" }, context),
+    ).not.toThrow();
   });
 
   test("routes the complete comment and review trigger matrix", () => {
