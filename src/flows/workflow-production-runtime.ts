@@ -155,6 +155,10 @@ export interface WorkflowEntrypointDependencies {
     readonly signal: AbortSignal;
   }) => Promise<PreparedWorkflowSnapshot>;
   readonly agentExecutor?: WorkflowAgentExecutor;
+  /** Test seam around the production Agent executor, after runtime reuse wiring. */
+  readonly wrapAgentExecutor?: (
+    executor: WorkflowAgentExecutor,
+  ) => WorkflowAgentExecutor;
   readonly agentTransportFactory?: NodeResultMcpTransportFactory;
   readonly prReviewLock?: GitHubPrReviewCrossProcessLock;
   readonly publishExecutor?: WorkflowPublishExecutor;
@@ -682,6 +686,63 @@ function makeResultResolver(input: {
     throw new Error("The Agent result contract is unsupported.");
   };
 }
+
+/**
+ * Coordinates the single shared managed-CLI install used by a serial workflow
+ * run. Per-attempt isolation owns stage/HOME/TMP/sockets; only the reviewed
+ * runtime install is shared across nodes.
+ */
+export function createRuntimeAwareManagedAgentRunner(input: {
+  readonly runManaged: typeof runManagedAgent;
+  readonly runtimeRoot: string;
+}): typeof runManagedAgent {
+  let runtimeReady = false;
+
+  const resetRuntime = async (): Promise<void> => {
+    await rm(input.runtimeRoot, { recursive: true, force: true });
+    await mkdir(input.runtimeRoot, { recursive: true, mode: 0o700 });
+  };
+
+  return (async (options) => {
+    if (options.flow === undefined) {
+      throw new Error("Managed workflow execution requires flow options.");
+    }
+    const reuseRuntime = runtimeReady;
+    let outcome: Awaited<ReturnType<typeof runManagedAgent>>;
+    try {
+      outcome = await input.runManaged({
+        ...options,
+        flow: {
+          ...options.flow,
+          reuseRuntime,
+          retainRuntime: true,
+        },
+      });
+    } catch (error) {
+      if (!reuseRuntime) {
+        try {
+          await resetRuntime();
+        } catch (cleanupError) {
+          throw new AggregateError(
+            [error, cleanupError],
+            "Managed CLI runtime reset failed after the first attempt threw",
+          );
+        }
+      }
+      throw error;
+    }
+
+    if (outcome.status === "success") {
+      runtimeReady = true;
+    } else if (!reuseRuntime) {
+      // A failed first run may have left an incomplete retained install. Remove
+      // it before any retry so the next attempt starts from an empty runtime.
+      await resetRuntime();
+    }
+    return outcome;
+  }) as typeof runManagedAgent;
+}
+
 function makeAgentExecutor(input: {
   readonly root: string;
   readonly runOptions: RunWorkflowEntrypointOptions;
@@ -751,7 +812,9 @@ function makeAgentExecutor(input: {
           workingDirectory: request.environment.cwd,
           runtimeRoot: request.environment.runtimeRoot,
           homeRoot: request.environment.homeRoot,
-          reuseRuntime: request.resume !== undefined,
+          // The run-scoped runtime-aware runner overwrites this value before
+          // runManagedAgent sees the request.
+          reuseRuntime: false,
           retainRuntime: true,
           nativeTools: nativeTools(request.node, request.route.backend),
           enableSubagents: false,
@@ -1043,20 +1106,25 @@ export async function runWorkflowEntrypoint(
         return values;
       },
     };
+    const managedAgentExecutor = makeAgentExecutor({
+      root: options.root,
+      runOptions: options,
+      routed,
+      snapshot,
+      route: route.run,
+      routeKind: route.kind,
+      runManaged: createRuntimeAwareManagedAgentRunner({
+        runManaged: dependencies.runManaged ?? runManagedAgent,
+        runtimeRoot,
+      }),
+      diagnostics: collector,
+      contextRoot,
+      runtimeRoot,
+    });
     const agentExecutor =
       dependencies.agentExecutor ??
-      makeAgentExecutor({
-        root: options.root,
-        runOptions: options,
-        routed,
-        snapshot,
-        route: route.run,
-        routeKind: route.kind,
-        runManaged: dependencies.runManaged ?? runManagedAgent,
-        diagnostics: collector,
-        contextRoot,
-        runtimeRoot,
-      });
+      dependencies.wrapAgentExecutor?.(managedAgentExecutor) ??
+      managedAgentExecutor;
     const run = await runDeclarativeWorkflow(plan, {
       runRoot,
       workflowRunId: options.context.runId,
