@@ -9,7 +9,7 @@ const configuredBaseRef = process.env.PIN_LIFECYCLE_BASE_REF?.trim();
 const githubBaseRef = process.env.GITHUB_BASE_REF?.trim();
 const finalRuntimePin = "2446890604425b151fe1c112f77602dd54af2735";
 const finalCallerPin = "ab3332da663ac7f9c584a32b87936fef53ff662e";
-const temporaryFixRuntimePin = "4737d53f7945e3d90277de4a6e5343ba33fd3931";
+const temporaryFixRuntimePin = "785dd8d9b02ce5e4554445772408e2b03bb50b0b";
 const requiredActionWorkflows = [
   ".github/workflows/claude.yml",
   ".github/workflows/claude-review.yml",
