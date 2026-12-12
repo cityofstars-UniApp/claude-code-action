@@ -1,11 +1,15 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { copyFile, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 
 import {
+  FlowRegistryError,
   WORKFLOW_REGISTRY,
   WORKFLOW_V2_IDS,
   validateWorkflowRegistry,
+  type WorkflowRegistry,
 } from "../src/flows/registry";
 import {
   loadRegisteredWorkflowPlan,
@@ -30,6 +34,19 @@ import type {
 import { mockPullRequestCommentContext } from "./mockContext";
 
 const repositoryRoot = resolve(import.meta.dir, "..");
+const temporaryRoots: string[] = [];
+
+afterEach(async () => {
+  for (const root of temporaryRoots.splice(0)) {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+async function temporaryRoot(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "flow-registration-v2-"));
+  temporaryRoots.push(root);
+  return root;
+}
 const specialistRoles = [
   "correctness",
   "compatibility",
@@ -74,7 +91,8 @@ function activeSpecialists(
     if (node.type !== "agent" || !node.id.startsWith("review-")) return [];
     if (node.when?.operator !== "equals") return [];
     const role = node.when.ref.path.at(-1);
-    return role !== undefined && values[role as keyof typeof values]
+    return role !== undefined &&
+      node.when.value === values[role as keyof typeof values]
       ? [node.id]
       : [];
   });
@@ -94,6 +112,20 @@ function compilationCode(document: unknown): string {
   }
   throw new Error("Expected workflow compilation to fail");
 }
+
+async function catalogCode(input: {
+  readonly root: string;
+  readonly flowId: string;
+}): Promise<string> {
+  try {
+    await loadRegisteredWorkflowPlan({ ...input, ...codexContext() });
+  } catch (error) {
+    expect(error).toBeInstanceOf(WorkflowCompilationError);
+    return (error as WorkflowCompilationError).code;
+  }
+  throw new Error("Expected registered workflow loading to fail");
+}
+
 describe("registered v2 workflows", () => {
   test("registers exactly comment and pr-review with static config paths", () => {
     expect(() => validateWorkflowRegistry()).not.toThrow();
@@ -111,6 +143,72 @@ describe("registered v2 workflows", () => {
     );
   });
 
+  test("rejects unsafe workflow registry config paths", () => {
+    for (const configPath of [
+      "/config/flows/v2/comment.yml",
+      "../outside.yml",
+      "config\\flows\\v2\\comment.yml",
+      "config/flows/v2/comment.json",
+      "config/flows/v2/../comment.yml",
+    ]) {
+      const registry = {
+        ...WORKFLOW_REGISTRY,
+        workflows: WORKFLOW_REGISTRY.workflows.map((workflow, index) =>
+          index === 0 ? { ...workflow, configPath } : workflow,
+        ),
+      } as WorkflowRegistry;
+      expect(() => validateWorkflowRegistry(registry)).toThrow(
+        FlowRegistryError,
+      );
+    }
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "rejects symlinked catalog roots and registered config paths",
+    async () => {
+      const source = resolve(repositoryRoot, "config/flows/v2/comment.yml");
+
+      const externalRoot = await temporaryRoot();
+      const externalConfig = join(externalRoot, "config/flows/v2/comment.yml");
+      await mkdir(dirname(externalConfig), { recursive: true });
+      await copyFile(source, externalConfig);
+
+      const wrapperRoot = await temporaryRoot();
+      const linkedRoot = join(wrapperRoot, "linked-root");
+      await symlink(
+        externalRoot,
+        linkedRoot,
+        process.platform === "win32" ? "junction" : "dir",
+      );
+      expect(await catalogCode({ root: linkedRoot, flowId: "comment" })).toBe(
+        "WF_ENVIRONMENT_INVALID",
+      );
+
+      const fileRoot = await temporaryRoot();
+      const externalFile = join(await temporaryRoot(), "outside.yml");
+      await copyFile(source, externalFile);
+      const registeredFile = join(fileRoot, "config/flows/v2/comment.yml");
+      await mkdir(dirname(registeredFile), { recursive: true });
+      try {
+        await symlink(externalFile, registeredFile, "file");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+        await symlink(externalRoot, registeredFile, "junction");
+      }
+      expect(await catalogCode({ root: fileRoot, flowId: "comment" })).toBe(
+        "WF_SCHEMA_INVALID",
+      );
+    },
+  );
+
+  test("rejects a directory at the registered workflow path", async () => {
+    const directoryRoot = await temporaryRoot();
+    const directoryAtFile = join(directoryRoot, "config/flows/v2/comment.yml");
+    await mkdir(directoryAtFile, { recursive: true });
+    expect(await catalogCode({ root: directoryRoot, flowId: "comment" })).toBe(
+      "WF_SCHEMA_INVALID",
+    );
+  });
   test("compiles the comment graph as agent -> publish", async () => {
     const plan = await loadRegisteredWorkflowPlan({
       root: repositoryRoot,
@@ -118,7 +216,13 @@ describe("registered v2 workflows", () => {
       ...codexContext(),
     });
     expect(plan.workflowId).toBe("comment");
+    expect(plan.scope).toEqual(["head"]);
     expect(plan.evaluationOrder).toEqual(["comment-agent", "publish-reply"]);
+    const commentAgent = plan.nodes.find(({ id }) => id === "comment-agent");
+    expect(commentAgent?.type).toBe("agent");
+    if (commentAgent?.type === "agent") {
+      expect(commentAgent.agent.context.scopes).toEqual(["head"]);
+    }
     expect(plan.nodes.map(({ type }) => type)).toEqual(["agent", "publish"]);
     expect(plan.publications).toEqual([
       expect.objectContaining({
@@ -135,8 +239,14 @@ describe("registered v2 workflows", () => {
       flowId: "pr-review",
       ...codexContext(),
     });
+    expect(plan.scope).toEqual(["head", "diff"]);
     expect(plan.evaluationOrder).toEqual([...ids]);
     expect(plan.nodes.at(-1)?.id).toBe("publish-review");
+    for (const node of plan.nodes) {
+      if (node.type === "agent") {
+        expect(node.agent.context.scopes).toEqual(["head", "diff"]);
+      }
+    }
     expect(plan.publications).toHaveLength(1);
 
     const specialists = plan.nodes.filter(
@@ -149,6 +259,9 @@ describe("registered v2 workflows", () => {
     );
     for (const specialist of specialists) {
       expect(specialist.when?.operator).toBe("equals");
+      if (specialist.when?.operator === "equals") {
+        expect(specialist.when.value).toBe(true);
+      }
       expect(specialist.agent.context.results).toEqual([]);
     }
 
@@ -177,6 +290,57 @@ describe("registered v2 workflows", () => {
         kind: "list",
       });
     }
+
+    const judge = plan.nodes.find(({ id }) => id === "judge");
+    expect(judge?.type).toBe("agent");
+    if (judge?.type === "agent") {
+      expect(judge.agent.context.results.map(({ raw }) => raw)).toEqual([
+        "results.router.selection",
+        "results.normalize-candidates.candidates",
+      ]);
+    }
+
+    const compile = plan.nodes.find(({ id }) => id === "compile-review-report");
+    expect(compile?.type).toBe("reduce");
+    if (compile?.type === "reduce") {
+      expect(compile.reduce.inputs.report).toMatchObject({
+        kind: "ref",
+        raw: "results.judge.report",
+        contractId: "review-judge-report@1",
+      });
+      expect(compile.reduce.inputs.candidates).toMatchObject({
+        kind: "ref",
+        raw: "results.normalize-candidates.candidates",
+        contractId: "normalized-candidates@1",
+      });
+      expect(compile.outputs.report).toMatchObject({
+        contractId: "pr-review-report@1",
+        canonical: true,
+      });
+    }
+
+    const publish = plan.nodes.find(({ id }) => id === "publish-review");
+    expect(publish?.type).toBe("publish");
+    if (publish?.type === "publish") {
+      expect(publish.publish).toMatchObject({
+        handler: "github-pr-review",
+        input: expect.objectContaining({
+          raw: "results.compile-review-report.report",
+          contractId: "pr-review-report@1",
+        }),
+      });
+      expect(publish.outputs.publication).toMatchObject({
+        contractId: "publication-result@1",
+        canonical: true,
+      });
+    }
+    expect(plan.publications).toEqual([
+      expect.objectContaining({
+        nodeId: "publish-review",
+        acceptedContract: "pr-review-report@1",
+        outputContract: "publication-result@1",
+      }),
+    ]);
   });
 
   test("rejects v1 configuration and old public workflow IDs explicitly", async () => {
