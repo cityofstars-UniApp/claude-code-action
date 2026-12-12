@@ -304,6 +304,7 @@ function inspectOptions(value: unknown): InspectedOptions {
       mounts: Object.freeze([
         Object.freeze({
           scope: "head" as const,
+          kind: "directory" as const,
           source: workspace,
           target: workspaceTarget,
           readOnly: options.readOnly,
@@ -468,6 +469,7 @@ function mountBindArgs(plan: MountPlan): string[] {
       mount.source,
       mount.target,
     );
+    if (mount.kind === "file") continue;
     const gitPath = join(mount.source, ".git");
     const targetGitPath = join(mount.target, ".git");
     try {

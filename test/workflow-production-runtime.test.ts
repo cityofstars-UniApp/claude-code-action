@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Octokit } from "@octokit/rest";
+import { existsSync } from "node:fs";
 import {
   access,
+  chmod,
+  copyFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -9,7 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import type { ParsedGitHubContext } from "../src/github/context";
 import type { PrAgentReviewSnapshot } from "../src/github/pr-agent-review";
@@ -22,6 +25,12 @@ import type {
   ManagedAgentOutcome,
   RunManagedAgentOptions,
 } from "../src/managed-agent";
+import {
+  probeWorkspaceToolsServer,
+  workspaceContextPathForMountTargets,
+  workspaceToolsMcpArguments,
+} from "../src/managed-agent";
+import { spawnIsolatedCli } from "../base-action/src/runtime/isolated-cli";
 import type { RepositorySettings } from "../src/flows/schema";
 import type { WorkflowAgentExecutionRequest } from "../src/flows/workflow-runtime";
 import type {
@@ -117,6 +126,143 @@ async function pathExists(path: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+async function streamText(stream: NodeJS.ReadableStream): Promise<string> {
+  let value = "";
+  for await (const chunk of stream) value += chunk.toString();
+  return value;
+}
+
+async function exerciseWorkspaceMcpReads(
+  flow: NonNullable<RunManagedAgentOptions["flow"]>,
+): Promise<Map<number, Record<string, any>>> {
+  const runtimeDir = join(flow.runtimeRoot, "runtime");
+  const binDir = join(runtimeDir, "bin");
+  const bunPath = join(binDir, "bun");
+  const projectRoot = resolve(import.meta.dir, "..");
+  await mkdir(binDir, { recursive: true, mode: 0o700 });
+  if (!existsSync(bunPath)) {
+    await copyFile(process.execPath, bunPath);
+    await chmod(bunPath, 0o755);
+  }
+  const launcherPath = join(runtimeDir, "workspace-tools-launcher.ts");
+  const serverPath = join(runtimeDir, "workspace-tools-server.ts");
+  const bunfigPath = join(runtimeDir, "workspace-tools-bunfig.toml");
+  const tsconfigPath = join(runtimeDir, "workspace-tools-tsconfig.json");
+  await Promise.all([
+    copyFile(
+      resolve(projectRoot, "src/mcp/workspace-tools-launcher.ts"),
+      launcherPath,
+    ),
+    copyFile(
+      resolve(projectRoot, "src/mcp/workspace-tools-server.ts"),
+      serverPath,
+    ),
+    writeFile(bunfigPath, "# host-owned test config\n"),
+    writeFile(tsconfigPath, "{}\n"),
+  ]);
+  const mountedTargets = new Set(flow.mounts.map((mount) => mount.target));
+  const contextPath = workspaceContextPathForMountTargets(mountedTargets);
+  if (contextPath !== "/agent/context") {
+    throw new Error("Judge mounts did not enable the workspace context root");
+  }
+  const mcpArgs = workspaceToolsMcpArguments({
+    launcherPath,
+    serverPath,
+    bunfigPath,
+    tsconfigPath,
+    workspacePath: "/agent/workspace",
+    ...(mountedTargets.has("/agent/base") ? { basePath: "/agent/base" } : {}),
+    ...(mountedTargets.has("/agent/review")
+      ? { reviewPath: "/agent/review" }
+      : {}),
+    contextPath,
+    statePath: join(flow.homeRoot!, "workspace-tools-state.json"),
+  });
+  const child = spawnIsolatedCli({
+    taskRoot: flow.taskRoot,
+    mounts: flow.mounts,
+    ...(flow.sharedRoots === undefined
+      ? {}
+      : { sharedRoots: flow.sharedRoots }),
+    cwdTarget: "/agent/workspace",
+    home: flow.homeRoot!,
+    runtimeDir,
+    command: bunPath,
+    args: mcpArgs,
+    env: {},
+  });
+  const stdout = streamText(child.process.stdout);
+  const stderr = streamText(child.process.stderr);
+  const messages = [
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2024-11-05",
+        capabilities: {},
+        clientInfo: { name: "production-acceptance", version: "1" },
+      },
+    },
+    { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
+    {
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: {
+        name: "Read",
+        arguments: {
+          file_path: "/agent/context/nodes/router/selection.json",
+        },
+      },
+    },
+    {
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: {
+        name: "Read",
+        arguments: {
+          file_path:
+            "/agent/context/nodes/normalize-candidates/candidates.json",
+        },
+      },
+    },
+    {
+      jsonrpc: "2.0",
+      id: 5,
+      method: "tools/call",
+      params: {
+        name: "Read",
+        arguments: {
+          file_path: "/agent/context/nodes/router/undeclared.json",
+        },
+      },
+    },
+  ];
+  child.process.stdin.end(
+    messages.map((message) => JSON.stringify(message)).join("\n") + "\n",
+  );
+  const [exit, output, errors] = await Promise.all([
+    child.exited,
+    stdout,
+    stderr,
+  ]);
+  if (exit.code !== 0) {
+    throw new Error(`workspace MCP exited unsuccessfully: ${errors}`);
+  }
+  return new Map(
+    output
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        const value = JSON.parse(line) as Record<string, any>;
+        return [Number(value.id), value] as const;
+      }),
+  );
 }
 
 class MemoryTransport implements NodeResultMcpTransport {
@@ -567,6 +713,122 @@ describe("production v2 workflow runtime", () => {
     ]);
     expect(github.reviews).toHaveLength(1);
   });
+
+  test.skipIf(process.platform !== "linux" || !existsSync("/usr/bin/bwrap"))(
+    "the real pr-review path reads Judge context results through the isolated workspace MCP",
+    async () => {
+      const root = await tempRoot();
+      const github = fakeGitHub();
+      const calls: Array<{
+        stageId: string | undefined;
+        contextTargets: readonly string[];
+      }> = [];
+      const mcpReadEvidence: Array<{
+        stageId: string | undefined;
+        tools: Map<number, Record<string, any>>;
+      }> = [];
+      const result = await runWorkflowEntrypoint(
+        prepareOptions(
+          openedContextWithId(),
+          github.octokit,
+          root,
+          "pr-review",
+        ),
+        {
+          settings: settings(),
+          prepareSnapshot: async ({ root: runRoot }) =>
+            await prepareSnapshot({ root: runRoot, review: true }),
+          runManaged: async (options) => {
+            const flow = options.flow!;
+            const contextTargets = flow.mounts
+              .filter(
+                (mount) => mount.kind === "file" && mount.scope === "context",
+              )
+              .map((mount) => mount.target)
+              .sort();
+            const runtimeDir = join(flow.runtimeRoot, "runtime");
+            await mkdir(runtimeDir, { recursive: true, mode: 0o700 });
+            if (contextTargets.length > 0) {
+              mcpReadEvidence.push({
+                stageId: options.stageId,
+                tools: await exerciseWorkspaceMcpReads(flow),
+              });
+            } else {
+              const scriptPath = join(
+                runtimeDir,
+                `workspace-probe-${options.stageId ?? "unknown"}.sh`,
+              );
+              await writeFile(
+                scriptPath,
+                `#!/bin/sh
+set -eu
+printf '%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"workspace"}}}'
+printf '%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"Read"},{"name":"Glob"},{"name":"Grep"}]}}'
+printf '%s\\n' '{"jsonrpc":"2.0","id":3,"result":{"isError":false}}'
+printf '%s\\n' '{"jsonrpc":"2.0","id":4,"result":{"isError":false}}'
+cat >/dev/null
+`,
+                { mode: 0o755 },
+              );
+              await probeWorkspaceToolsServer({
+                taskRoot: flow.taskRoot,
+                mounts: flow.mounts,
+                ...(flow.sharedRoots === undefined
+                  ? {}
+                  : { sharedRoots: flow.sharedRoots }),
+                home: flow.homeRoot!,
+                runtimeDir,
+                command: scriptPath,
+                args: [],
+              });
+            }
+            calls.push({ stageId: options.stageId, contextTargets });
+            return managedOutcome("success", options.backend);
+          },
+          wrapAgentExecutor: (production) => ({
+            async execute(request) {
+              const outcome = await production.execute(request);
+              await fakeAgent("one").execute(request);
+              return outcome;
+            },
+          }),
+          agentTransportFactory: () => new MemoryTransport(),
+          prReviewLock: {
+            acquire: async () => ({ release: async () => undefined }),
+          },
+          cleanupRunRoot: false,
+        },
+      );
+
+      expect(result?.run.status).toBe("succeeded");
+      expect(calls.map(({ stageId }) => stageId)).toEqual([
+        "router",
+        "review-correctness",
+        "judge",
+      ]);
+      const judge = calls.find(({ stageId }) => stageId === "judge");
+      expect(judge?.contextTargets).toEqual([
+        "/agent/context/nodes/normalize-candidates/candidates.json",
+        "/agent/context/nodes/router/selection.json",
+      ]);
+      expect(mcpReadEvidence).toHaveLength(1);
+      expect(mcpReadEvidence[0]?.stageId).toBe("judge");
+      const tools = mcpReadEvidence[0]!.tools;
+      expect(tools.get(2)?.result?.tools).toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: "Read" })]),
+      );
+      expect(tools.get(3)?.result?.isError).toBe(false);
+      expect(tools.get(4)?.result?.isError).toBe(false);
+      expect(tools.get(5)?.result?.isError).toBe(true);
+      expect(tools.get(3)?.result?.content?.[0]?.text).toContain(
+        "selection.json",
+      );
+      expect(tools.get(4)?.result?.content?.[0]?.text).toContain(
+        "candidates.json",
+      );
+      expect(github.reviews).toHaveLength(1);
+    },
+  );
 
   test("runs comment through Result MCP and the GitHub reply publisher", async () => {
     const root = await tempRoot();

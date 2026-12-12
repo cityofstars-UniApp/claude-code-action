@@ -198,4 +198,36 @@ describe("review Result MCP contract limits", () => {
       }),
     ).toThrow(expect.objectContaining({ code: "invalid-item" }));
   });
+
+  test("accepts the wrapped Judge item and rejects a raw report", () => {
+    const candidate = judgeCandidate(1);
+    const report: ReviewJudgeReport = {
+      version: 1,
+      summary: "One candidate was adjudicated.",
+      accepted: [accepted(candidate)],
+      rejected: [],
+      coverage: {
+        degraded: false,
+        missingRoles: [],
+        notes: "",
+      },
+    };
+    const context: ReviewJudgeValidationContext = {
+      candidates: [candidate],
+      maxCandidates: MAX_JUDGE_CANDIDATES,
+    };
+
+    expect(
+      reviewJudgeReportContract.validateItem(
+        { kind: "report", report },
+        context,
+      ),
+    ).toMatchObject({ ok: true });
+    expect(
+      reviewJudgeReportContract.validateItem(
+        report as unknown as ReviewJudgeReportItem,
+        context,
+      ),
+    ).toMatchObject({ ok: false, code: "invalid-item" });
+  });
 });
