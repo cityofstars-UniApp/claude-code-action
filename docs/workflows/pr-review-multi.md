@@ -33,7 +33,7 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 | ----------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | `review-opened` / Checkout the default branch   | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                      |
 | `review-opened` / `claude`<br>Run Claude Code   | `cityofstars-UniApp/claude-code-action@2446890604425b151fe1c112f77602dd54af2735` | `steps.select.outputs.backend == 'claude'`             |
-| `review-opened` / `codex`<br>Run Codex          | `cityofstars-UniApp/claude-code-action@2446890604425b151fe1c112f77602dd54af2735` | `steps.select.outputs.backend == 'codex'`              |
+| `review-opened` / `codex`<br>Run Codex          | `cityofstars-UniApp/claude-code-action@fe6c59d555943b8ce5d9c822fc356fd9cbf44c78` | `steps.select.outputs.backend == 'codex'`              |
 | `review-opened` / `codebuddy`<br>Run CodeBuddy  | `cityofstars-UniApp/claude-code-action@2446890604425b151fe1c112f77602dd54af2735` | `steps.select.outputs.backend == 'codebuddy'`          |
 | `review-opened` / Upload agent diagnostics      | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}` |
 | `review-command` / Checkout the default branch  | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                      |
