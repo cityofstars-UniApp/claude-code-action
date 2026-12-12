@@ -101,6 +101,8 @@ Do not submit the raw report object as `item`. The `kind: "report"` wrapper is r
 
 Every normalized `candidateId` in `/agent/context/nodes/normalize-candidates/candidates.json` must be adjudicated exactly once. Use the exact `candidateId` value in either `accepted[].candidateIds` or `rejected[].candidateId`. Never use `sourceCandidateIds`, derive a new ID, or copy an ID from another candidate.
 
+An accepted group must use an existing normalized candidate as its anchor. Its `path`, `line`, `lineEnd`, and `category` must exactly match one referenced candidate. You may rewrite `title`, `body`, `severity`, `evidence`, and `confidence`, but you may not change the anchor location/category or introduce a finding outside the referenced candidates.
+
 Submit this complete wrapped wire value:
 
 ```json
