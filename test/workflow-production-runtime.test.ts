@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Octokit } from "@octokit/rest";
+import { existsSync } from "node:fs";
 import {
   access,
   mkdir,
@@ -22,6 +23,7 @@ import type {
   ManagedAgentOutcome,
   RunManagedAgentOptions,
 } from "../src/managed-agent";
+import { probeWorkspaceToolsServer } from "../src/managed-agent";
 import type { RepositorySettings } from "../src/flows/schema";
 import type { WorkflowAgentExecutionRequest } from "../src/flows/workflow-runtime";
 import type {
@@ -567,6 +569,100 @@ describe("production v2 workflow runtime", () => {
     ]);
     expect(github.reviews).toHaveLength(1);
   });
+
+  test.skipIf(process.platform !== "linux" || !existsSync("/usr/bin/bwrap"))(
+    "the real pr-review path mounts Judge context results through the isolated tool-policy probe",
+    async () => {
+      const root = await tempRoot();
+      const github = fakeGitHub();
+      const calls: Array<{
+        stageId: string | undefined;
+        contextTargets: readonly string[];
+      }> = [];
+      const result = await runWorkflowEntrypoint(
+        prepareOptions(
+          openedContextWithId(),
+          github.octokit,
+          root,
+          "pr-review",
+        ),
+        {
+          settings: settings(),
+          prepareSnapshot: async ({ root: runRoot }) =>
+            await prepareSnapshot({ root: runRoot, review: true }),
+          runManaged: async (options) => {
+            const flow = options.flow!;
+            const contextTargets = flow.mounts
+              .filter(
+                (mount) => mount.kind === "file" && mount.scope === "context",
+              )
+              .map((mount) => mount.target)
+              .sort();
+            const runtimeDir = join(flow.runtimeRoot, "runtime");
+            await mkdir(runtimeDir, { recursive: true, mode: 0o700 });
+            const scriptPath = join(
+              runtimeDir,
+              `workspace-probe-${options.stageId ?? "unknown"}.sh`,
+            );
+            const readableChecks = contextTargets
+              .map((target) => `[ -r "${target}" ]`)
+              .join("\n");
+            await writeFile(
+              scriptPath,
+              `#!/bin/sh
+set -eu
+${readableChecks}
+printf '%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"workspace"}}}'
+printf '%s\\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"Read"},{"name":"Glob"},{"name":"Grep"}]}}'
+printf '%s\\n' '{"jsonrpc":"2.0","id":3,"result":{"isError":false}}'
+printf '%s\\n' '{"jsonrpc":"2.0","id":4,"result":{"isError":false}}'
+cat >/dev/null
+`,
+              { mode: 0o755 },
+            );
+            await probeWorkspaceToolsServer({
+              taskRoot: flow.taskRoot,
+              mounts: flow.mounts,
+              ...(flow.sharedRoots === undefined
+                ? {}
+                : { sharedRoots: flow.sharedRoots }),
+              home: flow.homeRoot!,
+              runtimeDir,
+              command: scriptPath,
+              args: [],
+            });
+            calls.push({ stageId: options.stageId, contextTargets });
+            return managedOutcome("success", options.backend);
+          },
+          wrapAgentExecutor: (production) => ({
+            async execute(request) {
+              const outcome = await production.execute(request);
+              await fakeAgent("one").execute(request);
+              return outcome;
+            },
+          }),
+          agentTransportFactory: () => new MemoryTransport(),
+          prReviewLock: {
+            acquire: async () => ({ release: async () => undefined }),
+          },
+          cleanupRunRoot: false,
+        },
+      );
+
+      expect(result?.run.status).toBe("succeeded");
+      expect(calls.map(({ stageId }) => stageId)).toEqual([
+        "router",
+        "review-correctness",
+        "judge",
+      ]);
+      const judge = calls.find(({ stageId }) => stageId === "judge");
+      expect(judge?.contextTargets).toEqual([
+        "/agent/context/nodes/normalize-candidates/candidates.json",
+        "/agent/context/nodes/router/selection.json",
+      ]);
+      expect(github.reviews).toHaveLength(1);
+    },
+  );
 
   test("runs comment through Result MCP and the GitHub reply publisher", async () => {
     const root = await tempRoot();

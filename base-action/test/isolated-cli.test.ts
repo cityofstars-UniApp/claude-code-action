@@ -246,6 +246,82 @@ printf context-ok
   },
 );
 
+isolatedTest(
+  "mounts declared context result files read-only under /agent/context",
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "isolated-cli-result-files-"));
+    roots.push(root);
+    const taskRoot = join(root, "task");
+    const snapshotRoot = join(root, "snapshot");
+    const contextRoot = join(root, "context");
+    const head = join(snapshotRoot, "workspace");
+    const first = join(contextRoot, "nodes", "router", "selection.json");
+    const second = join(contextRoot, "nodes", "normalize", "candidates.json");
+    const home = join(taskRoot, "home");
+    const runtimeDir = join(taskRoot, "runtime");
+    mkdirSync(taskRoot, { recursive: true });
+    mkdirSync(head, { recursive: true });
+    mkdirSync(join(first, ".."), { recursive: true });
+    mkdirSync(join(second, ".."), { recursive: true });
+    mkdirSync(home);
+    mkdirSync(runtimeDir);
+    writeFileSync(first, '{"selected":true}');
+    writeFileSync(second, '{"candidates":[]}');
+    const command = join(runtimeDir, "result-files-check.sh");
+    writeFileSync(
+      command,
+      `#!/bin/sh
+set -eu
+[ "$(cat /agent/context/nodes/router/selection.json)" = '{"selected":true}' ]
+[ "$(cat /agent/context/nodes/normalize/candidates.json)" = '{"candidates":[]}' ]
+if (printf no > /agent/context/nodes/router/selection.json) 2>/dev/null; then exit 41; fi
+if (printf no > /agent/context/nodes/normalize/candidates.json) 2>/dev/null; then exit 42; fi
+printf result-files-ok
+`,
+      { mode: 0o755 },
+    );
+    chmodSync(command, 0o755);
+
+    const child = spawnIsolatedCli({
+      taskRoot,
+      sharedRoots: [snapshotRoot, contextRoot],
+      mounts: [
+        {
+          scope: "head",
+          source: head,
+          target: "/agent/workspace",
+          readOnly: true,
+        },
+        {
+          scope: "context",
+          kind: "file",
+          source: first,
+          target: "/agent/context/nodes/router/selection.json",
+          readOnly: true,
+        },
+        {
+          scope: "context",
+          kind: "file",
+          source: second,
+          target: "/agent/context/nodes/normalize/candidates.json",
+          readOnly: true,
+        },
+      ],
+      cwdTarget: "/agent/workspace",
+      home,
+      runtimeDir,
+      command,
+      args: [],
+      env: {},
+    });
+    const stdout = text(child.process.stdout);
+    const stderr = text(child.process.stderr);
+    expect(await child.exited).toEqual({ code: 0, signal: null });
+    expect(await stdout).toBe("result-files-ok");
+    expect(await stderr).toBe("");
+  },
+);
+
 isolatedTest("mounts a worktree as the sole writable entry", async () => {
   const root = mkdtempSync(join(tmpdir(), "isolated-cli-worktree-"));
   roots.push(root);
