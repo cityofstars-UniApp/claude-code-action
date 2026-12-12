@@ -7,9 +7,10 @@ import { YAML } from "bun";
 const root = join(import.meta.dir, "..");
 const configuredBaseRef = process.env.PIN_LIFECYCLE_BASE_REF?.trim();
 const githubBaseRef = process.env.GITHUB_BASE_REF?.trim();
-const finalRuntimePin = "2446890604425b151fe1c112f77602dd54af2735";
+const finalRuntimePin = "0e699b0530b3892ea3eac2c9058ee648393a58ed";
 const finalCallerPin = "ab3332da663ac7f9c584a32b87936fef53ff662e";
-const temporaryFixRuntimePin = "fe6c59d555943b8ce5d9c822fc356fd9cbf44c78";
+const bridgeObjectInternalActionPin =
+  "2446890604425b151fe1c112f77602dd54af2735";
 const requiredActionWorkflows = [
   ".github/workflows/claude.yml",
   ".github/workflows/claude-review.yml",
@@ -104,14 +105,6 @@ function expectPinnedCommit(pin: string, label: string): void {
     isAncestor(pin),
     `${label} must be an ancestor of ${acceptedBaseRef}`,
   ).toBe(true);
-}
-
-function expectTemporaryBranchPin(pin: string, label: string): void {
-  expect(pin).toMatch(/^[0-9a-f]{40}$/);
-  expect(() => git(["cat-file", "-e", `${pin}^{commit}`])).not.toThrow();
-  expect(isAncestor(pin, "HEAD"), `${label} must be an ancestor of HEAD`).toBe(
-    true,
-  );
 }
 
 function isYamlPath(value: string): boolean {
@@ -318,11 +311,7 @@ test("direct Action callers and reusable internals use the final runtime pin", (
   );
   expect(
     new Set(actionPins(read(".github/workflows/pr-review-multi.yml"))),
-  ).toEqual(new Set([temporaryFixRuntimePin]));
-  expectTemporaryBranchPin(temporaryFixRuntimePin, "temporary fix runtime pin");
-  expect(
-    git(["show", `${temporaryFixRuntimePin}:prompts/review/judge.md`]),
-  ).toContain("`submit_result.item` is exactly");
+  ).toEqual(new Set([finalRuntimePin]));
   const caller = callerReferences(read("examples/agent-run.yml"))[0];
   expect(caller?.pin).toBe(finalCallerPin);
   expect(caller?.workflowPath).toBe(".github/workflows/agent-run.yml");
@@ -427,7 +416,9 @@ test("pinned reusable contract and event-routed caller are compatible", () => {
     issues: "write",
     "pull-requests": "write",
   });
-  expect(new Set(actionPins(targetText))).toEqual(new Set([finalRuntimePin]));
+  expect(new Set(actionPins(targetText))).toEqual(
+    new Set([bridgeObjectInternalActionPin]),
+  );
   expect(new Set(actionPins(read(".github/workflows/agent-run.yml")))).toEqual(
     new Set([finalRuntimePin]),
   );
@@ -470,6 +461,8 @@ test("current documentation and callers contain no stale pin variants", () => {
   expect(onePin("caller")).toBe(finalCallerPin);
   const staleCallerReference = `${repositoryReference}/.github/workflows/agent-run.yml@${finalRuntimePin}`;
   const stalePins = [
+    "2446890604425b151fe1c112f77602dd54af2735",
+    "fe6c59d555943b8ce5d9c822fc356fd9cbf44c78",
     "b70f06a1",
     "cb87d67788bfdca3adb9b3558772abff2b589f1c",
     "ae067eac2d10b0a95116798d9f85f250efa9def4",
@@ -548,13 +541,7 @@ test("current documentation and callers contain no stale pin variants", () => {
       match[1]!.toLowerCase(),
     );
     if (pins.length > 0)
-      expect(new Set(pins), path).toEqual(
-        new Set([
-          path.endsWith("pr-review-multi.md")
-            ? temporaryFixRuntimePin
-            : runtimePin,
-        ]),
-      );
+      expect(new Set(pins), path).toEqual(new Set([runtimePin]));
   }
   const reusableDocsPins = [
     ...read("docs/workflows/agent-run.md").matchAll(repositoryPinPattern),

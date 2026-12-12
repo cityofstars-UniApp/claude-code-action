@@ -27,9 +27,9 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 | Job / step                                             | Action reference                                                                 | Declared condition                                                                          |
 | ------------------------------------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `agent-run` / Checkout the calling repository          | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                                                           |
-| `agent-run` / `claude`<br>Run the Claude backend       | `cityofstars-UniApp/claude-code-action@2446890604425b151fe1c112f77602dd54af2735` | `steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'claude'`             |
-| `agent-run` / `codex`<br>Run the Codex backend         | `cityofstars-UniApp/claude-code-action@2446890604425b151fe1c112f77602dd54af2735` | `steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'codex'`              |
-| `agent-run` / `codebuddy`<br>Run the CodeBuddy backend | `cityofstars-UniApp/claude-code-action@2446890604425b151fe1c112f77602dd54af2735` | `steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'codebuddy'`          |
+| `agent-run` / `claude`<br>Run the Claude backend       | `cityofstars-UniApp/claude-code-action@0e699b0530b3892ea3eac2c9058ee648393a58ed` | `steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'claude'`             |
+| `agent-run` / `codex`<br>Run the Codex backend         | `cityofstars-UniApp/claude-code-action@0e699b0530b3892ea3eac2c9058ee648393a58ed` | `steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'codex'`              |
+| `agent-run` / `codebuddy`<br>Run the CodeBuddy backend | `cityofstars-UniApp/claude-code-action@0e699b0530b3892ea3eac2c9058ee648393a58ed` | `steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'codebuddy'`          |
 | `agent-run` / Upload agent diagnostics                 | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.route.outputs.run == 'true' && steps.select.outcome == 'success' }}` |
 
 <!-- END GENERATED: workflow-jobs -->
@@ -47,7 +47,7 @@ The event job declares `contents: read`, `issues: write`, and `pull-requests: wr
 5. Check out the calling repository at depth 1 with credential persistence disabled.
 6. Run the selected literal backend step from a read-only snapshot. All three Action steps pin the same reviewed v2 runtime and receive the event-derived `flow_id` plus the caller-owned publication key.
 
-The reusable v2 workflow has a final caller object at `ab3332da663ac7f9c584a32b87936fef53ff662e`; its internal Action steps pin the separately reviewed runtime `2446890604425b151fe1c112f77602dd54af2735`. The checked-in `examples/agent-run.yml` and `.github/workflows/agent-reusable-acceptance.yml` invoke that final reusable object. This breaks the self-reference cycle without ever pinning a root Action to its own merge SHA.
+The direct/internal Action runtime is uplifted to `0e699b0530b3892ea3eac2c9058ee648393a58ed`. The checked-in `examples/agent-run.yml` and `.github/workflows/agent-reusable-acceptance.yml` remain on accepted immutable bridge `ab3332da663ac7f9c584a32b87936fef53ff662e` for this intermediate PR. An immediate follow-up moves both caller pins to this PR's rebase merge SHA. Do not self-pin callers to an in-branch commit: a rebase merge does not preserve that commit in the base branch ancestry.
 
 The optional `prompt` input remains in the `workflow_call` interface only for legacy compatibility. Event-routed v2 runs derive the target and prompt from the GitHub event and do not forward a caller prompt override.
 
@@ -127,4 +127,4 @@ When the host starts a gateway, provider keys remain in the host process. The CL
 
 The workflow returns scalar backend and run status outputs. A routed `comment` run publishes one host-validated reply to the originating Issue or PR conversation. A routed `pr-review` run publishes one idempotent formal `COMMENT` review for the current head. The generated `branch_name` output remains for root Action compatibility; the current reusable flows do not create a branch.
 
-`examples/agent-run.yml` and the event-routed acceptance caller pin `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@ab3332da663ac7f9c584a32b87936fef53ff662e`. The current reusable workflow pins its internal Action steps to `cityofstars-UniApp/claude-code-action@2446890604425b151fe1c112f77602dd54af2735`. Caller and internal runtime pins therefore serve separate, intentional roles and cannot be collapsed into one self-reference. [Verification status](../README.md#verification-status)
+`examples/agent-run.yml` and the event-routed acceptance caller remain on `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@ab3332da663ac7f9c584a32b87936fef53ff662e`. The updated reusable workflow object pins its internal Action steps to `cityofstars-UniApp/claude-code-action@0e699b0530b3892ea3eac2c9058ee648393a58ed`. The immediate post-merge caller-only PR will move both caller pins to the uplift PR's rebase merge SHA while preserving the separate runtime pin. [Verification status](../README.md#verification-status)
