@@ -73,7 +73,7 @@ test("flow documentation preserves complete flow IDs and repaired structure", as
     "Flow scope comes only from `config/flows/*.yml`. `AGENT_PR_REVIEW_CONTEXT` is obsolete and is not read by active workflows. `managed_pr` and `managed_pr_context` have been removed and now fail explicitly.\n\n## Security\n\nNever commit provider keys.",
   );
   expect(pages.get("docs/workflows/claude-review.md")).toContain(
-    "Legacy manual execution is disabled. Active review execution calls the pinned root Action at `2446890604425b151fe1c112f77602dd54af2735` with `flow_id: pr-review`",
+    "Legacy manual execution is disabled. Active review execution temporarily calls fix-only root Action `2f80332534d910c8fc8ea3373cceb23ac5a45670` with `flow_id: pr-review`",
   );
   expect(pages.get("docs/actions/root-action.md")).toContain(
     "## Rollout\n\nDeterministic local and Linux checks cover the v2 declarative graphs",

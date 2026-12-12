@@ -11,7 +11,9 @@ test("Judge prompt specifies the Result MCP item wrapper and one-shot submission
   expect(prompt).toContain("`submit_result.item` is exactly");
   expect(prompt).toContain('{"kind":"report","report":<the full report>}');
   expect(prompt).toContain("Do not submit the raw report object as `item`");
-  expect(prompt).toContain("Make exactly one successful `submit_result` call, then stop");
+  expect(prompt).toContain(
+    "Make exactly one successful `submit_result` call, then stop",
+  );
 });
 
 test("Judge prompt requires exact candidate IDs exactly once", () => {
