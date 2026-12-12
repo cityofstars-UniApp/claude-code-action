@@ -27,9 +27,12 @@ const MOUNT_SCOPES = [
   RESULT_IPC_SCOPE,
 ] as const;
 export type IsolatedCliMountScope = (typeof MOUNT_SCOPES)[number];
+export type IsolatedCliMountKind = "directory" | "file";
 
 export interface IsolatedCliMount {
   readonly scope: IsolatedCliMountScope;
+  /** Defaults to directory for backward compatibility. */
+  readonly kind?: IsolatedCliMountKind;
   readonly source: string;
   readonly target: string;
   readonly readOnly: boolean;
@@ -50,6 +53,7 @@ export interface ResolveMountPlanOptions {
 
 export interface ResolvedMount {
   readonly scope: IsolatedCliMountScope;
+  readonly kind: IsolatedCliMountKind;
   readonly source: string;
   readonly target: string;
   readonly readOnly: boolean;
@@ -93,6 +97,27 @@ function canonicalDirectory(value: unknown): string {
   try {
     const canonical = realpathSync(normalized);
     if (canonical !== normalized || !statSync(canonical).isDirectory())
+      throw new Error();
+    return canonical;
+  } catch {
+    return invalidMountPlan();
+  }
+}
+
+function canonicalFile(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.includes("\0") ||
+    !isAbsolute(value)
+  ) {
+    return invalidMountPlan();
+  }
+
+  const normalized = resolve(value);
+  try {
+    const canonical = realpathSync(normalized);
+    if (canonical !== normalized || !statSync(canonical).isFile())
       throw new Error();
     return canonical;
   } catch {
@@ -187,7 +212,7 @@ export function resolveMountPlan(
 
   const sources: string[] = [];
   const targets: string[] = [];
-  const scopes = new Set<IsolatedCliMountScope>();
+  const scopes = new Map<IsolatedCliMountScope, IsolatedCliMountKind>();
   const mounts: ResolvedMount[] = [];
 
   for (const rawMount of input.mounts) {
@@ -201,13 +226,28 @@ export function resolveMountPlan(
       invalidMountPlan();
     }
 
-    if (scopes.has(rawMount.scope)) invalidMountPlan();
-    scopes.add(rawMount.scope);
+    const kind = rawMount.kind ?? "directory";
+    if (kind !== "directory" && kind !== "file") invalidMountPlan();
+    const existingKind = scopes.get(rawMount.scope);
+    if (existingKind !== undefined) {
+      if (
+        rawMount.scope !== CONTEXT_MOUNT_SCOPE ||
+        existingKind !== "file" ||
+        kind !== "file"
+      ) {
+        invalidMountPlan();
+      }
+    } else {
+      scopes.set(rawMount.scope, kind);
+    }
 
     const expectedReadOnly = rawMount.scope !== "worktree";
     if (rawMount.readOnly !== expectedReadOnly) invalidMountPlan();
 
-    const source = canonicalDirectory(rawMount.source);
+    const source =
+      kind === "file"
+        ? canonicalFile(rawMount.source)
+        : canonicalDirectory(rawMount.source);
     const inTaskRoot = isWithin(taskRoot, source);
     const inSharedRoot = sharedRoots.some(
       (root) => source === root || isWithin(root, source),
@@ -226,6 +266,7 @@ export function resolveMountPlan(
     mounts.push(
       Object.freeze({
         scope: rawMount.scope,
+        kind,
         source,
         target,
         readOnly: rawMount.readOnly,
@@ -277,13 +318,14 @@ export function resolveMountPlan(
 export function mountTargetDirectories(plan: MountPlan): readonly string[] {
   const directories = new Set<string>();
   for (const mount of plan.mounts) {
-    let current = posixDirname(mount.target);
+    let current =
+      mount.kind === "file" ? posixDirname(mount.target) : mount.target;
     while (current.startsWith(`${SANDBOX_MOUNT_ROOT}/`)) {
       directories.add(current);
       current = posixDirname(current);
     }
     directories.add(SANDBOX_MOUNT_ROOT);
-    directories.add(mount.target);
+    if (mount.kind === "directory") directories.add(mount.target);
   }
 
   return Object.freeze(
