@@ -26,7 +26,7 @@ See the [guide index](guides/README.md) for operator tasks and the [configuratio
 
 ## Verification status
 
-Final Issue #101 acceptance is recorded in [Hosted acceptance: Issue #101 declarative workflows](guides/hosted-acceptance-issue-101.md). It covers the Codex-hosted automatic and explicit review paths, a no-finding review, hosted idempotency and stale-head zero-write behavior, diagnostics and redaction, and the opt-in real CodeBuddy WSL harness. Claude coverage is unit/integration only and is not claimed as hosted acceptance.
+Final Issue #101 acceptance is recorded in [Hosted acceptance: Issue #101 declarative workflows](guides/hosted-acceptance-issue-101.md). It covers the Codex-hosted ordinary comment, automatic review, and explicit review paths, a no-finding review, hosted idempotency and stale-head zero-write behavior, diagnostics and redaction, and the opt-in real CodeBuddy WSL harness. Claude coverage is unit/integration only and is not claimed as hosted acceptance.
 
 Deterministic local and Linux verification covers flow schema and compilation, resource rendering, CLI argument construction, read-only scope and mount plans, Result MCP draft/update/resume behavior, workflow selection, generated documentation, and Bubblewrap multi-mount behavior. Historical hosted component evidence remains useful for backend and gateway context, but it predates the current declarative flows:
 

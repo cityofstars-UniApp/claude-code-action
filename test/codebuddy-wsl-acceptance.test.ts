@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, mock, test } from "bun:test";
 import { createHash } from "node:crypto";
 import type { Octokit } from "@octokit/rest";
 import {
@@ -13,21 +13,20 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 
-import {
-  runWorkflowEntrypoint,
-  type PreparedWorkflowSnapshot,
-} from "../src/flows/workflow-production-runtime";
+import type {
+  IsolatedCliProcess,
+  SpawnIsolatedCliInvocationOptions,
+} from "../base-action/src/runtime/isolated-cli";
+import type { PreparedWorkflowSnapshot } from "../src/flows/workflow-production-runtime";
 import type { RepositorySettings } from "../src/flows/schema";
 import { NodeResultStore } from "../src/flows/node-result-store";
 import type { NormalizedCandidatesResult } from "../src/flows/review-transform-contracts";
 import type { PrAgentReviewSnapshot } from "../src/github/pr-agent-review";
-import {
-  MANAGED_AGENT_PINS,
-  runManagedAgent,
-  type ManagedAgentOutcome,
-  type RunManagedAgentOptions,
+import type {
+  ManagedAgentOutcome,
+  RunManagedAgentOptions,
 } from "../src/managed-agent";
 import type { GitHubPrReviewCrossProcessLock } from "../src/flows/github-pr-review-publisher";
 import { mockPullRequestOpenedContext } from "./mockContext";
@@ -36,6 +35,18 @@ const ACCEPTANCE_FLAG = "RUN_REAL_CODEBUDDY_ACCEPTANCE";
 const MODEL = "deepseek-v4.1-flash";
 const HEAD_SHA = "a".repeat(40);
 const BASE_SHA = "b".repeat(40);
+const WORKFLOW_RUNTIME_MODULE = resolve(
+  import.meta.dir,
+  "../src/flows/workflow-production-runtime.ts",
+);
+const MANAGED_AGENT_MODULE = resolve(
+  import.meta.dir,
+  "../src/managed-agent.ts",
+);
+const ISOLATED_CLI_MODULE = resolve(
+  import.meta.dir,
+  "../base-action/src/runtime/isolated-cli.ts",
+);
 const roots: string[] = [];
 
 afterEach(async () => {
@@ -260,7 +271,40 @@ test.skipIf(
   "real CodeBuddy WSL acceptance reaches every v2 review stage and publication",
   async () => {
     const apiKey = process.env.CODEBUDDY_API_KEY;
-    expect(apiKey?.length ?? 0).toBeGreaterThan(0);
+    if (apiKey === undefined || apiKey.length === 0) {
+      throw new Error("CODEBUDDY_API_KEY is required for acceptance");
+    }
+
+    const isolatedCli = await import(ISOLATED_CLI_MODULE);
+    const realSpawnIsolatedCli = isolatedCli.spawnIsolatedCli as (
+      options: SpawnIsolatedCliInvocationOptions,
+    ) => IsolatedCliProcess;
+    const isolatedSpawns: Array<{
+      readonly args: readonly string[];
+      readonly command: string;
+      readonly env: Readonly<Record<string, string>>;
+    }> = [];
+    await mock.module(ISOLATED_CLI_MODULE, () => ({
+      ...isolatedCli,
+      spawnIsolatedCli(
+        options: Parameters<typeof realSpawnIsolatedCli>[0],
+      ): ReturnType<typeof realSpawnIsolatedCli> {
+        isolatedSpawns.push({
+          args: [...options.args],
+          command: options.command,
+          env: { ...options.env },
+        });
+        return realSpawnIsolatedCli(options);
+      },
+    }));
+    const [{ runWorkflowEntrypoint }, { MANAGED_AGENT_PINS, runManagedAgent }] =
+      (await Promise.all([
+        import(WORKFLOW_RUNTIME_MODULE),
+        import(MANAGED_AGENT_MODULE),
+      ])) as [
+        typeof import("../src/flows/workflow-production-runtime"),
+        typeof import("../src/managed-agent"),
+      ];
     expect(MANAGED_AGENT_PINS.codebuddy.cliVersion).toBe("2.188.1");
 
     const root = await mkdtemp(join(tmpdir(), "codebuddy-wsl-acceptance-"));
@@ -270,8 +314,8 @@ test.skipIf(
       readonly options: RunManagedAgentOptions;
       readonly outcome: ManagedAgentOutcome;
     }> = [];
-    const observedEnvs: Array<Readonly<Record<string, string>>> = [];
     let snapshotRoot: string | undefined;
+    let snapshotFingerprintBeforeRun: string | undefined;
 
     const previousInternet = process.env.CODEBUDDY_INTERNET_ENVIRONMENT;
     const previousGithub = process.env.GITHUB_TOKEN;
@@ -314,25 +358,13 @@ test.skipIf(
           prepareSnapshot: async ({ root: runRoot }) => {
             const prepared = await prepareAcceptanceSnapshot(runRoot);
             snapshotRoot = prepared.snapshotRoot;
+            snapshotFingerprintBeforeRun = await snapshotFingerprint(
+              prepared.snapshotRoot,
+            );
             return prepared;
           },
           wrapAgentExecutor: (production) => ({
             async execute(request) {
-              const env = request.environment.envAllowlist;
-              observedEnvs.push(env);
-              expect(Object.hasOwn(env, "CODEBUDDY_API_KEY")).toBe(true);
-              expect(Object.hasOwn(env, "CODEBUDDY_CONFIG_DIR")).toBe(true);
-              expect(env.CODEBUDDY_INTERNET_ENVIRONMENT).toBe("internal");
-              for (const forbidden of [
-                "GITHUB_TOKEN",
-                "DEFAULT_WORKFLOW_TOKEN",
-                "CODEX_MAIN_API_KEY",
-                "CODEX_SUBAGENT_API_KEY",
-                "CLAUDE_MAIN_API_KEY",
-                "CLAUDE_SUBAGENT_API_KEY",
-              ]) {
-                expect(Object.hasOwn(env, forbidden)).toBe(false);
-              }
               expect(request.environment.sandbox).toBe("read-only");
               expect(
                 request.environment.mounts.every((mount) => mount.readOnly),
@@ -479,7 +511,30 @@ test.skipIf(
         ),
       ).toBe(true);
       expect(managedRuns.length).toBeGreaterThanOrEqual(2);
-      expect(observedEnvs.length).toBeGreaterThanOrEqual(2);
+      const executionSpawns = isolatedSpawns.filter(
+        (spawn) =>
+          !spawn.args.includes("--version") &&
+          Object.hasOwn(spawn.env, "CODEBUDDY_API_KEY"),
+      );
+      expect(executionSpawns.length).toBeGreaterThanOrEqual(managedRuns.length);
+      for (const spawn of executionSpawns) {
+        expect(spawn.env.CODEBUDDY_INTERNET_ENVIRONMENT).toBe("internal");
+        expect(sha256(spawn.env.CODEBUDDY_API_KEY!)).toBe(sha256(apiKey));
+      }
+      for (const spawn of isolatedSpawns) {
+        for (const forbidden of [
+          "DEFAULT_WORKFLOW_TOKEN",
+          "GITHUB_TOKEN",
+          "CODEX_MAIN_API_KEY",
+          "CODEX_SUBAGENT_API_KEY",
+          "CLAUDE_MAIN_API_KEY",
+          "CLAUDE_SUBAGENT_API_KEY",
+          "CODEBUDDY_AUTH_TOKEN",
+          "CODEBUDDY_CONFIG_DIR",
+        ]) {
+          expect(Object.hasOwn(spawn.env, forbidden)).toBe(false);
+        }
+      }
       for (const { options, outcome } of managedRuns) {
         expect(options.backend).toBe("codebuddy");
         expect(options.inputs.INPUT_MODEL).toBe(MODEL);
@@ -499,7 +554,11 @@ test.skipIf(
       }
 
       expect(snapshotRoot).toBeDefined();
-      const before = await snapshotFingerprint(snapshotRoot!);
+      expect(snapshotFingerprintBeforeRun).toBeDefined();
+      const before = snapshotFingerprintBeforeRun;
+      if (before === undefined) {
+        throw new Error("Snapshot fingerprint was not captured before the run");
+      }
       const runDirectories = (await readdir(root, { withFileTypes: true }))
         .filter(
           (entry) =>
