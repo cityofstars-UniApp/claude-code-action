@@ -153,6 +153,33 @@ export function selectedManagedBackend(
   return parsed.data;
 }
 
+export function assertFlowCallerInputs(
+  inputs: Readonly<Record<string, string | undefined>>,
+  context: GitHubContext,
+): void {
+  const promptInput = readActionInput(inputs, "prompt").value;
+  const prompt = promptInput ?? context.inputs.prompt;
+  if (prompt?.trim()) {
+    throw new Error(
+      "INVALID_INPUT: prompt overrides are not supported for event-routed workflows",
+    );
+  }
+  if (readActionInput(inputs, "managed_pr").value !== undefined) {
+    throw new Error(
+      "INVALID_INPUT: managed_pr is not supported with flow_id; route from the GitHub event",
+    );
+  }
+  const managedPrContext = readActionInput(inputs, "managed_pr_context").value;
+  if (
+    managedPrContext !== undefined &&
+    managedPrContext.trim().toLowerCase() !== "diff"
+  ) {
+    throw new Error(
+      "INVALID_INPUT: managed_pr_context is legacy-only and must not be set with flow_id",
+    );
+  }
+}
+
 export function routeManagedInvocation(
   context: GitHubContext,
   requestedFlowId?: string,
@@ -218,6 +245,9 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
 
   try {
     context = parseGitHubContext(dependencies.context);
+    if (requestedFlowId !== undefined) {
+      assertFlowCallerInputs(actionInputs, context);
+    }
     if (context.inputs.allowedNonWriteUsers) {
       throw new Error(
         "allowed_non_write_users is not supported with the GitHub Actions job token",
