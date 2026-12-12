@@ -18,8 +18,8 @@ const actionRefPattern =
   /^cityofstars-UniApp\/claude-code-action@([0-9a-f]{40})$/i;
 const callerRefPattern =
   /^cityofstars-UniApp\/claude-code-action\/(\.github\/workflows\/[^@\s]+)@([0-9a-f]{40})$/i;
-const actionPinPlaceholder = "cityofstars-UniApp/claude-code-action@<PIN>";
-const docPinPattern = /@[0-9a-f]{40}\b/gi;
+const repositoryPinPattern =
+  /cityofstars-UniApp\/claude-code-action(?:@|\/\.github\/workflows\/[^@\s`|]+@)([0-9a-f]{40})/gi;
 
 interface PinReference {
   readonly kind: "action" | "caller";
@@ -258,29 +258,6 @@ function validateReusableCallers(
   }
 }
 
-function normalizedPinYaml(source: string): unknown {
-  const parsed = YAML.parse(source) as unknown;
-  const visit = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(visit);
-    if (typeof value !== "object" || value === null) return value;
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>).map(([key, entry]) => [
-        key,
-        key === "uses" && typeof entry === "string" && isSameRepository(entry)
-          ? classifyReference(entry).kind === "action"
-            ? actionPinPlaceholder
-            : entry.replace(/@[0-9a-f]{40}$/i, "@<PIN>")
-          : visit(entry),
-      ]),
-    );
-  };
-  return visit(parsed);
-}
-
-function normalizedDocPins(source: string): string {
-  return source.replace(docPinPattern, "@<PIN>");
-}
-
 test("rejects case-insensitive mixed SHA, branch, and tag references", () => {
   expect(() =>
     pinReferences(
@@ -327,16 +304,13 @@ test("all tracked workflow and caller Action uses share one runtime commit", () 
   }
 });
 
-test("the reusable workflow revision is pin-only and binds its Action steps", () => {
+test("reusable workflow and caller references use the same pin-only runtime", () => {
   const runtimePin = onePin("action");
   const workflowPin = onePin("caller");
-  expectPinnedCommit(workflowPin, "reusable workflow pin");
-  expect(git(["rev-list", "--parents", "-n", "1", workflowPin]).trim()).toBe(
-    `${workflowPin} ${runtimePin}`,
-  );
+  expect(workflowPin).toBe(runtimePin);
 
-  const readWorkflow = (pin: string, workflowPath: string) =>
-    git(["show", `${pin}:${workflowPath}`]);
+  const readWorkflow = (_pin: string, workflowPath: string) =>
+    read(workflowPath);
   const active = new Set<string>();
   const validated = new Set<string>();
   for (const file of trackedYamlFiles()) {
@@ -351,37 +325,79 @@ test("the reusable workflow revision is pin-only and binds its Action steps", ()
     );
   }
 
-  const changed = git(["diff", "--name-only", `${runtimePin}..${workflowPin}`])
-    .split("\n")
-    .filter(Boolean)
-    .sort();
-  const changedYaml = changed.filter((path) => /\.ya?ml$/i.test(path));
-  const expectedDocs = changedYaml
-    .filter((path) => path.startsWith(".github/workflows/"))
-    .map((path) =>
-      path
-        .replace(".github/workflows/", "docs/workflows/")
-        .replace(/\.ya?ml$/, ".md"),
+  for (const path of [
+    "docs/workflows/claude.md",
+    "docs/workflows/claude-review.md",
+    "docs/workflows/agent-run.md",
+    "docs/workflows/pr-review-multi.md",
+  ]) {
+    const pins = [...read(path).matchAll(repositoryPinPattern)].map((match) =>
+      match[1]!.toLowerCase(),
     );
-  expect(changed).toEqual([...changedYaml, ...expectedDocs].sort());
-
-  for (const path of changedYaml) {
-    const before = git(["show", `${runtimePin}:${path}`]);
-    const after = git(["show", `${workflowPin}:${path}`]);
-    expect(normalizedPinYaml(after), `${path} changed beyond pin SHA`).toEqual(
-      normalizedPinYaml(before),
-    );
-    expect(
-      new Set(actionPins(after)),
-      `${path} contains a stale Action pin`,
-    ).toEqual(new Set([runtimePin]));
+    if (pins.length > 0)
+      expect(new Set(pins), path).toEqual(new Set([runtimePin]));
   }
-  for (const path of expectedDocs) {
-    const before = git(["show", `${runtimePin}:${path}`]);
-    const after = git(["show", `${workflowPin}:${path}`]);
-    expect(normalizedDocPins(after), `${path} changed beyond pin SHA`).toBe(
-      normalizedDocPins(before),
-    );
+});
+
+test("documentation and enabled callers activate one v2 runtime atomically", () => {
+  const runtimePin = onePin("action");
+  expect(onePin("caller")).toBe(runtimePin);
+
+  const staleCutoverPins = [
+    "72b9760b632243a805129a132894abf62246d1dc",
+    "cb87d67788bfdca3adb9b3558772abff2b589f1c",
+  ];
+  for (const file of [
+    ...trackedYamlFiles(),
+    "flows/README.md",
+    "docs/workflows/claude.md",
+    "docs/workflows/claude-review.md",
+    "docs/workflows/agent-run.md",
+    "docs/workflows/pr-review-multi.md",
+  ]) {
+    const source = read(file);
+    expect(source, file).not.toMatch(/flow_id:\s*pr-review-multi\b/);
+    for (const stale of staleCutoverPins) {
+      expect(source, `${file} contains stale pin ${stale}`).not.toContain(
+        stale,
+      );
+    }
+  }
+
+  type CallerStep = {
+    readonly uses?: string;
+    readonly with?: Record<string, unknown>;
+  };
+  type CallerJob = {
+    readonly if?: unknown;
+    readonly concurrency?: {
+      readonly group?: string;
+      readonly "cancel-in-progress"?: boolean;
+    };
+    readonly steps?: readonly CallerStep[];
+  };
+  const workflowFiles = trackedYamlFiles().filter((file) =>
+    file.startsWith(".github/workflows/"),
+  );
+  for (const file of workflowFiles) {
+    const workflow = YAML.parse(read(file)) as {
+      readonly concurrency?: CallerJob["concurrency"];
+      readonly jobs?: Record<string, CallerJob>;
+    };
+    for (const [jobName, job] of Object.entries(workflow.jobs ?? {})) {
+      if (job.if === false) continue;
+      const concurrency = job.concurrency ?? workflow.concurrency;
+      for (const step of job.steps ?? []) {
+        if (step.with?.flow_id !== "pr-review") continue;
+        expect(
+          step.with.publication_concurrency_key,
+          `${file}:${jobName}`,
+        ).toBe(concurrency?.group);
+        expect(concurrency?.["cancel-in-progress"], `${file}:${jobName}`).toBe(
+          false,
+        );
+      }
+    }
   }
 });
 
