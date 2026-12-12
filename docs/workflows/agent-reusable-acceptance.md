@@ -20,7 +20,7 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 | Job             | Runner                       | Needs | Declared permissions                           | Condition / reusable call                                                                                                                                                                                                                                                                                                              |
 | --------------- | ---------------------------- | ----- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `reusable-task` | Delegated to called workflow | —     | `contents`: `read`<br>`pull-requests`: `write` | Reusable: `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@ab3332da663ac7f9c584a32b87936fef53ff662e`<br>if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'accept-reusable/')` |
+| `reusable-task` | Delegated to called workflow | —     | `contents`: `read`<br>`pull-requests`: `write` | Reusable: `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@2dcb695c69478c55f383f4fabdaac951288667bc`<br>if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'accept-reusable/')` |
 
 **Action calls**
 
@@ -28,7 +28,7 @@ _No step-level Action calls._
 
 <!-- END GENERATED: workflow-jobs -->
 
-This event-routed acceptance caller runs only for a same-repository PR opened from an `accept-reusable/...` branch. It exercises `pull_request.opened -> pr-review`, passes the matching publication concurrency key, and does not add a separate manual prompt path. It and `examples/agent-run.yml` pin the final reusable workflow object at `ab3332da663ac7f9c584a32b87936fef53ff662e`; that object keeps its internal Action steps at `0e699b0530b3892ea3eac2c9058ee648393a58ed`.
+This event-routed acceptance caller runs only for a same-repository PR opened from an `accept-reusable/...` branch. It exercises `pull_request.opened -> pr-review`, passes the matching publication concurrency key, and does not add a separate manual prompt path. It and `examples/agent-run.yml` temporarily pin the runtime-uplift source commit `2dcb695c69478c55f383f4fabdaac951288667bc`; that object keeps its internal Action steps at `0e699b0530b3892ea3eac2c9058ee648393a58ed`. A caller-only uplift PR follows this merge.
 
 ## Inputs and execution
 
