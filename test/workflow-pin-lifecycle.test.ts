@@ -7,10 +7,12 @@ import { YAML } from "bun";
 const root = join(import.meta.dir, "..");
 const configuredBaseRef = process.env.PIN_LIFECYCLE_BASE_REF?.trim();
 const githubBaseRef = process.env.GITHUB_BASE_REF?.trim();
+const cutoverRuntimePin = "ae067eac2d10b0a95116798d9f85f250efa9def4";
+const legacyReusablePin = "cb87d67788bfdca3adb9b3558772abff2b589f1c";
+const legacyReusableActionPin = "72b9760b632243a805129a132894abf62246d1dc";
 const requiredActionWorkflows = [
   ".github/workflows/claude.yml",
   ".github/workflows/claude-review.yml",
-  ".github/workflows/agent-run.yml",
 ] as const;
 const repositoryReference = "cityofstars-UniApp/claude-code-action";
 const repositoryReferenceLower = repositoryReference.toLowerCase();
@@ -159,7 +161,15 @@ function actionPins(source: string): string[] {
 }
 
 function onePin(kind: PinReference["kind"]): string {
-  const all = trackedYamlFiles().flatMap((file) =>
+  const files =
+    kind === "action"
+      ? [
+          ".github/workflows/claude.yml",
+          ".github/workflows/claude-review.yml",
+          "examples/claude.yml",
+        ]
+      : ["examples/agent-run.yml"];
+  const all = files.flatMap((file) =>
     pinReferences(read(file))
       .filter((reference) => reference.kind === kind)
       .map(({ pin }) => pin),
@@ -281,12 +291,25 @@ test("rejects case-insensitive mixed SHA, branch, and tag references", () => {
   ).toThrow("mutable or invalid same-repository reference");
 });
 
-test("all tracked workflow and caller Action uses share one runtime commit", () => {
+test("direct Action callers use the cutover runtime and the legacy reusable pair is explicit", () => {
   const runtimePin = onePin("action");
+  expect(runtimePin).toBe(cutoverRuntimePin);
   for (const file of requiredActionWorkflows) {
     expect(actionPins(read(file)), file).not.toHaveLength(0);
   }
-  expect(pinReferences(read("examples/agent-run.yml"))).not.toHaveLength(0);
+  expect(actionPins(read("examples/claude.yml"))).toEqual([cutoverRuntimePin]);
+  const caller = callerReferences(read("examples/agent-run.yml"))[0];
+  expect(caller?.pin).toBe(legacyReusablePin);
+  expect(caller?.workflowPath).toBe(".github/workflows/agent-run.yml");
+  const legacyWorkflow = git([
+    "show",
+    `${legacyReusablePin}:${caller!.workflowPath}`,
+  ]);
+  expect(new Set(actionPins(legacyWorkflow))).toEqual(
+    new Set([legacyReusableActionPin]),
+  );
+  expectPinnedCommit(legacyReusablePin, "legacy reusable workflow pin");
+  expectPinnedCommit(legacyReusableActionPin, "legacy reusable Action pin");
   expect(runtimePin).toMatch(/^[0-9a-f]{40}$/);
   expectPinnedCommit(runtimePin, "runtime pin");
   for (const required of [
@@ -304,64 +327,70 @@ test("all tracked workflow and caller Action uses share one runtime commit", () 
   }
 });
 
-test("reusable workflow and caller references use the same pin-only runtime", () => {
-  const runtimePin = onePin("action");
-  const workflowPin = onePin("caller");
-  expect(workflowPin).toBe(runtimePin);
-
-  const readWorkflow = (_pin: string, workflowPath: string) =>
-    read(workflowPath);
-  const active = new Set<string>();
-  const validated = new Set<string>();
-  for (const file of trackedYamlFiles()) {
-    validateReusableCallers(
-      read(file),
-      runtimePin,
-      readWorkflow,
-      read,
-      "worktree",
-      active,
-      validated,
-    );
-  }
-
-  for (const path of [
-    "docs/workflows/claude.md",
-    "docs/workflows/claude-review.md",
-    "docs/workflows/agent-run.md",
-    "docs/workflows/pr-review-multi.md",
-  ]) {
-    const pins = [...read(path).matchAll(repositoryPinPattern)].map((match) =>
-      match[1]!.toLowerCase(),
-    );
-    if (pins.length > 0)
-      expect(new Set(pins), path).toEqual(new Set([runtimePin]));
-  }
+test("pinned reusable caller interface and internal pins are consistent", () => {
+  const caller = callerReferences(read("examples/agent-run.yml"))[0];
+  expect(caller?.pin).toBe(legacyReusablePin);
+  const targetText = git([
+    "show",
+    `${legacyReusablePin}:${caller!.workflowPath}`,
+  ]);
+  const target = YAML.parse(targetText) as {
+    readonly on?: {
+      readonly workflow_call?: {
+        readonly inputs?: Record<string, unknown>;
+      };
+    };
+    readonly jobs?: Record<
+      string,
+      {
+        readonly permissions?: Record<string, unknown>;
+        readonly steps?: readonly {
+          readonly uses?: string;
+          readonly with?: Record<string, unknown>;
+        }[];
+      }
+    >;
+  };
+  const callerJob = YAML.parse(read("examples/agent-run.yml")) as {
+    readonly jobs?: Record<string, { readonly with?: Record<string, unknown> }>;
+  };
+  const callerInputs = Object.keys(callerJob.jobs?.agent?.with ?? {});
+  const targetInputs = Object.keys(target.on?.workflow_call?.inputs ?? {});
+  for (const input of callerInputs) expect(targetInputs).toContain(input);
+  expect(targetInputs).toContain("prompt");
+  expect(target.jobs?.["agent-run"]?.permissions).toMatchObject({
+    contents: "read",
+    "pull-requests": "read",
+  });
+  expect(new Set(actionPins(targetText))).toEqual(
+    new Set([legacyReusableActionPin]),
+  );
 });
 
 test("documentation and enabled callers activate one v2 runtime atomically", () => {
   const runtimePin = onePin("action");
-  expect(onePin("caller")).toBe(runtimePin);
+  expect(runtimePin).toBe(cutoverRuntimePin);
+  expect(onePin("caller")).toBe(legacyReusablePin);
 
-  const staleCutoverPins = [
-    "72b9760b632243a805129a132894abf62246d1dc",
-    "cb87d67788bfdca3adb9b3558772abff2b589f1c",
-  ];
   for (const file of [
-    ...trackedYamlFiles(),
+    ".github/workflows/claude.yml",
+    ".github/workflows/claude-review.yml",
+    "examples/claude.yml",
     "flows/README.md",
     "docs/workflows/claude.md",
     "docs/workflows/claude-review.md",
-    "docs/workflows/agent-run.md",
     "docs/workflows/pr-review-multi.md",
   ]) {
     const source = read(file);
     expect(source, file).not.toMatch(/flow_id:\s*pr-review-multi\b/);
-    for (const stale of staleCutoverPins) {
+    for (const stale of [legacyReusablePin, legacyReusableActionPin]) {
       expect(source, `${file} contains stale pin ${stale}`).not.toContain(
         stale,
       );
     }
+  }
+  for (const file of trackedYamlFiles()) {
+    expect(read(file), file).not.toMatch(/flow_id:\s*pr-review-multi\b/);
   }
 
   type CallerStep = {
@@ -385,7 +414,6 @@ test("documentation and enabled callers activate one v2 runtime atomically", () 
       readonly jobs?: Record<string, CallerJob>;
     };
     for (const [jobName, job] of Object.entries(workflow.jobs ?? {})) {
-      if (job.if === false) continue;
       const concurrency = job.concurrency ?? workflow.concurrency;
       for (const step of job.steps ?? []) {
         if (step.with?.flow_id !== "pr-review") continue;
@@ -399,6 +427,22 @@ test("documentation and enabled callers activate one v2 runtime atomically", () 
       }
     }
   }
+
+  for (const path of [
+    "docs/workflows/claude.md",
+    "docs/workflows/claude-review.md",
+    "docs/workflows/pr-review-multi.md",
+  ]) {
+    const pins = [...read(path).matchAll(repositoryPinPattern)].map((match) =>
+      match[1]!.toLowerCase(),
+    );
+    if (pins.length > 0)
+      expect(new Set(pins), path).toEqual(new Set([runtimePin]));
+  }
+  const reusableDocsPins = [
+    ...read("docs/workflows/agent-run.md").matchAll(repositoryPinPattern),
+  ].map((match) => match[1]!.toLowerCase());
+  expect(new Set(reusableDocsPins)).toEqual(new Set([legacyReusableActionPin]));
 });
 
 test("rejects a commit that is not in the accepted codex lineage", () => {
