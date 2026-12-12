@@ -28,7 +28,7 @@ _No step-level Action calls._
 
 <!-- END GENERATED: workflow-jobs -->
 
-This event-routed acceptance caller runs only for a same-repository PR opened from an `accept-reusable/...` branch. It exercises `pull_request.opened -> pr-review`, passes the matching publication concurrency key, and does not add a separate manual prompt path. It and `examples/agent-run.yml` pin the final reusable workflow object at `ab3332da663ac7f9c584a32b87936fef53ff662e`; that object keeps its internal Action steps at `2446890604425b151fe1c112f77602dd54af2735`.
+This event-routed acceptance caller runs only for a same-repository PR opened from an `accept-reusable/...` branch. It exercises `pull_request.opened -> pr-review`, passes the matching publication concurrency key, and does not add a separate manual prompt path. It and `examples/agent-run.yml` pin the final reusable workflow object at `ab3332da663ac7f9c584a32b87936fef53ff662e`; that object keeps its internal Action steps at `0e699b0530b3892ea3eac2c9058ee648393a58ed`.
 
 ## Inputs and execution
 
