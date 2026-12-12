@@ -27,9 +27,9 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 | Job / step                                             | Action reference                                                                 | Declared condition                                     |
 | ------------------------------------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | `agent-run` / Checkout the calling repository          | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                      |
-| `agent-run` / `claude`<br>Run the Claude backend       | `cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc` | `steps.select.outputs.backend == 'claude'`             |
-| `agent-run` / `codex`<br>Run the Codex backend         | `cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc` | `steps.select.outputs.backend == 'codex'`              |
-| `agent-run` / `codebuddy`<br>Run the CodeBuddy backend | `cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc` | `steps.select.outputs.backend == 'codebuddy'`          |
+| `agent-run` / `claude`<br>Run the Claude backend       | `cityofstars-UniApp/claude-code-action@ae067eac2d10b0a95116798d9f85f250efa9def4` | `steps.select.outputs.backend == 'claude'`             |
+| `agent-run` / `codex`<br>Run the Codex backend         | `cityofstars-UniApp/claude-code-action@ae067eac2d10b0a95116798d9f85f250efa9def4` | `steps.select.outputs.backend == 'codex'`              |
+| `agent-run` / `codebuddy`<br>Run the CodeBuddy backend | `cityofstars-UniApp/claude-code-action@ae067eac2d10b0a95116798d9f85f250efa9def4` | `steps.select.outputs.backend == 'codebuddy'`          |
 | `agent-run` / Upload agent diagnostics                 | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}` |
 
 <!-- END GENERATED: workflow-jobs -->
@@ -38,11 +38,10 @@ The caller owns the event that reaches `workflow_call`, but the job only continu
 
 ## Execution flow
 
-1. Require a nonempty `prompt`.
-2. Choose an explicit `agent_backend` unless it is empty or `repository-default`. Resolve the repository default from `vars.AGENT_BACKEND`, then `repository_default_backend`, then `codex`. A selected backend must be `claude`, `codex`, or `codebuddy`.
-3. Read only the selected backend's model settings. Codex and Claude require both main and subagent provider/model roles.
-4. Check out the calling repository at depth 1 with credential persistence disabled.
-5. Run the selected literal backend step from a read-only snapshot. All three Action steps pin the same full commit.
+1. Choose an explicit `agent_backend` unless it is empty or `repository-default`. Resolve the repository default from `vars.AGENT_BACKEND`, then `repository_default_backend`, then `codex`. A selected backend must be `claude`, `codex`, or `codebuddy`.
+2. Read only the selected backend's model settings. Codex and Claude require both main and subagent provider/model roles.
+3. Check out the calling repository at depth 1 with credential persistence disabled.
+4. Run the selected literal backend step from a read-only event-derived snapshot. All three Action steps pin the same full commit.
 
 This reusable task contract is not a PR review entry point. It does not expose the removed `managed_pr`/`managed_pr_context` inputs, the workspace tools server, or snapshot budget controls; current declarative context is selected by the Issue/PR and automatic-review `flow_id` configurations.
 
@@ -59,7 +58,6 @@ Generated from `on.workflow_call`.
 | Input                            | Type     | Required | Default                | Description                                                                                                     |
 | -------------------------------- | -------- | -------- | ---------------------- | --------------------------------------------------------------------------------------------------------------- |
 | `agent_backend`                  | `string` | No       | `"repository-default"` | Backend for this run: 'repository-default', 'claude', 'codex' or 'codebuddy'. Empty means 'repository-default'. |
-| `prompt`                         | `string` | Yes      | —                      | Task text for the agent. It travels as an input, never as shell text.                                           |
 | `repository_default_backend`     | `string` | No       | `""`                   | The calling repository's default backend, normally its AGENT_BACKEND variable. Empty means 'codex'.             |
 | `timeout_seconds`                | `string` | No       | `""`                   | Run deadline in seconds for the backend contract. Empty keeps the action's timing.                              |
 | `claude_main_model`              | `string` | No       | `""`                   | Provider/model reference for the Claude main agent, for example allin-ai/model-id.                              |
