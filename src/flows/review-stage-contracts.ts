@@ -51,7 +51,7 @@ export const REVIEW_REJECTION_REASONS = [
 ] as const;
 export type ReviewRejectionReason = (typeof REVIEW_REJECTION_REASONS)[number];
 
-export const REVIEW_PLAN_CONTRACT_ID = "review-plan@1";
+export const REVIEW_PLAN_CONTRACT_ID = "review-selection@1";
 export const REVIEW_CANDIDATES_CONTRACT_ID = "review-candidates@1";
 export const REVIEW_JUDGE_REPORT_CONTRACT_ID = "review-judge-report@1";
 export const MAX_CANDIDATES_PER_SPECIALIST = 20;
@@ -92,6 +92,8 @@ export interface ReviewPlanItem {
   readonly kind: "plan";
   readonly plan: ReviewPlan;
 }
+
+export type ReviewSelection = Readonly<Record<ReviewSpecialistRole, boolean>>;
 
 export interface ReviewCandidateSummaryItem {
   readonly kind: "summary";
@@ -357,7 +359,7 @@ function isCanonicalRepositoryPath(value: string): boolean {
 
 export const reviewPlanContract: ResultContract<
   ReviewPlanItem,
-  ReviewPlan,
+  ReviewSelection,
   undefined,
   undefined
 > = Object.freeze({
@@ -416,7 +418,7 @@ export const reviewPlanContract: ResultContract<
   },
   validateResult(
     items: readonly ReviewPlanItem[],
-  ): ValidationResult<ReviewPlan> {
+  ): ValidationResult<ReviewSelection> {
     if (items.length !== 1) {
       return {
         ok: false,
@@ -428,7 +430,15 @@ export const reviewPlanContract: ResultContract<
         issues: Object.freeze([]),
       };
     }
-    return { ok: true, value: items[0]!.plan };
+    const selected = new Set(items[0]!.plan.roles.map(({ role }) => role));
+    return {
+      ok: true,
+      value: Object.freeze(
+        Object.fromEntries(
+          REVIEW_SPECIALIST_ROLES.map((role) => [role, selected.has(role)]),
+        ) as Record<ReviewSpecialistRole, boolean>,
+      ),
+    };
   },
 });
 

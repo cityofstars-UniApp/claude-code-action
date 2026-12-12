@@ -298,6 +298,65 @@ function findAgent(plan: WorkflowPlan, nodeId: string): WorkflowAgentNodePlan {
   return node;
 }
 
+export async function snapshotOnlyNodeContextView(
+  plan: WorkflowPlan,
+  nodeId: string,
+  snapshot: WorkflowRunSnapshot,
+  hooks: ContextMaterializerFsHooks = DEFAULT_HOOKS,
+): Promise<NodeContextViewPlan> {
+  const node = findAgent(plan, nodeId);
+  if (node.agent.context.results.length > 0) {
+    fail(
+      "WF_ENVIRONMENT_INVALID",
+      "Context result files require the workflow materializer",
+    );
+  }
+  const headPath = await assertRealDirectory(snapshot.headPath, hooks);
+  const basePath =
+    snapshot.basePath === undefined
+      ? undefined
+      : await assertRealDirectory(snapshot.basePath, hooks);
+  const diffPath =
+    snapshot.diffPath === undefined
+      ? undefined
+      : await assertRealDirectory(snapshot.diffPath, hooks);
+  const scopes: MaterializedContextScope[] = [];
+  const mounts: NodeContextMount[] = [];
+  for (const scope of node.agent.context.scopes) {
+    if (scope === "worktree") {
+      fail(
+        "WF_UNSUPPORTED_SCOPE",
+        "worktree scope is not implemented in this slice",
+      );
+    }
+    if (!plan.scope.includes(scope)) {
+      fail(
+        "WF_UNSUPPORTED_SCOPE",
+        `Scope ${scope} is not selected by the workflow`,
+      );
+    }
+    const source =
+      scope === "head" ? headPath : scope === "base" ? basePath : diffPath;
+    if (source === undefined) {
+      fail("WF_UNSUPPORTED_SCOPE", `Snapshot scope ${scope} is unavailable`);
+    }
+    scopes.push(scope);
+    mounts.push(
+      Object.freeze({
+        kind: "directory",
+        scope,
+        source,
+        target: WORKFLOW_CONTEXT_TARGETS[scope],
+        readOnly: true,
+      }),
+    );
+  }
+  return Object.freeze({
+    scopes: Object.freeze(scopes),
+    mounts: Object.freeze(mounts),
+    resultFiles: Object.freeze([]),
+  });
+}
 export class WorkflowContextMaterializer {
   readonly runRoot: string;
   readonly contextRoot: string;

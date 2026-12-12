@@ -9,7 +9,7 @@ export interface ReviewDiffValidationContext {
 }
 
 /**
- * The production review-diff context entry shared by runFlow and its regression
+ * The production review-diff context entry shared by the v2 workflow runtime and its regression
  * tests. It accepts only compact snapshot ranges.
  */
 export function buildReviewDiffContext(

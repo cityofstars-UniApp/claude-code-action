@@ -1,0 +1,634 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import type { Octokit } from "@octokit/rest";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { ParsedGitHubContext } from "../src/github/context";
+import type { PrAgentReviewSnapshot } from "../src/github/pr-agent-review";
+import {
+  runWorkflowEntrypoint,
+  type PreparedWorkflowSnapshot,
+} from "../src/flows/workflow-production-runtime";
+import type { RepositorySettings } from "../src/flows/schema";
+import type { WorkflowAgentExecutionRequest } from "../src/flows/workflow-runtime";
+import type {
+  NodeResultMcpTransport,
+  NodeResultMcpTurnOutcome,
+} from "../src/flows/node-result-mcp";
+import {
+  SUBMIT_RESULT_TOOL_NAME,
+  type JsonRpcRequest,
+  type ResultTrustedConnectionLease,
+} from "../src/mcp/result-broker";
+import type { NormalizedCandidatesResult } from "../src/flows/review-transform-contracts";
+import {
+  mockIssueCommentContext,
+  mockPullRequestOpenedContext,
+} from "./mockContext";
+
+const roots: string[] = [];
+afterEach(async () => {
+  for (const root of roots.splice(0)) {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+async function tempRoot(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "workflow-production-runtime-"));
+  roots.push(root);
+  return root;
+}
+
+class MemoryTransport implements NodeResultMcpTransport {
+  #epoch = 0;
+  #started = false;
+  #closed = false;
+
+  async start(): Promise<void> {
+    this.#started = true;
+  }
+
+  openTrustedConnectionWindow(turnId: string): ResultTrustedConnectionLease {
+    if (!this.#started || this.#closed)
+      throw new Error("transport unavailable");
+    this.#epoch += 1;
+    return Object.freeze({ turnId, epoch: this.#epoch });
+  }
+
+  async waitForIdle(): Promise<boolean> {
+    return true;
+  }
+
+  async close(): Promise<void> {
+    this.#closed = true;
+  }
+}
+
+const BASE_SHA = "b".repeat(40);
+const HEAD_SHA = "a".repeat(40);
+const MOVED_HEAD_SHA = "c".repeat(40);
+const lineRanges = {
+  "src/example.ts": Object.freeze([{ start: 1, end: 5 }]),
+};
+
+function selectedRoles(selection: "zero" | "one" | "many") {
+  if (selection === "zero") return [] as const;
+  if (selection === "one") return ["correctness"] as const;
+  return [
+    "correctness",
+    "compatibility",
+    "tests",
+    "security",
+    "performance",
+    "documentation",
+    "duplication",
+  ] as const;
+}
+
+function reviewPlan(selection: "zero" | "one" | "many") {
+  return {
+    version: 1 as const,
+    decision: "run" as const,
+    risk: "medium" as const,
+    roles: selectedRoles(selection).map((role) => ({
+      role,
+      mandatory: role === "correctness",
+      reason: "Selected by the test Router.",
+      budget: "medium" as const,
+    })),
+    judgeRequired: true,
+    context: {
+      mode: "repository" as const,
+      needsBase: false,
+      reason: "Test snapshot",
+    },
+    skipReason: null,
+  };
+}
+
+async function submit(
+  request: WorkflowAgentExecutionRequest,
+  item: unknown,
+  sequence: number,
+): Promise<void> {
+  const lease = request.lifecycle.currentConnectionLease;
+  if (lease === undefined) throw new Error("missing trusted result lease");
+  const rpc: JsonRpcRequest = Object.freeze({
+    jsonrpc: "2.0" as const,
+    id: sequence,
+    method: "tools/call" as const,
+    params: Object.freeze({
+      name: SUBMIT_RESULT_TOOL_NAME,
+      arguments: Object.freeze({
+        requestId: `${request.node.id}:${sequence}`,
+        item,
+      }),
+    }),
+  });
+  const response = await request.lifecycle.handleRequest(rpc, lease);
+  if (response === undefined || "error" in response) {
+    throw new Error(`${request.node.id} Result MCP submission failed`);
+  }
+}
+
+function fakeAgent(selection: "zero" | "one" | "many") {
+  return {
+    async execute(
+      request: WorkflowAgentExecutionRequest,
+    ): Promise<NodeResultMcpTurnOutcome> {
+      if (request.node.id === "comment-agent") {
+        await submit(
+          request,
+          { kind: "reply", body: "Validated comment reply" },
+          1,
+        );
+      } else if (request.node.id === "router") {
+        await submit(request, { kind: "plan", plan: reviewPlan(selection) }, 1);
+      } else if (request.node.id.startsWith("review-")) {
+        const role = request.node.agent.agentName;
+        await submit(
+          request,
+          { kind: "summary", summary: `${role} summary` },
+          1,
+        );
+        await submit(
+          request,
+          {
+            kind: "finding",
+            path: "src/example.ts",
+            line: 2,
+            lineEnd: 2,
+            severity: "high",
+            category: role,
+            title: `${role} issue`,
+            body: "The changed line has a concrete defect.",
+            evidence: ["src/example.ts:2"],
+            confidence: 0.9,
+          },
+          2,
+        );
+      } else if (request.node.id === "judge") {
+        const normalizedResult = await request.store.readResult(
+          "normalize-candidates",
+        );
+        if (normalizedResult.status !== "succeeded") {
+          throw new Error("Normalized review result is unavailable.");
+        }
+        const normalized = (await normalizedResult.readOutput(
+          "candidates",
+        )) as NormalizedCandidatesResult;
+        await submit(
+          request,
+          {
+            kind: "report",
+            report: {
+              version: 1,
+              summary: "No finding is accepted by the test Judge.",
+              accepted: [],
+              rejected: normalized.candidates.map((candidate) => ({
+                candidateId: candidate.candidateId,
+                reason: "low_impact",
+                detail: "Test Judge rejects the candidate.",
+              })),
+              coverage: {
+                degraded: false,
+                missingRoles: [],
+                notes: "",
+              },
+            },
+          },
+          1,
+        );
+      } else {
+        throw new Error(`Unexpected agent node ${request.node.id}`);
+      }
+      return { status: "success" };
+    },
+  };
+}
+
+function settings(): RepositorySettings {
+  return Object.freeze({
+    backend: "codebuddy",
+    mainModel: "test-model",
+    subagentModel: "test-model",
+    timeoutSeconds: 3_600,
+    diagnosticMode: "summary",
+  });
+}
+
+async function prepareSnapshot(input: {
+  readonly root: string;
+  readonly review: boolean;
+}): Promise<PreparedWorkflowSnapshot> {
+  const snapshotRoot = join(input.root, "snapshot");
+  const headPath = join(snapshotRoot, "workspace");
+  const basePath = join(snapshotRoot, "base");
+  const diffPath = join(snapshotRoot, "review");
+  await mkdir(headPath, { recursive: true, mode: 0o700 });
+  await writeFile(join(headPath, "example.ts"), "example\n");
+  if (!input.review) {
+    return Object.freeze({
+      snapshot: Object.freeze({
+        id: "comment-snapshot",
+        headPath,
+      }),
+      snapshotRoot,
+      repositoryId: 1,
+      repositoryFullName: "test-owner/test-repo",
+      headSha: HEAD_SHA,
+      baseSha: BASE_SHA,
+      diffDigest: `sha256:${"0".repeat(64)}`,
+    });
+  }
+  await mkdir(basePath, { recursive: true, mode: 0o700 });
+  await mkdir(diffPath, { recursive: true, mode: 0o700 });
+  await writeFile(
+    join(diffPath, "changes.diff"),
+    "diff --git a/example b/example\n",
+  );
+  const reviewSnapshot: PrAgentReviewSnapshot = {
+    version: 1,
+    kind: "review",
+    contextMode: "repository",
+    repository: { id: 1, fullName: "test-owner/test-repo" },
+    headRepository: { id: 1, fullName: "test-owner/test-repo" },
+    number: 456,
+    baseSha: BASE_SHA,
+    headSha: HEAD_SHA,
+    expectedChangedFiles: 1,
+    mentionThreadCommentId: null,
+    prompt: "Review this pull request.",
+    diff: "diff --git a/example b/\n",
+    diffBytes: 24,
+    files: [
+      {
+        path: "src/example.ts",
+        previousPath: null,
+        status: "added",
+        patch: "+example",
+        lineRanges: lineRanges["src/example.ts"],
+      },
+    ],
+    lineRanges,
+  };
+  return Object.freeze({
+    snapshot: Object.freeze({
+      id: "review-snapshot",
+      headPath,
+      basePath,
+      diffPath,
+    }),
+    snapshotRoot,
+    sourceSnapshot: reviewSnapshot,
+    reviewSnapshot,
+    repositoryId: 1,
+    repositoryFullName: "test-owner/test-repo",
+    headSha: HEAD_SHA,
+    baseSha: BASE_SHA,
+    diffDigest: `sha256:${"1".repeat(64)}`,
+  });
+}
+
+interface FakeGitHubOptions {
+  readonly headSha?: string;
+  readonly createReviewError?: (
+    input: Record<string, any>,
+  ) => Error | undefined;
+}
+
+interface FakeGitHub {
+  readonly octokit: Octokit;
+  readonly comments: Array<{ body: string }>;
+  readonly reviews: Array<Record<string, unknown>>;
+}
+
+function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
+  const comments: Array<{ body: string }> = [];
+  const reviews: Array<Record<string, unknown>> = [];
+  const o = {
+    pulls: {
+      get: async () => ({
+        data: {
+          number: 456,
+          state: "open",
+          merged: false,
+          base: {
+            sha: BASE_SHA,
+            repo: { id: 1, full_name: "test-owner/test-repo" },
+          },
+          head: {
+            sha: options.headSha ?? HEAD_SHA,
+            repo: { id: 1, full_name: "test-owner/test-repo" },
+          },
+        },
+      }),
+      listReviews: async () => ({ data: reviews }),
+      createReview: async (input: Record<string, any>) => {
+        const review = {
+          id: 90,
+          html_url:
+            "https://github.com/test-owner/test-repo/pull/456#review-90",
+          commit_id: input.commit_id,
+          state: "COMMENT",
+          user: { login: "github-actions[bot]", id: 1, type: "Bot" },
+          body: input.body,
+        };
+        reviews.push(review);
+        const failure = options.createReviewError?.(input);
+        if (failure !== undefined) throw failure;
+        return { data: review };
+      },
+    },
+    issues: {
+      createComment: async (input: Record<string, any>) => {
+        comments.push({ body: input.body });
+        return { data: { id: 1 } };
+      },
+    },
+    paginate: async (
+      method: (input: Record<string, unknown>) => Promise<{ data: unknown }>,
+      input: Record<string, unknown>,
+    ) => (await method(input)).data,
+  };
+  return {
+    octokit: o as unknown as Octokit,
+    comments,
+    reviews,
+  };
+}
+
+function commentContext(): ParsedGitHubContext {
+  return {
+    ...mockIssueCommentContext,
+    payload: {
+      ...(mockIssueCommentContext.payload as any),
+      comment: {
+        ...(mockIssueCommentContext.payload as any).comment,
+        body: "@agent explain how to configure logging",
+      },
+    } as any,
+  };
+}
+
+function prepareOptions(
+  context: ParsedGitHubContext,
+  octokit: Octokit,
+  root: string,
+  requestedFlowId: "comment" | "pr-review",
+  signal: AbortSignal = new AbortController().signal,
+) {
+  return {
+    root: process.cwd(),
+    inputs: {
+      INPUT_AGENT_BACKEND: "codebuddy",
+      RUNNER_TEMP: root,
+    },
+    context,
+    octokit,
+    githubToken: "fixture-token",
+    cwd: root,
+    tempRoot: root,
+    diagnosticsRoot: join(root, "diagnostics"),
+    signal,
+    requestedFlowId,
+  };
+}
+
+describe("production v2 workflow runtime", () => {
+  test("runs comment through Result MCP and the GitHub reply publisher", async () => {
+    const root = await tempRoot();
+    const github = fakeGitHub();
+    const result = await runWorkflowEntrypoint(
+      prepareOptions(commentContext(), github.octokit, root, "comment"),
+      {
+        settings: settings(),
+        prepareSnapshot: async ({ root: runRoot }) =>
+          await prepareSnapshot({ root: runRoot, review: false }),
+        agentExecutor: fakeAgent("zero"),
+        agentTransportFactory: () => new MemoryTransport(),
+        cleanupRunRoot: false,
+      },
+    );
+    expect(result?.run.status).toBe("succeeded");
+    expect(result?.publicationStatus).toBe("published");
+    expect(github.comments).toEqual([{ body: "Validated comment reply" }]);
+    expect(result?.diagnostics.artifact?.complete).toBe(true);
+  });
+
+  for (const selection of ["zero", "one", "many"] as const) {
+    test(`runs pr-review with ${selection} specialist activation`, async () => {
+      const root = await tempRoot();
+      const github = fakeGitHub();
+      const result = await runWorkflowEntrypoint(
+        prepareOptions(
+          mockPullRequestOpenedContext,
+          github.octokit,
+          root,
+          "pr-review",
+        ),
+        {
+          settings: settings(),
+          prepareSnapshot: async ({ root: runRoot }) =>
+            await prepareSnapshot({ root: runRoot, review: true }),
+          agentExecutor: fakeAgent(selection),
+          agentTransportFactory: () => new MemoryTransport(),
+          prReviewLock: {
+            acquire: async () => ({ release: async () => undefined }),
+          },
+          cleanupRunRoot: false,
+        },
+      );
+      expect(result?.run.status).toBe("succeeded");
+      expect(result?.publicationStatus).toBe("published");
+      expect(github.reviews).toHaveLength(1);
+      expect(github.reviews[0]).toMatchObject({
+        state: "COMMENT",
+        commit_id: HEAD_SHA,
+      });
+      const executed = result?.run.executedNodeIds ?? [];
+      expect(executed).toContain("router");
+      expect(executed).toContain("normalize-candidates");
+      expect(executed).toContain("judge");
+      expect(executed).toContain("compile-review-report");
+      expect(executed).toContain("publish-review");
+      const specialists = executed.filter((nodeId) =>
+        nodeId.startsWith("review-"),
+      );
+      expect(specialists).toHaveLength(
+        selection === "zero" ? 0 : selection === "one" ? 1 : 7,
+      );
+    });
+  }
+
+  test("skips publication when GitHub reports a different head", async () => {
+    const root = await tempRoot();
+    const github = fakeGitHub({ headSha: MOVED_HEAD_SHA });
+    const result = await runWorkflowEntrypoint(
+      prepareOptions(
+        mockPullRequestOpenedContext,
+        github.octokit,
+        root,
+        "pr-review",
+      ),
+      {
+        settings: settings(),
+        prepareSnapshot: async ({ root: runRoot }) =>
+          await prepareSnapshot({ root: runRoot, review: true }),
+        agentExecutor: fakeAgent("one"),
+        agentTransportFactory: () => new MemoryTransport(),
+        prReviewLock: {
+          acquire: async () => ({ release: async () => undefined }),
+        },
+      },
+    );
+
+    expect(result?.run.status).toBe("succeeded");
+    expect(result?.publicationStatus).toBe("skipped");
+    expect(github.reviews).toHaveLength(0);
+  });
+
+  test("reconciles a lost create response without a duplicate review", async () => {
+    const root = await tempRoot();
+    let failedOnce = false;
+    const github = fakeGitHub({
+      createReviewError: () => {
+        if (failedOnce) return undefined;
+        failedOnce = true;
+        return new Error(
+          "socket reset; Authorization: Bearer fixture-token; response body omitted",
+        );
+      },
+    });
+    const result = await runWorkflowEntrypoint(
+      prepareOptions(
+        mockPullRequestOpenedContext,
+        github.octokit,
+        root,
+        "pr-review",
+      ),
+      {
+        settings: settings(),
+        prepareSnapshot: async ({ root: runRoot }) =>
+          await prepareSnapshot({ root: runRoot, review: true }),
+        agentExecutor: fakeAgent("one"),
+        agentTransportFactory: () => new MemoryTransport(),
+        prReviewLock: {
+          acquire: async () => ({ release: async () => undefined }),
+        },
+      },
+    );
+
+    expect(result?.run.status).toBe("succeeded");
+    expect(result?.publicationStatus).toBe("published");
+    expect(github.reviews).toHaveLength(1);
+  });
+
+  test("returns existing on duplicate delivery instead of creating twice", async () => {
+    const root = await tempRoot();
+    const github = fakeGitHub();
+    const dependencies = {
+      settings: settings(),
+      prepareSnapshot: async ({ root: runRoot }: { readonly root: string }) =>
+        await prepareSnapshot({ root: runRoot, review: true }),
+      agentExecutor: fakeAgent("one"),
+      agentTransportFactory: () => new MemoryTransport(),
+      prReviewLock: {
+        acquire: async () => ({ release: async () => undefined }),
+      },
+    };
+    const options = prepareOptions(
+      mockPullRequestOpenedContext,
+      github.octokit,
+      root,
+      "pr-review",
+    );
+
+    const first = await runWorkflowEntrypoint(options, dependencies);
+    const second = await runWorkflowEntrypoint(options, dependencies);
+
+    expect(first?.run.status).toBe("succeeded");
+    expect(second?.run.status).toBe("succeeded");
+    expect(first?.publicationStatus).toBe("published");
+    expect(second?.publicationStatus).toBe("published");
+    expect(github.reviews).toHaveLength(1);
+  });
+
+  test("cancels the live workflow path without attempts or publication", async () => {
+    const root = await tempRoot();
+    const github = fakeGitHub();
+    const controller = new AbortController();
+    controller.abort();
+    let agentCalls = 0;
+    const base = fakeAgent("zero");
+
+    const result = await runWorkflowEntrypoint(
+      prepareOptions(
+        mockPullRequestOpenedContext,
+        github.octokit,
+        root,
+        "pr-review",
+        controller.signal,
+      ),
+      {
+        settings: settings(),
+        prepareSnapshot: async ({ root: runRoot }) =>
+          await prepareSnapshot({ root: runRoot, review: true }),
+        agentExecutor: {
+          async execute(request) {
+            agentCalls += 1;
+            return await base.execute(request);
+          },
+        },
+        agentTransportFactory: () => new MemoryTransport(),
+        prReviewLock: {
+          acquire: async () => ({ release: async () => undefined }),
+        },
+      },
+    );
+
+    expect(result?.run.status).toBe("cancelled");
+    expect(agentCalls).toBe(0);
+    expect(result?.publicationStatus).toBe("skipped");
+    expect(github.reviews).toHaveLength(0);
+  });
+
+  test("fails a timed-out agent attempt without publication or secret leakage", async () => {
+    const root = await tempRoot();
+    const github = fakeGitHub();
+    const result = await runWorkflowEntrypoint(
+      prepareOptions(
+        mockPullRequestOpenedContext,
+        github.octokit,
+        root,
+        "pr-review",
+      ),
+      {
+        settings: settings(),
+        prepareSnapshot: async ({ root: runRoot }) =>
+          await prepareSnapshot({ root: runRoot, review: true }),
+        agentExecutor: {
+          async execute() {
+            return { status: "timed_out" };
+          },
+        },
+        agentTransportFactory: () => new MemoryTransport(),
+        prReviewLock: {
+          acquire: async () => ({ release: async () => undefined }),
+        },
+      },
+    );
+
+    expect(result?.run.status).toBe("failed");
+    expect(result?.run.failure?.code).toBe("NODE_TIMEOUT");
+    expect(result?.publicationStatus).toBe("skipped");
+    expect(github.reviews).toHaveLength(0);
+    const diagnostic = await readFile(
+      result!.diagnostics.artifact!.summaryPath,
+      "utf8",
+    );
+    expect(diagnostic).not.toContain("fixture-token");
+    expect(diagnostic).not.toContain("Review this pull request.");
+  });
+});

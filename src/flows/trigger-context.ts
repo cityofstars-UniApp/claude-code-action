@@ -60,7 +60,8 @@ function commentCommand(
 export function deriveWorkflowTrigger(
   context: ParsedGitHubContext,
 ): WorkflowTriggerContext | null {
-  if (isPullRequestEvent(context)) {
+  const sourceEventName = context.sourceEventName ?? context.eventName;
+  if (sourceEventName === "pull_request" && isPullRequestEvent(context)) {
     if (context.eventAction !== "opened") return null;
     return Object.freeze({
       version: 1,
