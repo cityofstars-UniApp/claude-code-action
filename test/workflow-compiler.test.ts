@@ -91,6 +91,8 @@ describe("registry-aware workflow compiler", () => {
 
   test("compiles the final review graph with stable declaration-order topology", () => {
     const plan = compileWorkflow(loadYaml(reviewPath), codexOptions());
+    expect(plan.limits.workflowTimeoutSeconds).toBe(7_200);
+    expect(plan.limits.agentTimeoutSeconds).toBe(1_800);
     expect(plan.evaluationOrder).toEqual([
       "router",
       "review-correctness",
@@ -471,7 +473,7 @@ describe("registry-aware workflow compiler", () => {
 
   test("enforces workflow and node timeout ceilings", () => {
     const workflow = loadYaml(commentPath) as Record<string, any>;
-    workflow.settings.totalTimeoutSeconds = 3_601;
+    workflow.settings.totalTimeoutSeconds = 7_201;
     expect(errorCode(workflow)).toBe("WF_LIMIT_EXCEEDED");
 
     const agent = loadYaml(commentPath) as {

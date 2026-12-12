@@ -114,7 +114,7 @@ scope:
   - head
   - diff
 settings:
-  totalTimeoutSeconds: 3600
+  totalTimeoutSeconds: 7200
   execution:
     mode: serial-topological
     order: declaration

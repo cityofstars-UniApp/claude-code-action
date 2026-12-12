@@ -91,7 +91,7 @@ function planFixture(
       maxEdges: 256,
       maxOutputsPerNode: 16,
       maxContextBytes: 2 * 1024 * 1024,
-      workflowTimeoutSeconds: 3600,
+      workflowTimeoutSeconds: 7200,
       agentTimeoutSeconds: 1800,
       reduceTimeoutSeconds: 120,
       publishTimeoutSeconds: 120,
