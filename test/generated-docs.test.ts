@@ -18,6 +18,14 @@ test("checked-in generated documentation is current", async () => {
   ).toEqual([]);
 });
 
+test("root README links final hosted acceptance without a deferred claim", async () => {
+  const readme = await readFile(join(repositoryRoot, "README.md"), "utf8");
+  expect(readme).toContain(
+    "[Hosted acceptance: Issue #101 declarative workflows](docs/guides/hosted-acceptance-issue-101.md)",
+  );
+  expect(readme).not.toContain("new hosted acceptance is deferred");
+});
+
 test("flow documentation preserves complete flow IDs and repaired structure", async () => {
   const targetFiles = [
     "docs/architecture.md",
