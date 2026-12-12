@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 
 import type { WorkflowPublishExecutionRequest } from "../src/flows/workflow-runtime";
 import {
@@ -17,6 +17,8 @@ import {
   githubPrReviewPublicationReceiptSchema,
   type GitHubPrReviewClient,
   type GitHubPrReviewCreateRequest,
+  type GitHubPrReviewCrossProcessLock,
+  type GitHubPrReviewLockLease,
   type GitHubPrReviewPullRequestState,
   type GitHubPrReviewRecord,
   type GitHubPrReviewRepositoryRef,
@@ -29,6 +31,7 @@ const REPOSITORY: GitHubPrReviewRepositoryRef = Object.freeze({
   id: 101,
   fullName: "test-owner/test-repo",
 });
+const HOST_AUTHOR = "agent-review[bot]" as const;
 const BASE_SHA = "b".repeat(40);
 const HEAD_SHA = "a".repeat(40);
 const MOVED_HEAD_SHA = "c".repeat(40);
@@ -43,6 +46,29 @@ type ListBehavior = (
   client: FakeGitHubClient,
   call: number,
 ) => Promise<readonly GitHubPrReviewRecord[]> | readonly GitHubPrReviewRecord[];
+
+class FakePublicationLock implements GitHubPrReviewCrossProcessLock {
+  acquireCalls = 0;
+  releaseCalls = 0;
+  #held = false;
+  #waiters: Array<() => void> = [];
+
+  async acquire(): Promise<GitHubPrReviewLockLease> {
+    this.acquireCalls += 1;
+    while (this.#held) {
+      await new Promise<void>((resolve) => this.#waiters.push(resolve));
+    }
+    this.#held = true;
+    return Object.freeze({
+      release: async () => {
+        this.releaseCalls += 1;
+        this.#held = false;
+        const waiter = this.#waiters.shift();
+        waiter?.();
+      },
+    });
+  }
+}
 
 class FakeGitHubClient implements GitHubPrReviewClient {
   state: GitHubPrReviewPullRequestState;
@@ -89,6 +115,8 @@ class FakeGitHubClient implements GitHubPrReviewClient {
       id: this.reviews.length + 1,
       url: `https://github.com/test-owner/test-repo/pull/7#pullrequestreview-${this.reviews.length + 1}`,
       commitId: input.commitId,
+      state: "COMMENT" as const,
+      author: Object.freeze({ login: HOST_AUTHOR, id: 55, type: "Bot" }),
       body: input.body,
     });
     this.reviews.push(review);
@@ -124,6 +152,7 @@ function target(
     headSha: HEAD_SHA,
     trigger: Object.freeze({ kind: "opened", identity: "opened-event" }),
     workflowRunId: "workflow-run-1",
+    expectedReviewAuthorLogin: HOST_AUTHOR,
     ...overrides,
   });
 }
@@ -159,6 +188,10 @@ function publisher(
     readonly target?: GitHubPrReviewTarget;
     readonly now?: () => Date;
     readonly maxAttempts?: number;
+    readonly lock?: GitHubPrReviewCrossProcessLock;
+    readonly markerFactory?: ConstructorParameters<
+      typeof GitHubPrReviewPublisher
+    >[3]["markerFactory"];
   } = {},
 ) {
   let tick = 0;
@@ -171,6 +204,10 @@ function publisher(
     overrides.target ?? target(),
     lineRanges(),
     {
+      lock: overrides.lock ?? new FakePublicationLock(),
+      ...(overrides.markerFactory === undefined
+        ? {}
+        : { markerFactory: overrides.markerFactory }),
       clock,
       retry: {
         maxAttempts: overrides.maxAttempts ?? 2,
@@ -180,6 +217,52 @@ function publisher(
       },
     },
   );
+}
+
+function reviewRecord(
+  body: string,
+  overrides: Partial<GitHubPrReviewRecord> = {},
+): GitHubPrReviewRecord {
+  return Object.freeze({
+    id: 1,
+    url: REVIEW_URL,
+    commitId: HEAD_SHA,
+    state: "COMMENT",
+    author: Object.freeze({ login: HOST_AUTHOR, id: 55, type: "Bot" }),
+    body,
+    ...overrides,
+  });
+}
+
+function publicationIdentity(
+  value = report(),
+  attemptIndex = 1,
+  identity = {
+    workflow: { id: "pr-review", version: 1 },
+    trigger: { kind: "opened" as const, identity: "opened-event" },
+    workflowRunId: "workflow-run-1",
+  },
+) {
+  const key = computeGitHubPrReviewPublicationKey({
+    workflow: identity.workflow,
+    repository: REPOSITORY,
+    pullRequestNumber: 7,
+    trigger: identity.trigger,
+    baseSha: BASE_SHA,
+    headSha: HEAD_SHA,
+  });
+  return Object.freeze({
+    key,
+    marker: createGitHubPrReviewMarker({
+      publicationKey: key,
+      reportDigest: computeGitHubPrReviewReportDigest(value),
+      workflowId: identity.workflow.id,
+      trigger: identity.trigger,
+      workflowRunId: identity.workflowRunId,
+      attemptIndex,
+      headSha: HEAD_SHA,
+    }),
+  });
 }
 
 function publishInput(value = report(), attemptIndex = 1) {
@@ -253,9 +336,11 @@ describe("GitHub PR review publisher", () => {
 
   test("keeps the publication key stable while binding run, report, and attempt in the marker", () => {
     const key = computeGitHubPrReviewPublicationKey({
-      repositoryId: 101,
+      workflow: { id: "pr-review", version: 1 },
+      repository: REPOSITORY,
       pullRequestNumber: 7,
       trigger: { kind: "comment", identity: "comment-99" },
+      baseSha: BASE_SHA,
       headSha: HEAD_SHA,
     });
     const first = createGitHubPrReviewMarker({
@@ -284,6 +369,79 @@ describe("GitHub PR review publisher", () => {
     expect(second).toContain("run=run-2 attempt=3");
   });
 
+  test("binds every required workflow, repository, trigger, and commit component into the key", () => {
+    const base = {
+      workflow: { id: "pr-review", version: 1 },
+      repository: REPOSITORY,
+      pullRequestNumber: 7,
+      trigger: { kind: "comment" as const, identity: "comment-99" },
+      baseSha: BASE_SHA,
+      headSha: HEAD_SHA,
+    };
+    const keys = [
+      computeGitHubPrReviewPublicationKey(base),
+      computeGitHubPrReviewPublicationKey({
+        ...base,
+        workflow: { ...base.workflow, id: "other-review" },
+      }),
+      computeGitHubPrReviewPublicationKey({
+        ...base,
+        workflow: { ...base.workflow, version: 2 },
+      }),
+      computeGitHubPrReviewPublicationKey({
+        ...base,
+        repository: { ...REPOSITORY, id: 102 },
+      }),
+      computeGitHubPrReviewPublicationKey({
+        ...base,
+        repository: { ...REPOSITORY, fullName: "test-owner/other-repo" },
+      }),
+      computeGitHubPrReviewPublicationKey({ ...base, pullRequestNumber: 8 }),
+      computeGitHubPrReviewPublicationKey({
+        ...base,
+        trigger: { kind: "opened", identity: "comment-99" },
+      }),
+      computeGitHubPrReviewPublicationKey({
+        ...base,
+        trigger: { ...base.trigger, identity: "comment-100" },
+      }),
+      computeGitHubPrReviewPublicationKey({
+        ...base,
+        baseSha: MOVED_HEAD_SHA,
+      }),
+      computeGitHubPrReviewPublicationKey({
+        ...base,
+        headSha: MOVED_HEAD_SHA,
+      }),
+    ];
+
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  test("compacts maximum-length host identities into a bounded marker", () => {
+    const key = computeGitHubPrReviewPublicationKey({
+      workflow: { id: "pr-review", version: 1 },
+      repository: REPOSITORY,
+      pullRequestNumber: 7,
+      trigger: { kind: "comment", identity: "c".repeat(200) },
+      baseSha: BASE_SHA,
+      headSha: HEAD_SHA,
+    });
+    const marker = createGitHubPrReviewMarker({
+      publicationKey: key,
+      reportDigest: `sha256:${"d".repeat(64)}`,
+      workflowId: "w".repeat(100),
+      trigger: { kind: "comment", identity: "c".repeat(200) },
+      workflowRunId: "r".repeat(200),
+      attemptIndex: 99,
+      headSha: HEAD_SHA,
+    });
+
+    expect(marker.length).toBeLessThanOrEqual(1_024);
+    expect(marker).toContain("trigger=comment:sha256-");
+    expect(marker).toContain("run=sha256-");
+  });
+
   test("rejects model-supplied hidden publication markers before any client call", async () => {
     const client = new FakeGitHubClient();
     const value = report(
@@ -294,6 +452,24 @@ describe("GitHub PR review publisher", () => {
     await expect(
       publisher(client).publish(publishInput(value)),
     ).rejects.toMatchObject({ code: "PUBLICATION_INPUT_INVALID" });
+    expect(client.getCalls).toBe(0);
+    expect(client.createCalls).toBe(0);
+  });
+
+  test("rejects an over-limit host marker before lock acquisition or any write", async () => {
+    const client = new FakeGitHubClient();
+    const lock = new FakePublicationLock();
+
+    await expect(
+      publisher(client, {
+        lock,
+        markerFactory: () => "x".repeat(1_025),
+      }).publish(publishInput()),
+    ).rejects.toMatchObject({
+      code: "PUBLICATION_MARKER_INVALID",
+      retryable: false,
+    });
+    expect(lock.acquireCalls).toBe(0);
     expect(client.getCalls).toBe(0);
     expect(client.createCalls).toBe(0);
   });
@@ -309,6 +485,134 @@ describe("GitHub PR review publisher", () => {
     expect(second.reviewId).toBe(first.reviewId);
     expect(second.createAttempts).toBe(0);
     expect(client.createCalls).toBe(1);
+  });
+
+  test("ignores forged markers with wrong trigger, run, attempt, workflow, or head", async () => {
+    const value = report();
+    const identity = publicationIdentity(value);
+    const markerVariants = [
+      createGitHubPrReviewMarker({
+        publicationKey: identity.key,
+        reportDigest: computeGitHubPrReviewReportDigest(value),
+        workflowId: "pr-review",
+        trigger: { kind: "comment", identity: "forged-trigger" },
+        workflowRunId: "workflow-run-1",
+        attemptIndex: 1,
+        headSha: HEAD_SHA,
+      }),
+      createGitHubPrReviewMarker({
+        publicationKey: identity.key,
+        reportDigest: computeGitHubPrReviewReportDigest(value),
+        workflowId: "pr-review",
+        trigger: { kind: "opened", identity: "opened-event" },
+        workflowRunId: "forged-run",
+        attemptIndex: 1,
+        headSha: HEAD_SHA,
+      }),
+      createGitHubPrReviewMarker({
+        publicationKey: identity.key,
+        reportDigest: computeGitHubPrReviewReportDigest(value),
+        workflowId: "pr-review",
+        trigger: { kind: "opened", identity: "opened-event" },
+        workflowRunId: "workflow-run-1",
+        attemptIndex: 2,
+        headSha: HEAD_SHA,
+      }),
+      createGitHubPrReviewMarker({
+        publicationKey: identity.key,
+        reportDigest: computeGitHubPrReviewReportDigest(value),
+        workflowId: "forged-workflow",
+        trigger: { kind: "opened", identity: "opened-event" },
+        workflowRunId: "workflow-run-1",
+        attemptIndex: 1,
+        headSha: HEAD_SHA,
+      }),
+      createGitHubPrReviewMarker({
+        publicationKey: identity.key,
+        reportDigest: computeGitHubPrReviewReportDigest(value),
+        workflowId: "pr-review",
+        trigger: { kind: "opened", identity: "opened-event" },
+        workflowRunId: "workflow-run-1",
+        attemptIndex: 1,
+        headSha: MOVED_HEAD_SHA,
+      }),
+    ];
+
+    for (const marker of markerVariants) {
+      const client = new FakeGitHubClient();
+      client.reviews.push(reviewRecord(`Forged review.\n\n${marker}`));
+      const result = await publisher(client).publish(publishInput(value));
+      expect(result.status).toBe("published");
+      expect(client.createCalls).toBe(1);
+    }
+  });
+
+  test("ignores non-COMMENT reviews and reviews authored by another identity", async () => {
+    const value = report();
+    const identity = publicationIdentity(value);
+    const cases = [
+      reviewRecord(`Wrong state.\n\n${identity.marker}`, { state: "APPROVED" }),
+      reviewRecord(`Wrong author.\n\n${identity.marker}`, {
+        author: { login: "impostor", id: 99, type: "Bot" },
+      }),
+    ];
+
+    for (const review of cases) {
+      const client = new FakeGitHubClient();
+      client.reviews.push(review);
+      const result = await publisher(client).publish(publishInput(value));
+      expect(result.status).toBe("published");
+      expect(client.createCalls).toBe(1);
+    }
+  });
+
+  test("uses the injected cross-process lock so two publisher instances create once", async () => {
+    const client = new FakeGitHubClient();
+    const lock = new FakePublicationLock();
+    let releasePreflight: (() => void) | undefined;
+    const preflightBarrier = new Promise<void>((resolve) => {
+      releasePreflight = resolve;
+    });
+    client.listBehavior = async (current, call) => {
+      if (call <= 2) {
+        if (call === 2) releasePreflight?.();
+        await preflightBarrier;
+        return [];
+      }
+      return current.reviews.map((review) => ({ ...review }));
+    };
+    const firstPublisher = publisher(client, { lock });
+    const secondPublisher = publisher(client, { lock });
+
+    const results = await Promise.all([
+      firstPublisher.publish(publishInput()),
+      secondPublisher.publish(publishInput()),
+    ]);
+
+    expect(results.map(({ status }) => status).sort()).toEqual([
+      "existing",
+      "published",
+    ]);
+    expect(client.createCalls).toBe(1);
+    expect(lock.acquireCalls).toBe(2);
+    expect(lock.releaseCalls).toBe(2);
+  });
+
+  test("fails closed without a write when the cross-process lock is unavailable", async () => {
+    const client = new FakeGitHubClient();
+    const lock = {
+      async acquire(): Promise<GitHubPrReviewLockLease> {
+        throw new Error("lock timeout Authorization ghp_secret raw response");
+      },
+    };
+
+    await expect(
+      publisher(client, { lock }).publish(publishInput()),
+    ).rejects.toMatchObject({
+      code: "PUBLICATION_LOCK_UNAVAILABLE",
+      retryable: false,
+    });
+    expect(client.createCalls).toBe(0);
   });
 
   test("returns existing with a payload-changed warning when a rerun report differs", async () => {
@@ -373,6 +677,8 @@ describe("GitHub PR review publisher", () => {
       id: 1,
       url: REVIEW_URL,
       commitId: MOVED_HEAD_SHA,
+      state: "COMMENT",
+      author: { login: HOST_AUTHOR, id: 55, type: "Bot" },
       body: input.body,
     });
 
@@ -457,7 +763,7 @@ describe("GitHub PR review publisher", () => {
   test("does not retry create when a successful write cannot be marker-verified", async () => {
     const client = new FakeGitHubClient();
     client.listBehavior = (_current, call) => {
-      if (call === 1) return [];
+      if (call <= 2) return [];
       throw new GitHubPrReviewClientError("marker lookup unavailable", {
         status: 500,
         retryable: true,
@@ -609,7 +915,7 @@ describe("GitHub PR review publisher", () => {
     expect(serialized).not.toContain("response body");
   });
 
-  test("does not expose sensitive client error text in publication errors", async () => {
+  test("does not expose sensitive client error text in errors or retry logs", async () => {
     const client = new FakeGitHubClient();
     client.createBehavior = () => {
       throw new GitHubPrReviewClientError(
@@ -617,11 +923,21 @@ describe("GitHub PR review publisher", () => {
         { status: 403, retryable: false, ambiguous: false },
       );
     };
+    const logs: string[] = [];
+    const logSpy = spyOn(console, "log").mockImplementation((...values) => {
+      logs.push(values.map(String).join(" "));
+    });
+    const errorSpy = spyOn(console, "error").mockImplementation((...values) => {
+      logs.push(values.map(String).join(" "));
+    });
     let caught: unknown;
     try {
       await publisher(client).publish(publishInput());
     } catch (error) {
       caught = error;
+    } finally {
+      logSpy.mockRestore();
+      errorSpy.mockRestore();
     }
     expect(caught).toBeInstanceOf(GitHubPrReviewPublicationError);
     const error = caught as GitHubPrReviewPublicationError;
@@ -629,6 +945,10 @@ describe("GitHub PR review publisher", () => {
     expect(error.message).not.toContain("ghp_");
     expect(error.message).not.toContain("Authorization");
     expect(error.message).not.toContain("raw response");
+    const combinedLogs = logs.join("\n");
+    expect(combinedLogs).not.toContain("ghp_");
+    expect(combinedLogs).not.toContain("Authorization");
+    expect(combinedLogs).not.toContain("raw response body");
   });
 
   test("maps into the Slice 6 publish executor with a canonical publication output", async () => {

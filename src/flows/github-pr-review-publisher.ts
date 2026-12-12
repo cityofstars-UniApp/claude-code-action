@@ -27,8 +27,11 @@ const SAFE_TOKEN_PATTERN = /^[A-Za-z0-9._:@/-]{1,200}$/;
 const SAFE_WORKFLOW_TOKEN_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
 const SAFE_SHA_PATTERN = /^[A-Za-z0-9._-]{1,100}$/;
 const SAFE_REPOSITORY_PART = /^[A-Za-z0-9_.-]+$/;
+const SAFE_AUTHOR_LOGIN = /^[A-Za-z0-9_.-]+(?:\[bot\])?$/;
 const MODEL_MARKER_PATTERN = /<!--\s*agent-publication\b/i;
 const MAX_WARNINGS = 10;
+const PUBLICATION_MARKER_MAX_CHARS = 1_024;
+const COMPACT_COMPONENT_MAX_CHARS = 64;
 
 export const GITHUB_PR_REVIEW_DEFAULT_RETRY_OPTIONS = Object.freeze({
   maxAttempts: 2,
@@ -59,6 +62,9 @@ export type GitHubPrReviewPublicationErrorCode =
   | "PUBLICATION_IDEMPOTENCY_LOOKUP_FAILED"
   | "PUBLICATION_IDEMPOTENCY_CONFLICT"
   | "PUBLICATION_PAYLOAD_CHANGED"
+  | "PUBLICATION_MARKER_INVALID"
+  | "PUBLICATION_LOCK_UNAVAILABLE"
+  | "PUBLICATION_LOCK_RELEASE_FAILED"
   | "PUBLICATION_ABORTED";
 
 export class GitHubPrReviewPublicationError extends Error {
@@ -120,6 +126,7 @@ export interface GitHubPrReviewTarget {
   readonly headSha: string;
   readonly trigger: GitHubPrReviewTrigger;
   readonly workflowRunId: string;
+  readonly expectedReviewAuthorLogin: string;
 }
 
 export interface GitHubPrReviewPullRequestState {
@@ -151,10 +158,18 @@ export interface GitHubPrReviewCreateRequest {
   readonly signal?: AbortSignal;
 }
 
+export interface GitHubPrReviewAuthor {
+  readonly login: string;
+  readonly id: number | null;
+  readonly type: string;
+}
+
 export interface GitHubPrReviewRecord {
   readonly id: number;
   readonly url: string;
   readonly commitId: string;
+  readonly state: "COMMENT" | "APPROVED" | "CHANGES_REQUESTED" | "PENDING";
+  readonly author: GitHubPrReviewAuthor;
   readonly body: string;
 }
 
@@ -230,7 +245,7 @@ export const githubPrReviewPublicationReceiptSchema = z.strictObject({
   repositoryFullName: z.string().min(3).max(201),
   pullRequestNumber: z.number().int().positive(),
   publicationKey: z.string().regex(SHA256_PATTERN),
-  marker: z.string().min(1).max(1_024),
+  marker: z.string().min(1).max(PUBLICATION_MARKER_MAX_CHARS),
   reportDigest: z.string().regex(SHA256_PATTERN),
   commitId: z.string().min(1).max(100),
   baseSha: z.string().min(1).max(100),
@@ -252,11 +267,26 @@ export const githubPrReviewPublicationReceiptSchema = z.strictObject({
   warnings: z.array(z.string().min(1).max(200)).max(MAX_WARNINGS),
 });
 
+export interface GitHubPrReviewLockLease {
+  release(): Promise<void>;
+}
+
+/** Required Host lease shared across runners; an in-process mutex is insufficient. */
+export interface GitHubPrReviewCrossProcessLock {
+  acquire(input: {
+    readonly publicationKey: string;
+    readonly signal?: AbortSignal;
+  }): Promise<GitHubPrReviewLockLease>;
+}
+
 export interface GitHubPrReviewPublisherOptions {
+  readonly lock: GitHubPrReviewCrossProcessLock;
   readonly clock?: {
     now(): Date;
   };
   readonly retry?: Omit<RetryOptions, "shouldRetry">;
+  /** Host-owned seam for marker-boundary tests; never sourced from model or user input. */
+  readonly markerFactory?: typeof createGitHubPrReviewMarker;
 }
 
 interface ParsedReport {
@@ -291,8 +321,6 @@ interface PublicationCoreResult {
 const DEFAULT_CLOCK = Object.freeze({
   now: () => new Date(),
 });
-
-const PUBLICATION_LOCKS = new Map<string, Promise<void>>();
 
 function sha256(value: string): string {
   return `sha256:${createHash("sha256").update(value, "utf8").digest("hex")}`;
@@ -335,7 +363,9 @@ function validTarget(target: GitHubPrReviewTarget): boolean {
     SAFE_SHA_PATTERN.test(target.baseSha) &&
     SAFE_SHA_PATTERN.test(target.headSha) &&
     SAFE_TOKEN_PATTERN.test(target.trigger.identity) &&
-    SAFE_TOKEN_PATTERN.test(target.workflowRunId)
+    SAFE_TOKEN_PATTERN.test(target.workflowRunId) &&
+    SAFE_AUTHOR_LOGIN.test(target.expectedReviewAuthorLogin) &&
+    target.expectedReviewAuthorLogin.length <= 100
   );
 }
 
@@ -369,6 +399,19 @@ function validReviewRecord(value: GitHubPrReviewRecord): boolean {
     value.id > 0 &&
     value.url.startsWith("https://") &&
     SAFE_SHA_PATTERN.test(value.commitId) &&
+    (value.state === "COMMENT" ||
+      value.state === "APPROVED" ||
+      value.state === "CHANGES_REQUESTED" ||
+      value.state === "PENDING") &&
+    typeof value.author === "object" &&
+    value.author !== null &&
+    SAFE_AUTHOR_LOGIN.test(value.author.login) &&
+    value.author.login.length <= 100 &&
+    (value.author.id === null ||
+      (Number.isSafeInteger(value.author.id) && value.author.id > 0)) &&
+    typeof value.author.type === "string" &&
+    value.author.type.length > 0 &&
+    value.author.type.length <= 50 &&
     typeof value.body === "string"
   );
 }
@@ -584,18 +627,30 @@ export function computeGitHubPrReviewReportDigest(value: unknown): string {
   return sha256(canonical);
 }
 
+function compactMarkerComponent(value: string): string {
+  if (value.length <= COMPACT_COMPONENT_MAX_CHARS) {
+    return encodeURIComponent(value);
+  }
+  return `sha256-${createHash("sha256").update(value, "utf8").digest("hex")}`;
+}
+
 export function computeGitHubPrReviewPublicationKey(input: {
-  readonly repositoryId: number;
+  readonly workflow: GitHubPrReviewWorkflowIdentity;
+  readonly repository: GitHubPrReviewRepositoryRef;
   readonly pullRequestNumber: number;
   readonly trigger: GitHubPrReviewTrigger;
+  readonly baseSha: string;
   readonly headSha: string;
 }): string {
   return sha256(
     [
-      "github-pr-review:v1",
-      `repo=${input.repositoryId}`,
+      "github-pr-review:v2",
+      `workflow=${input.workflow.id}`,
+      `workflowVersion=${input.workflow.version}`,
+      `repo=${input.repository.id}:${input.repository.fullName}`,
       `pr=${input.pullRequestNumber}`,
       `trigger=${input.trigger.kind}:${input.trigger.identity}`,
+      `base=${input.baseSha}`,
       `head=${input.headSha}`,
     ].join("\n"),
   );
@@ -610,16 +665,43 @@ export function createGitHubPrReviewMarker(input: {
   readonly attemptIndex: number;
   readonly headSha: string;
 }): string {
-  return `<!-- ${GITHUB_PR_REVIEW_MARKER_PREFIX} operation=${GITHUB_PR_REVIEW_PUBLISH_ID} key=${input.publicationKey} report=${input.reportDigest} workflow=${encodeURIComponent(input.workflowId)} trigger=${encodeURIComponent(input.trigger.kind)}:${encodeURIComponent(input.trigger.identity)} run=${encodeURIComponent(input.workflowRunId)} attempt=${input.attemptIndex} head=${input.headSha} -->`;
+  const workflow = compactMarkerComponent(input.workflowId);
+  const trigger = `${compactMarkerComponent(input.trigger.kind)}:${compactMarkerComponent(input.trigger.identity)}`;
+  const run = compactMarkerComponent(input.workflowRunId);
+  const head = compactMarkerComponent(input.headSha);
+  return `<!-- ${GITHUB_PR_REVIEW_MARKER_PREFIX} operation=${GITHUB_PR_REVIEW_PUBLISH_ID} key=${input.publicationKey} report=${input.reportDigest} workflow=${workflow} trigger=${trigger} run=${run} attempt=${input.attemptIndex} head=${head} -->`;
 }
 
-function markerLookupMatches(
+function validateMarker(marker: string, expected: PublicationMarker): string {
+  const parsed = parseMarker(marker);
+  if (
+    marker.length === 0 ||
+    marker.length > PUBLICATION_MARKER_MAX_CHARS ||
+    parsed === null ||
+    !markerMatchesExpected(parsed, expected, true)
+  ) {
+    fail(
+      "PUBLICATION_MARKER_INVALID",
+      "The host publication marker exceeds or violates the receipt contract.",
+    );
+  }
+  return marker;
+}
+
+function markerMatchesExpected(
   marker: PublicationMarker,
-  publicationKey: string,
+  expected: PublicationMarker,
+  includeReport: boolean,
 ): boolean {
   return (
-    marker.operation === GITHUB_PR_REVIEW_PUBLISH_ID &&
-    marker.key === publicationKey
+    marker.operation === expected.operation &&
+    marker.key === expected.key &&
+    marker.workflow === expected.workflow &&
+    marker.trigger === expected.trigger &&
+    marker.run === expected.run &&
+    marker.attempt === expected.attempt &&
+    marker.head === expected.head &&
+    (!includeReport || marker.report === expected.report)
   );
 }
 
@@ -695,23 +777,19 @@ function validateReviewResponse(
       "GitHub returned a review for another commit.",
     );
   }
+  if (review.state !== "COMMENT") {
+    fail(
+      "PUBLICATION_RESPONSE_INVALID",
+      "GitHub returned a non-COMMENT review response.",
+    );
+  }
+  if (review.author.login !== target.expectedReviewAuthorLogin) {
+    fail(
+      "PUBLICATION_RESPONSE_INVALID",
+      "GitHub returned a review authored by an unexpected identity.",
+    );
+  }
   return Object.freeze({ ...review });
-}
-
-function withPublicationLock<T>(
-  key: string,
-  operation: () => Promise<T>,
-): Promise<T> {
-  const previous = PUBLICATION_LOCKS.get(key) ?? Promise.resolve();
-  const run = previous.catch(() => undefined).then(operation);
-  const tail = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  PUBLICATION_LOCKS.set(key, tail);
-  return run.finally(() => {
-    if (PUBLICATION_LOCKS.get(key) === tail) PUBLICATION_LOCKS.delete(key);
-  });
 }
 
 export class GitHubPrReviewPublisher implements WorkflowPublishExecutor {
@@ -720,12 +798,15 @@ export class GitHubPrReviewPublisher implements WorkflowPublishExecutor {
   readonly #lineRanges: LineRangeIndex;
   readonly #clock: NonNullable<GitHubPrReviewPublisherOptions["clock"]>;
   readonly #retry: Omit<RetryOptions, "shouldRetry">;
+  readonly #lock: GitHubPrReviewCrossProcessLock;
+  readonly #markerFactory: typeof createGitHubPrReviewMarker;
+  readonly #localLocks = new Map<string, Promise<void>>();
 
   constructor(
     client: GitHubPrReviewClient,
     target: GitHubPrReviewTarget,
     lineRanges: LineRangeIndex,
-    options: GitHubPrReviewPublisherOptions = {},
+    options: GitHubPrReviewPublisherOptions,
   ) {
     if (!validTarget(target)) {
       fail(
@@ -747,6 +828,14 @@ export class GitHubPrReviewPublisher implements WorkflowPublishExecutor {
       ...GITHUB_PR_REVIEW_DEFAULT_RETRY_OPTIONS,
       ...(options.retry ?? {}),
     });
+    if (typeof options.lock?.acquire !== "function") {
+      fail(
+        "PUBLICATION_LOCK_UNAVAILABLE",
+        "A cross-process publication lock is required.",
+      );
+    }
+    this.#lock = options.lock;
+    this.#markerFactory = options.markerFactory ?? createGitHubPrReviewMarker;
   }
 
   async execute(
@@ -814,12 +903,14 @@ export class GitHubPrReviewPublisher implements WorkflowPublishExecutor {
     const startedAt = this.nowIso();
     const report = await validateReport(input.report, this.#lineRanges);
     const publicationKey = computeGitHubPrReviewPublicationKey({
-      repositoryId: this.#target.repository.id,
+      workflow: input.workflow,
+      repository: this.#target.repository,
       pullRequestNumber: this.#target.pullRequestNumber,
       trigger: this.#target.trigger,
+      baseSha: this.#target.baseSha,
       headSha: this.#target.headSha,
     });
-    const marker = createGitHubPrReviewMarker({
+    const markerInput = {
       publicationKey,
       reportDigest: report.digest,
       workflowId: input.workflow.id,
@@ -827,9 +918,20 @@ export class GitHubPrReviewPublisher implements WorkflowPublishExecutor {
       workflowRunId: this.#target.workflowRunId,
       attemptIndex: input.attemptIndex,
       headSha: this.#target.headSha,
-    });
+    } as const;
+    const expectedMarker = parseMarker(createGitHubPrReviewMarker(markerInput));
+    if (expectedMarker === null) {
+      fail(
+        "PUBLICATION_MARKER_INVALID",
+        "The host publication marker could not be constructed.",
+      );
+    }
+    const marker = validateMarker(
+      this.#markerFactory(markerInput),
+      expectedMarker,
+    );
 
-    return await withPublicationLock(publicationKey, async () => {
+    return await this.withLocalPublicationLock(publicationKey, async () => {
       throwIfAborted(input.signal);
       const initialState = await this.readPullRequest(input.signal);
       const initialStale = staleCode(this.#target, initialState);
@@ -849,7 +951,7 @@ export class GitHubPrReviewPublisher implements WorkflowPublishExecutor {
       }
 
       const prereadExisting = await this.findExisting(
-        publicationKey,
+        expectedMarker,
         input.signal,
       );
       if (prereadExisting !== null) {
@@ -873,178 +975,269 @@ export class GitHubPrReviewPublisher implements WorkflowPublishExecutor {
         });
       }
 
-      let createAttempts = 0;
-      let core: PublicationCoreResult;
+      const lease = await this.acquireCrossProcessLock(
+        publicationKey,
+        input.signal,
+      );
       try {
-        core = await retryWithBackoff(
-          async () => {
-            throwIfAborted(input.signal);
-            if (createAttempts > 0) {
-              const reconciled = await this.findExisting(
-                publicationKey,
-                input.signal,
-              );
-              if (reconciled !== null) {
+        const lockedExisting = await this.findExisting(
+          expectedMarker,
+          input.signal,
+        );
+        if (lockedExisting !== null) {
+          return this.receipt({
+            status: "existing",
+            report,
+            input,
+            publicationKey,
+            marker,
+            review: lockedExisting.review,
+            errorCode:
+              lockedExisting.marker.report === report.digest
+                ? null
+                : "PUBLICATION_PAYLOAD_CHANGED",
+            warnings:
+              lockedExisting.marker.report === report.digest
+                ? []
+                : ["PUBLICATION_PAYLOAD_CHANGED"],
+            createAttempts: 0,
+            startedAt,
+          });
+        }
+
+        let createAttempts = 0;
+        let core: PublicationCoreResult;
+        try {
+          core = await retryWithBackoff(
+            async () => {
+              throwIfAborted(input.signal);
+              if (createAttempts > 0) {
+                const reconciled = await this.findExisting(
+                  expectedMarker,
+                  input.signal,
+                );
+                if (reconciled !== null) {
+                  return Object.freeze({
+                    status: "existing" as const,
+                    review: reconciled.review,
+                    errorCode: null,
+                    warnings: Object.freeze([]),
+                  });
+                }
+              }
+              const fresh = await this.readPullRequest(input.signal);
+              const freshStale = staleCode(this.#target, fresh);
+              if (freshStale !== null) {
                 return Object.freeze({
-                  status: "existing" as const,
-                  review: reconciled.review,
-                  errorCode: null,
-                  warnings: Object.freeze([]),
+                  status: "skipped-stale" as const,
+                  review: null,
+                  errorCode: freshStale,
+                  warnings: Object.freeze([freshStale]),
                 });
               }
-            }
-            const fresh = await this.readPullRequest(input.signal);
-            const freshStale = staleCode(this.#target, fresh);
-            if (freshStale !== null) {
-              return Object.freeze({
-                status: "skipped-stale" as const,
-                review: null,
-                errorCode: freshStale,
-                warnings: Object.freeze([freshStale]),
-              });
-            }
 
-            createAttempts += 1;
-            let created: GitHubPrReviewRecord;
-            try {
-              created = validateReviewResponse(
-                await this.#client.createReview({
-                  repositoryId: this.#target.repository.id,
-                  repositoryFullName: this.#target.repository.fullName,
-                  pullRequestNumber: this.#target.pullRequestNumber,
-                  commitId: this.#target.headSha,
-                  event: "COMMENT",
-                  body: `${report.markerBody}\n\n${marker}`,
-                  comments: Object.freeze(
-                    report.value.findings.map((finding) =>
-                      Object.freeze({
-                        path: finding.path,
-                        line: finding.line,
-                        side: "RIGHT" as const,
-                        body: finding.body,
-                      }),
-                    ),
-                  ),
-                  ...(input.signal === undefined
-                    ? {}
-                    : { signal: input.signal }),
-                }),
-                this.#target,
-              );
-            } catch (error) {
-              const failure = classifyClientError(error, "write");
-              let reconciled: ExistingReview | null;
+              createAttempts += 1;
+              let created: GitHubPrReviewRecord;
               try {
-                reconciled = await this.findExisting(
-                  publicationKey,
+                created = validateReviewResponse(
+                  await this.#client.createReview({
+                    repositoryId: this.#target.repository.id,
+                    repositoryFullName: this.#target.repository.fullName,
+                    pullRequestNumber: this.#target.pullRequestNumber,
+                    commitId: this.#target.headSha,
+                    event: "COMMENT",
+                    body: `${report.markerBody}\n\n${marker}`,
+                    comments: Object.freeze(
+                      report.value.findings.map((finding) =>
+                        Object.freeze({
+                          path: finding.path,
+                          line: finding.line,
+                          side: "RIGHT" as const,
+                          body: finding.body,
+                        }),
+                      ),
+                    ),
+                    ...(input.signal === undefined
+                      ? {}
+                      : { signal: input.signal }),
+                  }),
+                  this.#target,
+                );
+              } catch (error) {
+                const failure = classifyClientError(error, "write");
+                let reconciled: ExistingReview | null;
+                try {
+                  reconciled = await this.findExisting(
+                    expectedMarker,
+                    input.signal,
+                  );
+                } catch {
+                  throw new GitHubPrReviewPublicationError(
+                    "PUBLICATION_RESPONSE_AMBIGUOUS",
+                    "The GitHub write outcome could not be reconciled safely.",
+                  );
+                }
+                if (reconciled !== null) {
+                  return Object.freeze({
+                    status: "existing" as const,
+                    review: reconciled.review,
+                    errorCode: null,
+                    warnings: Object.freeze([]),
+                  });
+                }
+                if (failure.code === "PUBLICATION_RESPONSE_AMBIGUOUS") {
+                  throw new GitHubPrReviewPublicationError(
+                    "PUBLICATION_RESPONSE_AMBIGUOUS",
+                    "The GitHub write outcome is ambiguous and was not retried.",
+                    false,
+                  );
+                }
+                throw failure;
+              }
+
+              let verified: ExistingReview | null;
+              try {
+                verified = await this.findExisting(
+                  expectedMarker,
                   input.signal,
                 );
               } catch {
                 throw new GitHubPrReviewPublicationError(
                   "PUBLICATION_RESPONSE_AMBIGUOUS",
-                  "The GitHub write outcome could not be reconciled safely.",
+                  "The GitHub write succeeded but its marker could not be verified.",
                 );
               }
-              if (reconciled !== null) {
-                return Object.freeze({
-                  status: "existing" as const,
-                  review: reconciled.review,
-                  errorCode: null,
-                  warnings: Object.freeze([]),
-                });
-              }
-              if (failure.code === "PUBLICATION_RESPONSE_AMBIGUOUS") {
+              if (verified === null) {
                 throw new GitHubPrReviewPublicationError(
                   "PUBLICATION_RESPONSE_AMBIGUOUS",
-                  "The GitHub write outcome is ambiguous and was not retried.",
-                  false,
+                  "The GitHub write succeeded but its review marker is not visible yet.",
                 );
               }
-              throw failure;
-            }
+              if (
+                verified.review.id !== created.id ||
+                verified.review.commitId !== this.#target.headSha
+              ) {
+                fail(
+                  "PUBLICATION_IDEMPOTENCY_CONFLICT",
+                  "The created review conflicts with its reconciliation result.",
+                );
+              }
+              return Object.freeze({
+                status: "published" as const,
+                review: verified.review,
+                errorCode: null,
+                warnings: Object.freeze([]),
+              });
+            },
+            {
+              ...this.#retry,
+              shouldRetry: (error) =>
+                error instanceof GitHubPrReviewPublicationError &&
+                error.retryable,
+            },
+          );
+        } catch (error) {
+          if (error instanceof GitHubPrReviewPublicationError) throw error;
+          throw new GitHubPrReviewPublicationError(
+            "PUBLICATION_API_ERROR",
+            "GitHub publication failed.",
+          );
+        }
 
-            let verified: ExistingReview | null;
-            try {
-              verified = await this.findExisting(publicationKey, input.signal);
-            } catch {
-              throw new GitHubPrReviewPublicationError(
-                "PUBLICATION_RESPONSE_AMBIGUOUS",
-                "The GitHub write succeeded but its marker could not be verified.",
-              );
+        if (core.status === "published" && core.review !== null) {
+          try {
+            const postWrite = await this.readPullRequest(input.signal);
+            const postWriteStale = staleCode(this.#target, postWrite);
+            if (postWriteStale !== null) {
+              const warnings = [...core.warnings, postWriteStale];
+              core = Object.freeze({
+                ...core,
+                errorCode: postWriteStale,
+                warnings: Object.freeze(warnings),
+              });
             }
-            if (verified === null) {
-              throw new GitHubPrReviewPublicationError(
-                "PUBLICATION_RESPONSE_AMBIGUOUS",
-                "The GitHub write succeeded but its review marker is not visible yet.",
-              );
-            }
-            if (
-              verified.review.id !== created.id ||
-              verified.review.commitId !== this.#target.headSha
-            ) {
-              fail(
-                "PUBLICATION_IDEMPOTENCY_CONFLICT",
-                "The created review conflicts with its reconciliation result.",
-              );
-            }
-            return Object.freeze({
-              status: "published" as const,
-              review: verified.review,
-              errorCode: null,
-              warnings: Object.freeze([]),
-            });
-          },
-          {
-            ...this.#retry,
-            shouldRetry: (error) =>
-              error instanceof GitHubPrReviewPublicationError &&
-              error.retryable,
-          },
-        );
-      } catch (error) {
-        if (error instanceof GitHubPrReviewPublicationError) throw error;
-        throw new GitHubPrReviewPublicationError(
-          "PUBLICATION_API_ERROR",
-          "GitHub publication failed.",
-        );
-      }
-
-      if (core.status === "published" && core.review !== null) {
-        try {
-          const postWrite = await this.readPullRequest(input.signal);
-          const postWriteStale = staleCode(this.#target, postWrite);
-          if (postWriteStale !== null) {
-            const warnings = [...core.warnings, postWriteStale];
+          } catch {
             core = Object.freeze({
               ...core,
-              errorCode: postWriteStale,
-              warnings: Object.freeze(warnings),
+              warnings: Object.freeze([
+                ...core.warnings,
+                "PUBLICATION_POST_WRITE_UNVERIFIED",
+              ]),
             });
           }
-        } catch {
-          core = Object.freeze({
-            ...core,
-            warnings: Object.freeze([
-              ...core.warnings,
-              "PUBLICATION_POST_WRITE_UNVERIFIED",
-            ]),
-          });
         }
-      }
 
-      return this.receipt({
-        status: core.status,
-        report,
-        input,
-        publicationKey,
-        marker,
-        review: core.review,
-        errorCode: core.errorCode,
-        warnings: core.warnings,
-        createAttempts,
-        startedAt,
-      });
+        return this.receipt({
+          status: core.status,
+          report,
+          input,
+          publicationKey,
+          marker,
+          review: core.review,
+          errorCode: core.errorCode,
+          warnings: core.warnings,
+          createAttempts,
+          startedAt,
+        });
+      } finally {
+        await this.releaseCrossProcessLock(lease);
+      }
     });
+  }
+
+  private withLocalPublicationLock<T>(
+    key: string,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    const previous = this.#localLocks.get(key) ?? Promise.resolve();
+    const run = previous.catch(() => undefined).then(operation);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#localLocks.set(key, tail);
+    return run.finally(() => {
+      if (this.#localLocks.get(key) === tail) this.#localLocks.delete(key);
+    });
+  }
+
+  private async acquireCrossProcessLock(
+    publicationKey: string,
+    signal: AbortSignal | undefined,
+  ): Promise<GitHubPrReviewLockLease> {
+    throwIfAborted(signal);
+    let lease: GitHubPrReviewLockLease;
+    try {
+      lease = await this.#lock.acquire({
+        publicationKey,
+        ...(signal === undefined ? {} : { signal }),
+      });
+    } catch {
+      throw new GitHubPrReviewPublicationError(
+        "PUBLICATION_LOCK_UNAVAILABLE",
+        "The cross-process publication lock could not be acquired.",
+      );
+    }
+    if (lease === null || typeof lease.release !== "function") {
+      throw new GitHubPrReviewPublicationError(
+        "PUBLICATION_LOCK_UNAVAILABLE",
+        "The cross-process publication lock returned an invalid lease.",
+      );
+    }
+    return lease;
+  }
+
+  private async releaseCrossProcessLock(
+    lease: GitHubPrReviewLockLease,
+  ): Promise<void> {
+    try {
+      await lease.release();
+    } catch {
+      throw new GitHubPrReviewPublicationError(
+        "PUBLICATION_LOCK_RELEASE_FAILED",
+        "The cross-process publication lock could not be released.",
+      );
+    }
   }
 
   private async readPullRequest(
@@ -1088,7 +1281,7 @@ export class GitHubPrReviewPublisher implements WorkflowPublishExecutor {
   }
 
   private async findExisting(
-    publicationKey: string,
+    expectedMarker: PublicationMarker,
     signal: AbortSignal | undefined,
   ): Promise<ExistingReview | null> {
     throwIfAborted(signal);
@@ -1124,8 +1317,14 @@ export class GitHubPrReviewPublisher implements WorkflowPublishExecutor {
     const matches: ExistingReview[] = [];
     for (const review of reviews) {
       if (!validReviewRecord(review)) continue;
+      if (review.state !== "COMMENT") continue;
+      if (review.author.login !== this.#target.expectedReviewAuthorLogin)
+        continue;
       const marker = parseMarker(review.body);
-      if (marker === null || !markerLookupMatches(marker, publicationKey))
+      if (
+        marker === null ||
+        !markerMatchesExpected(marker, expectedMarker, false)
+      )
         continue;
       matches.push(
         Object.freeze({ review: Object.freeze({ ...review }), marker }),

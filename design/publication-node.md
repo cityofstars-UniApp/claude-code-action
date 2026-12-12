@@ -444,7 +444,10 @@ id-token: write
 同一个 publicationKey：
 
 - 最多声明一次成功发布；
-- 并发两次相同 key 时，Host 应使用本地进程锁串行 lookup+create；
+- Publisher 必须接收 Host 注入的跨进程 single-flight/lease；acquire 失败必须 fail closed；
+- 本地进程锁只能作为同一进程内的附加保护，不能单独承担 exactly-once；
+- 后续 workflow wiring 必须提供跨进程实现（例如 Actions concurrency group 或显式 lease）；
+- 并发两次相同 key 时，Host 应先用跨进程 lease 串行 lookup+create，再在 lease 内二次 lookup；
 - 跨 runner 并发无法完全原子化，GitHub 也没有 create-if-absent API；
 - 因此最终依靠 marker read-back 和 Review 列表去重；
 - 不为首版引入外部数据库或 GitHub App。
