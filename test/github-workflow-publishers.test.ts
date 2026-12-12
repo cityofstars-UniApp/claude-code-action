@@ -15,6 +15,18 @@ function octokitWithPulls(pulls: unknown): Octokit {
   return { pulls } as unknown as Octokit;
 }
 
+function rawReview(state: string, overrides: Record<string, unknown> = {}) {
+  return {
+    id: 11,
+    html_url: "https://github.com/owner/repo/pull/7#pullrequestreview-11",
+    commit_id: "a".repeat(40),
+    state,
+    user: { login: "agent-review[bot]", id: 55, type: "Bot" },
+    body: "Review body.",
+    ...overrides,
+  };
+}
+
 const concurrencyKey = computeGitHubPrReviewConcurrencyKey({
   repositoryFullName: "owner/repo",
   pullRequestNumber: 7,
@@ -31,6 +43,60 @@ const hostEnvironment = Object.freeze({
 });
 
 describe("production GitHub workflow adapters", () => {
+  test("normalizes a REST COMMENTED createReview response to internal COMMENT", async () => {
+    const client = createOctokitPrReviewClient(
+      octokitWithPulls({
+        createReview: async () => ({ data: rawReview("COMMENTED") }),
+      }),
+    );
+
+    const review = await client.createReview({
+      repositoryId: 1,
+      repositoryFullName: "owner/repo",
+      pullRequestNumber: 7,
+      commitId: "a".repeat(40),
+      event: "COMMENT",
+      body: "Review body.",
+      comments: [],
+    });
+
+    expect(review).toMatchObject({
+      id: 11,
+      commitId: "a".repeat(40),
+      state: "COMMENT",
+      body: "Review body.",
+    });
+  });
+
+  test("normalizes COMMENTED list entries and preserves DISMISSED safely", async () => {
+    const reviews = [
+      rawReview("COMMENTED"),
+      rawReview("DISMISSED", { id: 12 }),
+      rawReview("APPROVED", { id: 13 }),
+    ];
+    const octokit = {
+      pulls: {
+        listReviews: async () => ({ data: reviews }),
+      },
+      paginate: async (
+        method: (input: unknown) => Promise<{ data: unknown }>,
+        input: unknown,
+      ) => (await method(input)).data,
+    } as unknown as Octokit;
+    const client = createOctokitPrReviewClient(octokit);
+
+    const records = await client.listReviews({
+      repositoryFullName: "owner/repo",
+      pullRequestNumber: 7,
+    });
+
+    expect(records.map(({ state }) => state)).toEqual([
+      "COMMENT",
+      "DISMISSED",
+      "APPROVED",
+    ]);
+  });
+
   test("classifies a write server failure as sanitized, retryable, and ambiguous", async () => {
     const client = createOctokitPrReviewClient(
       octokitWithPulls({
