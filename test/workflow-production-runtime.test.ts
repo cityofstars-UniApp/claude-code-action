@@ -23,6 +23,10 @@ import {
 } from "../src/mcp/result-broker";
 import type { NormalizedCandidatesResult } from "../src/flows/review-transform-contracts";
 import {
+  GITHUB_PR_REVIEW_CONCURRENCY_MODE,
+  computeGitHubPrReviewConcurrencyKey,
+} from "../src/flows/github-pr-review-publisher";
+import {
   mockIssueCommentContext,
   mockPullRequestOpenedContext,
 } from "./mockContext";
@@ -372,6 +376,12 @@ function commentContext(): ParsedGitHubContext {
   };
 }
 
+function openedContextWithId(): ParsedGitHubContext {
+  const context = structuredClone(mockPullRequestOpenedContext);
+  (context.payload as any).pull_request.id = 456;
+  return context;
+}
+
 function prepareOptions(
   context: ParsedGitHubContext,
   octokit: Octokit,
@@ -553,6 +563,117 @@ describe("production v2 workflow runtime", () => {
     expect(first?.publicationStatus).toBe("published");
     expect(second?.publicationStatus).toBe("published");
     expect(github.reviews).toHaveLength(1);
+  });
+
+  test("uses the host-provided workflow concurrency lease without an injected lock", async () => {
+    const root = await tempRoot();
+    const github = fakeGitHub();
+    const context = openedContextWithId();
+    const publicationConcurrencyKey = computeGitHubPrReviewConcurrencyKey({
+      repositoryFullName: context.repository.full_name,
+      pullRequestNumber: context.entityNumber,
+      trigger: {
+        kind: "opened",
+        identity: "pull-request-opened:456",
+      },
+      headSha: HEAD_SHA,
+    });
+    const options = prepareOptions(context, github.octokit, root, "pr-review");
+    const previous = {
+      actions: process.env.GITHUB_ACTIONS,
+      runId: process.env.GITHUB_RUN_ID,
+      mode: process.env.PUBLICATION_CONCURRENCY_MODE,
+    };
+    process.env.GITHUB_ACTIONS = "true";
+    process.env.GITHUB_RUN_ID = "123";
+    process.env.PUBLICATION_CONCURRENCY_MODE =
+      GITHUB_PR_REVIEW_CONCURRENCY_MODE;
+    try {
+      const result = await runWorkflowEntrypoint(
+        {
+          ...options,
+          inputs: {
+            ...options.inputs,
+            INPUT_PUBLICATION_CONCURRENCY_KEY: publicationConcurrencyKey,
+          },
+        },
+        {
+          settings: settings(),
+          prepareSnapshot: async ({ root: runRoot }) =>
+            await prepareSnapshot({ root: runRoot, review: true }),
+          agentExecutor: fakeAgent("one"),
+          agentTransportFactory: () => new MemoryTransport(),
+        },
+      );
+
+      expect(result?.run.status).toBe("succeeded");
+      expect(result?.publicationStatus).toBe("published");
+      expect(github.reviews).toHaveLength(1);
+    } finally {
+      if (previous.actions === undefined) delete process.env.GITHUB_ACTIONS;
+      else process.env.GITHUB_ACTIONS = previous.actions;
+      if (previous.runId === undefined) delete process.env.GITHUB_RUN_ID;
+      else process.env.GITHUB_RUN_ID = previous.runId;
+      if (previous.mode === undefined)
+        delete process.env.PUBLICATION_CONCURRENCY_MODE;
+      else process.env.PUBLICATION_CONCURRENCY_MODE = previous.mode;
+    }
+  });
+
+  test("fails closed without a supported host concurrency mode", async () => {
+    const root = await tempRoot();
+    const github = fakeGitHub();
+    const context = openedContextWithId();
+    const publicationConcurrencyKey = computeGitHubPrReviewConcurrencyKey({
+      repositoryFullName: context.repository.full_name,
+      pullRequestNumber: context.entityNumber,
+      trigger: {
+        kind: "opened",
+        identity: "pull-request-opened:456",
+      },
+      headSha: HEAD_SHA,
+    });
+    const options = prepareOptions(context, github.octokit, root, "pr-review");
+    const previous = {
+      actions: process.env.GITHUB_ACTIONS,
+      runId: process.env.GITHUB_RUN_ID,
+      mode: process.env.PUBLICATION_CONCURRENCY_MODE,
+    };
+    process.env.GITHUB_ACTIONS = "true";
+    process.env.GITHUB_RUN_ID = "123";
+    delete process.env.PUBLICATION_CONCURRENCY_MODE;
+    try {
+      const result = await runWorkflowEntrypoint(
+        {
+          ...options,
+          inputs: {
+            ...options.inputs,
+            INPUT_PUBLICATION_CONCURRENCY_KEY: publicationConcurrencyKey,
+          },
+        },
+        {
+          settings: settings(),
+          prepareSnapshot: async ({ root: runRoot }) =>
+            await prepareSnapshot({ root: runRoot, review: true }),
+          agentExecutor: fakeAgent("one"),
+          agentTransportFactory: () => new MemoryTransport(),
+        },
+      );
+
+      expect(result?.run.status).toBe("failed");
+      expect(result?.run.failure?.code).toBe(
+        "PUBLICATION_CONCURRENCY_UNAVAILABLE",
+      );
+      expect(github.reviews).toHaveLength(0);
+    } finally {
+      if (previous.actions === undefined) delete process.env.GITHUB_ACTIONS;
+      else process.env.GITHUB_ACTIONS = previous.actions;
+      if (previous.runId === undefined) delete process.env.GITHUB_RUN_ID;
+      else process.env.GITHUB_RUN_ID = previous.runId;
+      if (previous.mode === undefined)
+        delete process.env.PUBLICATION_CONCURRENCY_MODE;
+      else process.env.PUBLICATION_CONCURRENCY_MODE = previous.mode;
+    }
   });
 
   test("cancels the live workflow path without attempts or publication", async () => {
