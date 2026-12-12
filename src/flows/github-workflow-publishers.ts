@@ -454,12 +454,6 @@ export function createGitHubPrReviewPublisher(
       "PR review publication requires a PR snapshot and diff index.",
     );
   }
-  if (input.prReviewLock === undefined) {
-    throw new GitHubPrReviewPublicationError(
-      "PUBLICATION_LOCK_UNAVAILABLE",
-      "PR review publication requires a cross-process lock.",
-    );
-  }
   const repository = Object.freeze({
     id: input.repositoryId,
     fullName: input.repositoryFullName,

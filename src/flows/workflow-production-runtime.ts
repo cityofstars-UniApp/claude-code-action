@@ -37,6 +37,7 @@ import type {
   GitHubPrReviewCrossProcessLock,
   GitHubPrReviewTrigger,
 } from "./github-pr-review-publisher";
+import { GitHubPrReviewPublicationError } from "./github-pr-review-publisher";
 import {
   prepareNodeEnvironment,
   type NodeExecutionContextPlan,
@@ -82,6 +83,7 @@ import type { WorkflowV2Id } from "./registry";
 import type { WorkflowAgentNodePlan, WorkflowPlan } from "./workflow-plan";
 import {
   runDeclarativeWorkflow,
+  WorkflowRuntimeError,
   type WorkflowAgentEnvironmentFactory,
   type WorkflowAgentExecutionRequest,
   type WorkflowAgentExecutor,
@@ -1019,7 +1021,20 @@ export async function runWorkflowEntrypoint(
           }));
     const publishExecutor: WorkflowPublishExecutor = {
       async execute(request) {
-        const values = await publicationExecutor.execute(request);
+        let values: Awaited<ReturnType<WorkflowPublishExecutor["execute"]>>;
+        try {
+          values = await publicationExecutor.execute(request);
+        } catch (error) {
+          if (error instanceof GitHubPrReviewPublicationError) {
+            throw new WorkflowRuntimeError(
+              error.code,
+              "publication",
+              error.message,
+              error.retryable,
+            );
+          }
+          throw error;
+        }
         collector.recordPublication(
           request.node.id,
           request.attemptIndex,
