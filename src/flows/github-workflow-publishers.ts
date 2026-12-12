@@ -298,18 +298,28 @@ function pullRequestState(value: unknown): GitHubPrReviewPullRequestState {
   });
 }
 
+function reviewState(value: unknown): GitHubPrReviewRecord["state"] {
+  switch (value) {
+    case "COMMENT":
+    case "COMMENTED":
+      return "COMMENT";
+    case "APPROVED":
+      return "APPROVED";
+    case "CHANGES_REQUESTED":
+      return "CHANGES_REQUESTED";
+    case "PENDING":
+      return "PENDING";
+    case "DISMISSED":
+      return "DISMISSED";
+    default:
+      return clientFailure();
+  }
+}
+
 function reviewRecord(value: unknown): GitHubPrReviewRecord {
   if (typeof value !== "object" || value === null) return clientFailure();
   const record = value as Record<string, any>;
-  const state = record.state;
-  if (
-    state !== "COMMENT" &&
-    state !== "APPROVED" &&
-    state !== "CHANGES_REQUESTED" &&
-    state !== "PENDING"
-  ) {
-    return clientFailure();
-  }
+  const state = reviewState(record.state);
   return Object.freeze({
     id: numberValue(record.id),
     url: stringValue(record.html_url ?? record.url),

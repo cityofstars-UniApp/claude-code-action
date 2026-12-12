@@ -1,6 +1,8 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import type { Octokit } from "@octokit/rest";
 
 import type { WorkflowPublishExecutionRequest } from "../src/flows/workflow-runtime";
+import { createOctokitPrReviewClient } from "../src/flows/github-workflow-publishers";
 import {
   GITHUB_PR_REVIEW_PUBLISH_ID,
   GitHubPrReviewClientError,
@@ -179,7 +181,7 @@ function reportInput(value = report()) {
 }
 
 function publisher(
-  client: FakeGitHubClient,
+  client: GitHubPrReviewClient,
   overrides: {
     readonly target?: GitHubPrReviewTarget;
     readonly now?: () => Date;
@@ -213,6 +215,60 @@ function publisher(
       },
     },
   );
+}
+
+function ambiguousCommentReviewOctokit(): {
+  readonly octokit: Octokit;
+  readonly createCalls: () => number;
+  readonly reviewCount: () => number;
+} {
+  const reviews: Array<Record<string, unknown>> = [];
+  let createCalls = 0;
+  const octokit = {
+    pulls: {
+      get: async () => ({
+        data: {
+          number: 7,
+          state: "open",
+          merged: false,
+          base: {
+            repo: { id: REPOSITORY.id, full_name: REPOSITORY.fullName },
+            sha: BASE_SHA,
+          },
+          head: {
+            repo: { id: REPOSITORY.id, full_name: REPOSITORY.fullName },
+            sha: HEAD_SHA,
+          },
+        },
+      }),
+      listReviews: async () => ({
+        data: reviews.map((review) => ({ ...review })),
+      }),
+      createReview: async (input: Record<string, any>) => {
+        createCalls += 1;
+        reviews.push({
+          id: 1,
+          html_url: REVIEW_URL,
+          commit_id: HEAD_SHA,
+          state: "COMMENTED",
+          user: { login: HOST_AUTHOR, id: 55, type: "Bot" },
+          body: input.body,
+        });
+        throw Object.assign(new Error("connection reset after write"), {
+          code: "ECONNRESET",
+        });
+      },
+    },
+    paginate: async (
+      method: (input: unknown) => Promise<{ data: unknown }>,
+      input: unknown,
+    ) => (await method(input)).data,
+  } as unknown as Octokit;
+  return {
+    octokit,
+    createCalls: () => createCalls,
+    reviewCount: () => reviews.length,
+  };
 }
 
 function reviewRecord(
@@ -723,6 +779,21 @@ describe("GitHub PR review publisher", () => {
     expect(result.createAttempts).toBe(1);
     expect(result.reviewCommitId).toBe(HEAD_SHA);
     expect(client.createCalls).toBe(1);
+  });
+
+  test("reconciles an ambiguous create through a REST COMMENTED review list", async () => {
+    const fake = ambiguousCommentReviewOctokit();
+    const client = createOctokitPrReviewClient(fake.octokit);
+
+    const result = await publisher(client, { maxAttempts: 2 }).publish(
+      publishInput(),
+    );
+
+    expect(result.status).toBe("existing");
+    expect(result.createAttempts).toBe(1);
+    expect(result.reviewCommitId).toBe(HEAD_SHA);
+    expect(fake.createCalls()).toBe(1);
+    expect(fake.reviewCount()).toBe(1);
   });
 
   test("retries a definite transient create failure through the repository helper", async () => {

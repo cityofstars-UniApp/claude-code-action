@@ -171,7 +171,12 @@ export interface GitHubPrReviewRecord {
   readonly id: number;
   readonly url: string;
   readonly commitId: string;
-  readonly state: "COMMENT" | "APPROVED" | "CHANGES_REQUESTED" | "PENDING";
+  readonly state:
+    | "COMMENT"
+    | "APPROVED"
+    | "CHANGES_REQUESTED"
+    | "PENDING"
+    | "DISMISSED";
   readonly author: GitHubPrReviewAuthor;
   readonly body: string;
 }
@@ -405,7 +410,8 @@ function validReviewRecord(value: GitHubPrReviewRecord): boolean {
     (value.state === "COMMENT" ||
       value.state === "APPROVED" ||
       value.state === "CHANGES_REQUESTED" ||
-      value.state === "PENDING") &&
+      value.state === "PENDING" ||
+      value.state === "DISMISSED") &&
     typeof value.author === "object" &&
     value.author !== null &&
     SAFE_AUTHOR_LOGIN.test(value.author.login) &&
