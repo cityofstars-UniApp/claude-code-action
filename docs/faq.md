@@ -24,7 +24,7 @@ Yes. It is obsolete and is not read by active workflows. Flow scope comes only f
 
 ### What hosted acceptance is complete?
 
-The existing hosted records predate the v2 cutover and are historical evidence only. The final acceptance slice must record new `comment` and v2 `pr-review` run URLs, publication receipts, stale/idempotency behavior, diagnostics redaction, and backend-specific evidence. Local fixtures and prior component runs are not hosted acceptance for the current runtime.
+The final Issue #101 record is [Hosted acceptance: Issue #101 declarative workflows](guides/hosted-acceptance-issue-101.md). It covers Codex-hosted automatic and explicit `pr-review` paths, no-finding publication, hosted idempotency and stale-head zero-write behavior, diagnostics/redaction, and the real CodeBuddy WSL harness. Claude coverage remains unit/integration only. Local fixtures and prior component runs are not hosted acceptance for the current runtime.
 
 ## Authentication and permissions
 

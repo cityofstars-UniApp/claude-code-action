@@ -21,7 +21,7 @@ The root Action is the only public Agent Action in this repository. It runs a fi
 
 `managed_pr` and `managed_pr_context` have been removed. Current PR scope comes only from `config/flows/pr-review.yml`; passing either legacy input now fails explicitly.
 
-The repository workflows set `flow_id` to `comment` for ordinary `@agent` Issue and PR comments, and to `pr-review` for automatic opened reviews and explicit `@agent review-pr` commands. The self-repository review workflow temporarily pins the root Action at fix-only commit `0e699b0530b3892ea3eac2c9058ee648393a58ed` so its opened review exercises the current Judge fix; reusable workflows and callers also use reviewed full-commit pins. `prompt` remains only for compatibility with the existing pinned caller and is rejected by the current event-routed runtime. Actor authorization is an internal invariant. The first composite step requires GitHub actor ID `147187107` and requires the triggering actor to match the initial actor before any setup or secret exposure. Other users, bots, GitHub Apps, and reruns by another actor fail closed.
+The repository workflows set `flow_id` to `comment` for ordinary `@agent` Issue and PR comments, and to `pr-review` for automatic opened reviews and explicit `@agent review-pr` commands. The self-repository review workflow pins accepted runtime merge `0e699b0530b3892ea3eac2c9058ee648393a58ed`; reusable workflows and callers use reviewed full-commit pins. `prompt` remains only for compatibility with the existing pinned caller and is rejected by the current event-routed runtime. Actor authorization is an internal invariant. The first composite step requires GitHub actor ID `147187107` and requires the triggering actor to match the initial actor before any setup or secret exposure. Other users, bots, GitHub Apps, and reruns by another actor fail closed.
 
 <!-- BEGIN GENERATED: diagnostic-action-mapping -->
 
@@ -62,6 +62,6 @@ The Action exposes normalized `flow_id`, `result_status`, `publication_status`, 
 
 ## Rollout
 
-Deterministic local and Linux checks cover the v2 declarative graphs, Result MCP behavior, scope plans, Context materialization, publication idempotency, diagnostics, and Bubblewrap multi-mount handling. Existing hosted records still describe the pre-cutover runtime and are not acceptance evidence for the v2 live routing path. Validate the cutover on hosted runners before making a hosted-acceptance claim.
+Deterministic local and Linux checks cover the v2 declarative graphs, Result MCP behavior, scope plans, Context materialization, publication idempotency, diagnostics, and Bubblewrap multi-mount handling. [Hosted acceptance: Issue #101](../guides/hosted-acceptance-issue-101.md) records the current Codex-hosted review paths, idempotency and stale-head behavior, diagnostics/redaction evidence, the CodeBuddy WSL boundary, and the unit-only Claude boundary.
 
 See [Configuration](../guides/configuration.md) and [Security](../security.md).

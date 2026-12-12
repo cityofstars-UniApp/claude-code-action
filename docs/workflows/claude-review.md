@@ -42,7 +42,7 @@ This workflow is a disabled legacy single-stage review path (`workflow_dispatch`
 
 1. Select the backend with AGENT_BACKEND. An empty value selects codex.
 2. Check out the default branch at depth 1 with credential persistence disabled.
-   Legacy manual execution is disabled. Active review execution temporarily calls fix-only root Action `0e699b0530b3892ea3eac2c9058ee648393a58ed` with `flow_id: pr-review` from [pr-review-multi](pr-review-multi.md).
+   Legacy manual execution is disabled. Active review execution calls accepted runtime root Action `0e699b0530b3892ea3eac2c9058ee648393a58ed` with `flow_id: pr-review` from [pr-review-multi](pr-review-multi.md).
 
 ## Results
 

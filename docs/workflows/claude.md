@@ -67,4 +67,4 @@ For an Issue, the read-only `comment` flow publishes one host-validated reply to
 
 For a PR conversation mention, the host publishes one validated reply to the original PR conversation. The comment flow reads a read-only head snapshot and cannot write files. Failed, cancelled, invalid, or stale results are not published. The host rechecks PR freshness immediately before its single write; GitHub lacks an atomic compare-and-write operation, so a narrow check-to-write race remains.
 
-Deterministic local and Linux checks cover the v2 declarative comment and review paths. Existing hosted records predate the v2 cutover and are component evidence only until new hosted run URLs and artifacts are recorded.
+Deterministic local and Linux checks cover the v2 declarative comment and review paths. Final Issue #101 hosted and WSL evidence for the review path is recorded in [Hosted acceptance: Issue #101 declarative workflows](../guides/hosted-acceptance-issue-101.md); Claude remains unit/integration-only and no hosted Claude acceptance claim is made there.

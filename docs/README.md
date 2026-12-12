@@ -26,15 +26,15 @@ See the [guide index](guides/README.md) for operator tasks and the [configuratio
 
 ## Verification status
 
-Deterministic local and Linux verification covers flow schema and compilation, resource rendering, CLI argument construction, read-only scope and mount plans, Result MCP draft/update/resume behavior, workflow selection, generated documentation, and Bubblewrap multi-mount behavior.
+Final Issue #101 acceptance is recorded in [Hosted acceptance: Issue #101 declarative workflows](guides/hosted-acceptance-issue-101.md). It covers the Codex-hosted automatic and explicit review paths, a no-finding review, hosted idempotency and stale-head zero-write behavior, diagnostics and redaction, and the opt-in real CodeBuddy WSL harness. Claude coverage is unit/integration only and is not claimed as hosted acceptance.
 
-Hosted component evidence exists for older managed paths, but it is not end-to-end acceptance of the current declarative flows:
+Deterministic local and Linux verification covers flow schema and compilation, resource rendering, CLI argument construction, read-only scope and mount plans, Result MCP draft/update/resume behavior, workflow selection, generated documentation, and Bubblewrap multi-mount behavior. Historical hosted component evidence remains useful for backend and gateway context, but it predates the current declarative flows:
 
 - Codex native delegation run [47477878398](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47477878398) and Claude connectivity run [47478208161](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47478208161) exercised backend and gateway components.
 - Legacy Codex PR review, mention, and stale-head runs [47480795948](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47480795948), [47480908818](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47480908818), and [47481098111](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47481098111) exercised the pre-flow diff publication path.
 - Legacy repository-context review runs [47556508455](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47556508455) through [47558395083](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/47558395083) exercised the internal repository-context mode for Codex, Claude, and CodeBuddy.
 
-Local Linux verification covers the v2 `pr-review` Router, independent specialists, Context-backed Judge, compiler, publisher, and diagnostics with deterministic fixtures. Existing hosted records predate the v2 cutover and are historical evidence only; the final hosted-acceptance slice must record new automatic `pull_request.opened` and explicit `@agent review-pr` run URLs, publication receipts, redaction evidence, and backend-specific coverage. Local fixtures and skipped jobs are not hosted acceptance.
+Local Linux verification also covers the v2 `pr-review` Router, independent specialists, Context-backed Judge, compiler, publisher, and diagnostics with deterministic fixtures. Local fixtures and skipped jobs are not hosted acceptance.
 
 Managed structured output, custom settings, and user-configurable MCP support are not implemented yet; they are tracked in Issue #10. The fixed internal workspace tools server, where used by Codex or legacy repository mode, is not part of that public interface. The catalog contains `allin-ai/gpt-6.2-sol` for Responses and `opencode/deepseek-v4.1-flash` for Responses and Messages. No Allin Claude Messages model is registered because its exact ID is unverified.
 
