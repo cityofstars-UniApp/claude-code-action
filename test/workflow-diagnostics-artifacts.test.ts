@@ -1,0 +1,773 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+
+import {
+  WORKFLOW_DIAGNOSTICS_ARTIFACT_NAME,
+  WORKFLOW_DIAGNOSTICS_MAX_TOTAL_BYTES,
+  writeWorkflowDiagnosticsArtifact,
+  writeWorkflowDiagnosticsBestEffort,
+  type WorkflowAttemptDiagnosticSource,
+  type WorkflowDiagnosticsBuildInput,
+  type WorkflowDiagnosticsManifestContext,
+} from "../src/flows/workflow-diagnostics-artifacts";
+import { NodeResultStore } from "../src/flows/node-result-store";
+import type { WorkflowRunResult } from "../src/flows/workflow-runtime";
+import type {
+  WorkflowNodePlan,
+  WorkflowPlan,
+} from "../src/flows/workflow-plan";
+import type { CommandDiagnostic } from "../src/diagnostics/command-diagnostics";
+import type { DelegationEvidence } from "../src/diagnostics/delegation";
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0))
+    rmSync(root, { recursive: true, force: true });
+});
+
+const HEAD_SHA = "a".repeat(40);
+const BASE_SHA = "b".repeat(40);
+const FIXED_TIME = new Date("2026-03-04T05:06:07.000Z");
+
+interface Fixture {
+  readonly root: string;
+  readonly runRoot: string;
+  readonly diagnosticsRoot: string;
+  readonly store: NodeResultStore;
+  readonly plan: WorkflowPlan;
+  readonly run: WorkflowRunResult;
+  readonly manifest: WorkflowDiagnosticsManifestContext;
+  readonly sources: readonly WorkflowAttemptDiagnosticSource[];
+}
+
+function activation(result = true) {
+  return Object.freeze({
+    evaluated: true,
+    result,
+    evaluatedAt: new Date().toISOString(),
+    reason: result ? "always" : "when",
+    conditionDigest: null,
+  });
+}
+
+function planNode(
+  id: string,
+  type: WorkflowNodePlan["type"],
+): WorkflowNodePlan {
+  return Object.freeze({
+    id,
+    type,
+    outputs: Object.freeze({
+      result: Object.freeze({
+        name: "result",
+        contractId: "diagnostic-result@1",
+        canonical: true,
+        rootType: "object",
+        pathTypes: Object.freeze({}),
+      }),
+    }),
+    dependencies: Object.freeze([]),
+    timeoutSeconds: type === "agent" ? 1_800 : 120,
+  }) as unknown as WorkflowNodePlan;
+}
+
+function nodeTypeForId(id: string): WorkflowNodePlan["type"] {
+  if (id === "compile-review-report") return "reduce";
+  if (id === "publish-review") return "publish";
+  return "agent";
+}
+
+function buildPlan(ids: readonly string[]): WorkflowPlan {
+  const nodes = ids.map((id) => planNode(id, nodeTypeForId(id)));
+  return {
+    format: "workflow-plan@1",
+    schemaVersion: 2,
+    workflowId: "pr-review",
+    workflowVersion: 2,
+    runtime: "linux-bubblewrap",
+    scope: ["head", "diff"],
+    snapshotPolicy: "once",
+    execution: {
+      mode: "serial-topological",
+      order: "declaration",
+      failFast: true,
+    },
+    nodes,
+    evaluationOrder: ids,
+    publications: [],
+    limits: {
+      maxNodes: 32,
+      maxEdges: 256,
+      maxOutputsPerNode: 16,
+      maxContextBytes: 2 * 1024 * 1024,
+      workflowTimeoutSeconds: 3_600,
+      agentTimeoutSeconds: 1_800,
+      reduceTimeoutSeconds: 120,
+      publishTimeoutSeconds: 120,
+    },
+    digest: `sha256:${"1".repeat(64)}`,
+  } as unknown as WorkflowPlan;
+}
+
+function manifest(): WorkflowDiagnosticsManifestContext {
+  return Object.freeze({
+    trigger: Object.freeze({
+      kind: "pull-request-opened",
+      identity: "event-1",
+    }),
+    repository: Object.freeze({ id: 101, fullName: "test-owner/test-repo" }),
+    pullRequestNumber: 7,
+    snapshot: Object.freeze({
+      snapshotId: "snapshot-1",
+      baseSha: BASE_SHA,
+      headSha: HEAD_SHA,
+      diffDigest: `sha256:${"2".repeat(64)}`,
+    }),
+    models: Object.freeze({ main: "openai/gpt-test", subagent: null }),
+    route: "gateway",
+  });
+}
+
+async function createRun(input: {
+  readonly root: string;
+  readonly ids: readonly string[];
+  readonly status?: "succeeded" | "failed" | "cancelled";
+  readonly failure?: WorkflowRunResult["failure"];
+}): Promise<Fixture> {
+  const runRoot = join(input.root, "run");
+  const diagnosticsRoot = join(input.root, "artifacts");
+  const store = new NodeResultStore({
+    runRoot,
+    workflowRunId: "run-123",
+    workflowId: "pr-review",
+    workflowVersion: 2,
+  });
+  const plan = buildPlan(input.ids);
+  for (const id of input.ids) {
+    await store.createNode({
+      nodeId: id,
+      nodeType: nodeTypeForId(id),
+      dependencies: [],
+    });
+  }
+  await store.markReady("router", activation(true));
+  await store.beginAttempt("router", { kind: "initial", backend: "codex" });
+  await store.finalizeSucceeded("router", {
+    attemptIndex: 1,
+    outputs: [
+      {
+        name: "result",
+        contract: "diagnostic-result@1",
+        canonical: true,
+        value: {
+          selection: { tests: true },
+          token: "super-secret-token",
+          body: "raw model body",
+        },
+      },
+    ],
+  });
+  await store.skip("review-tests", activation(false));
+  await store.markReady("review-failed", activation(true));
+  await store.beginAttempt("review-failed", {
+    kind: "initial",
+    backend: "codex",
+  });
+  await store.fail("review-failed", {
+    error: {
+      code: "NODE_EXECUTION_FAILED",
+      phase: "execution",
+      message: "Authorization: Bearer ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+      retryable: true,
+      issues: [],
+    },
+  });
+  await store.markReady("review-cancelled", activation(true));
+  await store.beginAttempt("review-cancelled", {
+    kind: "initial",
+    backend: "codex",
+  });
+  await store.cancel("review-cancelled", {
+    error: {
+      code: "WORKFLOW_CANCELLED",
+      phase: "host",
+      message: "cancelled",
+      retryable: false,
+      issues: [],
+    },
+  });
+  await store.markReady("judge", activation(true));
+  await store.beginAttempt("judge", { kind: "initial", backend: "codex" });
+  await store.fail("judge", {
+    error: {
+      code: "NODE_EXECUTION_FAILED",
+      phase: "execution",
+      message: "retry",
+      retryable: true,
+      issues: [],
+    },
+  });
+  await store.beginAttempt("judge", { kind: "retry", backend: "codex" });
+  await store.recordResume("judge");
+  await store.finalizeSucceeded("judge", {
+    attemptIndex: 2,
+    outputs: [
+      {
+        name: "result",
+        contract: "diagnostic-result@1",
+        canonical: true,
+        value: { accepted: 2 },
+      },
+    ],
+  });
+  await store.markReady("compile-review-report", activation(true));
+  await store.beginAttempt("compile-review-report", {
+    kind: "initial",
+    backend: null,
+  });
+  await store.finalizeSucceeded("compile-review-report", {
+    attemptIndex: 1,
+    outputs: [
+      {
+        name: "result",
+        contract: "diagnostic-result@1",
+        canonical: true,
+        value: { findings: [] },
+      },
+    ],
+  });
+  await store.markReady("publish-review", activation(true));
+  await store.beginAttempt("publish-review", {
+    kind: "initial",
+    backend: null,
+  });
+  await store.finalizeSucceeded("publish-review", {
+    attemptIndex: 1,
+    outputs: [
+      {
+        name: "result",
+        contract: "diagnostic-result@1",
+        canonical: true,
+        value: { status: "published" },
+      },
+    ],
+  });
+  const nodes = await Promise.all(input.ids.map((id) => store.readMeta(id)));
+  const run = Object.freeze({
+    version: 1,
+    workflowRunId: "run-123",
+    workflowId: "pr-review",
+    workflowVersion: 2,
+    planDigest: plan.digest,
+    status: input.status ?? "failed",
+    serial: true,
+    route: Object.freeze({ backend: "codex", model: "openai/gpt-test" }),
+    startedAt: "2026-03-04T05:06:07.000Z",
+    finishedAt: "2026-03-04T05:07:07.000Z",
+    durationMs: 60_000,
+    executedNodeIds: Object.freeze(
+      input.ids.filter(
+        (id) => !["review-tests", "review-pending"].includes(id),
+      ),
+    ),
+    unstartedNodeIds: Object.freeze(
+      input.ids.includes("review-pending") ? ["review-pending"] : [],
+    ),
+    contextManifest: null,
+    nodes: Object.freeze(nodes),
+    failure:
+      input.failure ??
+      Object.freeze({
+        code: "NODE_EXECUTION_FAILED",
+        phase: "execution",
+        message: "failed",
+        retryable: true,
+        issues: Object.freeze([]),
+      }),
+    warnings: Object.freeze([]),
+    cleanupErrors: Object.freeze([]),
+  }) as unknown as WorkflowRunResult;
+  return {
+    root: input.root,
+    runRoot,
+    diagnosticsRoot,
+    store,
+    plan,
+    run,
+    manifest: manifest(),
+    sources: [
+      {
+        nodeId: "router",
+        attempt: 1,
+        runtime: {
+          backend: "codex",
+          modelRole: "main",
+          model: "openai/gpt-test",
+          route: "gateway",
+          cliVersion: "1.2.3",
+        },
+        hostLog: ["router started", "token=super-secret-token"],
+        commands: [
+          command(
+            "bun test",
+            "Authorization: Bearer ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+          ),
+        ],
+        events: [{ type: "completed", status: "success" }],
+        result: {
+          status: "success",
+          finalText: "raw response body",
+          access_token: "super-secret-token",
+        },
+        gateway: [
+          {
+            role: "main",
+            provider: "openai",
+            model: "openai/gpt-test",
+            host: "gateway.local",
+            method: "POST",
+            path: "/v1/responses",
+            status: 200,
+          },
+        ],
+        delegation: delegationEvidence(),
+        resultMcp: [
+          { event: "finalize", operation: "submit", state: "locked" },
+          { event: "resume", operation: "finalize" },
+        ],
+        native: [
+          {
+            type: "event",
+            prompt: "do not keep this prompt",
+            content: "raw model body",
+            status: "ok",
+          },
+        ],
+      },
+      {
+        nodeId: "publish-review",
+        attempt: 1,
+        publication: {
+          status: "published",
+          publicationKey: `sha256:${"3".repeat(64)}`,
+          commitId: HEAD_SHA,
+        },
+      },
+    ],
+  };
+}
+
+function command(command: string, stdoutTail: string): CommandDiagnostic {
+  return Object.freeze({
+    backend: "codex",
+    id: "cmd-1",
+    tool: "shell",
+    command,
+    exitCode: 0,
+    status: "success",
+    completed: true,
+    stdoutTail,
+    stderrTail: "",
+    stdoutBytes: stdoutTail.length,
+    stderrBytes: 0,
+    stdoutTruncated: false,
+    stderrTruncated: false,
+  });
+}
+
+function delegationEvidence(): DelegationEvidence {
+  return Object.freeze({
+    schemaVersion: 1,
+    spawnCalls: Object.freeze([
+      Object.freeze({
+        seq: 1,
+        receiverThreadIds: Object.freeze(["thread-2"]),
+        receiverAgents: Object.freeze(["agent-2"]),
+        status: "completed",
+      }),
+    ]),
+    childCompletions: Object.freeze([
+      Object.freeze({ threadId: "thread-2", status: "completed" }),
+    ]),
+    markers: Object.freeze({ parentMain: true, parentSubagent: true }),
+  });
+}
+
+function buildInput(
+  fixture: Fixture,
+  overrides: Partial<WorkflowDiagnosticsBuildInput> = {},
+): WorkflowDiagnosticsBuildInput {
+  return {
+    diagnosticsRoot: fixture.diagnosticsRoot,
+    artifactBuildId: "build-1",
+    mode: "summary",
+    plan: fixture.plan,
+    run: fixture.run,
+    resultReader: fixture.store,
+    manifest: fixture.manifest,
+    sources: fixture.sources,
+    secrets: ["super-secret-token", "ghp_abcdefghijklmnopqrstuvwxyz0123456789"],
+    clock: { now: () => FIXED_TIME },
+    ...overrides,
+  };
+}
+
+function allFiles(root: string): string[] {
+  const result: string[] = [];
+  for (const name of readdirSync(root, { withFileTypes: true })) {
+    const path = join(root, name.name);
+    if (name.isDirectory()) result.push(...allFiles(path));
+    else result.push(path);
+  }
+  return result.sort();
+}
+
+function readTree(root: string): Record<string, string> {
+  return Object.fromEntries(
+    allFiles(root).map((path) => [
+      relative(root, path).replaceAll("\\", "/"),
+      readFileSync(path, "utf8"),
+    ]),
+  );
+}
+
+const IDS = [
+  "router",
+  "review-tests",
+  "review-failed",
+  "review-cancelled",
+  "judge",
+  "compile-review-report",
+  "publish-review",
+  "review-pending",
+] as const;
+
+async function fixture(): Promise<Fixture> {
+  const root = mkdtempSync(join(tmpdir(), "workflow-diagnostics-"));
+  roots.push(root);
+  return await createRun({ root, ids: IDS });
+}
+
+describe("workflow diagnostics artifacts", () => {
+  test("builds the stable summary artifact matrix and ordered stages", async () => {
+    const f = await fixture();
+    const result = await writeWorkflowDiagnosticsArtifact(buildInput(f));
+    const read = readTree(result.diagnosticDir);
+    const names = Object.keys(read);
+
+    expect(result.mode).toBe("summary");
+    expect(result.artifactNames).toEqual([...result.artifactNames].sort());
+    expect(result.artifactNames).toEqual(
+      expect.arrayContaining([
+        "workflow.json",
+        "stages.json",
+        "summary.md",
+        "nodes/router/meta.json",
+        "nodes/router/result.json",
+        "nodes/router/diagnostics/attempt-1/agent.json",
+        "nodes/router/diagnostics/attempt-1/commands.jsonl",
+        "nodes/router/diagnostics/attempt-1/events.jsonl",
+        "nodes/router/diagnostics/attempt-1/result.json",
+        "nodes/router/diagnostics/attempt-1/gateway.jsonl",
+        "nodes/router/diagnostics/attempt-1/delegation.json",
+        "nodes/router/diagnostics/attempt-1/result-mcp.jsonl",
+        "nodes/review-tests/meta.json",
+        "nodes/review-failed/meta.json",
+        "nodes/review-cancelled/meta.json",
+        "nodes/judge/meta.json",
+        "nodes/judge/diagnostics/attempt-1/agent.json",
+        "nodes/judge/diagnostics/attempt-2/agent.json",
+        "nodes/compile-review-report/meta.json",
+        "nodes/publish-review/meta.json",
+        "nodes/publish-review/diagnostics/attempt-1/publication.json",
+        "nodes/review-pending/meta.json",
+      ]),
+    );
+    expect(names).not.toContain(
+      "nodes/router/diagnostics/attempt-1/native.jsonl",
+    );
+    expect(
+      names.filter((name) => name.startsWith("nodes/review-tests/")),
+    ).toEqual(["nodes/review-tests/meta.json"]);
+    expect(
+      names.some((name) =>
+        name.startsWith("nodes/compile-review-report/diagnostics/"),
+      ),
+    ).toBe(false);
+    const stages = JSON.parse(read["stages.json"]!) as {
+      nodes: Array<{
+        nodeId: string;
+        status: string;
+        currentAttempt: number | null;
+      }>;
+    };
+    expect(stages.nodes.map(({ nodeId }) => nodeId)).toEqual([...IDS]);
+    expect(stages.nodes.map(({ status }) => status)).toEqual([
+      "succeeded",
+      "skipped",
+      "failed",
+      "cancelled",
+      "succeeded",
+      "succeeded",
+      "succeeded",
+      "pending",
+    ]);
+    expect(
+      stages.nodes.find(({ nodeId }) => nodeId === "judge")?.currentAttempt,
+    ).toBe(2);
+    const summary = read["summary.md"]!;
+    expect(summary).toContain("Plan digest: sha256:");
+    expect(summary).toContain("Mode: summary");
+    expect(summary).toContain("Gateway requests: main=1 subagent=0");
+    expect(summary).toContain("Delegation: spawns=1 completions=1");
+    expect(summary).toContain("Result MCP: finalize=1 resume=1");
+    expect(summary).toContain("published key=sha256:");
+    expect(summary).toContain("judge (agent) status=succeeded");
+    expect(summary).toContain("resumes=1");
+    expect(summary).toContain("review-tests (agent) status=skipped");
+    expect(summary).toContain("review-pending (agent) status=pending");
+    expect(summary).toContain("Phase: execution");
+    expect(summary).toContain("Code: NODE_EXECUTION_FAILED");
+    expect(summary).toContain("## Artifacts");
+  });
+
+  test("full mode adds native JSONL while summary mode omits it", async () => {
+    const f = await fixture();
+    const full = await writeWorkflowDiagnosticsArtifact(
+      buildInput(f, { mode: "full", artifactName: "full" }),
+    );
+    const native = readFileSync(
+      join(
+        full.diagnosticDir,
+        "nodes/router/diagnostics/attempt-1/native.jsonl",
+      ),
+      "utf8",
+    );
+    expect(native).toContain('"status":"ok"');
+    expect(native).not.toContain("do not keep this prompt");
+    expect(native).not.toContain("raw model body");
+    expect(full.artifactNames).toContain(
+      "nodes/router/diagnostics/attempt-1/native.jsonl",
+    );
+  });
+
+  test("redacts secrets and removes prompt/body/header fields from every artifact", async () => {
+    const f = await fixture();
+    const result = await writeWorkflowDiagnosticsArtifact(buildInput(f));
+    const files = allFiles(result.diagnosticDir);
+    const forbidden = [
+      "super-secret-token",
+      "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+      "do not keep this prompt",
+      "raw model body",
+      "raw response body",
+      "Authorization: Bearer",
+    ];
+    const offenders = files.filter((path) => {
+      const content = readFileSync(path, "utf8");
+      return forbidden.some((value) => content.includes(value));
+    });
+
+    expect(offenders).toEqual([]);
+    expect(
+      files.some((path) =>
+        readFileSync(path, "utf8").includes("[REDACTED_BODY]"),
+      ),
+    ).toBe(true);
+    expect(result.redactionCount).toBeGreaterThan(0);
+  });
+
+  test("copies oversize outputs as bounded previews and keeps the host digest", async () => {
+    const f = await fixture();
+    const run = structuredClone(f.run);
+    const router = run.nodes.find(({ nodeId }) => nodeId === "router")!;
+    const output = router.outputs.result!;
+    router.outputs = Object.freeze({
+      result: Object.freeze({
+        ...output,
+        bytes: 5 * 1024 * 1024 + 1,
+      }),
+    });
+    const resultReader = {
+      async readResult(nodeId: string) {
+        const real = await f.store.readResult(nodeId);
+        if (nodeId !== "router") return real;
+        return {
+          ...real,
+          meta: router,
+          readOutput: async () => ({ preview: "x".repeat(100_000) }),
+        };
+      },
+    } as unknown as WorkflowDiagnosticsBuildInput["resultReader"];
+    const result = await writeWorkflowDiagnosticsArtifact(
+      buildInput(f, { artifactName: "large-output", run, resultReader }),
+    );
+
+    expect(
+      existsSync(join(result.diagnosticDir, "nodes/router/result.preview.txt")),
+    ).toBe(true);
+    expect(
+      existsSync(join(result.diagnosticDir, "nodes/router/result.json")),
+    ).toBe(false);
+    const stages = JSON.parse(
+      readFileSync(join(result.diagnosticDir, "stages.json"), "utf8"),
+    ) as {
+      nodes: Array<{
+        nodeId: string;
+        outputs: Array<{ digest: string; truncated: boolean }>;
+      }>;
+    };
+    const routerStage = stages.nodes.find(({ nodeId }) => nodeId === "router")!;
+    expect(routerStage.outputs[0]?.truncated).toBe(true);
+    expect(routerStage.outputs[0]?.digest).toBe(output.digest);
+  });
+
+  test("rebuilds byte-identical artifacts with deterministic clock and id", async () => {
+    const f = await fixture();
+    const first = await writeWorkflowDiagnosticsArtifact(buildInput(f));
+    const firstTree = readTree(first.diagnosticDir);
+    const second = await writeWorkflowDiagnosticsArtifact(buildInput(f));
+    const secondTree = readTree(second.diagnosticDir);
+
+    expect(secondTree).toEqual(firstTree);
+    expect(second.artifactNames).toEqual(first.artifactNames);
+    expect(second.totalBytes).toBe(first.totalBytes);
+  });
+
+  test("keeps the previous complete tree and run status when staging fails", async () => {
+    const f = await fixture();
+    await writeWorkflowDiagnosticsArtifact(buildInput(f));
+    const target = join(f.diagnosticsRoot, WORKFLOW_DIAGNOSTICS_ARTIFACT_NAME);
+    const before = readTree(target);
+    const statusBefore = f.run.status;
+    let caught: unknown;
+
+    try {
+      await writeWorkflowDiagnosticsArtifact(
+        buildInput(f, {
+          hooks: {
+            async beforePublish() {
+              throw new Error("injected artifact failure Authorization secret");
+            },
+          },
+        }),
+      );
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toMatchObject({ code: "DIAGNOSTIC_BUILD_FAILED" });
+    expect((caught as Error).message).not.toContain("Authorization");
+    expect(readTree(target)).toEqual(before);
+    expect(f.run.status).toBe(statusBefore);
+  });
+
+  test("best-effort build reports failure without changing the business run", async () => {
+    const f = await fixture();
+    const result = await writeWorkflowDiagnosticsBestEffort(
+      buildInput(f, {
+        hooks: {
+          async beforePublish() {
+            throw new Error("failure");
+          },
+        },
+      }),
+    );
+
+    expect(result.artifact).toBeNull();
+    expect(result.warnings).toContain("DIAGNOSTIC_BUILD_FAILED");
+    expect(
+      existsSync(join(f.diagnosticsRoot, WORKFLOW_DIAGNOSTICS_ARTIFACT_NAME)),
+    ).toBe(false);
+    expect(f.run.status).toBe("failed");
+    expect(f.run.nodes.find(({ nodeId }) => nodeId === "router")?.status).toBe(
+      "succeeded",
+    );
+  });
+
+  test("enforces file/total limits and records malformed native JSONL", async () => {
+    const f = await fixture();
+    const sources = f.sources.map((source) =>
+      source.nodeId === "router"
+        ? {
+            ...source,
+            commands: [command("bun test", "x".repeat(2_000))],
+            native: `{"type":"event"}\nnot-json\n{"type":"event","padding":"${"y".repeat(2_000)}"}\n`,
+          }
+        : source,
+    );
+    const limits = {
+      maxFileBytes: 600,
+      maxTotalBytes: 20_000,
+      maxSummaryBytes: 600,
+      maxNativeBytes: 300,
+      commandTailBytes: 64,
+      outputPreviewBytes: 100,
+    };
+    const result = await writeWorkflowDiagnosticsArtifact(
+      buildInput(f, {
+        mode: "full",
+        artifactName: "limited",
+        sources,
+        limits,
+      }),
+    );
+    const native = readFileSync(
+      join(
+        result.diagnosticDir,
+        "nodes/router/diagnostics/attempt-1/native.jsonl",
+      ),
+      "utf8",
+    );
+    const commands = readFileSync(
+      join(
+        result.diagnosticDir,
+        "nodes/router/diagnostics/attempt-1/commands.jsonl",
+      ),
+      "utf8",
+    );
+
+    expect(native).toContain("TRUNCATED");
+    expect(native).toContain("malformed-native-line");
+    expect(commands).toContain("TRUNCATED");
+    expect(result.totalBytes).toBeLessThanOrEqual(limits.maxTotalBytes);
+    expect(
+      result.warnings.some((warning) => warning.includes("malformed JSONL")),
+    ).toBe(true);
+  });
+
+  test("returns the existing seven-day always-upload contract without uploading", async () => {
+    const f = await fixture();
+    const result = await writeWorkflowDiagnosticsArtifact(buildInput(f));
+
+    expect(result.upload).toEqual({
+      condition: "always()",
+      name: "agent-diagnostics-run-123",
+      path: result.diagnosticDir,
+      ifNoFilesFound: "warn",
+      retentionDays: 7,
+    });
+    expect(result.totalBytes).toBeLessThanOrEqual(
+      WORKFLOW_DIAGNOSTICS_MAX_TOTAL_BYTES,
+    );
+    expect(existsSync(result.manifestPath)).toBe(true);
+    expect(statSync(result.summaryPath).isFile()).toBe(true);
+  });
+
+  test("does not modify the current flow runtime or production routing", () => {
+    const source = readFileSync(
+      join(import.meta.dir, "../src/flows/run-flow.ts"),
+      "utf8",
+    );
+    expect(source).not.toContain("workflow-diagnostics-artifacts");
+  });
+});
