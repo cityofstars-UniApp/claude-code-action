@@ -25,6 +25,15 @@ test("Judge prompt requires exact candidate IDs exactly once", () => {
   expect(prompt).toContain("Never use `sourceCandidateIds`");
 });
 
+test("Judge prompt permits adjudicated rewrites only within the accepted candidate anchor", () => {
+  expect(prompt).toContain(
+    "You may rewrite `title`, `body`, `severity`, `evidence`, and `confidence`",
+  );
+  expect(prompt).toContain(
+    "you may not change the anchor location/category or introduce a finding outside the referenced candidates",
+  );
+});
+
 test("Judge prompt includes a complete compact wrapped JSON example", () => {
   const blocks = [...prompt.matchAll(/```json\n([\s\S]*?)\n```/g)].map(
     (match) => match[1]!,

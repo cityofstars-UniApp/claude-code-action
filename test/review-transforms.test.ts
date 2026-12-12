@@ -14,7 +14,6 @@ import {
   MAX_NORMALIZED_REVIEW_CANDIDATES,
   MAX_REVIEW_CANDIDATES_PER_SPECIALIST,
   NORMALIZED_CANDIDATES_CONTRACT_ID,
-  normalizeReviewTransformText,
   REVIEW_NORMALIZER_HANDLER_ID,
   REVIEW_REPORT_COMPILER_HANDLER_ID,
   type NormalizedCandidatesResult,
@@ -741,6 +740,57 @@ describe("review report compiler", () => {
     expect(canonicalWorkflowPlanJson(output)).toBeString();
   });
 
+  test("accepts Judge field rewrites when an accepted anchor matches a referenced candidate", async () => {
+    const context = transformContext(
+      diffPathsFor([{ role: "correctness", count: 2 }]),
+    );
+    const normalized = normalize(
+      [
+        resolvedCandidate(
+          "correctness",
+          candidatesResult("correctness", findingsFor("correctness", 2)),
+        ),
+      ],
+      context,
+    );
+    const [first, second] = normalized.candidates;
+    const rewritten = {
+      ...acceptedFor(first!, [first!.candidateId, second!.candidateId]),
+      severity: "low" as const,
+      title: "Rewritten publication title",
+      body: "The Judge rewrote the impact and trigger for the same anchor.",
+      evidence: ["src/correctness-1.ts:1", "src/correctness-2.ts:2"],
+      confidence: 0.42,
+    };
+
+    const output = await compileReviewReport(
+      compilerInput(normalized, judgeReport({ accepted: [rewritten] })),
+      context,
+    );
+
+    expect(output.findings).toHaveLength(1);
+    expect(output.findings[0]).toMatchObject({
+      kind: "finding",
+      path: first!.path,
+      line: first!.line,
+    });
+    expect(output.findings[0]!.body).toContain(
+      "low: Rewritten publication title",
+    );
+    expect(output.findings[0]!.body).toContain(
+      "The Judge rewrote the impact and trigger for the same anchor.",
+    );
+    expect(output.findings[0]!.body).toContain(
+      "src/correctness-1.ts:1, src/correctness-2.ts:2",
+    );
+    expect(
+      prReviewReportContract.validateResult(
+        [output.summary, ...output.findings],
+        { diffLineIndex: context.diffLineIndex },
+      ),
+    ).toMatchObject({ ok: true });
+  });
+
   test("rejects unknown, duplicate, invented, and incorrectly ordered Judge fields", async () => {
     const normalized = normalize(
       [
@@ -774,11 +824,25 @@ describe("review report compiler", () => {
         rejected: [rejectedFor(first!)],
       }),
       judgeReport({
-        accepted: [{ ...valid, body: "An invented publication body." }],
+        accepted: [{ ...valid, path: second!.path }],
         rejected: [rejectedFor(second!)],
       }),
       judgeReport({
-        accepted: [{ ...valid, evidence: ["src/invented.ts:999"] }],
+        accepted: [
+          {
+            ...valid,
+            line: second!.line,
+            lineEnd: second!.lineEnd,
+          },
+        ],
+        rejected: [rejectedFor(second!)],
+      }),
+      judgeReport({
+        accepted: [{ ...valid, lineEnd: second!.lineEnd }],
+        rejected: [rejectedFor(second!)],
+      }),
+      judgeReport({
+        accepted: [{ ...valid, category: "tests" }],
         rejected: [rejectedFor(second!)],
       }),
       judgeReport({
@@ -786,6 +850,7 @@ describe("review report compiler", () => {
           acceptedFor(second!, [second!.candidateId, first!.candidateId]),
         ],
       }),
+      judgeReport({ accepted: [valid] }),
     ];
 
     for (const report of invalidReports) {
@@ -845,22 +910,24 @@ describe("review report compiler", () => {
     ).rejects.toMatchObject({ code: "TRANSFORM_LIMIT_EXCEEDED" });
   });
 
-  test("rechecks normalized invariants immediately before compilation", async () => {
+  test("rechecks normalized candidate paths immediately before compilation", async () => {
     const normalized = normalize([
       resolvedCandidate(
         "correctness",
         candidatesResult("correctness", [finding("correctness")]),
       ),
     ]);
-    const candidate = normalized.candidates[0]!;
+    const candidate = {
+      ...normalized.candidates[0]!,
+      path: "src/tampered.ts",
+      candidateId: "",
+    };
+    candidate.candidateId = computeNormalizedCandidateId(candidate);
+    const tampered: NormalizedCandidatesResult = {
+      ...normalized,
+      candidates: [candidate],
+    };
     const report = judgeReport({ accepted: [acceptedFor(candidate)] });
-    const tampered = structuredClone(normalized) as NormalizedCandidatesResult;
-    Object.defineProperty(tampered.candidates[0]!, "body", {
-      value: normalizeReviewTransformText(
-        "A different but normalized candidate body.",
-      ),
-      enumerable: true,
-    });
 
     await expect(
       compileReviewReport(compilerInput(tampered, report), transformContext()),
@@ -932,17 +999,19 @@ describe("review report compiler", () => {
       ),
     ]);
     const candidate = normalized.candidates[0]!;
-    const output = await compileReviewReport(
+    const rewritten = await compileReviewReport(
       compilerInput(
         normalized,
         judgeReport({
           summary: `Final summary ${secret}`,
-          rejected: [rejectedFor(candidate)],
+          accepted: [
+            { ...acceptedFor(candidate), body: `Rewritten ${secret}` },
+          ],
         }),
       ),
       transformContext(),
     );
-    expect(JSON.stringify(output)).not.toContain(secret);
+    expect(JSON.stringify(rewritten)).not.toContain(secret);
 
     let thrown: unknown;
     try {
@@ -951,7 +1020,11 @@ describe("review report compiler", () => {
           normalized,
           judgeReport({
             accepted: [
-              { ...acceptedFor(candidate), body: `Invented ${secret}` },
+              {
+                ...acceptedFor(candidate),
+                path: "src/invented.ts",
+                body: `Invented ${secret}`,
+              },
             ],
           }),
         ),

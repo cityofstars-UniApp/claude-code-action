@@ -583,7 +583,7 @@ export function normalizeReviewCandidates(
   });
 }
 
-function candidateMatchesAccepted(
+function candidateAnchorMatchesAccepted(
   candidate: NormalizedReviewCandidate,
   accepted: ReviewJudgeAccepted,
 ): boolean {
@@ -591,15 +591,7 @@ function candidateMatchesAccepted(
     candidate.path === accepted.path &&
     candidate.line === accepted.line &&
     candidate.lineEnd === accepted.lineEnd &&
-    candidate.severity === accepted.severity &&
-    candidate.role === accepted.category &&
-    candidate.title === accepted.title &&
-    candidate.body === accepted.body &&
-    candidate.confidence === accepted.confidence &&
-    candidate.evidence.length === accepted.evidence.length &&
-    candidate.evidence.every(
-      (evidence, index) => evidence === accepted.evidence[index],
-    )
+    candidate.role === accepted.category
   );
 }
 
@@ -733,12 +725,12 @@ export async function compileReviewReport(
     }
     if (
       !referenced.some((candidate) =>
-        candidateMatchesAccepted(candidate, accepted),
+        candidateAnchorMatchesAccepted(candidate, accepted),
       )
     ) {
       invariant(
         `report.accepted.${index}`,
-        "Accepted fields must copy one referenced candidate without rewriting it.",
+        "Accepted location and category must identify one referenced normalized candidate; only adjudicated fields may be rewritten.",
       );
     }
     acceptedFindings.push(
