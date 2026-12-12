@@ -8,8 +8,8 @@ const root = join(import.meta.dir, "..");
 const configuredBaseRef = process.env.PIN_LIFECYCLE_BASE_REF?.trim();
 const githubBaseRef = process.env.GITHUB_BASE_REF?.trim();
 const finalRuntimePin = "0e699b0530b3892ea3eac2c9058ee648393a58ed";
-const finalCallerPin = "ab3332da663ac7f9c584a32b87936fef53ff662e";
-const bridgeObjectInternalActionPin =
+const finalCallerPin = "58ef293971cb9dfc72174b8296c1deef4cd21e52";
+const runtimePinWithoutJudgeWrapper =
   "2446890604425b151fe1c112f77602dd54af2735";
 const requiredActionWorkflows = [
   ".github/workflows/claude.yml",
@@ -331,6 +331,7 @@ test("direct Action callers and reusable internals use the final runtime pin", (
   expectPinnedCommit(finalRuntimePin, "final runtime pin");
   expectJudgeResultMcpWrapper(finalRuntimePin, "final runtime pin");
   expectPinnedCommit(finalCallerPin, "final caller pin");
+  expectJudgeResultMcpWrapper(finalCallerPin, "final caller pin");
   expect(runtimePin).toMatch(/^[0-9a-f]{40}$/);
   expectPinnedCommit(runtimePin, "runtime pin");
   for (const required of [
@@ -350,13 +351,13 @@ test("direct Action callers and reusable internals use the final runtime pin", (
 
 test("rejects an existing ancestor runtime pin without the Judge Result MCP wrapper", () => {
   expectPinnedCommit(
-    bridgeObjectInternalActionPin,
-    "bridge object internal runtime pin",
+    runtimePinWithoutJudgeWrapper,
+    "legacy runtime pin without Judge wrapper",
   );
   expect(() =>
     expectJudgeResultMcpWrapper(
-      bridgeObjectInternalActionPin,
-      "bridge object internal runtime pin",
+      runtimePinWithoutJudgeWrapper,
+      "legacy runtime pin without Judge wrapper",
     ),
   ).toThrow("`submit_result.item` is exactly");
 });
@@ -436,9 +437,7 @@ test("pinned reusable contract and event-routed caller are compatible", () => {
     issues: "write",
     "pull-requests": "write",
   });
-  expect(new Set(actionPins(targetText))).toEqual(
-    new Set([bridgeObjectInternalActionPin]),
-  );
+  expect(new Set(actionPins(targetText))).toEqual(new Set([finalRuntimePin]));
   expect(new Set(actionPins(read(".github/workflows/agent-run.yml")))).toEqual(
     new Set([finalRuntimePin]),
   );
@@ -483,6 +482,7 @@ test("current documentation and callers contain no stale pin variants", () => {
   const stalePins = [
     "2446890604425b151fe1c112f77602dd54af2735",
     "fe6c59d555943b8ce5d9c822fc356fd9cbf44c78",
+    "ab3332da663ac7f9c584a32b87936fef53ff662e",
     "b70f06a1",
     "cb87d67788bfdca3adb9b3558772abff2b589f1c",
     "ae067eac2d10b0a95116798d9f85f250efa9def4",
