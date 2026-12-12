@@ -1,15 +1,11 @@
-# Minimal direct managed-Agent example.
+# Minimal direct managed-Agent example for an event-routed comment.
 # Copy to .github/workflows/managed-agent.yml after setting the reviewed Action
 # commit and the role model variables and secrets documented in the repository.
 name: Managed Agent
 
 on:
-  workflow_dispatch:
-    inputs:
-      prompt:
-        description: "Task for the managed agent"
-        required: true
-        type: string
+  issue_comment:
+    types: [created]
 
 permissions:
   contents: read
@@ -23,10 +19,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Run managed agent
-        uses: cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc
+        uses: cityofstars-UniApp/claude-code-action@ae067eac2d10b0a95116798d9f85f250efa9def4
         with:
           agent_backend: ${{ vars.AGENT_BACKEND || 'codex' }}
-          prompt: ${{ inputs.prompt }}
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
           codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
