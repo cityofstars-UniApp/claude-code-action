@@ -107,6 +107,12 @@ function expectPinnedCommit(pin: string, label: string): void {
   ).toBe(true);
 }
 
+function expectJudgeResultMcpWrapper(pin: string, label: string): void {
+  expect(git(["show", `${pin}:prompts/review/judge.md`]), label).toContain(
+    "`submit_result.item` is exactly",
+  );
+}
+
 function isYamlPath(value: string): boolean {
   return /\.(?:ya?ml)$/i.test(value);
 }
@@ -323,6 +329,7 @@ test("direct Action callers and reusable internals use the final runtime pin", (
     ".github/workflows/agent-run.yml",
   );
   expectPinnedCommit(finalRuntimePin, "final runtime pin");
+  expectJudgeResultMcpWrapper(finalRuntimePin, "final runtime pin");
   expectPinnedCommit(finalCallerPin, "final caller pin");
   expect(runtimePin).toMatch(/^[0-9a-f]{40}$/);
   expectPinnedCommit(runtimePin, "runtime pin");
@@ -339,6 +346,19 @@ test("direct Action callers and reusable internals use the final runtime pin", (
       git(["cat-file", "-e", `${runtimePin}:${required}`]),
     ).not.toThrow();
   }
+});
+
+test("rejects an existing ancestor runtime pin without the Judge Result MCP wrapper", () => {
+  expectPinnedCommit(
+    bridgeObjectInternalActionPin,
+    "bridge object internal runtime pin",
+  );
+  expect(() =>
+    expectJudgeResultMcpWrapper(
+      bridgeObjectInternalActionPin,
+      "bridge object internal runtime pin",
+    ),
+  ).toThrow("`submit_result.item` is exactly");
 });
 
 test("pinned reusable contract and event-routed caller are compatible", () => {
