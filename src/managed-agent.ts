@@ -279,6 +279,20 @@ const WORKSPACE_TOOLS_BUNFIG =
   "# Host-owned Bun config.\n[install]\noptional = false\n";
 const WORKSPACE_TOOLS_TSCONFIG = "{}\n";
 
+export function workspaceContextPathForMountTargets(
+  targets: Iterable<string>,
+): string | undefined {
+  for (const target of targets) {
+    if (
+      target === CONTEXT_MOUNT_TARGET ||
+      target.startsWith(`${CONTEXT_MOUNT_TARGET}/`)
+    ) {
+      return CONTEXT_MOUNT_TARGET;
+    }
+  }
+  return undefined;
+}
+
 export function workspaceToolsMcpArguments(input: {
   readonly launcherPath: string;
   readonly serverPath: string;
@@ -1795,9 +1809,7 @@ function createManagedBackend(
               : mountedTargets.has("/agent/review")
                 ? "/agent/review"
                 : undefined,
-          contextPath: mountedTargets.has(CONTEXT_MOUNT_TARGET)
-            ? CONTEXT_MOUNT_TARGET
-            : undefined,
+          contextPath: workspaceContextPathForMountTargets(mountedTargets),
           statePath,
           ...(bundledRipgrepPath === undefined
             ? {}

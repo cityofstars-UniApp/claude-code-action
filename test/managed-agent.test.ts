@@ -19,6 +19,7 @@ import {
   MANAGED_AGENT_PINS,
   attachManagedAgentDiagnostics,
   readManagedAgentDiagnostics,
+  workspaceContextPathForMountTargets,
   workspaceToolsMcpArguments,
   runManagedAgent,
 } from "../src/managed-agent";
@@ -608,6 +609,26 @@ describe("managed agent", () => {
       "/runtime/workspace-tools-server.ts",
       "/runtime/workspace-tools-bunfig.toml",
     ]);
+  });
+
+  test("enables contextPath for the context root and any declared child mount", () => {
+    expect(workspaceContextPathForMountTargets([])).toBeUndefined();
+    expect(
+      workspaceContextPathForMountTargets([
+        "/agent/workspace",
+        "/agent/review",
+        "/agent/contextual/value.json",
+      ]),
+    ).toBeUndefined();
+    expect(workspaceContextPathForMountTargets(["/agent/context"])).toBe(
+      "/agent/context",
+    );
+    expect(
+      workspaceContextPathForMountTargets([
+        "/agent/workspace",
+        "/agent/context/nodes/router/selection.json",
+      ]),
+    ).toBe("/agent/context");
   });
 
   test("rejects custom config and agent args from INPUT_* inputs", async () => {
