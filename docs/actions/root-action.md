@@ -62,6 +62,6 @@ The Action exposes normalized `flow_id`, `result_status`, `publication_status`, 
 
 ## Rollout
 
-Deterministic local and Linux checks cover the v2 declarative graphs, Result MCP behavior, scope plans, Context materialization, publication idempotency, diagnostics, and Bubblewrap multi-mount handling. Existing hosted records still describe the pre-cutover runtime and are not acceptance evidence for the v2 live routing path. Validate the cutover on hosted runners before making a hosted-acceptance claim.
+Deterministic local and Linux checks cover the v2 declarative graphs, Result MCP behavior, scope plans, Context materialization, publication idempotency, diagnostics, and Bubblewrap multi-mount handling. Existing hosted records still describe the pre-cutover runtime and are not acceptance evidence for the v2 live routing path. Validate the cutover using the [PENDING Issue #101 acceptance matrix](../guides/hosted-acceptance-issue-101.md) before making a hosted-acceptance claim.
 
 See [Configuration](../guides/configuration.md) and [Security](../security.md).

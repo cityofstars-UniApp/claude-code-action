@@ -1,5 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -126,6 +132,68 @@ test("mounts shared snapshot and context roots into an isolated stage root", () 
     { scope: CONTEXT_MOUNT_SCOPE, target: CONTEXT_MOUNT_TARGET },
     { scope: RESULT_IPC_SCOPE, target: RESULT_IPC_MOUNT_TARGET },
   ]);
+});
+
+test("resolves multiple read-only context file mounts without creating file targets as directories", () => {
+  const { root, taskRoot } = fixture();
+  const snapshotRoot = join(root, "snapshot-files");
+  const contextRoot = join(root, "context-files");
+  const head = join(snapshotRoot, "workspace");
+  const first = join(contextRoot, "nodes", "router", "selection.json");
+  const second = join(contextRoot, "nodes", "normalize", "candidates.json");
+  mkdirSync(head, { recursive: true });
+  mkdirSync(join(first, ".."), { recursive: true });
+  mkdirSync(join(second, ".."), { recursive: true });
+  writeFileSync(first, '{"selected":true}');
+  writeFileSync(second, '{"candidates":[]}');
+
+  const plan = resolveMountPlan({
+    taskRoot,
+    cwdTarget: "/agent/workspace",
+    sharedRoots: [snapshotRoot, contextRoot],
+    mounts: [
+      {
+        scope: "head",
+        source: head,
+        target: "/agent/workspace",
+        readOnly: true,
+      },
+      {
+        scope: CONTEXT_MOUNT_SCOPE,
+        kind: "file",
+        source: first,
+        target: "/agent/context/nodes/router/selection.json",
+        readOnly: true,
+      },
+      {
+        scope: CONTEXT_MOUNT_SCOPE,
+        kind: "file",
+        source: second,
+        target: "/agent/context/nodes/normalize/candidates.json",
+        readOnly: true,
+      },
+      mount(RESULT_IPC_SCOPE, join(taskRoot, "ipc")),
+    ],
+  });
+
+  expect(plan.mounts.map(({ kind, target }) => ({ kind, target }))).toEqual([
+    { kind: "directory", target: "/agent/workspace" },
+    { kind: "file", target: "/agent/context/nodes/router/selection.json" },
+    {
+      kind: "file",
+      target: "/agent/context/nodes/normalize/candidates.json",
+    },
+    { kind: "directory", target: RESULT_IPC_MOUNT_TARGET },
+  ]);
+  const directories = mountTargetDirectories(plan);
+  expect(directories).toContain("/agent/context/nodes/router");
+  expect(directories).toContain("/agent/context/nodes/normalize");
+  expect(directories).not.toContain(
+    "/agent/context/nodes/router/selection.json",
+  );
+  expect(directories).not.toContain(
+    "/agent/context/nodes/normalize/candidates.json",
+  );
 });
 
 test("rejects shared sources outside declared roots and overlapping shared roots", () => {
@@ -351,7 +419,7 @@ test("accepts a worktree with only the fixed read-only IPC mount", () => {
     RESULT_IPC_SCOPE,
   ]);
   expect(plan.mounts.find((entry) => entry.scope === RESULT_IPC_SCOPE)).toEqual(
-    ipc,
+    { ...ipc, kind: "directory" },
   );
 });
 test("accepts only one fixed read-only IPC mount beside head", () => {
@@ -365,7 +433,7 @@ test("accepts only one fixed read-only IPC mount beside head", () => {
   });
 
   expect(plan.mounts.find((entry) => entry.scope === RESULT_IPC_SCOPE)).toEqual(
-    ipc,
+    { ...ipc, kind: "directory" },
   );
   expect(mountTargetDirectories(plan)).toContain(RESULT_IPC_MOUNT_TARGET);
 

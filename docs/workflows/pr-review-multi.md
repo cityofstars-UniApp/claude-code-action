@@ -58,4 +58,4 @@ The managed CLI's per-attempt runtime files are temporary and are removed with a
 
 ## Hosted acceptance
 
-The existing hosted records predate the v2 cutover and do not validate the declarative runtime now selected by this workflow. The final acceptance slice must record new automatic and explicit review run URLs, publication receipts, stale/idempotency behavior, diagnostics/redaction, and backend-specific evidence before making a hosted-acceptance claim.
+The existing hosted records predate the v2 cutover and do not validate the declarative runtime now selected by this workflow. The final acceptance slice must record new automatic and explicit review run URLs, publication receipts, stale/idempotency behavior, diagnostics/redaction, and backend-specific evidence before making a hosted-acceptance claim. The controlled matrix is [PENDING for Issue #101](../guides/hosted-acceptance-issue-101.md).
