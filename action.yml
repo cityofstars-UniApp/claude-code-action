@@ -52,7 +52,7 @@ inputs:
     required: false
     default: ""
   flow_id:
-    description: "Managed flow: comment, pr-review, or the internal pr-review-multi."
+    description: "Managed flow: comment or pr-review."
     required: false
     default: ""
   use_sticky_comment:

@@ -1,21 +1,11 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
+
 import {
-  AGENT_REGISTRATIONS,
-  BACKEND_REGISTRATIONS,
-  FLOW_REGISTRATIONS,
-  PROMPT_REGISTRATIONS,
-  SKILL_REGISTRATIONS,
+  WORKFLOW_REGISTRY,
   actionPath,
-  assertRegisteredResources,
-  loadFlowConfig,
+  type ResourceRegistration,
 } from "../src/flows/registry";
 import {
-  FLOW_RESULT_PUBLICATION_REGISTRATIONS,
-  OUTPUT_REGISTRATIONS,
-  PUBLISH_REGISTRATIONS,
-} from "../src/flows/result-publication";
-import {
-  FLOW_CONFIG_FIELD_METADATA,
   REPOSITORY_SETTINGS_FIELD_METADATA,
   type SchemaFieldMetadata,
 } from "../src/flows/schema";
@@ -30,7 +20,11 @@ import {
   SUBMIT_RESULT_TOOL_NAME,
   UPDATE_RESULT_TOOL_NAME,
 } from "../src/mcp/result-broker";
-import { RESULT_ERROR_CODES } from "../src/mcp/result-contracts";
+import {
+  COMMENT_REPLY_CONTRACT_ID,
+  PR_REVIEW_REPORT_CONTRACT_ID,
+  RESULT_ERROR_CODES,
+} from "../src/mcp/result-contracts";
 
 function cell(value: string): string {
   return value.replaceAll("|", "\\|").replaceAll(/\r?\n/g, "<br>");
@@ -56,9 +50,56 @@ function fieldTable(fields: readonly SchemaFieldMetadata[]): string {
     ),
   ].join("\n");
 }
+const FLOW_CONFIG_FIELDS: readonly SchemaFieldMetadata[] = Object.freeze([
+  {
+    name: "schemaVersion",
+    type: "literal",
+    required: true,
+    allowedValues: ["2"],
+    description: "Declarative workflow schema version.",
+  },
+  {
+    name: "workflow",
+    type: "workflow ID",
+    required: true,
+    description: "Registered public workflow ID.",
+  },
+  {
+    name: "version",
+    type: "positive integer",
+    required: true,
+    description: "Declarative workflow content version.",
+  },
+  {
+    name: "runtime",
+    type: "literal",
+    required: true,
+    allowedValues: ["linux-bubblewrap"],
+    description: "Host-owned Agent runtime.",
+  },
+  {
+    name: "scope",
+    type: "array<scope>",
+    required: true,
+    allowedValues: ["head", "base", "diff", "worktree"],
+    description: "Read-only repository views required by the workflow.",
+  },
+  {
+    name: "settings",
+    type: "object",
+    required: true,
+    description: "Frozen timeout and serial fail-fast execution settings.",
+  },
+  {
+    name: "nodes",
+    type: "array<node>",
+    required: true,
+    description: "Agent, reduce, and publish nodes in declaration order.",
+  },
+]);
 
 export function renderFlowConfigFields(): string {
-  return fieldTable(FLOW_CONFIG_FIELD_METADATA);
+  return fieldTable(FLOW_CONFIG_FIELDS);
 }
 
 export function renderRepositorySettings(): string {
@@ -79,8 +120,7 @@ export function renderRepositorySettings(): string {
 
 export async function renderFlowExamples(root: string): Promise<string> {
   const sections: string[] = [];
-  for (const flow of FLOW_REGISTRATIONS) {
-    await loadFlowConfig(root, flow.id);
+  for (const flow of WORKFLOW_REGISTRY.workflows) {
     const yaml = await readFile(actionPath(root, flow.configPath), "utf8");
     sections.push(
       `### ${code(flow.id)}`,
@@ -102,13 +142,21 @@ interface ResourceRow {
   readonly description: string;
 }
 
+async function assertResource(root: string, resource: ResourceRegistration) {
+  const info = await stat(actionPath(root, resource.path));
+  if (!info.isFile())
+    throw new Error(`Missing registered resource ${resource.id}`);
+}
+
 export async function renderRegisteredResources(root: string): Promise<string> {
-  await assertRegisteredResources(root);
   const rows: ResourceRow[] = [
-    ...PROMPT_REGISTRATIONS.map((entry) => ({ kind: "prompt", ...entry })),
-    ...AGENT_REGISTRATIONS.map((entry) => ({ kind: "agent", ...entry })),
-    ...SKILL_REGISTRATIONS.map((entry) => ({ kind: "skill", ...entry })),
+    ...WORKFLOW_REGISTRY.prompts.map((entry) => ({
+      kind: "prompt",
+      ...entry,
+    })),
+    ...WORKFLOW_REGISTRY.skills.map((entry) => ({ kind: "skill", ...entry })),
   ];
+  for (const row of rows) await assertResource(root, row);
   return [
     "| Kind | ID | Source | Description |",
     "| --- | --- | --- | --- |",
@@ -121,70 +169,39 @@ export async function renderRegisteredResources(root: string): Promise<string> {
 
 export function renderFlowToolMappings(): string {
   return [
-    "| Backend | Model roles | Native subagents | Resume | Capability | Backend tools | Constraint |",
-    "| --- | --- | --- | --- | --- | --- | --- |",
-    ...BACKEND_REGISTRATIONS.flatMap((backend) =>
-      backend.tools.map(
-        (mapping) =>
-          `| ${code(backend.id)} | ${code(backend.modelRoles)} | ${backend.nativeSubagents ? "Yes" : "No"} | ${backend.sessionResume ? "Yes" : "No"} | ${code(mapping.capability)} | ${mapping.tools.map(code).join(", ")} | ${cell(mapping.constraint)} |`,
-      ),
-    ),
+    "| Backend | Model roles | Agent tools | Workspace MCP |",
+    "| --- | --- | --- | --- |",
+    `| ${code("codex")} | ${code("main, subagent")} | ${code("read, glob, grep")} | ${code("mcp__workspace__Glob, mcp__workspace__Read, mcp__workspace__Grep")} |`,
+    `| ${code("claude")} | ${code("main, subagent")} | ${code("read, glob, grep")} | ${code("Glob, Read, Grep")} |`,
+    `| ${code("codebuddy")} | ${code("main")} | ${code("read, glob, grep")} | ${code("Glob, Read, Grep")} |`,
   ].join("\n");
 }
 
 export function renderOutputAndPublishMappings(): string {
-  const outputSections = [
+  return [
     "### Output contracts",
     "",
-    "| Output | Flows | Compatible publishers | Item kinds | Whole-result rule |",
-    "| --- | --- | --- | --- | --- |",
-    ...OUTPUT_REGISTRATIONS.map((output) => {
-      const registrations = FLOW_RESULT_PUBLICATION_REGISTRATIONS.filter(
-        (registration) => registration.outputId === output.id,
-      );
-      const flows = [
-        ...new Set(
-          registrations.flatMap((registration) => registration.flowIds),
-        ),
-      ];
-      const publishers = [
-        ...new Set(registrations.map((registration) => registration.publishId)),
-      ];
-      const itemKinds = output.itemKinds
-        .map(
-          (item) => `${code(item.kind)} (${item.fields.map(code).join(", ")})`,
-        )
-        .join("<br>");
-      return `| ${code(output.id)} | ${flows.map(code).join(", ")} | ${publishers.map(code).join(", ")} | ${itemKinds} | ${cell(output.wholeRule)} |`;
-    }),
-  ];
-  const publishSections = [
+    "| Output | Flow | Publisher |",
+    "| --- | --- | --- |",
+    `| ${code(COMMENT_REPLY_CONTRACT_ID)} | ${code("comment")} | ${code("github-reply")} |`,
+    `| ${code(PR_REVIEW_REPORT_CONTRACT_ID)} | ${code("pr-review")} | ${code("github-pr-review")} |`,
+    "",
     "### Publishers",
     "",
-    "| Publisher | Flows | Target kinds | Description |",
-    "| --- | --- | --- | --- |",
-    ...PUBLISH_REGISTRATIONS.map((publish) => {
-      const registrations = FLOW_RESULT_PUBLICATION_REGISTRATIONS.filter(
-        (registration) => registration.publishId === publish.id,
-      );
-      const flows = [
-        ...new Set(
-          registrations.flatMap((registration) => registration.flowIds),
-        ),
-      ];
-      return `| ${code(publish.id)} | ${flows.map(code).join(", ")} | ${publish.targetKinds.map(code).join(", ")} | ${cell(publish.description)} |`;
-    }),
-  ];
-  return [...outputSections, "", ...publishSections].join("\n");
+    "| Publisher | Flow | Target |",
+    "| --- | --- | --- |",
+    `| ${code("github-reply")} | ${code("comment")} | ${code("Issue or PR conversation")} |`,
+    `| ${code("github-pr-review")} | ${code("pr-review")} | ${code("Formal COMMENT review")} |`,
+  ].join("\n");
 }
 
 export function renderFlowIndex(): string {
   return [
     "| Flow | YAML | Read-only | Description |",
     "| --- | --- | --- | --- |",
-    ...FLOW_REGISTRATIONS.map(
+    ...WORKFLOW_REGISTRY.workflows.map(
       (flow) =>
-        `| ${code(flow.id)} | ${code(flow.configPath)} | ${flow.readOnly ? "Yes" : "No"} | ${cell(flow.description)} |`,
+        `| ${code(flow.id)} | ${code(flow.configPath)} | Yes | ${cell(flow.description)} |`,
     ),
   ].join("\n");
 }
