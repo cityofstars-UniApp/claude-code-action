@@ -112,7 +112,7 @@ function compileState(
   const registry = options.registry ?? WORKFLOW_REGISTRY;
   validateWorkflowRegistry(registry);
 
-  const workflows = new Set(registry.workflows.map(({ id }) => id));
+  const workflows = new Set<string>(registry.workflows.map(({ id }) => id));
   if (!workflows.has(workflow.workflow)) {
     fail(
       "WF_UNKNOWN_WORKFLOW",

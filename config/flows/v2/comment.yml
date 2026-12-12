@@ -1,0 +1,43 @@
+schemaVersion: 2
+workflow: comment
+version: 1
+runtime: linux-bubblewrap
+scope:
+  - head
+settings:
+  totalTimeoutSeconds: 3600
+  execution:
+    mode: serial-topological
+    order: declaration
+  failFast: true
+nodes:
+  - meta:
+      id: comment-agent
+      type: agent
+      outputs:
+        reply:
+          contract: comment-reply@1
+          canonical: true
+      timeoutSeconds: 1800
+    agent:
+      agentName: comment
+      prompt: comment-reply
+      modelRole: main
+      context:
+        scopes:
+          - head
+      tools:
+        - read
+        - glob
+        - grep
+  - meta:
+      id: publish-reply
+      type: publish
+      outputs:
+        publication:
+          contract: publication-result@1
+          canonical: true
+      timeoutSeconds: 120
+    publish:
+      handler: github-reply
+      input: results.comment-agent.reply
