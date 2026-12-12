@@ -2,7 +2,7 @@
 
 `comment` and `pr-review` are the only versioned host-owned flow configurations. A GitHub workflow selects one flow ID and trigger, while the selected YAML declares its deterministic node graph, scope, prompts, skills, named outputs, transforms, and publisher. Repository settings provide one run-level backend/model route, deadline, and diagnostic level.
 
-`pr-review` is the v2 multi-node graph: Router, zero or more selected specialists, deterministic Normalizer, Judge, report compiler, and one publisher share one immutable snapshot while each active node attempt receives an isolated Result MCP environment. The checked-in workflow file `pr-review-multi.yml` invokes `flow_id: pr-review`; its external Action/reusable pins remain on the reviewed ancestor until the Slice 11 pin uplift activates this cutover.
+`pr-review` is the v2 multi-node graph: Router, zero or more selected specialists, deterministic Normalizer, Judge, report compiler, and one publisher share one immutable snapshot while each active node attempt receives an isolated Result MCP environment. The checked-in workflow file `pr-review-multi.yml` invokes `flow_id: pr-review`. Slice 11 pins every internal Action, reusable workflow, and caller example to the reviewed cutover commit `ae067eac2d10b0a95116798d9f85f250efa9def4`; mixed runtime pins are rejected by the pin-lifecycle tests.
 
 The tables and examples below are generated from the runtime Zod schemas, field metadata, registration catalog, checked-in flow YAML, and repository-input constructor. Run `bun run docs:generate` after changing any of those sources.
 

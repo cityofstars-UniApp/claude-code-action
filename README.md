@@ -1,12 +1,12 @@
 # Claude Code Action fork
 
-Run managed Claude, Codex, or CodeBuddy on GitHub-hosted runners. The repository defaults to Codex for ordinary Issue comments, PR mentions, automatic PR review, and reusable prompt tasks; there is no direct-provider Action path.
+Run managed Claude, Codex, or CodeBuddy on GitHub-hosted runners. The repository defaults to Codex for ordinary Issue comments, PR mentions, automatic PR review, and event-routed reusable tasks; there is no direct-provider Action path.
 
 Agent execution is restricted to `Cityofstarso-O` (GitHub actor ID `147187107`). A workflow rerun must also be initiated by the same actor. Other users, collaborators, bots, and GitHub Apps are skipped before Runner allocation and model execution. For an owner-triggered mention on a fork PR, a read-only `fork-check` preflight may start to inspect the PR, but the sensitive Agent runner and model execution are skipped. Pull requests remain enabled with a collaborator-only creation policy.
 
 - **Ask on a focused Issue.** Describe the expected behavior, question, or suggested change and comment with `@agent`. The read-only `comment` flow inspects a head snapshot and posts one validated reply. It does not create or push a task branch; a writable Issue path would require a separately designed flow. [Usage](docs/guides/usage.md#repository-workflows)
 - **Review a PR.** Mention `@agent` on a same-repository PR or use automatic review. The declarative `comment` flow answers from a read-only head snapshot, while `pr-review` uses head and diff with validated inline findings. The host owns result validation and publication. No branch is pushed. [Declarative flows](flows/README.md)
-- **Run a reusable task.** Call the pinned workflow with a prompt and an optional backend choice. Managed runs use a read-only snapshot and report results through the job summary and workflow outputs. [Caller example](examples/agent-run.yml) · [Workflow inputs](docs/workflows/agent-run.md#inputs)
+- **Run a reusable task.** Trigger the pinned caller from a supported Issue/PR event and choose an optional backend. Flow, target, and prompt are derived by the Host from that event. [Caller example](examples/agent-run.yml) · [Workflow inputs](docs/workflows/agent-run.md#inputs)
 - **Develop locally.** Use one Git worktree and branch per change, then push the branch when it is ready for a PR. [Contributing](CONTRIBUTING.md)
 
 Configure provider/model role variables and matching secrets. Deterministic local and Linux checks cover the v2 `comment` and `pr-review` graphs, Result MCP, publication reconciliation, diagnostics, and filesystem isolation. Existing hosted records predate the cutover; new hosted acceptance is deferred to the final acceptance slice. [Configuration checklist](docs/guides/configuration.md#what-to-configure) · [Verification status](docs/README.md#verification-status)
