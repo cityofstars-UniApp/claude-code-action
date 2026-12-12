@@ -33,7 +33,7 @@ There is no gateway enable/disable variable. The host derives the route from the
 
 ## What to configure
 
-For the declarative `comment` and `pr-review` flows, set `AGENT_BACKEND`, the selected backend's model roles, `AGENT_TIMEOUT_SECONDS`, and `AGENT_DIAGNOSTIC_MODE` when overriding their defaults. The reusable workflow uses the same backend and role settings.
+For the declarative `comment` and `pr-review` flows, set `AGENT_BACKEND`, the selected backend's model roles, `AGENT_TIMEOUT_SECONDS`, and `AGENT_DIAGNOSTIC_MODE` when overriding their defaults. The event-routed reusable workflow uses the same backend and role settings.
 
 | Backend               | Repository variables                                                                         | Repository secrets                               |
 | --------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------ |
@@ -75,7 +75,7 @@ Run `bun run vars:configure` from the repository root after authenticating GitHu
 
 The bundled workflows read repository variables directly. The checked-in reusable caller maps its variables into `workflow_call` inputs. Regenerate the reference below with `bun run docs:generate` and check freshness with `bun run docs:check`.
 
-`AGENT_BACKEND` selects the backend and defaults to `codex`. For the reusable workflow, an explicit `agent_backend` input wins, then the calling repository's `AGENT_BACKEND`, then `codex`. The caller template remains pinned to the workflow revision it names. Upgrade the caller pin before relying on input names introduced by a newer workflow revision.
+`AGENT_BACKEND` selects the backend and defaults to `codex`. For the reusable workflow, an explicit `agent_backend` input wins, then the calling repository's `AGENT_BACKEND`, then `codex`. The event-routed bridge is available at its merge revision; the checked-in caller template remains on its last valid legacy pair until the immediate post-bridge pin uplift. Upgrade the caller pin before relying on input names introduced by a newer workflow revision.
 
 <!-- BEGIN GENERATED: github-variables -->
 

@@ -18,35 +18,46 @@
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
-| Job                      | Runner                  | Needs | Declared permissions                          | Condition / reusable call                                                       |
-| ------------------------ | ----------------------- | ----- | --------------------------------------------- | ------------------------------------------------------------------------------- |
-| `agent-run`<br>Agent run | `ubuntu-24.04-firewall` | —     | `contents`: `read`<br>`pull-requests`: `read` | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor` |
+| Job                                   | Runner                  | Needs | Declared permissions                                                | Condition / reusable call                                                                                                                                                                                                                       |
+| ------------------------------------- | ----------------------- | ----- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agent-run`<br>Event-routed Agent run | `ubuntu-24.04-firewall` | —     | `contents`: `read`<br>`issues`: `write`<br>`pull-requests`: `write` | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && ( (github.event_name == 'pull_request' && github.event.action == 'opened') \|\| (github.event_name == 'issue_comment' && github.event.action == 'created') )` |
 
 **Action calls**
 
-| Job / step                                             | Action reference                                                                 | Declared condition                                     |
-| ------------------------------------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `agent-run` / Checkout the calling repository          | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                      |
-| `agent-run` / `claude`<br>Run the Claude backend       | `cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc` | `steps.select.outputs.backend == 'claude'`             |
-| `agent-run` / `codex`<br>Run the Codex backend         | `cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc` | `steps.select.outputs.backend == 'codex'`              |
-| `agent-run` / `codebuddy`<br>Run the CodeBuddy backend | `cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc` | `steps.select.outputs.backend == 'codebuddy'`          |
-| `agent-run` / Upload agent diagnostics                 | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}` |
+| Job / step                                             | Action reference                                                                 | Declared condition                                                                          |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `agent-run` / Checkout the calling repository          | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                                                           |
+| `agent-run` / `claude`<br>Run the Claude backend       | `cityofstars-UniApp/claude-code-action@dce5d1017eae75c72d10b36ab8cea3203a0f1e02` | `steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'claude'`             |
+| `agent-run` / `codex`<br>Run the Codex backend         | `cityofstars-UniApp/claude-code-action@dce5d1017eae75c72d10b36ab8cea3203a0f1e02` | `steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'codex'`              |
+| `agent-run` / `codebuddy`<br>Run the CodeBuddy backend | `cityofstars-UniApp/claude-code-action@dce5d1017eae75c72d10b36ab8cea3203a0f1e02` | `steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'codebuddy'`          |
+| `agent-run` / Upload agent diagnostics                 | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.route.outputs.run == 'true' && steps.select.outcome == 'success' }}` |
 
 <!-- END GENERATED: workflow-jobs -->
 
-The caller owns the event that reaches `workflow_call`, but the job only continues for GitHub actor ID `147187107` (`Cityofstarso-O`) when the triggering actor matches the initial actor. Other users, bots, GitHub Apps, reruns by another actor, and associated PRs with a fork head stop before checkout. The job remains read-only and runs on `ubuntu-24.04-firewall`. The calling repository supplies the enforced egress policy. [Security](../security.md#access-control)
+The caller owns the event that reaches `workflow_call`, but the job only continues for GitHub actor ID `147187107` (`Cityofstarso-O`) when the triggering actor matches the initial actor. Other users, bots, GitHub Apps, reruns by another actor, and associated PRs with a fork head stop before checkout. Supported routed events are `pull_request.opened`, which selects `pr-review`, and `issue_comment.created` whose first non-whitespace token is `@agent`, which selects `comment` or, for `@agent review-pr` on a PR, `pr-review`. Review bodies, inline review comments, edited comments, and non-leading mentions do not route.
+
+The event job declares `contents: read`, `issues: write`, and `pull-requests: write` so it can publish the host-validated comment or formal PR review selected by the event. The caller must grant the same or broader permissions; a reusable workflow cannot elevate them. The job runs on `ubuntu-24.04-firewall`, and the calling repository supplies the enforced egress policy. [Security](../security.md#access-control)
 
 ## Execution flow
 
-1. Require a nonempty caller-provided `prompt` for the legacy reusable interface.
-2. Choose an explicit `agent_backend` unless it is empty or `repository-default`. Resolve the repository default from `vars.AGENT_BACKEND`, then `repository_default_backend`, then `codex`. A selected backend must be `claude`, `codex`, or `codebuddy`.
-3. Read only the selected backend's model settings. Codex and Claude require both main and subagent provider/model roles.
-4. Check out the calling repository at depth 1 with credential persistence disabled.
-5. Run the selected literal backend step from a read-only snapshot. All three Action steps pin the same full commit.
+1. Derive `comment` or `pr-review` from the caller's GitHub event. When `flow_id` is supplied, require it to match that derived flow.
+2. Require a nonempty `publication_concurrency_key` only for `pr-review`; ordinary comments do not need the key.
+3. Choose an explicit `agent_backend` unless it is empty or `repository-default`. Resolve the repository default from `vars.AGENT_BACKEND`, then `repository_default_backend`, then `codex`. A selected backend must be `claude`, `codex`, or `codebuddy`.
+4. Read only the selected backend's model settings. Codex and Claude require both main and subagent provider/model roles.
+5. Check out the calling repository at depth 1 with credential persistence disabled.
+6. Run the selected literal backend step from a read-only snapshot. All three Action steps pin the same reviewed v2 runtime and receive the event-derived `flow_id` plus the caller-owned publication key.
 
-Reusable v2 activation is intentionally deferred until a post-PR #112 pin-uplift PR can update the reusable workflow, its internal Action steps, and the caller pin together. Until then, `examples/agent-run.yml` remains on the last valid legacy pair and is not evidence that the reusable path uses the v2 `comment`/`pr-review` graphs.
+The reusable v2 bridge is supported at the bridge merge. Its internal Action steps pin `dce5d1017eae75c72d10b36ab8cea3203a0f1e02`. The current `examples/agent-run.yml` remains on the last valid legacy pair until the immediate post-merge pin-uplift change can point both that caller and `.github/workflows/agent-reusable-acceptance.yml` at the bridge merge SHA together.
 
-This reusable task contract is not a PR review entry point. It does not expose the removed `managed_pr`/`managed_pr_context` inputs, the workspace tools server, or snapshot budget controls; current declarative context is selected by the Issue/PR and automatic-review `flow_id` configurations.
+The optional `prompt` input remains in the `workflow_call` interface only for legacy compatibility. Event-routed v2 runs derive the target and prompt from the GitHub event and do not forward a caller prompt override.
+
+The reusable contract does not expose `managed_pr` or `managed_pr_context`; both inputs have been removed. It also does not expose arbitrary workflow YAML, custom MCP/settings/schema paths, or snapshot budget controls. Current declarative context is selected by the Issue/PR event and the registered `comment` or `pr-review` flow.
+
+## Publication concurrency
+
+For `pr-review`, the caller must derive one stable `publication_concurrency_key` from the repository, PR number, trigger identity, and exact head SHA, then use that value both as the caller job's `concurrency.group` and as the reusable input. The job must set `cancel-in-progress: false`. The key is not required for the `comment` flow.
+
+GitHub Actions does not expose whether the caller actually configured that concurrency group. The runtime therefore treats the reviewed workflow plus the matching host-provided key as the concurrency contract and fails closed when the key is absent or mismatched.
 
 The host derives direct or gateway routing from the model catalog and role credentials. A same-provider pair with a shared effective key uses the provider directly when the provider requires no custom per-request header. Different providers, different same-provider keys, or session-header providers use the loopback gateway. CodeBuddy remains native and single-model.
 
@@ -61,7 +72,9 @@ Generated from `on.workflow_call`.
 | Input                            | Type     | Required | Default                | Description                                                                                                     |
 | -------------------------------- | -------- | -------- | ---------------------- | --------------------------------------------------------------------------------------------------------------- |
 | `agent_backend`                  | `string` | No       | `"repository-default"` | Backend for this run: 'repository-default', 'claude', 'codex' or 'codebuddy'. Empty means 'repository-default'. |
-| `prompt`                         | `string` | Yes      | —                      | Task text for the agent. It travels as an input, never as shell text.                                           |
+| `prompt`                         | `string` | No       | `""`                   | Legacy interface compatibility only; event-routed runs derive their prompt from the GitHub event.               |
+| `flow_id`                        | `string` | No       | `""`                   | Optional requested flow. When supplied, it must match the flow derived from the GitHub event.                   |
+| `publication_concurrency_key`    | `string` | No       | `""`                   | Host-derived key required for PR review publication; the caller job must use the same concurrency group.        |
 | `repository_default_backend`     | `string` | No       | `""`                   | The calling repository's default backend, normally its AGENT_BACKEND variable. Empty means 'codex'.             |
 | `timeout_seconds`                | `string` | No       | `""`                   | Run deadline in seconds for the backend contract. Empty keeps the action's timing.                              |
 | `claude_main_model`              | `string` | No       | `""`                   | Provider/model reference for the Claude main agent, for example allin-ai/model-id.                              |
@@ -112,6 +125,6 @@ When the host starts a gateway, provider keys remain in the host process. The CL
 
 ## Results and caller pin
 
-The workflow returns scalar backend and run status outputs. Managed tasks publish a step summary and leave the caller repository and Issue comments untouched. The generated `branch_name` output remains for root Action compatibility; a reusable read-only task does not create a branch.
+The workflow returns scalar backend and run status outputs. A routed `comment` run publishes one host-validated reply to the originating Issue or PR conversation. A routed `pr-review` run publishes one idempotent formal `COMMENT` review for the current head. The generated `branch_name` output remains for root Action compatibility; the current reusable flows do not create a branch.
 
-The caller template currently pins the reviewed legacy reusable workflow commit `cb87d67788bfdca3adb9b3558772abff2b589f1c`; that pinned workflow imports Action runtime `72b9760b632243a805129a132894abf62246d1dc`. This pair is intentionally retained until the post-PR #112 pin-uplift PR updates the reusable workflow, its internal Action steps, and the caller together. The generated Action-call table below likewise describes that pinned legacy object. [Verification status](../README.md#verification-status)
+`examples/agent-run.yml` and the manual acceptance caller currently pin the last reviewed legacy reusable workflow at `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@cb87d67788bfdca3adb9b3558772abff2b589f1c`; that pinned workflow imports `cityofstars-UniApp/claude-code-action@72b9760b632243a805129a132894abf62246d1dc`. Both callers are intentionally retained on that valid pair until the immediate post-bridge pin-uplift changes them together to the bridge merge SHA. The current reusable workflow itself already pins `cityofstars-UniApp/claude-code-action@dce5d1017eae75c72d10b36ab8cea3203a0f1e02`. [Verification status](../README.md#verification-status)
