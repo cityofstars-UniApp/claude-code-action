@@ -495,9 +495,13 @@ export type WorkflowPathType =
   | "object"
   | "unknown";
 
+export const WORKFLOW_V2_IDS = ["comment", "pr-review"] as const;
+export type WorkflowV2Id = (typeof WORKFLOW_V2_IDS)[number];
+
 export interface WorkflowRegistration {
-  readonly id: string;
+  readonly id: WorkflowV2Id;
   readonly description: string;
+  readonly configPath: string;
 }
 
 export interface WorkflowPromptRegistration extends ResourceRegistration {}
@@ -606,11 +610,13 @@ export const WORKFLOW_REGISTRY: WorkflowRegistry = Object.freeze({
       id: "comment",
       description:
         "Answers one entity comment with a validated conversation reply.",
+      configPath: "config/flows/v2/comment.yml",
     },
     {
       id: "pr-review",
       description:
         "Runs the declarative Router, specialists, Judge and publication graph.",
+      configPath: "config/flows/v2/pr-review.yml",
     },
   ]),
   prompts: workflowEntries<WorkflowPromptRegistration>([
@@ -881,6 +887,25 @@ export function validateWorkflowRegistry(
   assertUniqueWorkflowIds("backend", registry.backends);
   assertUniqueWorkflowIds("handler", registry.handlers);
   assertUniqueWorkflowIds("publisher", registry.publishers);
+
+  for (const workflow of registry.workflows) {
+    if (
+      !/^config\/flows\/[^/]+(?:\/[^/]+)*\.ya?ml$/i.test(workflow.configPath)
+    ) {
+      throw new FlowRegistryError(
+        `Workflow ${workflow.id} must use a relative config/flows YAML path`,
+      );
+    }
+    if (
+      workflow.configPath.includes("..") ||
+      workflow.configPath.includes("\\") ||
+      workflow.configPath.startsWith("/")
+    ) {
+      throw new FlowRegistryError(
+        `Workflow ${workflow.id} has an unsafe config path`,
+      );
+    }
+  }
 
   const contractIds = new Set(registry.contracts.map(({ id }) => id));
   for (const handler of registry.handlers) {
