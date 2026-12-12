@@ -89,37 +89,55 @@ Do not inflate severity. If the impact depends on a specific environment or inpu
 
 ## Output
 
-Return JSON only:
+Make exactly one successful `submit_result` call, then stop. Do not resubmit after a successful call.
+
+The Result MCP wire value `submit_result.item` is exactly:
+
+```json
+{"kind":"report","report":<the full report>}
+```
+
+Do not submit the raw report object as `item`. The `kind: "report"` wrapper is required.
+
+Every normalized `candidateId` in `/agent/context/nodes/normalize-candidates/candidates.json` must be adjudicated exactly once. Use the exact `candidateId` value in either `accepted[].candidateIds` or `rejected[].candidateId`. Never use `sourceCandidateIds`, derive a new ID, or copy an ID from another candidate.
+
+Submit this complete wrapped wire value:
 
 ```json
 {
-  "version": 1,
-  "summary": "Short final review summary.",
-  "accepted": [
-    {
-      "candidateIds": ["correctness:1", "compatibility:2"],
-      "path": "src/example.ts",
-      "line": 42,
-      "lineEnd": 44,
-      "severity": "high",
-      "category": "correctness",
-      "title": "Imperative title under 80 characters",
-      "body": "Concrete problem, impact, triggering scenario, and evidence.",
-      "evidence": ["src/example.ts:42", "src/caller.ts:17"],
-      "confidence": 0.88
+  "requestId": "judge-report-1",
+  "item": {
+    "kind": "report",
+    "report": {
+      "version": 1,
+      "summary": "Short final review summary.",
+      "accepted": [
+        {
+          "candidateIds": ["candidate-1"],
+          "path": "src/example.ts",
+          "line": 42,
+          "lineEnd": 42,
+          "severity": "high",
+          "category": "correctness",
+          "title": "Imperative title under 80 characters",
+          "body": "Concrete problem, impact, triggering scenario, and evidence.",
+          "evidence": ["src/example.ts:42"],
+          "confidence": 0.88
+        }
+      ],
+      "rejected": [
+        {
+          "candidateId": "candidate-2",
+          "reason": "low_impact",
+          "detail": "The finding does not require author action."
+        }
+      ],
+      "coverage": {
+        "degraded": false,
+        "missingRoles": [],
+        "notes": ""
+      }
     }
-  ],
-  "rejected": [
-    {
-      "candidateId": "tests:3",
-      "reason": "low_impact",
-      "detail": "The test gap does not cover changed runtime behavior."
-    }
-  ],
-  "coverage": {
-    "degraded": false,
-    "missingRoles": [],
-    "notes": ""
   }
 }
 ```
