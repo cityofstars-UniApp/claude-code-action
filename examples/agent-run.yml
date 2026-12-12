@@ -5,9 +5,11 @@
 # prompt from the caller's GitHub event. A caller-supplied flow_id is optional,
 # but when present it must match that derived flow.
 #
-# This caller pins the final reviewed reusable workflow object. Its internal
-# Action steps pin `2446890604425b151fe1c112f77602dd54af2735`; this caller must
-# never point a root Action at its own merge SHA.
+# This caller remains on accepted immutable bridge
+# `ab3332da663ac7f9c584a32b87936fef53ff662e`. The direct/internal Action runtime
+# is uplifted separately; an immediate follow-up PR moves this caller pin to the
+# uplift PR's rebase merge SHA. Do not self-pin to an in-branch commit because a
+# rebase merge does not preserve that commit in the base branch ancestry.
 #
 # Repository variables:
 #   AGENT_BACKEND              default backend: claude, codex or codebuddy (empty means codex)
