@@ -74,6 +74,8 @@ type AutomationEventName = (typeof AUTOMATION_EVENT_NAMES)[number];
 // Common fields shared by all context types
 type BaseContext = {
   runId: string;
+  /** Raw GitHub event name before normalized parser aliases. */
+  sourceEventName?: string;
   eventAction?: string;
   repository: {
     owner: string;
@@ -159,6 +161,7 @@ export function parseGitHubContext(
 
   const commonFields = {
     runId: env.GITHUB_RUN_ID!,
+    sourceEventName: eventName,
     eventAction: eventPayload.action,
     repository: {
       owner: repo.owner,

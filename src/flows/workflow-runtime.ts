@@ -115,7 +115,7 @@ export interface WorkflowAgentEnvironmentRequest {
 
 export interface WorkflowAgentEnvironmentPreparation {
   readonly environment: NodeExecutionContextPlan;
-  readonly contextManifest: WorkflowContextManifestReference;
+  readonly contextManifest: WorkflowContextManifestReference | null;
 }
 
 /** Host-owned factory. If preparation rejects, it must clean any resources it created. */
@@ -138,7 +138,7 @@ export interface WorkflowAgentResultResolverInput {
 
 export type WorkflowAgentResultResolver = (
   input: WorkflowAgentResultResolverInput,
-) => WorkflowAgentResultBinding;
+) => WorkflowAgentResultBinding | Promise<WorkflowAgentResultBinding>;
 
 export interface WorkflowAgentExecutionRequest {
   readonly plan: WorkflowPlan;
@@ -246,6 +246,8 @@ export interface WorkflowRuntimeOptions {
   ) => Promise<void>;
   readonly environmentSourceRoots?: readonly string[];
   readonly runtimeHooks?: WorkflowRuntimeHooks;
+  /** Repository timeout override, always clamped by the registered workflow cap. */
+  readonly workflowTimeoutSeconds?: number;
 }
 
 export interface WorkflowRunResult {
@@ -407,23 +409,27 @@ function normalizeError(
   );
 }
 
-function remainingWorkflowMilliseconds(
-  plan: WorkflowPlan,
-  startedAt: number,
-): number {
-  const seconds = Math.min(
-    plan.limits.workflowTimeoutSeconds,
-    WORKFLOW_RUNTIME_MAX_SECONDS.workflow,
-  );
-  if (!Number.isSafeInteger(seconds) || seconds <= 0) return 0;
-  return startedAt + seconds * 1_000;
-}
-
 export function computeWorkflowDeadline(
   plan: WorkflowPlan,
   startedAt: number,
+  overrideSeconds?: number,
 ): number {
-  return remainingWorkflowMilliseconds(plan, startedAt);
+  if (
+    overrideSeconds !== undefined &&
+    (!Number.isSafeInteger(overrideSeconds) || overrideSeconds <= 0)
+  ) {
+    throw new WorkflowRuntimeError(
+      "RUNTIME_DEADLINE_INVALID",
+      "host",
+      "The workflow timeout override is invalid.",
+    );
+  }
+  const seconds = Math.min(
+    plan.limits.workflowTimeoutSeconds,
+    WORKFLOW_RUNTIME_MAX_SECONDS.workflow,
+    overrideSeconds ?? plan.limits.workflowTimeoutSeconds,
+  );
+  return startedAt + seconds * 1_000;
 }
 
 export function computeAttemptDeadline(
@@ -1061,7 +1067,11 @@ class RuntimeExecution {
     this.#currentPlan = plan;
     const startedAt = this.#clock.now();
     const startedAtIso = this.#clock.nowIso();
-    this.#workflowDeadlineAt = computeWorkflowDeadline(plan, startedAt);
+    this.#workflowDeadlineAt = computeWorkflowDeadline(
+      plan,
+      startedAt,
+      this.#options.workflowTimeoutSeconds,
+    );
     await this.createPendingNodes(plan);
     let failure: NodeErrorRecord | null = null;
     let cancelled = false;
@@ -1561,7 +1571,7 @@ class RuntimeExecution {
         ),
       );
     }
-    const resultBinding = resolver({
+    const resultBinding = await resolver({
       plan: this.#currentPlan!,
       node,
       outputName: canonical.name,
@@ -1870,20 +1880,28 @@ class RuntimeExecution {
       environmentFailure("The Agent mounts are not canonical JSON.");
     }
     const mountedTargets = new Set<string>();
+    const resultFileTargets = new Set(
+      environment.context.resultFiles.map(({ target }) => target),
+    );
     for (const mount of environment.context.mounts) {
       if (!mount.readOnly) {
         environmentFailure("An injected Agent mount must be read-only.");
       }
-      const expectedTarget =
+      const fixedDirectoryTarget =
         mount.kind === "directory" &&
         (mount.scope === "head" ||
           mount.scope === "base" ||
           mount.scope === "diff")
           ? WORKFLOW_CONTEXT_TARGETS[mount.scope]
           : undefined;
+      const resultFileTarget =
+        mount.kind === "file" &&
+        mount.scope === "context" &&
+        resultFileTargets.has(mount.target);
       if (
-        expectedTarget === undefined ||
-        mount.target !== expectedTarget ||
+        (fixedDirectoryTarget === undefined && !resultFileTarget) ||
+        (fixedDirectoryTarget !== undefined &&
+          mount.target !== fixedDirectoryTarget) ||
         mountedTargets.has(mount.target)
       ) {
         environmentFailure("An injected Agent mount target is invalid.");
@@ -1907,7 +1925,7 @@ class RuntimeExecution {
         targetSegments[1] === ".." ||
         !targetSegments[1]?.endsWith(".json") ||
         targetSegments[1] === "meta.json" ||
-        mountedTargets.has(file.target)
+        !mountedTargets.has(file.target)
       ) {
         environmentFailure("An injected result mount target is invalid.");
       }
@@ -1948,8 +1966,9 @@ class RuntimeExecution {
     this.#seenResultSockets.add(environment.resultSocket);
   }
   private acceptContextManifest(
-    manifest: WorkflowContextManifestReference,
+    manifest: WorkflowContextManifestReference | null,
   ): void {
+    if (manifest === null) return;
     if (
       !isAbsolute(manifest.manifestPath) ||
       !/^sha256:[a-f0-9]{64}$/.test(manifest.manifestDigest) ||
