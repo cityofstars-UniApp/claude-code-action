@@ -5,11 +5,9 @@
 # prompt from the caller's GitHub event. A caller-supplied flow_id is optional,
 # but when present it must match that derived flow.
 #
-# PIN SEQUENCING: `2446890604425b151fe1c112f77602dd54af2735` is the reviewed
-# bridge interface. It still contains the earlier internal Action pin. After the
-# final pin-merge PR lands, update this one reusable `uses:` SHA and the matching
-# acceptance caller to that final merge SHA together; do not point them at an
-# unmerged local commit.
+# This caller pins the final reviewed reusable workflow object. Its internal
+# Action steps pin `2446890604425b151fe1c112f77602dd54af2735`; this caller must
+# never point a root Action at its own merge SHA.
 #
 # Repository variables:
 #   AGENT_BACKEND              default backend: claude, codex or codebuddy (empty means codex)
@@ -55,7 +53,7 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@2446890604425b151fe1c112f77602dd54af2735
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@ab3332da663ac7f9c584a32b87936fef53ff662e
     with:
       agent_backend: ${{ vars.AGENT_BACKEND || 'repository-default' }}
       publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.head.sha || github.event.comment.id) }}
