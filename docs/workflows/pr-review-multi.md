@@ -2,7 +2,7 @@
 
 [Workflow YAML](../../.github/workflows/pr-review-multi.yml)
 
-This repository-specific workflow invokes the managed `flow_id: pr-review` v2 graph for automatic `pull_request.opened` reviews and explicit `@agent review-pr` commands. It temporarily pins the root Action to fix-only commit `0e699b0530b3892ea3eac2c9058ee648393a58ed` through full `uses:` references rather than a local `./` Action. This self-test pin must be uplifted to the reviewed runtime merge SHA after the fix PR lands.
+This repository-specific workflow invokes the managed `flow_id: pr-review` v2 graph for automatic `pull_request.opened` reviews and explicit `@agent review-pr` commands. Its root Action steps pin accepted runtime merge `0e699b0530b3892ea3eac2c9058ee648393a58ed` through full `uses:` references rather than a local `./` Action.
 
 ## Trigger and runner
 
@@ -58,4 +58,4 @@ The managed CLI's per-attempt runtime files are temporary and are removed with a
 
 ## Hosted acceptance
 
-The existing hosted records predate the v2 cutover and do not validate the declarative runtime now selected by this workflow. The final acceptance slice must record new automatic and explicit review run URLs, publication receipts, stale/idempotency behavior, diagnostics/redaction, and backend-specific evidence before making a hosted-acceptance claim.
+The final Issue #101 acceptance record covers the automatic opened-review path, explicit `@agent review-pr`, no-finding publication, hosted idempotency, stale-head zero-write behavior, diagnostics/redaction, and the real CodeBuddy WSL harness. See [Hosted acceptance: Issue #101 declarative workflows](../guides/hosted-acceptance-issue-101.md). Claude remains unit/integration-only for this acceptance slice.
