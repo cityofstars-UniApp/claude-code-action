@@ -11,7 +11,7 @@ on:
     types: [opened]
 
 concurrency:
-  group: ${{ format('github-pr-review:{0}#{1}:{2}:{3}:{4}', github.repository, github.event.pull_request.number, github.event_name, github.event.pull_request.id, github.event.pull_request.head.sha) }}
+  group: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number, github.event_name, github.event.pull_request.head.sha) }}
   cancel-in-progress: false
 
 permissions:
@@ -30,7 +30,7 @@ jobs:
     uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@2446890604425b151fe1c112f77602dd54af2735
     with:
       agent_backend: ${{ vars.AGENT_BACKEND || 'repository-default' }}
-      publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}:{4}', github.repository, github.event.pull_request.number, github.event_name, github.event.pull_request.id, github.event.pull_request.head.sha) }}
+      publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number, github.event_name, github.event.pull_request.head.sha) }}
       repository_default_backend: ${{ vars.AGENT_BACKEND }}
       claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
       claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}

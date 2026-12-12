@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isGitHubPrReviewConcurrencyKey } from "../src/flows/github-pr-review-publisher";
 
 type Step = {
   readonly name?: string;
@@ -20,7 +21,11 @@ type Workflow = {
   };
   readonly jobs?: Record<
     string,
-    { readonly if?: unknown; readonly steps?: Step[] }
+    {
+      readonly if?: unknown;
+      readonly steps?: Step[];
+      readonly with?: Record<string, unknown>;
+    }
   >;
 };
 
@@ -33,6 +38,76 @@ const readExample = (name: string) =>
   Bun.YAML.parse(
     readFileSync(join(root, "examples", name), "utf8"),
   ) as Workflow;
+
+type PublicationEvent = "pull_request" | "issue_comment";
+
+function splitFormatArguments(value: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let quote: string | undefined;
+  let depth = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    const character = value[index]!;
+    if (quote !== undefined) {
+      if (character === quote && value[index - 1] !== "\\") quote = undefined;
+      continue;
+    }
+    if (character === "'" || character === '"') {
+      quote = character;
+      continue;
+    }
+    if (character === "(") depth += 1;
+    if (character === ")") depth -= 1;
+    if (character === "," && depth === 0) {
+      parts.push(value.slice(start, index).trim());
+      start = index + 1;
+    }
+  }
+  parts.push(value.slice(start).trim());
+  return parts;
+}
+
+function evaluateContextValue(
+  expression: string,
+  event: PublicationEvent,
+): string {
+  const context: Record<string, string> = {
+    "github.repository": "owner/repo",
+    "github.event_name": event,
+    "github.event.pull_request.number": event === "pull_request" ? "115" : "",
+    "github.event.issue.number": event === "issue_comment" ? "115" : "",
+    "github.event.pull_request.id": event === "pull_request" ? "1234" : "",
+    "github.event.pull_request.head.sha":
+      event === "pull_request" ? "a".repeat(40) : "",
+    "github.event.comment.id": event === "issue_comment" ? "987654" : "",
+  };
+  for (const candidate of expression.split("||").map((part) => part.trim())) {
+    const value = context[candidate];
+    if (value === undefined) {
+      throw new Error(`Unsupported caller context expression: ${candidate}`);
+    }
+    if (value.length > 0) return value;
+  }
+  return "";
+}
+
+function evaluateConcurrencyExpression(
+  expression: string,
+  event: PublicationEvent,
+): string {
+  const match = expression.match(
+    /^\$\{\{ format\('([^']+)', ([\s\S]+)\) \}\}$/,
+  );
+  if (match === null)
+    throw new Error(`Unsupported concurrency expression: ${expression}`);
+  const template = match[1]!;
+  const values = splitFormatArguments(match[2]!).map((value) =>
+    evaluateContextValue(value, event),
+  );
+  return template.replace(/\{(\d+)\}/g, (_placeholder, index: string) => {
+    return values[Number(index)] ?? "";
+  });
+}
 
 function uploadStep(workflow: Workflow, job: string): Step {
   const value = workflow.jobs?.[job]?.steps?.find(
@@ -58,7 +133,7 @@ function expectUpload(step: Step): void {
 test("active multi-review workflow handles opened reviews and review commands", () => {
   const workflow = read("pr-review-multi.yml");
   const concurrencyKey =
-    "${{ format('github-pr-review:{0}#{1}:{2}:{3}:{4}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.id || github.event.comment.id, github.event.pull_request.head.sha || github.event.comment.id) }}";
+    "${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.head.sha || github.event.comment.id) }}";
   expect(workflow.on).toMatchObject({
     pull_request: { types: ["opened"] },
     issue_comment: { types: ["created"] },
@@ -67,6 +142,19 @@ test("active multi-review workflow handles opened reviews and review commands", 
     group: concurrencyKey,
     "cancel-in-progress": false,
   });
+  expect(evaluateConcurrencyExpression(concurrencyKey, "pull_request")).toBe(
+    `github-pr-review:owner/repo#115:pull_request:${"a".repeat(40)}`,
+  );
+  expect(evaluateConcurrencyExpression(concurrencyKey, "issue_comment")).toBe(
+    "github-pr-review:owner/repo#115:issue_comment:987654",
+  );
+  for (const event of ["pull_request", "issue_comment"] as const) {
+    expect(
+      isGitHubPrReviewConcurrencyKey(
+        evaluateConcurrencyExpression(concurrencyKey, event),
+      ),
+    ).toBe(true);
+  }
   expectUpload(uploadStep(workflow, "review-opened"));
   expectUpload(uploadStep(workflow, "review-command"));
   for (const job of ["review-opened", "review-command"]) {
@@ -85,6 +173,38 @@ test("active multi-review workflow handles opened reviews and review commands", 
       expect(action?.with?.timeout_seconds).toBe(
         "${{ vars.AGENT_TIMEOUT_SECONDS }}",
       );
+    }
+  }
+});
+
+test("enabled reusable callers produce valid runtime keys and reuse them as Action inputs", () => {
+  const callers = [
+    {
+      name: "examples/agent-run.yml",
+      workflow: readExample("agent-run.yml"),
+      job: "agent",
+      events: ["pull_request", "issue_comment"] as const,
+    },
+    {
+      name: ".github/workflows/agent-reusable-acceptance.yml",
+      workflow: read("agent-reusable-acceptance.yml"),
+      job: "reusable-task",
+      events: ["pull_request"] as const,
+    },
+  ];
+
+  for (const caller of callers) {
+    const group = caller.workflow.concurrency?.group;
+    const actionInput =
+      caller.workflow.jobs?.[caller.job]?.with?.publication_concurrency_key;
+    expect(group, caller.name).toBeString();
+    expect(actionInput, caller.name).toBe(group);
+    for (const event of caller.events) {
+      const key = evaluateConcurrencyExpression(group!, event);
+      expect(
+        isGitHubPrReviewConcurrencyKey(key),
+        `${caller.name}:${event}`,
+      ).toBe(true);
     }
   }
 });

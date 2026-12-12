@@ -1,7 +1,7 @@
 name: Multi Reviewer PR Review
 
 concurrency:
-  group: ${{ format('github-pr-review:{0}#{1}:{2}:{3}:{4}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.id || github.event.comment.id, github.event.pull_request.head.sha || github.event.comment.id) }}
+  group: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.head.sha || github.event.comment.id) }}
   cancel-in-progress: false
 
 on:
@@ -86,7 +86,7 @@ jobs:
         uses: cityofstars-UniApp/claude-code-action@2446890604425b151fe1c112f77602dd54af2735
         with:
           flow_id: pr-review
-          publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}:{4}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.id || github.event.comment.id, github.event.pull_request.head.sha || github.event.comment.id) }}
+          publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.head.sha || github.event.comment.id) }}
           agent_backend: claude
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
@@ -101,7 +101,7 @@ jobs:
         uses: cityofstars-UniApp/claude-code-action@2446890604425b151fe1c112f77602dd54af2735
         with:
           flow_id: pr-review
-          publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}:{4}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.id || github.event.comment.id, github.event.pull_request.head.sha || github.event.comment.id) }}
+          publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.head.sha || github.event.comment.id) }}
           agent_backend: codex
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
@@ -116,7 +116,7 @@ jobs:
         uses: cityofstars-UniApp/claude-code-action@2446890604425b151fe1c112f77602dd54af2735
         with:
           flow_id: pr-review
-          publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}:{4}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.id || github.event.comment.id, github.event.pull_request.head.sha || github.event.comment.id) }}
+          publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.head.sha || github.event.comment.id) }}
           agent_backend: codebuddy
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
@@ -175,7 +175,7 @@ jobs:
         uses: cityofstars-UniApp/claude-code-action@2446890604425b151fe1c112f77602dd54af2735
         with:
           flow_id: pr-review
-          publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}:{4}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.id || github.event.comment.id, github.event.pull_request.head.sha || github.event.comment.id) }}
+          publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.head.sha || github.event.comment.id) }}
           agent_backend: claude
           trigger_phrase: "@agent"
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
@@ -191,7 +191,7 @@ jobs:
         uses: cityofstars-UniApp/claude-code-action@2446890604425b151fe1c112f77602dd54af2735
         with:
           flow_id: pr-review
-          publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}:{4}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.id || github.event.comment.id, github.event.pull_request.head.sha || github.event.comment.id) }}
+          publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.head.sha || github.event.comment.id) }}
           agent_backend: codex
           trigger_phrase: "@agent"
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
@@ -207,7 +207,7 @@ jobs:
         uses: cityofstars-UniApp/claude-code-action@2446890604425b151fe1c112f77602dd54af2735
         with:
           flow_id: pr-review
-          publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}:{4}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.id || github.event.comment.id, github.event.pull_request.head.sha || github.event.comment.id) }}
+          publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.head.sha || github.event.comment.id) }}
           agent_backend: codebuddy
           trigger_phrase: "@agent"
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
