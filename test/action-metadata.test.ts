@@ -5,7 +5,7 @@ import { YAML } from "bun";
 
 const root = join(import.meta.dir, "..");
 const action = YAML.parse(readFileSync(join(root, "action.yml"), "utf8")) as {
-  inputs: Record<string, { default?: string }>;
+  inputs: Record<string, { description?: string; default?: string }>;
   outputs: Record<string, unknown>;
   runs: {
     steps: Array<{
@@ -33,6 +33,8 @@ const forbiddenInputs = [
   "execution_format",
   "capture_native_output",
   "managed_cli",
+  "managed_pr",
+  "managed_pr_context",
   "review_context_budget",
   "review_context_tools",
   "review_context_mount",
@@ -41,8 +43,9 @@ const forbiddenInputs = [
 describe("managed-only root Action metadata", () => {
   test("defaults to the managed Codex backend", () => {
     expect(action.inputs.agent_backend?.default).toBe("codex");
-    expect(action.inputs.managed_pr).toBeDefined();
-    expect(action.inputs.managed_pr_context?.default).toBe("diff");
+    expect(action.inputs.publication_concurrency_key?.default).toBe("");
+    expect(action.inputs.managed_pr).toBeUndefined();
+    expect(action.inputs.managed_pr_context).toBeUndefined();
     expect(action.inputs.diagnostic_mode?.default).toBe("summary");
     expect(action.inputs.timeout_seconds).toBeDefined();
   });
@@ -98,5 +101,13 @@ describe("managed-only root Action metadata", () => {
   test("does not forward a complete input JSON blob", () => {
     const run = action.runs.steps.find((step) => step.id === "run");
     expect(run?.env?.ALL_INPUTS).toBeUndefined();
+    expect(run?.env?.INPUT_MANAGED_PR).toBeUndefined();
+    expect(run?.env?.INPUT_MANAGED_PR_CONTEXT).toBeUndefined();
+    expect(run?.env?.INPUT_PUBLICATION_CONCURRENCY_KEY).toBe(
+      "${{ inputs.publication_concurrency_key }}",
+    );
+    expect(run?.env?.PUBLICATION_CONCURRENCY_MODE).toBe(
+      "github-actions-workflow-concurrency",
+    );
   });
 });

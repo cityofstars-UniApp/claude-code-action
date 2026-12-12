@@ -65,6 +65,9 @@ export type GitHubPrReviewPublicationErrorCode =
   | "PUBLICATION_MARKER_INVALID"
   | "PUBLICATION_LOCK_UNAVAILABLE"
   | "PUBLICATION_LOCK_RELEASE_FAILED"
+  | "PUBLICATION_CONCURRENCY_UNAVAILABLE"
+  | "PUBLICATION_CONCURRENCY_KEY_INVALID"
+  | "PUBLICATION_CONCURRENCY_KEY_MISMATCH"
   | "PUBLICATION_ABORTED";
 
 export class GitHubPrReviewPublicationError extends Error {
@@ -656,6 +659,90 @@ export function computeGitHubPrReviewPublicationKey(input: {
   );
 }
 
+export const GITHUB_PR_REVIEW_CONCURRENCY_MODE =
+  "github-actions-workflow-concurrency" as const;
+
+const GITHUB_PR_REVIEW_CONCURRENCY_KEY_PATTERN =
+  /^github-pr-review:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#[1-9][0-9]*:(pull_request|issue_comment):([0-9a-f]{40}|[1-9][0-9]*)$/i;
+
+export function isGitHubPrReviewConcurrencyKey(value: string): boolean {
+  return (
+    value.length <= 512 && GITHUB_PR_REVIEW_CONCURRENCY_KEY_PATTERN.test(value)
+  );
+}
+
+export function computeGitHubPrReviewConcurrencyKey(input: {
+  readonly repositoryFullName: string;
+  readonly pullRequestNumber: number;
+  readonly trigger: GitHubPrReviewTrigger;
+  readonly headSha: string;
+}): string {
+  const repository = input.repositoryFullName.split("/");
+  if (
+    repository.length !== 2 ||
+    repository.some(
+      (part) => part.length === 0 || !SAFE_REPOSITORY_PART.test(part),
+    ) ||
+    !Number.isSafeInteger(input.pullRequestNumber) ||
+    input.pullRequestNumber <= 0
+  ) {
+    fail(
+      "PUBLICATION_CONCURRENCY_KEY_INVALID",
+      "The publication concurrency identity is invalid.",
+    );
+  }
+  const eventName =
+    input.trigger.kind === "opened"
+      ? "pull_request"
+      : input.trigger.kind === "comment"
+        ? "issue_comment"
+        : null;
+  const identityPrefix =
+    input.trigger.kind === "opened"
+      ? "pull-request-opened:"
+      : input.trigger.kind === "comment"
+        ? "issue-comment:"
+        : null;
+  if (eventName === null || identityPrefix === null) {
+    fail(
+      "PUBLICATION_CONCURRENCY_KEY_INVALID",
+      "The publication trigger is not a supported live workflow trigger.",
+    );
+  }
+  const identity = input.trigger.identity;
+  const rawEventId = identity.startsWith(identityPrefix)
+    ? identity.slice(identityPrefix.length)
+    : "";
+  if (
+    !/^[1-9][0-9]*$/.test(rawEventId) ||
+    !Number.isSafeInteger(Number(rawEventId))
+  ) {
+    fail(
+      "PUBLICATION_CONCURRENCY_KEY_INVALID",
+      "The publication trigger identity is invalid.",
+    );
+  }
+  const triggerScope =
+    input.trigger.kind === "opened" ? input.headSha : rawEventId;
+  if (
+    input.trigger.kind === "opened" &&
+    !/^[0-9a-f]{40}$/i.test(triggerScope)
+  ) {
+    fail(
+      "PUBLICATION_CONCURRENCY_KEY_INVALID",
+      "The publication head identity is invalid.",
+    );
+  }
+  const key = `github-pr-review:${input.repositoryFullName}#${input.pullRequestNumber}:${eventName}:${triggerScope}`;
+  if (!isGitHubPrReviewConcurrencyKey(key)) {
+    fail(
+      "PUBLICATION_CONCURRENCY_KEY_INVALID",
+      "The publication concurrency key is invalid.",
+    );
+  }
+  return key;
+}
+
 export function createGitHubPrReviewMarker(input: {
   readonly publicationKey: string;
   readonly reportDigest: string;
@@ -1212,7 +1299,8 @@ export class GitHubPrReviewPublisher implements WorkflowPublishExecutor {
         publicationKey,
         ...(signal === undefined ? {} : { signal }),
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof GitHubPrReviewPublicationError) throw error;
       throw new GitHubPrReviewPublicationError(
         "PUBLICATION_LOCK_UNAVAILABLE",
         "The cross-process publication lock could not be acquired.",

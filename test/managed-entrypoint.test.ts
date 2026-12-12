@@ -79,26 +79,34 @@ describe("managed v2 entrypoint", () => {
     );
   });
 
-  test("rejects caller prompt, managed_pr, and legacy context overrides", () => {
-    const context = withComment(
+  test("rejects caller prompt and removed routing inputs", () => {
+    const baseContext = withComment(
       mockIssueCommentContext,
       "@agent explain the setup",
     );
+    const context = {
+      ...baseContext,
+      inputs: { ...baseContext.inputs, triggerPhrase: "@agent" },
+    };
     expect(() =>
       assertFlowCallerInputs({ INPUT_PROMPT: "caller prompt" }, context),
     ).toThrow("prompt overrides are not supported");
     expect(() =>
       assertFlowCallerInputs({ INPUT_MANAGED_PR: "review" }, context),
-    ).toThrow("managed_pr is not supported with flow_id");
-    expect(() =>
-      assertFlowCallerInputs(
-        { INPUT_MANAGED_PR_CONTEXT: "repository" },
-        context,
-      ),
-    ).toThrow("managed_pr_context is legacy-only");
+    ).toThrow("managed_pr has been removed");
     expect(() =>
       assertFlowCallerInputs({ INPUT_MANAGED_PR_CONTEXT: "diff" }, context),
-    ).not.toThrow();
+    ).toThrow("managed_pr_context has been removed");
+    expect(() => assertFlowCallerInputs({}, context)).not.toThrow();
+    expect(() =>
+      assertFlowCallerInputs(
+        {},
+        {
+          ...context,
+          inputs: { ...context.inputs, triggerPhrase: "@review" },
+        },
+      ),
+    ).toThrow("leading @agent trigger");
   });
 
   test("routes the complete comment and review trigger matrix", () => {

@@ -13,6 +13,10 @@ type Step = {
 };
 type Workflow = {
   readonly on?: Record<string, unknown>;
+  readonly concurrency?: {
+    readonly group?: string;
+    readonly "cancel-in-progress"?: boolean;
+  };
   readonly jobs?: Record<
     string,
     { readonly if?: unknown; readonly steps?: Step[] }
@@ -48,9 +52,15 @@ function expectUpload(step: Step): void {
 
 test("active multi-review workflow handles opened reviews and review commands", () => {
   const workflow = read("pr-review-multi.yml");
+  const concurrencyKey =
+    "${{ format('github-pr-review:{0}#{1}:{2}:{3}:{4}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.id || github.event.comment.id, github.event.pull_request.head.sha || github.event.comment.id) }}";
   expect(workflow.on).toMatchObject({
     pull_request: { types: ["opened"] },
     issue_comment: { types: ["created"] },
+  });
+  expect(workflow.concurrency).toEqual({
+    group: concurrencyKey,
+    "cancel-in-progress": false,
   });
   expectUpload(uploadStep(workflow, "review-opened"));
   expectUpload(uploadStep(workflow, "review-command"));
@@ -61,6 +71,7 @@ test("active multi-review workflow handles opened reviews and review commands", 
       );
       expect(action?.uses).toBe("./");
       expect(action?.with?.flow_id).toBe("pr-review");
+      expect(action?.with?.publication_concurrency_key).toBe(concurrencyKey);
       expect(action?.with?.diagnostic_mode).toBe(
         "${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}",
       );

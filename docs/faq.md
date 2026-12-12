@@ -20,11 +20,11 @@ Writable Issue delivery is not part of the current v1 entry points. A future wri
 
 ### Is `AGENT_PR_REVIEW_CONTEXT` obsolete?
 
-Yes. It is obsolete and is not read by active workflows. Flow scope comes only from `config/flows/*.yml`. `managed_pr_context` is different: it remains a legacy-only compatibility input for the pre-flow `managed_pr` path and must not be set when using `flow_id`.
+Yes. It is obsolete and is not read by active workflows. Flow scope comes only from `config/flows/*.yml`. The old `managed_pr` and `managed_pr_context` inputs have been removed and now fail explicitly.
 
 ### What hosted acceptance is complete?
 
-Hosted acceptance covers the current `comment` flow and both Codex `pr-review-multi` triggers. The automatic opened-PR run [48261050370](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/48261050370) and explicit `@agent review-pr` run [48259665330](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/48259665330) both published `github-actions[bot]` `COMMENTED` reviews with validated inline findings. See [the Issue #6 matrix](hosted-acceptance-issue-6.md) for comment-flow evidence and [Hosted acceptance: multi-reviewer PR review](hosted-acceptance-pr-review-multi.md) for both Codex review entry points. Older branch, diff, and repository-context runs remain component evidence, not current-flow acceptance.
+The existing hosted records predate the v2 cutover and are historical evidence only. The final acceptance slice must record new `comment` and v2 `pr-review` run URLs, publication receipts, stale/idempotency behavior, diagnostics redaction, and backend-specific evidence. Local fixtures and prior component runs are not hosted acceptance for the current runtime.
 
 ## Authentication and permissions
 

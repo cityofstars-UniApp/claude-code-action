@@ -166,16 +166,18 @@ export function assertFlowCallerInputs(
   }
   if (readActionInput(inputs, "managed_pr").value !== undefined) {
     throw new Error(
-      "INVALID_INPUT: managed_pr is not supported with flow_id; route from the GitHub event",
+      "INVALID_INPUT: managed_pr has been removed; route from the GitHub event",
     );
   }
   const managedPrContext = readActionInput(inputs, "managed_pr_context").value;
-  if (
-    managedPrContext !== undefined &&
-    managedPrContext.trim().toLowerCase() !== "diff"
-  ) {
+  if (managedPrContext !== undefined) {
     throw new Error(
-      "INVALID_INPUT: managed_pr_context is legacy-only and must not be set with flow_id",
+      "INVALID_INPUT: managed_pr_context has been removed; flow scope comes from config/flows",
+    );
+  }
+  if (context.inputs.triggerPhrase.trim() !== "@agent") {
+    throw new Error(
+      "INVALID_INPUT: current managed flows require the leading @agent trigger",
     );
   }
 }
@@ -245,9 +247,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
 
   try {
     context = parseGitHubContext(dependencies.context);
-    if (requestedFlowId !== undefined) {
-      assertFlowCallerInputs(actionInputs, context);
-    }
+    assertFlowCallerInputs(actionInputs, context);
     if (context.inputs.allowedNonWriteUsers) {
       throw new Error(
         "allowed_non_write_users is not supported with the GitHub Actions job token",

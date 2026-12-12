@@ -306,7 +306,7 @@ test("rejects case-insensitive mixed SHA, branch, and tag references", () => {
 
 test("all tracked workflow and caller Action uses share one runtime commit", () => {
   const runtimePin = onePin("action");
-  for (const file of requiredActionWorkflows) {
+  for (const file of [...requiredActionWorkflows, "examples/agent-run.yml"]) {
     expect(actionPins(read(file)), file).not.toHaveLength(0);
   }
   expect(runtimePin).toMatch(/^[0-9a-f]{40}$/);

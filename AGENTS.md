@@ -51,4 +51,4 @@ All Agent entry points use the managed runner. `agent_backend` defaults to `code
 
 - Use the [development environment](docs/guides/development-environment.md#local-checks) as the single source for tool versions and local check commands.
 - Run the relevant focused tests first, then the complete repository checks before committing.
-- Report exactly what ran. Local fixtures and skipped jobs are not hosted acceptance. Current hosted acceptance is recorded in [the multi-reviewer acceptance page](docs/guides/hosted-acceptance-pr-review-multi.md) and [the Issue #6 matrix](docs/guides/hosted-acceptance-issue-6.md); remaining backend gaps are outside that evidence and should be tracked separately; future managed structured output, settings, and MCP support is tracked in Issue #10.
+- Report exactly what ran. Local fixtures and skipped jobs are not hosted acceptance. Existing hosted records predate the v2 cutover; the final acceptance slice must record new `comment` and `pr-review` run URLs, publication receipts, diagnostics evidence, and backend coverage. Future managed structured output, settings, and MCP support remains tracked separately in Issue #10.

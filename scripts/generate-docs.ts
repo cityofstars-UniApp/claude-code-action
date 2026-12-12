@@ -1,7 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { format, resolveConfig } from "prettier";
-import { actionDocsBlocks } from "./action-docs";
 import { codebuddyDocsBlocks } from "./codebuddy-docs";
 import { codexDocsBlocks } from "./codex-docs";
 import { diagnosticsDocsBlocks } from "./diagnostics-docs";
@@ -44,7 +43,6 @@ const generatedPages: readonly GeneratedPage[] = [
   {
     path: "docs/actions/root-action.md",
     blocks: {
-      ...actionDocsBlocks,
       "diagnostic-action-mapping":
         diagnosticsDocsBlocks["diagnostic-action-mapping"],
     },

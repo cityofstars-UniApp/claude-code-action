@@ -26,4 +26,4 @@ Use one local worktree and branch per change, then run the checks before opening
 
 ## Direct root Action usage
 
-A direct root Action call is managed-only. Set `trigger_phrase` only when overriding the `@agent` default, and provide the selected backend's role models and credentials. See the [root Action reference](../actions/root-action.md) and [configuration guide](configuration.md).
+A direct root Action call is managed-only. Current event-routed flows require the fixed leading `@agent` trigger; provide the selected backend's role models and credentials. See the [root Action reference](../actions/root-action.md) and [configuration guide](configuration.md).

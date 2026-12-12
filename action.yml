@@ -6,7 +6,7 @@ branding:
 
 inputs:
   trigger_phrase:
-    description: "The trigger phrase to look for in comments or issue body"
+    description: "Leading conversation-comment trigger phrase. Current managed flows require @agent."
     required: false
     default: "@agent"
   assignee_trigger:
@@ -48,11 +48,15 @@ inputs:
     required: false
     default: ""
   prompt:
-    description: "Explicit task prompt for a trusted managed run."
+    description: "Unsupported for current event-routed flows; prompts are derived from the GitHub event."
     required: false
     default: ""
   flow_id:
     description: "Managed flow: comment or pr-review."
+    required: false
+    default: ""
+  publication_concurrency_key:
+    description: "Host-workflow-derived key for PR review publication; must match the reviewed job concurrency group."
     required: false
     default: ""
   use_sticky_comment:
@@ -71,13 +75,6 @@ inputs:
     description: "Managed backend to run: codex, claude, or codebuddy."
     required: false
     default: "codex"
-  managed_pr:
-    description: "Read-only managed PR analysis: mention or review."
-    required: false
-  managed_pr_context:
-    description: "Managed PR review context: diff or repository."
-    required: false
-    default: "diff"
   diagnostic_mode:
     description: "Managed diagnostic capture: summary or full."
     required: false
@@ -244,9 +241,9 @@ runs:
         TRACK_PROGRESS: ${{ inputs.track_progress }}
         INCLUDE_FIX_LINKS: ${{ inputs.include_fix_links }}
         INPUT_FLOW_ID: ${{ inputs.flow_id }}
+        INPUT_PUBLICATION_CONCURRENCY_KEY: ${{ inputs.publication_concurrency_key }}
+        PUBLICATION_CONCURRENCY_MODE: github-actions-workflow-concurrency
         INPUT_AGENT_BACKEND: ${{ inputs.agent_backend }}
-        INPUT_MANAGED_PR: ${{ inputs.managed_pr }}
-        INPUT_MANAGED_PR_CONTEXT: ${{ inputs.managed_pr_context }}
         INPUT_DIAGNOSTIC_MODE: ${{ inputs.diagnostic_mode }}
         INPUT_CLAUDE_MAIN_MODEL: ${{ inputs.claude_main_model }}
         INPUT_CLAUDE_SUBAGENT_MODEL: ${{ inputs.claude_subagent_model }}

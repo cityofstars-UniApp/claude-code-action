@@ -33,7 +33,7 @@ There is no gateway enable/disable variable. The host derives the route from the
 
 ## What to configure
 
-For the declarative `comment` and `pr-review-multi` flows, set `AGENT_BACKEND`, the selected backend's model roles, `AGENT_TIMEOUT_SECONDS`, and `AGENT_DIAGNOSTIC_MODE` when overriding their defaults. The reusable workflow uses the same backend and role settings.
+For the declarative `comment` and `pr-review` flows, set `AGENT_BACKEND`, the selected backend's model roles, `AGENT_TIMEOUT_SECONDS`, and `AGENT_DIAGNOSTIC_MODE` when overriding their defaults. The reusable workflow uses the same backend and role settings.
 
 | Backend               | Repository variables                                                                         | Repository secrets                               |
 | --------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------ |
@@ -49,11 +49,13 @@ Set these in **Settings > Secrets and variables > Actions**. The built-in GitHub
 
 ## Declarative flows
 
-Each trigger selects a host-owned `flow_id`. `comment` materializes a read-only head snapshot and requires one reply item. `pr-review` remains the compatibility single-stage reviewer. `pr-review-multi` materializes one read-only head/diff snapshot, lets the Router select any justified set of the seven registered specialists, and requires the Judge to adjudicate their normalized candidates. Flow YAML owns scope, prompt, agents, skills, output, and publisher. The generated [flow declarations](../../flows/README.md) are the exact reference.
+Each trigger selects one of exactly two host-owned `flow_id` values. `comment` materializes a read-only head snapshot and requires one validated reply item. `pr-review` materializes one read-only head/diff snapshot, runs the v2 Router-to-specialists-to-Normalizer-to-Judge-to-compiler graph, and publishes one `COMMENT` review. Flow YAML owns scope, prompts, agents, skills, outputs, transforms, and publisher. The generated [flow declarations](../../flows/README.md) are the exact reference.
 
 The result MCP stays in the host process and shares one in-memory draft across the initial CLI run and at most one resume turn. Scope, tools, mounts, output validation, freshness checks, and publication remain host-fixed.
 
-`AGENT_PR_REVIEW_CONTEXT` is obsolete and is not read by active workflows. It does not select the context of a `flow_id` run; scope comes only from the selected YAML under `config/flows/`. `managed_pr_context` is a legacy-only compatibility Action input for the pre-flow `managed_pr` path and must not be set when using `flow_id`.
+`AGENT_PR_REVIEW_CONTEXT` is obsolete and is not read by active workflows. `managed_pr` and `managed_pr_context` have been removed and now fail explicitly; scope and publication behavior come only from the selected YAML under `config/flows/`.
+
+PR review workflows must provide a stable repository/PR/trigger/head publication key in job-level `concurrency.group` with `cancel-in-progress: false` and pass the identical value through `publication_concurrency_key`. Missing or mismatched host markers fail closed before a review write.
 
 ### Set variables with the helper
 

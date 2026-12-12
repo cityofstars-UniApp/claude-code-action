@@ -1,15 +1,15 @@
-# PR Review 多 Reviewer 架构草案
+# PR Review 多 Reviewer 历史架构草案
 
-> **实施状态。** 本文的 Phase 1 和 Phase 2 已由 `pr-review-multi` flow 实现，仓库 workflow 也已激活。Codex 的 automatic opened-PR 与 explicit `@agent review-pr` hosted acceptance 记录在 [Hosted acceptance: multi-reviewer PR review](./guides/hosted-acceptance-pr-review-multi.md)。现行行为以仓库代码、测试和生成文档为准。
+> **历史状态。** 本文记录 v1/命令式多 Reviewer 迁移前的设计。当前生产只有 `comment` 与声明式 v2 `pr-review`，`pr-review-multi` ID、v1 runtime 和命令式编排均已删除。现行行为以 [architecture](./architecture.md)、仓库代码、测试和生成文档为准。
 
-共享运行时已拆分为 `prepareFlowRun`、`runFlowStage` 和 `publishFlowRun`。`comment` 与旧 `pr-review` 通过这些原语组合成单 Stage 流程，`pr-review-multi` 则复用同一准备、Result MCP、resume、timeout、cleanup 和发布实现来运行固定多阶段管线。
+本历史设计曾把共享运行时拆分为 `prepareFlowRun`、`runFlowStage` 和 `publishFlowRun`。当前实现已经由 [`workflow-runtime.ts`](../src/flows/workflow-runtime.ts) 与 [`workflow-production-runtime.ts`](../src/flows/workflow-production-runtime.ts) 取代。
 
 相关讨论：
 
 - [Agent 流程与执行配置](./pr-review-workflow-design.md)
 - [Agent 流程与执行配置概览](./pr-review-workflow-overview.md)
-- [现有 flow 执行入口](../src/flows/run-flow.ts)
-- [现有 flow schema](../src/flows/schema.ts)
+- [当前 serial workflow runtime](../src/flows/workflow-runtime.ts)
+- [当前生产 workflow adapter](../src/flows/workflow-production-runtime.ts)
 - [现有 Result MCP broker](../src/mcp/result-broker.ts)
 - [Review Router、Judge 与七类 Specialist prompts](../prompts/review/README.md)
 

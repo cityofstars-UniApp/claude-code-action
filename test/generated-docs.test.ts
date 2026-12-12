@@ -8,7 +8,6 @@ import {
   syncGeneratedDocs,
   type GeneratedPage,
 } from "../scripts/generate-docs";
-import { renderManagedPrContextActionMapping } from "../scripts/action-docs";
 import { collectWorkflowVariables } from "../scripts/workflow-variables";
 
 test("checked-in generated documentation is current", async () => {
@@ -71,7 +70,7 @@ test("flow documentation preserves complete flow IDs and repaired structure", as
     "## Declarative flows\n\nThe repository workflows select `flow_id: comment`",
   );
   expect(pages.get("docs/setup.md")).toContain(
-    "Flow scope comes only from `config/flows/*.yml`. `AGENT_PR_REVIEW_CONTEXT` is obsolete and is not read by active workflows. `managed_pr_context` remains a legacy-only compatibility input for the pre-flow `managed_pr` path and must not be set with `flow_id`.\n\n## Security\n\nNever commit provider keys.",
+    "Flow scope comes only from `config/flows/*.yml`. `AGENT_PR_REVIEW_CONTEXT` is obsolete and is not read by active workflows. `managed_pr` and `managed_pr_context` have been removed and now fail explicitly.\n\n## Security\n\nNever commit provider keys.",
   );
   expect(pages.get("docs/workflows/claude-review.md")).toContain(
     "Legacy manual execution is disabled. Active review execution calls the local root Action with `flow_id: pr-review`",
@@ -111,29 +110,23 @@ test("the variable table combines references into one numbered row per variable"
   expect(codexModel).toContain("5: [`examples/agent-run.yml`]");
 });
 
-test("flow documentation and legacy compatibility input are generated", async () => {
+test("flow documentation matches the current Action routing surface", async () => {
   const action = Bun.YAML.parse(
     await readFile(join(repositoryRoot, "action.yml"), "utf8"),
   ) as {
     inputs?: Record<string, { description?: string; default?: unknown }>;
   };
-  const input = action.inputs?.managed_pr_context;
-  expect(input?.default).toBe("diff");
-
-  const mapping = await renderManagedPrContextActionMapping(repositoryRoot);
-  expect(mapping).toContain("`diff`, `repository`");
-  expect(mapping).toContain("`diff`");
-  expect(mapping).toContain(
-    "Legacy-only compatibility input for the pre-flow `managed_pr` path",
-  );
-  expect(mapping).toContain("do not set with `flow_id`");
-  expect(mapping).toContain(input?.description ?? "");
+  expect(action.inputs?.publication_concurrency_key?.default).toBe("");
+  expect(action.inputs?.managed_pr).toBeUndefined();
+  expect(action.inputs?.managed_pr_context).toBeUndefined();
 
   const page = await readFile(
     join(repositoryRoot, "docs/actions/root-action.md"),
     "utf8",
   );
-  expect(page).toContain("BEGIN GENERATED: managed-pr-context-action-mapping");
+  expect(page).not.toContain("managed-pr-context-action-mapping");
+  expect(page).toContain("managed_pr");
+  expect(page).toContain("publication_concurrency_key");
   expect(page).toContain("## Declarative flows");
   expect(page).toContain("`flow_id`");
 });

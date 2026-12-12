@@ -1,4 +1,6 @@
-# Issue #43 · Agent 流程与执行配置
+# Issue #43 · Agent 流程与执行配置（历史概览）
+
+> **历史状态。** 本文描述 v2 cutover 前的流程。当前生产只有声明式 `comment` 与 v2 `pr-review`；现行行为以 [architecture](./architecture.md)、仓库代码、测试和生成文档为准。
 
 ## 1. 触发入口、执行配置与仓库设置
 

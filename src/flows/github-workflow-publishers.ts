@@ -22,7 +22,10 @@ import {
   GitHubPrReviewClientError,
   GitHubPrReviewPublicationError,
   GitHubPrReviewPublisher,
+  GITHUB_PR_REVIEW_CONCURRENCY_MODE,
   PUBLICATION_RESULT_CONTRACT_ID,
+  computeGitHubPrReviewConcurrencyKey,
+  isGitHubPrReviewConcurrencyKey,
   type GitHubPrReviewClient,
   type GitHubPrReviewCrossProcessLock,
   type GitHubPrReviewPullRequestState,
@@ -46,6 +49,7 @@ export interface GitHubWorkflowPublicationContext {
   readonly repositoryFullName: string;
   readonly now?: () => Date;
   readonly prReviewLock?: GitHubPrReviewCrossProcessLock;
+  readonly publicationConcurrencyKey?: string;
 }
 
 function sha256(value: string): string {
@@ -378,14 +382,63 @@ export function createOctokitPrReviewClient(
   return Object.freeze(client);
 }
 
+export interface GitHubActionsConcurrencyLockOptions {
+  readonly expectedKey: string;
+  readonly hostKey?: string;
+  readonly environment?: Readonly<Record<string, string | undefined>>;
+}
+
 export class GitHubActionsConcurrencyLock
   implements GitHubPrReviewCrossProcessLock
 {
-  async acquire() {
-    if (process.env.GITHUB_ACTIONS !== "true" || !process.env.GITHUB_RUN_ID) {
+  readonly #expectedKey: string;
+  readonly #hostKey: string | undefined;
+  readonly #environment: Readonly<Record<string, string | undefined>>;
+
+  constructor(options: GitHubActionsConcurrencyLockOptions) {
+    if (!isGitHubPrReviewConcurrencyKey(options.expectedKey)) {
       throw new GitHubPrReviewPublicationError(
-        "PUBLICATION_LOCK_UNAVAILABLE",
-        "The GitHub Actions concurrency lease is unavailable.",
+        "PUBLICATION_CONCURRENCY_KEY_INVALID",
+        "The expected publication concurrency key is invalid.",
+      );
+    }
+    this.#expectedKey = options.expectedKey;
+    this.#hostKey = options.hostKey?.trim();
+    this.#environment = options.environment ?? process.env;
+  }
+
+  async acquire(input: {
+    readonly publicationKey: string;
+    readonly signal?: AbortSignal;
+  }) {
+    input.signal?.throwIfAborted();
+    if (this.#hostKey === undefined || this.#hostKey.length === 0) {
+      throw new GitHubPrReviewPublicationError(
+        "PUBLICATION_CONCURRENCY_UNAVAILABLE",
+        "The workflow did not provide a publication concurrency key.",
+      );
+    }
+    if (!isGitHubPrReviewConcurrencyKey(this.#hostKey)) {
+      throw new GitHubPrReviewPublicationError(
+        "PUBLICATION_CONCURRENCY_KEY_INVALID",
+        "The workflow publication concurrency key is invalid.",
+      );
+    }
+    if (
+      this.#environment.GITHUB_ACTIONS !== "true" ||
+      !this.#environment.GITHUB_RUN_ID ||
+      this.#environment.PUBLICATION_CONCURRENCY_MODE !==
+        GITHUB_PR_REVIEW_CONCURRENCY_MODE
+    ) {
+      throw new GitHubPrReviewPublicationError(
+        "PUBLICATION_CONCURRENCY_UNAVAILABLE",
+        "The supported GitHub Actions workflow concurrency host is unavailable.",
+      );
+    }
+    if (this.#hostKey !== this.#expectedKey) {
+      throw new GitHubPrReviewPublicationError(
+        "PUBLICATION_CONCURRENCY_KEY_MISMATCH",
+        "The workflow publication concurrency key does not match this review.",
       );
     }
     return Object.freeze({ release: async () => undefined });
@@ -411,6 +464,19 @@ export function createGitHubPrReviewPublisher(
     id: input.repositoryId,
     fullName: input.repositoryFullName,
   });
+  const liveLock =
+    input.prReviewLock ??
+    new GitHubActionsConcurrencyLock({
+      expectedKey: computeGitHubPrReviewConcurrencyKey({
+        repositoryFullName: input.repositoryFullName,
+        pullRequestNumber: input.context.entityNumber,
+        trigger: input.trigger,
+        headSha: input.headSha,
+      }),
+      ...(input.publicationConcurrencyKey === undefined
+        ? {}
+        : { hostKey: input.publicationConcurrencyKey }),
+    });
   return new GitHubPrReviewPublisher(
     createOctokitPrReviewClient(input.octokit),
     Object.freeze({
@@ -426,7 +492,7 @@ export function createGitHubPrReviewPublisher(
     }),
     input.lineRanges,
     {
-      lock: input.prReviewLock,
+      lock: liveLock,
       ...(input.now === undefined ? {} : { clock: { now: input.now } }),
     },
   );

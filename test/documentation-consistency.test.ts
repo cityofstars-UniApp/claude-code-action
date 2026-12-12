@@ -163,8 +163,9 @@ test("diagnostic layout docs match the current Result MCP, Context, and upload p
     expect(document).toContain("agent-runs/<run-id>");
   }
   expect(workflow).toContain("nodes/<nodeId>");
-  expect(diagnostics).toContain("<runRoot>/context/stage-results/*.json");
-  expect(diagnostics).toContain("<runRoot>/context/candidates/*.json");
+  expect(diagnostics).toContain("<runRoot>/context");
+  expect(diagnostics).toContain("manifest.json");
+  expect(diagnostics).toContain("review-judge-report@1");
   expect(diagnostics).toContain("${{ runner.temp }}/agent-diagnostics");
   expect(workflowRuntime).toContain('"stages",');
   expect(productionRuntime).toContain("writeWorkflowDiagnosticsBestEffort");
@@ -207,7 +208,7 @@ test("architecture Markdown anchors resolve to real headings", async () => {
   expect(failures).toEqual([]);
 });
 
-test("retired and legacy context selectors remain explicitly separated", async () => {
+test("retired context selectors are documented as removed or obsolete", async () => {
   for (const path of [
     "docs/guides/configuration.md",
     "docs/setup.md",
@@ -216,8 +217,8 @@ test("retired and legacy context selectors remain explicitly separated", async (
     const page = await read(path);
     expect(page).toContain("`AGENT_PR_REVIEW_CONTEXT`");
     expect(page).toMatch(/AGENT_PR_REVIEW_CONTEXT[^.]*obsolete/i);
-    expect(page).toMatch(/`managed_pr_context`[^.]*legacy/i);
-    expect(page).toMatch(/must not be set (?:when using|with) `flow_id`/i);
+    expect(page).toMatch(/`managed_pr`[^.]*removed/i);
+    expect(page).toMatch(/`managed_pr_context`[^.]*removed/i);
   }
 });
 
@@ -243,8 +244,11 @@ test("active documentation confines obsolete behavior to explicit legacy context
           `${location}: AGENT_PR_REVIEW_CONTEXT lacks obsolete marker`,
         );
       }
-      if (line.includes("managed_pr_context") && !/legacy/i.test(line)) {
-        issues.push(`${location}: managed_pr_context lacks legacy marker`);
+      if (
+        line.includes("managed_pr_context") &&
+        !/removed|移除|legacy|historical|not current|not exposed/i.test(line)
+      ) {
+        issues.push(`${location}: managed_pr_context lacks removal marker`);
       }
       if (
         /task branch|task-branch/i.test(line) &&
