@@ -75,7 +75,7 @@ Run `bun run vars:configure` from the repository root after authenticating GitHu
 
 The bundled workflows read repository variables directly. The checked-in reusable caller maps its variables into `workflow_call` inputs. Regenerate the reference below with `bun run docs:generate` and check freshness with `bun run docs:check`.
 
-`AGENT_BACKEND` selects the backend and defaults to `codex`. For the reusable workflow, an explicit `agent_backend` input wins, then the calling repository's `AGENT_BACKEND`, then `codex`. The event-routed workflow is active; its checked-in callers pin the reviewed bridge interface, and a final post-merge caller-pin update is required so the reusable object also carries the reviewed internal Action runtime. Upgrade caller pins before relying on input names introduced by a newer workflow revision.
+`AGENT_BACKEND` selects the backend and defaults to `codex`. For the reusable workflow, an explicit `agent_backend` input wins, then the calling repository's `AGENT_BACKEND`, then `codex`. The event-routed workflow is active; checked-in callers pin the final reusable workflow object, whose internal Action steps remain on the separately reviewed runtime commit. Upgrade caller pins before relying on input names introduced by a newer workflow revision.
 
 <!-- BEGIN GENERATED: github-variables -->
 
