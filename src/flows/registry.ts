@@ -166,7 +166,7 @@ const WORKFLOW_LIMITS: WorkflowLimitsRegistration = Object.freeze({
 
 export const WORKFLOW_TIMEOUT_LIMITS: WorkflowTimeoutLimitsRegistration =
   Object.freeze({
-    workflowSeconds: 3_600,
+    workflowSeconds: 7_200,
     agentSeconds: 1_800,
     reduceSeconds: 120,
     publishSeconds: 120,

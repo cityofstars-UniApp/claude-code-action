@@ -438,7 +438,7 @@ function settings(): RepositorySettings {
     backend: "codebuddy",
     mainModel: "test-model",
     subagentModel: "test-model",
-    timeoutSeconds: 3_600,
+    timeoutSeconds: 7_200,
     diagnosticMode: "summary",
   });
 }

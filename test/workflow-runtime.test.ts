@@ -325,7 +325,7 @@ function planFixture(
       maxEdges: 256,
       maxOutputsPerNode: 16,
       maxContextBytes: 2 * 1024 * 1024,
-      workflowTimeoutSeconds: 3_600,
+      workflowTimeoutSeconds: 7_200,
       agentTimeoutSeconds: 1_800,
       reduceTimeoutSeconds: 120,
       publishTimeoutSeconds: 120,
@@ -1121,7 +1121,7 @@ describe("declarative workflow runtime", () => {
       runtime: "linux-bubblewrap",
       scope: ["head"],
       settings: {
-        totalTimeoutSeconds: 3_600,
+        totalTimeoutSeconds: 7_200,
         execution: { mode: "serial-topological", order: "declaration" },
         failFast: true,
       },
@@ -1342,8 +1342,8 @@ describe("declarative workflow runtime", () => {
       expect(result.nodes[0]?.error?.code).toBe("NODE_TIMEOUT");
       expect(turns).toBe(2);
       expect(seenDeadlines).toEqual([
-        { timeoutMs: 1_800_000, workflowDeadlineAt: 3_600_000 },
-        { timeoutMs: 1_800_000, workflowDeadlineAt: 3_600_000 },
+        { timeoutMs: 1_800_000, workflowDeadlineAt: 7_200_000 },
+        { timeoutMs: 1_800_000, workflowDeadlineAt: 7_200_000 },
       ]);
       expect(clock.scheduled).toHaveLength(1);
       expect(result.nodes[0]?.attempts[0]?.resumeCount).toBe(1);
@@ -1773,7 +1773,7 @@ describe("declarative workflow runtime", () => {
       void fixture;
       const plan = planFixture([agent, reduce, publish]);
       const workflowDeadline = computeWorkflowDeadline(plan, 0);
-      expect(workflowDeadline).toBe(3_600_000);
+      expect(workflowDeadline).toBe(7_200_000);
       expect(
         computeAttemptDeadline(plan, agent, 0, workflowDeadline).timeoutMs,
       ).toBe(1_800_000);
@@ -1784,27 +1784,27 @@ describe("declarative workflow runtime", () => {
         computeAttemptDeadline(plan, publish, 0, workflowDeadline).timeoutMs,
       ).toBe(120_000);
       expect(
-        computeAttemptDeadline(plan, agent, 1_900_000, workflowDeadline),
+        computeAttemptDeadline(plan, agent, 5_500_000, workflowDeadline),
       ).toEqual({
-        workflowDeadlineAt: 3_600_000,
-        attemptDeadlineAt: 3_600_000,
+        workflowDeadlineAt: 7_200_000,
+        attemptDeadlineAt: 7_200_000,
         timeoutMs: 1_700_000,
         clampedByWorkflow: true,
       });
       expect(
-        computeAttemptDeadline(plan, reduce, 3_500_000, workflowDeadline),
+        computeAttemptDeadline(plan, reduce, 7_150_000, workflowDeadline),
       ).toEqual({
-        workflowDeadlineAt: 3_600_000,
-        attemptDeadlineAt: 3_600_000,
-        timeoutMs: 100_000,
+        workflowDeadlineAt: 7_200_000,
+        attemptDeadlineAt: 7_200_000,
+        timeoutMs: 50_000,
         clampedByWorkflow: true,
       });
       expect(
-        computeAttemptDeadline(plan, publish, 3_550_000, workflowDeadline),
+        computeAttemptDeadline(plan, publish, 7_180_000, workflowDeadline),
       ).toEqual({
-        workflowDeadlineAt: 3_600_000,
-        attemptDeadlineAt: 3_600_000,
-        timeoutMs: 50_000,
+        workflowDeadlineAt: 7_200_000,
+        attemptDeadlineAt: 7_200_000,
+        timeoutMs: 20_000,
         clampedByWorkflow: true,
       });
     });

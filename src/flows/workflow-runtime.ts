@@ -62,7 +62,7 @@ import {
 } from "./workflow-plan";
 
 export const WORKFLOW_RUNTIME_MAX_SECONDS = Object.freeze({
-  workflow: 3_600,
+  workflow: 7_200,
   agent: 1_800,
   reduce: 120,
   publish: 120,

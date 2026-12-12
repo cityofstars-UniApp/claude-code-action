@@ -113,7 +113,7 @@ function buildPlan(ids: readonly string[]): WorkflowPlan {
       maxEdges: 256,
       maxOutputsPerNode: 16,
       maxContextBytes: 2 * 1024 * 1024,
-      workflowTimeoutSeconds: 3_600,
+      workflowTimeoutSeconds: 7_200,
       agentTimeoutSeconds: 1_800,
       reduceTimeoutSeconds: 120,
       publishTimeoutSeconds: 120,
