@@ -1,5 +1,9 @@
 name: PR Review
 
+concurrency:
+  group: ${{ format('github-pr-review:{0}#0:workflow_dispatch:{1}', github.repository, github.run_id) }}
+  cancel-in-progress: false
+
 on:
   workflow_dispatch:
 
@@ -42,6 +46,7 @@ jobs:
         with:
           agent_backend: claude
           flow_id: pr-review
+          publication_concurrency_key: ${{ format('github-pr-review:{0}#0:workflow_dispatch:{1}', github.repository, github.run_id) }}
           claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
           claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
@@ -56,6 +61,7 @@ jobs:
         with:
           agent_backend: codex
           flow_id: pr-review
+          publication_concurrency_key: ${{ format('github-pr-review:{0}#0:workflow_dispatch:{1}', github.repository, github.run_id) }}
           codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
           codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
@@ -70,6 +76,7 @@ jobs:
         with:
           agent_backend: codebuddy
           flow_id: pr-review
+          publication_concurrency_key: ${{ format('github-pr-review:{0}#0:workflow_dispatch:{1}', github.repository, github.run_id) }}
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
           model: ${{ vars.CODEBUDDY_MODEL }}

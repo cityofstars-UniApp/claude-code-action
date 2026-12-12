@@ -13,6 +13,7 @@ type Step = {
 };
 type Workflow = {
   readonly on?: Record<string, unknown>;
+  readonly permissions?: Record<string, unknown>;
   readonly concurrency?: {
     readonly group?: string;
     readonly "cancel-in-progress"?: boolean;
@@ -27,6 +28,10 @@ const root = join(import.meta.dir, "..");
 const read = (name: string) =>
   Bun.YAML.parse(
     readFileSync(join(root, ".github/workflows", name), "utf8"),
+  ) as Workflow;
+const readExample = (name: string) =>
+  Bun.YAML.parse(
+    readFileSync(join(root, "examples", name), "utf8"),
   ) as Workflow;
 
 function uploadStep(workflow: Workflow, job: string): Step {
@@ -103,6 +108,27 @@ test("legacy single-stage review is disabled and ordinary PR comments skip revie
     expect(action?.with?.flow_id).toBe("comment");
     expect(action?.with?.trigger_phrase).toBe("@agent");
   }
+});
+
+test("direct comment example has publish permissions, routing, and pinned setup", () => {
+  const example = readExample("claude.yml");
+  expect(example.on).toMatchObject({ issue_comment: { types: ["created"] } });
+  expect(example.permissions).toMatchObject({
+    contents: "read",
+    issues: "write",
+    "pull-requests": "write",
+  });
+  const steps = example.jobs?.agent?.steps ?? [];
+  const checkout = steps.find((step) => step.name === undefined && step.uses);
+  expect(checkout?.uses).toBe(
+    "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd",
+  );
+  const action = steps.find((step) => step.with?.flow_id === "comment");
+  expect(action?.uses).toMatch(
+    /^cityofstars-UniApp\/claude-code-action@[0-9a-f]{40}$/,
+  );
+  expect(action?.with?.prompt).toBeUndefined();
+  expect(action?.with?.publication_concurrency_key).toBeUndefined();
 });
 
 test("pins every repository Action call to one full commit", () => {

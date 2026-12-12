@@ -9,18 +9,21 @@ on:
 
 permissions:
   contents: read
+  issues: write
+  pull-requests: write
 
 jobs:
   agent:
     if: github.actor_id == '147187107' && github.triggering_actor == github.actor
     runs-on: ubuntu-24.04-firewall
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
       - name: Run managed agent
         uses: cityofstars-UniApp/claude-code-action@ae067eac2d10b0a95116798d9f85f250efa9def4
         with:
+          flow_id: comment
           agent_backend: ${{ vars.AGENT_BACKEND || 'codex' }}
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}

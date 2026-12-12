@@ -12,7 +12,7 @@
 
 <!-- END GENERATED: workflow-triggers -->
 
-Every sensitive Agent job first requires GitHub actor ID `147187107` (`Cityofstarso-O`) and requires the triggering actor to match the initial actor. Other users, collaborators, bots, GitHub Apps, and reruns by another actor stop before runner allocation. The workflow-level condition then requires `@agent` in an Issue comment or PR review body. Ordinary Issue comments, PR mentions, and submitted PR reviews select `AGENT_BACKEND`; an empty value means `codex`. There is no legacy Issue-event or direct-provider path.
+Every sensitive Agent job first requires GitHub actor ID `147187107` (`Cityofstarso-O`) and requires the triggering actor to match the initial actor. Other users, collaborators, bots, GitHub Apps, and reruns by another actor stop before runner allocation. This workflow listens only to `issue_comment.created`; submitted PR review bodies and inline review comments do not trigger it. Ordinary Issue comments and PR conversation comments select `AGENT_BACKEND`; an empty value means `codex`.
 
 The read-only `fork-check` job runs on `ubuntu-latest` to resolve PR identity. An owner-triggered mention on a fork PR may start this preflight, but the job has only `pull-requests: read` and never checks out code. Same-repository PRs continue; fork PRs stop before any sensitive Agent job, model execution, or publication. The Action independently rechecks the owner ID, event, trigger phrase, fork state, and repository restrictions.
 
@@ -47,7 +47,7 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 <!-- END GENERATED: workflow-jobs -->
 
-The claude job handles ordinary Issue comments with `flow_id: comment`. The pr-mention job keeps ordinary PR comments on `flow_id: comment`; explicit `@agent review-pr` commands are handled by the separate `pr-review-multi` workflow. The Action answers the original Issue, PR conversation, or inline thread after the result MCP validates one reply. PR tasks recheck freshness before publication. No branch is pushed.
+The claude job handles ordinary Issue comments with `flow_id: comment`. The pr-mention job keeps ordinary PR comments on `flow_id: comment`; explicit `@agent review-pr` commands are handled by the separate `pr-review-multi` workflow. The Action answers the original Issue or PR conversation after the result MCP validates one reply. PR tasks recheck freshness before publication. No branch is pushed.
 
 Ordinary PR `@agent` comments continue to use `comment`. Explicit `@agent review-pr` requests are skipped by this workflow and run through `pr-review-multi.yml`.
 
@@ -65,6 +65,6 @@ Workspace `Read` is UTF-8 text-only and exposes only `file_path`, `offset`, `lim
 
 For an Issue, the read-only `comment` flow publishes one host-validated reply to the original Issue. It does not create, commit, or push a task branch. The legacy task-change implementation remains internal compatibility code and is not selected by a current `flow_id` run.
 
-For a PR mention, the host publishes one validated reply to the original PR conversation or inline thread. The comment flow reads a read-only head snapshot and cannot write files. Failed, cancelled, invalid, or stale results are not published. The host rechecks PR freshness immediately before its single write; GitHub lacks an atomic compare-and-write operation, so a narrow check-to-write race remains.
+For a PR conversation mention, the host publishes one validated reply to the original PR conversation. The comment flow reads a read-only head snapshot and cannot write files. Failed, cancelled, invalid, or stale results are not published. The host rechecks PR freshness immediately before its single write; GitHub lacks an atomic compare-and-write operation, so a narrow check-to-write race remains.
 
 Deterministic local and Linux checks cover the v2 declarative comment and review paths. Existing hosted records predate the v2 cutover and are component evidence only until new hosted run URLs and artifacts are recorded.

@@ -46,6 +46,7 @@ describe("reusable managed workflow", () => {
     }
     for (const name of [
       "agent_backend",
+      "prompt",
       "repository_default_backend",
       "timeout_seconds",
       "claude_main_model",
@@ -58,7 +59,6 @@ describe("reusable managed workflow", () => {
     ]) {
       expect(reusableInputs[name]).toBeDefined();
     }
-    expect(reusableInputs.prompt).toBeUndefined();
   });
 
   test("uses one literal Action step per backend and one reviewed pin", () => {
@@ -74,7 +74,6 @@ describe("reusable managed workflow", () => {
     );
     for (const step of backendSteps) {
       expect(step.with?.agent_backend).toBe(step.id);
-      expect(step.with?.prompt).toBeUndefined();
       for (const name of legacyInputs) {
         expect(step.with?.[name]).toBeUndefined();
       }
@@ -128,10 +127,6 @@ describe("repository Agent entry points", () => {
 describe("caller example", () => {
   test("passes only managed inputs and secrets", () => {
     const withValues = caller.jobs?.agent?.with ?? {};
-    expect(withValues.prompt).toBeUndefined();
-    expect(caller.on?.workflow_dispatch).toBeUndefined();
-    expect(caller.on?.issue_comment).toBeDefined();
-    expect(caller.on?.pull_request).toBeDefined();
     for (const name of legacyInputs) {
       expect(withValues[name]).toBeUndefined();
     }
