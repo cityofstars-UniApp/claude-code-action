@@ -262,7 +262,7 @@ describe("run.ts with allow_fork_prs off, the default", () => {
   const repository = { id: 1, name: "r", owner: { login: "o" } };
   const sender = { login: "writer", type: "User" };
 
-  test("skips a fork's event before it asks for a token", async () => {
+  test("review bodies are not managed workflow triggers", async () => {
     const result = await run("pull_request_review", {
       action: "submitted",
       repository,
@@ -270,7 +270,7 @@ describe("run.ts with allow_fork_prs off, the default", () => {
       review: { id: 1, body: "@agent", user: sender },
       pull_request: { number: 7, ...pullRequest(FORK) },
     });
-    expect(result.log).toContain("Skipped, because allow_fork_prs");
+    expect(result.log).toContain("No comment or pull_request workflow trigger");
     expect(result.exitCode).toBe(0);
     expect(result.requests).toEqual([]);
   });
@@ -297,11 +297,11 @@ describe("run.ts with allow_fork_prs off, the default", () => {
   });
 
   test.each([
-    ["writer", "pull_request_target", 0],
-    ["outsider", "pull_request_target", 1],
-    ["writer", "workflow_run", 0],
-    ["outsider", "workflow_run", 1],
-  ])("%s's fork on %s exits %p", async (login, eventName, exitCode) => {
+    ["writer", "pull_request_target"],
+    ["outsider", "pull_request_target"],
+    ["writer", "workflow_run"],
+    ["outsider", "workflow_run"],
+  ])("%s's fork on non-entry %s is a no-op", async (login, eventName) => {
     const actor = { login, type: "User" };
     const head = { ...FORK, full_name: `${login}/r` };
     const event =
@@ -320,15 +320,12 @@ describe("run.ts with allow_fork_prs off, the default", () => {
           };
     const env = { GITHUB_ACTOR: login, PROMPT: "Review this" };
     const result = await run(eventName, event, pullRequest(FORK), env);
-    expect(result.exitCode).toBe(exitCode);
-    expect(result.log).toContain(
-      exitCode
-        ? "Actor does not have write permissions"
-        : "Skipped, because allow_fork_prs",
-    );
+    expect(result.exitCode).toBe(0);
+    expect(result.log).toContain("No comment or pull_request workflow trigger");
+    expect(result.requests).toEqual([]);
   });
 
-  test("a bot's action on an outsider's fork still fails", async () => {
+  test("a bot action on a non-entry fork event is a no-op", async () => {
     const bot = { login: "helper[bot]", type: "Bot" };
     const result = await run(
       "pull_request_target",
@@ -345,8 +342,8 @@ describe("run.ts with allow_fork_prs off, the default", () => {
       pullRequest(FORK),
       { GITHUB_ACTOR: bot.login, ALLOWED_BOTS: "*", PROMPT: "Review this" },
     );
-    expect(result.exitCode).toBe(1);
-    expect(result.log).toContain("A bot acted on this pull request");
+    expect(result.exitCode).toBe(0);
+    expect(result.log).toContain("No comment or pull_request workflow trigger");
   });
 
   test.each([
@@ -379,12 +376,9 @@ describe("run.ts with allow_fork_prs off, the default", () => {
     30_000, // without a token, the action retries before it fails
   );
 
-  test.each([
-    ["", 1],
-    ["helper", 1],
-  ])(
-    "a bot's own fork with allowed_bots %p exits %p",
-    async (bots, exitCode) => {
+  test.each([[""], ["helper"]])(
+    "a bot action on pull_request_target with allowed_bots %p is a no-op",
+    async (bots) => {
       const bot = { login: "helper[bot]", type: "Bot" };
       const result = await run(
         "pull_request_target",
@@ -397,8 +391,10 @@ describe("run.ts with allow_fork_prs off, the default", () => {
         pullRequest(FORK),
         { GITHUB_ACTOR: bot.login, ALLOWED_BOTS: bots, PROMPT: "Review" },
       );
-      expect(result.exitCode).toBe(exitCode);
-      if (exitCode) expect(result.log).toContain("non-human actor");
+      expect(result.exitCode).toBe(0);
+      expect(result.log).toContain(
+        "No comment or pull_request workflow trigger",
+      );
     },
   );
 

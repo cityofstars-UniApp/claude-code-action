@@ -33,11 +33,20 @@ test("current Issue and PR review flows retain their declared read-only scopes",
   ) as Record<string, unknown>;
 
   expect(comment.scope).toEqual(["head"]);
-  expect(comment.output).toBe("comment-reply@1");
-  expect(comment.publish).toBe("github-reply");
+  expect(
+    (comment.nodes as Array<Record<string, any>>)[0]?.meta?.outputs?.reply,
+  ).toMatchObject({ contract: "comment-reply@1", canonical: true });
+  expect(
+    (comment.nodes as Array<Record<string, any>>).at(-1)?.publish?.handler,
+  ).toBe("github-reply");
   expect(review.scope).toEqual(["head", "diff"]);
-  expect(review.output).toBe("pr-review-report@1");
-  expect(review.publish).toBe("github-pr-review");
+  expect(
+    (review.nodes as Array<Record<string, any>>).at(-1)?.meta?.outputs
+      ?.publication,
+  ).toMatchObject({ contract: "publication-result@1", canonical: true });
+  expect(
+    (review.nodes as Array<Record<string, any>>).at(-1)?.publish?.handler,
+  ).toBe("github-pr-review");
 
   const issueWorkflow = await read("docs/workflows/claude.md");
   expect(issueWorkflow).toContain(
@@ -126,8 +135,10 @@ test("diagnostic layout docs match the current Result MCP, Context, and upload p
     "docs/pr-review-multi-reviewer-architecture.md",
   );
   const overview = await read("docs/pr-review-workflow-overview.md");
-  const flowRuntime = await read("src/flows/flow-runtime.ts");
-  const multiReview = await read("src/flows/pr-review-multi.ts");
+  const workflowRuntime = await read("src/flows/workflow-runtime.ts");
+  const productionRuntime = await read(
+    "src/flows/workflow-production-runtime.ts",
+  );
 
   expect(detailedArchitecture).toContain("snapshot/workspace");
   expect(detailedArchitecture).not.toContain("├── head/");
@@ -147,15 +158,17 @@ test("diagnostic layout docs match the current Result MCP, Context, and upload p
   );
   for (const document of [architecture, diagnostics, workflow, overview]) {
     expect(document).toContain("stages.json");
+  }
+  for (const document of [architecture, diagnostics, overview]) {
     expect(document).toContain("agent-runs/<run-id>");
   }
+  expect(workflow).toContain("nodes/<nodeId>");
   expect(diagnostics).toContain("<runRoot>/context/stage-results/*.json");
   expect(diagnostics).toContain("<runRoot>/context/candidates/*.json");
   expect(diagnostics).toContain("${{ runner.temp }}/agent-diagnostics");
-
-  expect(flowRuntime).toContain('join(prepared.root, "stages", spec.stageId)');
-  expect(multiReview).toContain('join(input.root, "stage-results")');
-  expect(multiReview).toContain('join(input.root, "candidates")');
+  expect(workflowRuntime).toContain('"stages",');
+  expect(productionRuntime).toContain("writeWorkflowDiagnosticsBestEffort");
+  expect(productionRuntime).toContain("NodeResultStore");
 });
 
 function markdownAnchors(markdown: string): Set<string> {

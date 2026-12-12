@@ -1362,11 +1362,12 @@ describe("workflow diagnostics artifacts", () => {
     expect(statSync(result.summaryPath).isFile()).toBe(true);
   });
 
-  test("does not modify the current flow runtime or production routing", () => {
+  test("is wired into the production v2 workflow runtime", () => {
     const source = readFileSync(
-      join(import.meta.dir, "../src/flows/run-flow.ts"),
+      join(import.meta.dir, "../src/flows/workflow-production-runtime.ts"),
       "utf8",
     );
-    expect(source).not.toContain("workflow-diagnostics-artifacts");
+    expect(source).toContain("writeWorkflowDiagnosticsBestEffort");
+    expect(source).toContain('artifactName: "agent-workflow-diagnostics"');
   });
 });

@@ -7,10 +7,6 @@ import {
   renderResultMcpContract,
 } from "../scripts/flow-docs";
 import {
-  resultMcpDisabledSection,
-  resultMcpSubagentExclusions,
-} from "../src/flows/resources";
-import {
   RESULT_MCP_SERVER_ID,
   RESULT_TOOL_NAMES,
   SUBMIT_RESULT_TOOL_NAME,
@@ -45,12 +41,6 @@ test("Result MCP names derive from the central server and tool constants", () =>
     "mcp__alternate__alternate_submit",
     "mcp__alternate__alternate_update",
   ]);
-  expect(resultMcpSubagentExclusions("alternate")).toEqual(
-    qualifiedResultToolNames("alternate"),
-  );
-  expect(resultMcpDisabledSection("alternate")).toBe(
-    "[mcp_servers.alternate]\nenabled = false",
-  );
 });
 
 test("generated docs derive qualified and unqualified Result MCP names", () => {
@@ -69,9 +59,8 @@ test("generated docs derive qualified and unqualified Result MCP names", () => {
 
 test("production consumers do not reintroduce current Result MCP literals", () => {
   const files = [
-    "src/flows/resources.ts",
-    "src/flows/run-flow.ts",
-    "src/flows/result-publication.ts",
+    "src/flows/workflow-production-runtime.ts",
+    "src/flows/github-workflow-publishers.ts",
     "src/managed-agent.ts",
     "src/mcp/result-draft.ts",
     "scripts/flow-docs.ts",

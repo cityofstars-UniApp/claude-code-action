@@ -2,10 +2,6 @@ import { describe, expect, spyOn, test } from "bun:test";
 
 import type { WorkflowPublishExecutionRequest } from "../src/flows/workflow-runtime";
 import {
-  FLOW_RESULT_PUBLICATION_REGISTRATIONS,
-  resolveResultPublicationPlan,
-} from "../src/flows/result-publication";
-import {
   GITHUB_PR_REVIEW_PUBLISH_ID,
   GitHubPrReviewClientError,
   GitHubPrReviewPublicationError,
@@ -984,25 +980,6 @@ describe("GitHub PR review publisher", () => {
       contract: PUBLICATION_RESULT_CONTRACT_ID,
       canonical: true,
       value: { status: "published", event: "COMMENT", findingCount: 0 },
-    });
-  });
-
-  test("leaves the current result-publication catalog compatible", () => {
-    const registration = FLOW_RESULT_PUBLICATION_REGISTRATIONS.find(
-      (candidate) => candidate.flowIds.includes("pr-review"),
-    )!;
-    const resolved = resolveResultPublicationPlan({
-      flowId: "pr-review",
-      output: registration.output,
-      publish: registration.publisher,
-    });
-
-    expect(resolved.publishId).toBe(GITHUB_PR_REVIEW_PUBLISH_ID);
-    expect(resolved.outputId).toBe(PR_REVIEW_REPORT_CONTRACT_ID);
-    expect(resolved.publisher.capabilities).toMatchObject({
-      resultMcp: "required",
-      snapshot: "required",
-      freshness: "pull-request-required",
     });
   });
 });

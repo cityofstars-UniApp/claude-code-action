@@ -1,6 +1,6 @@
 # Usage
 
-This fork runs managed Claude, Codex, and CodeBuddy on GitHub-hosted, egress-firewall runners. Start with the [configuration checklist](configuration.md#what-to-configure). Deterministic local and Linux checks cover the current declarative flows, scope and mount handling, Result MCP behavior, and generated documentation. Hosted acceptance covers the current `comment` flow and both Codex `pr-review-multi` entry points; older delegation, gateway, diff, and repository-context runs are component evidence only. See [Verification status](../README.md#verification-status).
+This fork runs managed Claude, Codex, and CodeBuddy on GitHub-hosted, egress-firewall runners. Start with the [configuration checklist](configuration.md#what-to-configure). Deterministic local and Linux checks cover the v2 declarative flows, scope and mount handling, Result MCP behavior, publication reconciliation, diagnostics, and generated documentation. Existing hosted records predate the v2 cutover and remain historical evidence only. See [Verification status](../README.md#verification-status).
 
 The repository trigger is `@agent`. `agent_backend` defaults to `codex`. The root Action, repository workflows, PR mentions, automatic reviews, and reusable tasks all use the managed runner; there is no direct-provider fallback.
 
@@ -18,7 +18,7 @@ The checked-in entry points are [the Issue and PR workflow](../workflows/claude.
 
 For a focused Issue or PR question, post a comment such as @agent Explain why the parser regression in #42 happens and suggest the smallest fix. The comment flow reads a head snapshot and responds with a host-validated reply. It does not create or push a task branch. Code-changing flows are not enabled in v1; a writable Issue path requires a separately designed write flow.
 
-Ordinary PR comments use `flow_id: comment`. Automatic review and explicit `@agent review-pr` use `flow_id: pr-review-multi` with read-only head and diff scopes. Both submit structured items through the result MCP and cannot access a GitHub credential or an arbitrary MCP server.
+Ordinary PR comments use `flow_id: comment`. Automatic review and explicit `@agent review-pr` use `flow_id: pr-review` with read-only head and diff scopes. Both run the v2 declarative workflow runtime, submit structured items through Result MCP, and cannot access a GitHub credential, arbitrary workflow YAML, or an arbitrary MCP server.
 
 ## Local development
 

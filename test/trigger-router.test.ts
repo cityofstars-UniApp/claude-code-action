@@ -154,6 +154,12 @@ describe("v2 workflow trigger routing", () => {
       ),
     ).toBeNull();
     expect(
+      deriveWorkflowTrigger({
+        ...mockPullRequestOpenedContext,
+        sourceEventName: "pull_request_target",
+      }),
+    ).toBeNull();
+    expect(
       deriveWorkflowTrigger(
         commentContext(
           mockPullRequestCommentContext,

@@ -12,11 +12,10 @@ The tables and examples below are generated from the runtime Zod schemas, field 
 
 <!-- BEGIN GENERATED: flow-index -->
 
-| Flow              | YAML                               | Read-only | Description                                                                                     |
-| ----------------- | ---------------------------------- | --------- | ----------------------------------------------------------------------------------------------- |
-| `comment`         | `config/flows/comment.yml`         | Yes       | Answers one Issue, pull request, or review-thread comment from a read-only repository snapshot. |
-| `pr-review`       | `config/flows/pr-review.yml`       | Yes       | Reviews a pull request head and its diff, with optional native subagent delegation.             |
-| `pr-review-multi` | `config/flows/pr-review-multi.yml` | Yes       | Runs the host-owned Router, specialist, Normalizer, and Judge review pipeline.                  |
+| Flow        | YAML                         | Read-only | Description                                                            |
+| ----------- | ---------------------------- | --------- | ---------------------------------------------------------------------- |
+| `comment`   | `config/flows/comment.yml`   | Yes       | Answers one entity comment with a validated conversation reply.        |
+| `pr-review` | `config/flows/pr-review.yml` | Yes       | Runs the declarative Router, specialists, Judge and publication graph. |
 
 <!-- END GENERATED: flow-index -->
 
@@ -24,19 +23,15 @@ The tables and examples below are generated from the runtime Zod schemas, field 
 
 <!-- BEGIN GENERATED: flow-config-fields -->
 
-| Field                           | Type                      | Required | Allowed values                                  | Description                                                                               |
-| ------------------------------- | ------------------------- | -------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `schemaVersion`                 | literal                   | Yes      | `1`                                             | Flow configuration schema version.                                                        |
-| `version`                       | positive integer          | Yes      | —                                               | Version of this flow definition.                                                          |
-| `scope`                         | array<scope>              | Yes      | `head`, `base`, `diff`, `worktree`              | Visible source scopes. Read-only scopes require head; worktree is writable and exclusive. |
-| `prompt`                        | prompt ID                 | Yes      | —                                               | Registered main-agent prompt resource.                                                    |
-| `agents`                        | object                    | Yes      | —                                               | Main agent and named native subagent definitions.                                         |
-| `agents.main.tools`             | array<capability>         | Yes      | `list`, `read`, `search`, `write`, `shell.exec` | Logical tools requested by the main agent.                                                |
-| `agents.subagents`              | map<agent ID, definition> | Yes      | —                                               | Registered native subagents. An empty map keeps the flow main-agent-only.                 |
-| `agents.subagents.<name>.tools` | array<capability>         | Yes      | `list`, `read`, `search`, `write`, `shell.exec` | Logical tools requested by a native subagent.                                             |
-| `skills`                        | array<skill ID>           | Yes      | —                                               | Registered skill resources installed for the task.                                        |
-| `output`                        | versioned output ID       | Yes      | —                                               | Registered structured result contract.                                                    |
-| `publish`                       | publish ID                | Yes      | —                                               | Registered host publication target.                                                       |
+| Field           | Type             | Required | Allowed values                     | Description                                             |
+| --------------- | ---------------- | -------- | ---------------------------------- | ------------------------------------------------------- |
+| `schemaVersion` | literal          | Yes      | `2`                                | Declarative workflow schema version.                    |
+| `workflow`      | workflow ID      | Yes      | —                                  | Registered public workflow ID.                          |
+| `version`       | positive integer | Yes      | —                                  | Declarative workflow content version.                   |
+| `runtime`       | literal          | Yes      | `linux-bubblewrap`                 | Host-owned Agent runtime.                               |
+| `scope`         | array<scope>     | Yes      | `head`, `base`, `diff`, `worktree` | Read-only repository views required by the workflow.    |
+| `settings`      | object           | Yes      | —                                  | Frozen timeout and serial fail-fast execution settings. |
+| `nodes`         | array<node>      | Yes      | —                                  | Agent, reduce, and publish nodes in declaration order.  |
 
 <!-- END GENERATED: flow-config-fields -->
 
@@ -60,58 +55,282 @@ The tables and examples below are generated from the runtime Zod schemas, field 
 
 ### `comment`
 
-Source: `config/flows/comment.yml`. Answers one Issue, pull request, or review-thread comment from a read-only repository snapshot.
+Source: `config/flows/comment.yml`. Answers one entity comment with a validated conversation reply.
 
 ```yaml
-schemaVersion: 1
+schemaVersion: 2
+workflow: comment
 version: 1
-scope: [head]
-prompt: comment-reply
-agents:
-  main:
-    tools: [list, read, search]
-  subagents: {}
-skills: []
-output: comment-reply@1
-publish: github-reply
+runtime: linux-bubblewrap
+scope:
+  - head
+settings:
+  totalTimeoutSeconds: 3600
+  execution:
+    mode: serial-topological
+    order: declaration
+  failFast: true
+nodes:
+  - meta:
+      id: comment-agent
+      type: agent
+      outputs:
+        reply:
+          contract: comment-reply@1
+          canonical: true
+      timeoutSeconds: 1800
+    agent:
+      agentName: comment
+      prompt: comment-reply
+      modelRole: main
+      context:
+        scopes:
+          - head
+      tools:
+        - read
+        - glob
+        - grep
+  - meta:
+      id: publish-reply
+      type: publish
+      outputs:
+        publication:
+          contract: publication-result@1
+          canonical: true
+      timeoutSeconds: 120
+    publish:
+      handler: github-reply
+      input: results.comment-agent.reply
 ```
 
 ### `pr-review`
 
-Source: `config/flows/pr-review.yml`. Reviews a pull request head and its diff, with optional native subagent delegation.
+Source: `config/flows/pr-review.yml`. Runs the declarative Router, specialists, Judge and publication graph.
 
 ```yaml
-schemaVersion: 1
-version: 1
-scope: [head, diff]
-prompt: pr-review
-agents:
-  main:
-    tools: [list, read, search]
-  subagents:
-    test-coverage-reviewer:
-      tools: [list, read, search]
-skills: [pr-review-checklist]
-output: pr-review-report@1
-publish: github-pr-review
-```
-
-### `pr-review-multi`
-
-Source: `config/flows/pr-review-multi.yml`. Runs the host-owned Router, specialist, Normalizer, and Judge review pipeline.
-
-```yaml
-schemaVersion: 1
-version: 1
-scope: [head, diff]
-prompt: pr-review
-agents:
-  main:
-    tools: [list, read, search]
-  subagents: {}
-skills: []
-output: pr-review-report@1
-publish: github-pr-review
+schemaVersion: 2
+workflow: pr-review
+version: 2
+runtime: linux-bubblewrap
+scope:
+  - head
+  - diff
+settings:
+  totalTimeoutSeconds: 3600
+  execution:
+    mode: serial-topological
+    order: declaration
+  failFast: true
+nodes:
+  - meta:
+      id: router
+      type: agent
+      outputs:
+        selection:
+          contract: review-selection@1
+          canonical: true
+      timeoutSeconds: 1800
+    agent:
+      agentName: router
+      prompt: review-router
+      modelRole: main
+      context:
+        scopes:
+          - head
+          - diff
+      tools:
+        - read
+        - glob
+        - grep
+  - meta:
+      id: review-correctness
+      type: agent
+      when:
+        ref: results.router.selection.correctness
+        equals: true
+      outputs:
+        findings:
+          contract: review-candidates@1
+          canonical: true
+      timeoutSeconds: 1800
+    agent:
+      agentName: correctness
+      prompt: review-correctness
+      modelRole: main
+      context:
+        scopes:
+          - head
+          - diff
+      tools: [read, glob, grep]
+  - meta:
+      id: review-compatibility
+      type: agent
+      when:
+        ref: results.router.selection.compatibility
+        equals: true
+      outputs:
+        findings:
+          contract: review-candidates@1
+          canonical: true
+      timeoutSeconds: 1800
+    agent:
+      agentName: compatibility
+      prompt: review-compatibility
+      modelRole: main
+      context:
+        scopes: [head, diff]
+      tools: [read, glob, grep]
+  - meta:
+      id: review-tests
+      type: agent
+      when:
+        ref: results.router.selection.tests
+        equals: true
+      outputs:
+        findings:
+          contract: review-candidates@1
+          canonical: true
+      timeoutSeconds: 1800
+    agent:
+      agentName: tests
+      prompt: review-tests
+      modelRole: main
+      context:
+        scopes: [head, diff]
+      tools: [read, glob, grep]
+  - meta:
+      id: review-security
+      type: agent
+      when:
+        ref: results.router.selection.security
+        equals: true
+      outputs:
+        findings:
+          contract: review-candidates@1
+          canonical: true
+      timeoutSeconds: 1800
+    agent:
+      agentName: security
+      prompt: review-security
+      modelRole: main
+      context:
+        scopes: [head, diff]
+      tools: [read, glob, grep]
+  - meta:
+      id: review-performance
+      type: agent
+      when:
+        ref: results.router.selection.performance
+        equals: true
+      outputs:
+        findings:
+          contract: review-candidates@1
+          canonical: true
+      timeoutSeconds: 1800
+    agent:
+      agentName: performance
+      prompt: review-performance
+      modelRole: main
+      context:
+        scopes: [head, diff]
+      tools: [read, glob, grep]
+  - meta:
+      id: review-documentation
+      type: agent
+      when:
+        ref: results.router.selection.documentation
+        equals: true
+      outputs:
+        findings:
+          contract: review-candidates@1
+          canonical: true
+      timeoutSeconds: 1800
+    agent:
+      agentName: documentation
+      prompt: review-documentation
+      modelRole: main
+      context:
+        scopes: [head, diff]
+      tools: [read, glob, grep]
+  - meta:
+      id: review-duplication
+      type: agent
+      when:
+        ref: results.router.selection.duplication
+        equals: true
+      outputs:
+        findings:
+          contract: review-candidates@1
+          canonical: true
+      timeoutSeconds: 1800
+    agent:
+      agentName: duplication
+      prompt: review-duplication
+      modelRole: main
+      context:
+        scopes: [head, diff]
+      tools: [read, glob, grep]
+  - meta:
+      id: normalize-candidates
+      type: reduce
+      outputs:
+        candidates:
+          contract: normalized-candidates@1
+          canonical: true
+      timeoutSeconds: 120
+    reduce:
+      handler: review-normalizer@1
+      inputs:
+        candidates:
+          - results.review-correctness.findings
+          - results.review-compatibility.findings
+          - results.review-tests.findings
+          - results.review-security.findings
+          - results.review-performance.findings
+          - results.review-documentation.findings
+          - results.review-duplication.findings
+  - meta:
+      id: judge
+      type: agent
+      outputs:
+        report:
+          contract: review-judge-report@1
+          canonical: true
+      timeoutSeconds: 1800
+    agent:
+      agentName: judge
+      prompt: review-judge
+      modelRole: main
+      context:
+        scopes: [head, diff]
+        results:
+          - results.router.selection
+          - results.normalize-candidates.candidates
+      tools: [read, glob, grep]
+  - meta:
+      id: compile-review-report
+      type: reduce
+      outputs:
+        report:
+          contract: pr-review-report@1
+          canonical: true
+      timeoutSeconds: 120
+    reduce:
+      handler: review-report-compiler@1
+      inputs:
+        report: results.judge.report
+        candidates: results.normalize-candidates.candidates
+  - meta:
+      id: publish-review
+      type: publish
+      outputs:
+        publication:
+          contract: publication-result@1
+          canonical: true
+      timeoutSeconds: 120
+    publish:
+      handler: github-pr-review
+      input: results.compile-review-report.report
 ```
 
 <!-- END GENERATED: flow-config-examples -->
@@ -122,12 +341,19 @@ Resource existence is checked before a backend can be prepared.
 
 <!-- BEGIN GENERATED: flow-resources -->
 
-| Kind     | ID                       | Source                                      | Description                                                             |
-| -------- | ------------------------ | ------------------------------------------- | ----------------------------------------------------------------------- |
-| `prompt` | `comment-reply`          | `flows/prompts/comment-reply.md`            | Main prompt for the comment flow.                                       |
-| `prompt` | `pr-review`              | `flows/prompts/pr-review.md`                | Main prompt for the pull request review flow.                           |
-| `agent`  | `test-coverage-reviewer` | `flows/agents/test-coverage-reviewer.md`    | Native subagent instructions for checking regression and test coverage. |
-| `skill`  | `pr-review-checklist`    | `flows/skills/pr-review-checklist/SKILL.md` | Checklist for verifying findings, line anchors, and duplicate findings. |
+| Kind     | ID                     | Source                                      | Description                       |
+| -------- | ---------------------- | ------------------------------------------- | --------------------------------- |
+| `prompt` | `comment-reply`        | `flows/prompts/comment-reply.md`            | Declarative comment reply prompt. |
+| `prompt` | `review-router`        | `prompts/review/router.md`                  | Review Router prompt.             |
+| `prompt` | `review-correctness`   | `prompts/review/correctness.md`             | Correctness specialist prompt.    |
+| `prompt` | `review-compatibility` | `prompts/review/compatibility.md`           | Compatibility specialist prompt.  |
+| `prompt` | `review-tests`         | `prompts/review/tests.md`                   | Tests specialist prompt.          |
+| `prompt` | `review-security`      | `prompts/review/security.md`                | Security specialist prompt.       |
+| `prompt` | `review-performance`   | `prompts/review/performance.md`             | Performance specialist prompt.    |
+| `prompt` | `review-documentation` | `prompts/review/documentation.md`           | Documentation specialist prompt.  |
+| `prompt` | `review-duplication`   | `prompts/review/duplication.md`             | Duplication specialist prompt.    |
+| `prompt` | `review-judge`         | `prompts/review/judge.md`                   | Review Judge prompt.              |
+| `skill`  | `pr-review-checklist`  | `flows/skills/pr-review-checklist/SKILL.md` | Repository review checklist.      |
 
 <!-- END GENERATED: flow-resources -->
 
@@ -137,23 +363,11 @@ Flow configurations declare logical capabilities. The compiler resolves them to 
 
 <!-- BEGIN GENERATED: flow-tool-mappings -->
 
-| Backend     | Model roles         | Native subagents | Resume | Capability   | Backend tools          | Constraint                                                         |
-| ----------- | ------------------- | ---------------- | ------ | ------------ | ---------------------- | ------------------------------------------------------------------ |
-| `codex`     | `main-and-subagent` | Yes              | Yes    | `list`       | `mcp__workspace__Glob` | Uses the host-owned workspace Glob tool.                           |
-| `codex`     | `main-and-subagent` | Yes              | Yes    | `read`       | `mcp__workspace__Read` | Uses the host-owned workspace Read tool.                           |
-| `codex`     | `main-and-subagent` | Yes              | Yes    | `search`     | `mcp__workspace__Grep` | Uses the host-owned workspace Grep tool with structured arguments. |
-| `codex`     | `main-and-subagent` | Yes              | Yes    | `write`      | `apply_patch`          | Uses the native apply_patch tool without requiring shell access.   |
-| `codex`     | `main-and-subagent` | Yes              | Yes    | `shell.exec` | `exec_command`         | Requires sandboxed command execution.                              |
-| `claude`    | `main-and-subagent` | Yes              | Yes    | `list`       | `Glob`                 | Native file-pattern tool.                                          |
-| `claude`    | `main-and-subagent` | Yes              | Yes    | `read`       | `Read`                 | Native file-read tool.                                             |
-| `claude`    | `main-and-subagent` | Yes              | Yes    | `search`     | `Grep`                 | Native content-search tool.                                        |
-| `claude`    | `main-and-subagent` | Yes              | Yes    | `write`      | `Write`, `Edit`        | Available only in worktree scope.                                  |
-| `claude`    | `main-and-subagent` | Yes              | Yes    | `shell.exec` | `Bash`                 | Requires sandboxed command execution.                              |
-| `codebuddy` | `single`            | Yes              | Yes    | `list`       | `Glob`                 | Native file-pattern tool.                                          |
-| `codebuddy` | `single`            | Yes              | Yes    | `read`       | `Read`                 | Native file-read tool.                                             |
-| `codebuddy` | `single`            | Yes              | Yes    | `search`     | `Grep`                 | Native content-search tool.                                        |
-| `codebuddy` | `single`            | Yes              | Yes    | `write`      | `Write`, `Edit`        | Available only in worktree scope.                                  |
-| `codebuddy` | `single`            | Yes              | Yes    | `shell.exec` | `Bash`                 | Requires sandboxed command execution.                              |
+| Backend     | Model roles      | Agent tools        | Workspace MCP                                                      |
+| ----------- | ---------------- | ------------------ | ------------------------------------------------------------------ |
+| `codex`     | `main, subagent` | `read, glob, grep` | `mcp__workspace__Glob, mcp__workspace__Read, mcp__workspace__Grep` |
+| `claude`    | `main, subagent` | `read, glob, grep` | `Glob, Read, Grep`                                                 |
+| `codebuddy` | `main`           | `read, glob, grep` | `Glob, Read, Grep`                                                 |
 
 <!-- END GENERATED: flow-tool-mappings -->
 
@@ -165,17 +379,17 @@ Output contracts and publishers are registered together so a flow cannot select 
 
 ### Output contracts
 
-| Output               | Flows                          | Compatible publishers | Item kinds                                               | Whole-result rule                                                                  |
-| -------------------- | ------------------------------ | --------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `comment-reply@1`    | `comment`                      | `github-reply`        | `reply` (`body`)                                         | Requires exactly one valid reply item.                                             |
-| `pr-review-report@1` | `pr-review`, `pr-review-multi` | `github-pr-review`    | `summary` (`body`)<br>`finding` (`path`, `line`, `body`) | Requires one summary and zero or more findings with valid right-side diff anchors. |
+| Output               | Flow        | Publisher          |
+| -------------------- | ----------- | ------------------ |
+| `comment-reply@1`    | `comment`   | `github-reply`     |
+| `pr-review-report@1` | `pr-review` | `github-pr-review` |
 
 ### Publishers
 
-| Publisher          | Flows                          | Target kinds                                                       | Description                                                                 |
-| ------------------ | ------------------------------ | ------------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| `github-reply`     | `comment`                      | `issue-conversation`, `pull-request-conversation`, `review-thread` | Publishes a validated reply to the host-bound original GitHub conversation. |
-| `github-pr-review` | `pr-review`, `pr-review-multi` | `pull-request-review`                                              | Publishes one freshness-checked COMMENT review with inline findings.        |
+| Publisher          | Flow        | Target                     |
+| ------------------ | ----------- | -------------------------- |
+| `github-reply`     | `comment`   | `Issue or PR conversation` |
+| `github-pr-review` | `pr-review` | `Formal COMMENT review`    |
 
 <!-- END GENERATED: flow-output-publish -->
 
