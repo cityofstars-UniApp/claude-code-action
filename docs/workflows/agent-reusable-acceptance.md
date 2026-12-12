@@ -6,21 +6,21 @@
 
 <!-- BEGIN GENERATED: workflow-triggers -->
 
-| Event               | Activity types | Filters         |
-| ------------------- | -------------- | --------------- |
-| `workflow_dispatch` | —              | Manual dispatch |
+| Event          | Activity types | Filters              |
+| -------------- | -------------- | -------------------- |
+| `pull_request` | `opened`       | All/default activity |
 
 <!-- END GENERATED: workflow-triggers -->
 
 <!-- BEGIN GENERATED: workflow-jobs -->
 
-**Workflow-level permissions:** `contents`: `read`
+**Workflow-level permissions:** `contents`: `read`<br>`pull-requests`: `write`
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
-| Job             | Runner                       | Needs | Declared permissions                          | Condition / reusable call                                                                                                                                                                                     |
-| --------------- | ---------------------------- | ----- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `reusable-task` | Delegated to called workflow | —     | `contents`: `read`<br>`pull-requests`: `read` | Reusable: `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@cb87d67788bfdca3adb9b3558772abff2b589f1c`<br>if: `github.actor_id == '147187107' && github.triggering_actor == github.actor` |
+| Job             | Runner                       | Needs | Declared permissions                           | Condition / reusable call                                                                                                                                                                                                                                                                                                              |
+| --------------- | ---------------------------- | ----- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `reusable-task` | Delegated to called workflow | —     | `contents`: `read`<br>`pull-requests`: `write` | Reusable: `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@2446890604425b151fe1c112f77602dd54af2735`<br>if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'accept-reusable/')` |
 
 **Action calls**
 
@@ -28,11 +28,11 @@ _No step-level Action calls._
 
 <!-- END GENERATED: workflow-jobs -->
 
-This manual workflow keeps the last reviewed legacy reusable Agent workflow available for a read-only hosted task while the event-routed bridge is released. Both this caller and `examples/agent-run.yml` remain pinned to `cb87d67788bfdca3adb9b3558772abff2b589f1c` until the immediate post-bridge pin-uplift points them together at the bridge merge SHA and its event-routed interface.
+This event-routed acceptance caller runs only for a same-repository PR opened from an `accept-reusable/...` branch. It exercises `pull_request.opened -> pr-review`, passes the matching publication concurrency key, and does not add a separate manual prompt path. It and `examples/agent-run.yml` pin the reviewed bridge workflow object at `2446890604425b151fe1c112f77602dd54af2735`; the final post-merge step moves both caller pins together to the pin PR's merge SHA.
 
 ## Inputs and execution
 
-- `agent_backend`: `codex` or `codebuddy`.
-- `prompt`: the legacy read-only task text.
-- The workflow passes only the selected backend-independent repository configuration; the pinned legacy reusable workflow chooses and validates the literal backend contract.
-- Run it after the bridge follow-up either changes this caller to an event-routed trigger or pins it to the reviewed bridge revision.
+- `AGENT_BACKEND` and the selected backend's model variables come from repository configuration.
+- `pull_request.opened` supplies the flow, target, and review prompt; no caller prompt or `flow_id` is required.
+- The caller uses the same repository/PR/event/head concurrency group as `publication_concurrency_key` and sets `cancel-in-progress: false`.
+- Open a same-repository PR from an `accept-reusable/...` branch to run the acceptance path.

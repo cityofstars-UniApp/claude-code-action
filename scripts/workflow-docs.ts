@@ -46,7 +46,7 @@ const workflowGroups: readonly {
       },
       {
         slug: "agent-reusable-acceptance",
-        description: "Manual read-only reusable Agent acceptance",
+        description: "Event-routed reusable PR review acceptance",
       },
     ],
   },

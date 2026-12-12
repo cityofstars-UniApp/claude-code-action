@@ -13,7 +13,7 @@ Each page links to the checked-in YAML and describes when it runs, what it calls
 | [pr-review-multi](pr-review-multi.md)                     | [`.github/workflows/pr-review-multi.yml`](../../.github/workflows/pr-review-multi.yml)                     | `pull_request`, `issue_comment` | Active automatic and review-pr multi-reviewer PR workflow |
 | [agent-run](agent-run.md)                                 | [`.github/workflows/agent-run.yml`](../../.github/workflows/agent-run.yml)                                 | `workflow_call`                 | Reusable event-routed v2 Agent workflow                   |
 | [agent-smoke-test](agent-smoke-test.md)                   | [`.github/workflows/agent-smoke-test.yml`](../../.github/workflows/agent-smoke-test.yml)                   | `workflow_dispatch`             | Manual hosted backend connectivity smoke test             |
-| [agent-reusable-acceptance](agent-reusable-acceptance.md) | [`.github/workflows/agent-reusable-acceptance.yml`](../../.github/workflows/agent-reusable-acceptance.yml) | `workflow_dispatch`             | Manual read-only reusable Agent acceptance                |
+| [agent-reusable-acceptance](agent-reusable-acceptance.md) | [`.github/workflows/agent-reusable-acceptance.yml`](../../.github/workflows/agent-reusable-acceptance.yml) | `pull_request`                  | Event-routed reusable PR review acceptance                |
 
 ## CI and validation
 
