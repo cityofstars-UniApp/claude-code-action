@@ -47,7 +47,7 @@ The event job declares `contents: read`, `issues: write`, and `pull-requests: wr
 5. Check out the calling repository at depth 1 with credential persistence disabled.
 6. Run the selected literal backend step from a read-only snapshot. All three Action steps pin the same reviewed v2 runtime and receive the event-derived `flow_id` plus the caller-owned publication key.
 
-The direct/internal Action runtime is uplifted to `0e699b0530b3892ea3eac2c9058ee648393a58ed`. The checked-in `examples/agent-run.yml` and `.github/workflows/agent-reusable-acceptance.yml` remain on accepted immutable bridge `ab3332da663ac7f9c584a32b87936fef53ff662e` for this intermediate PR. An immediate follow-up moves both caller pins to this PR's rebase merge SHA. Do not self-pin callers to an in-branch commit: a rebase merge does not preserve that commit in the base branch ancestry.
+The reusable workflow object is pinned at final caller commit `58ef293971cb9dfc72174b8296c1deef4cd21e52`; its internal Action steps pin the accepted runtime `0e699b0530b3892ea3eac2c9058ee648393a58ed`. The checked-in `examples/agent-run.yml` and `.github/workflows/agent-reusable-acceptance.yml` invoke that final object.
 
 The optional `prompt` input remains in the `workflow_call` interface only for legacy compatibility. Event-routed v2 runs derive the target and prompt from the GitHub event and do not forward a caller prompt override.
 
@@ -127,4 +127,4 @@ When the host starts a gateway, provider keys remain in the host process. The CL
 
 The workflow returns scalar backend and run status outputs. A routed `comment` run publishes one host-validated reply to the originating Issue or PR conversation. A routed `pr-review` run publishes one idempotent formal `COMMENT` review for the current head. The generated `branch_name` output remains for root Action compatibility; the current reusable flows do not create a branch.
 
-`examples/agent-run.yml` and the event-routed acceptance caller remain on `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@ab3332da663ac7f9c584a32b87936fef53ff662e`. The updated reusable workflow object pins its internal Action steps to `cityofstars-UniApp/claude-code-action@0e699b0530b3892ea3eac2c9058ee648393a58ed`. The immediate post-merge caller-only PR will move both caller pins to the uplift PR's rebase merge SHA while preserving the separate runtime pin. [Verification status](../README.md#verification-status)
+`examples/agent-run.yml` and the event-routed acceptance caller pin `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@58ef293971cb9dfc72174b8296c1deef4cd21e52`. The reusable workflow object pins its internal Action steps to `cityofstars-UniApp/claude-code-action@0e699b0530b3892ea3eac2c9058ee648393a58ed`. [Verification status](../README.md#verification-status)
