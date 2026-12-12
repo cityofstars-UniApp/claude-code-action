@@ -16,11 +16,15 @@ type Step = {
 };
 type Workflow = {
   on?: Record<string, any>;
+  concurrency?: {
+    group?: string;
+    "cancel-in-progress"?: boolean;
+  };
   jobs?: Record<string, any>;
 };
 
 const root = join(import.meta.dir, "..");
-const bridgeRuntimePin = "dce5d1017eae75c72d10b36ab8cea3203a0f1e02";
+const bridgeRuntimePin = "2446890604425b151fe1c112f77602dd54af2735";
 const parse = (path: string): Workflow =>
   YAML.parse(readFileSync(join(root, path), "utf8")) as Workflow;
 
@@ -305,6 +309,20 @@ describe("repository Agent entry points", () => {
 });
 
 describe("caller example", () => {
+  test("uses the event-routed interface with matching publication concurrency", () => {
+    expect(caller.on).toMatchObject({
+      pull_request: { types: ["opened"] },
+      issue_comment: { types: ["created"] },
+    });
+    expect(caller.concurrency?.["cancel-in-progress"]).toBe(false);
+    const withValues = caller.jobs?.agent?.with ?? {};
+    expect(withValues.prompt).toBeUndefined();
+    expect(withValues.flow_id).toBeUndefined();
+    expect(withValues.publication_concurrency_key).toBe(
+      caller.concurrency?.group,
+    );
+  });
+
   test("passes only managed inputs and secrets", () => {
     const withValues = caller.jobs?.agent?.with ?? {};
     for (const name of legacyInputs) {
