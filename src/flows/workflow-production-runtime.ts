@@ -512,6 +512,7 @@ function contextMounts(
   return Object.freeze([
     ...environment.context.mounts.map((mount) => ({
       scope: mount.scope === "diff" ? ("review" as const) : mount.scope,
+      kind: mount.kind,
       source: mount.source,
       target: mount.target,
       readOnly: true as const,

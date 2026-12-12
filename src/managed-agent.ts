@@ -1393,7 +1393,8 @@ async function createRuntimeLayout(
   return { root, runtimeDir, home, installDir };
 }
 
-async function probeWorkspaceToolsServer(input: {
+/** Internal host probe; exported for Linux mount-policy regression tests. */
+export async function probeWorkspaceToolsServer(input: {
   readonly sandboxRoot?: string;
   readonly taskRoot?: string;
   readonly mounts?: readonly IsolatedCliMount[];
