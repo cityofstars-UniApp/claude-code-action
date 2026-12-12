@@ -9,7 +9,7 @@ Agent execution is restricted to `Cityofstarso-O` (GitHub actor ID `147187107`).
 - **Run a reusable task.** The reusable v2 workflow accepts a supported Issue/PR event and chooses an optional backend; flow, target, and prompt are derived by the Host. The checked-in callers pin the final reusable workflow object while its internal Action steps remain on the reviewed runtime commit. [Caller example](examples/agent-run.yml) · [Workflow inputs](docs/workflows/agent-run.md#workflow-call-contract)
 - **Develop locally.** Use one Git worktree and branch per change, then push the branch when it is ready for a PR. [Contributing](CONTRIBUTING.md)
 
-Configure provider/model role variables and matching secrets. Deterministic local and Linux checks cover the v2 `comment` and `pr-review` graphs, Result MCP, publication reconciliation, diagnostics, and filesystem isolation. Existing hosted records predate the cutover; new hosted acceptance is deferred to the final acceptance slice. [Configuration checklist](docs/guides/configuration.md#what-to-configure) · [Verification status](docs/README.md#verification-status)
+Configure provider/model role variables and matching secrets. Deterministic local and Linux checks cover the v2 `comment` and `pr-review` graphs, Result MCP, publication reconciliation, diagnostics, and filesystem isolation. Existing hosted records predate the cutover; the final Issue #101 evidence matrix remains [PENDING](docs/guides/hosted-acceptance-issue-101.md). [Configuration checklist](docs/guides/configuration.md#what-to-configure) · [Verification status](docs/README.md#verification-status)
 
 ## Documentation
 
