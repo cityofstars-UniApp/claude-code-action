@@ -42,6 +42,18 @@ jobs:
             test/managed-agent.test.ts \
             test/managed-claude.test.ts \
             test/flows-result-ipc.test.ts \
+            test/result-ipc-v2.test.ts \
+            test/result-mcp-v2.test.ts \
+            test/flow-compiler-v2.test.ts \
+            test/context-materializer.test.ts \
+            test/node-environment.test.ts \
+            test/node-meta.test.ts \
+            test/node-result-store.test.ts \
+            test/workflow-runtime.test.ts \
+            test/review-transforms.test.ts \
+            test/github-workflow-publishers.test.ts \
+            test/workflow-production-runtime.test.ts \
+            test/workflow-diagnostics-artifacts.test.ts \
             test/model-routing.test.ts \
             test/codex-responses-gateway.test.ts \
             test/claude-messages-gateway.test.ts \

@@ -1,25 +1,23 @@
 name: Multi Reviewer PR Review
 
+concurrency:
+  group: agent-pr-review-${{ github.repository }}-${{ github.event.pull_request.number || github.event.issue.number || github.run_id }}
+  cancel-in-progress: false
+
 on:
   pull_request:
     types: [opened]
   issue_comment:
     types: [created]
-  pull_request_review_comment:
-    types: [created]
-  pull_request_review:
-    types: [submitted]
 
 jobs:
   fork-check:
     if: |
-      github.event_name != 'pull_request' &&
       github.actor_id == '147187107' &&
-      github.triggering_actor == github.actor && (
-        (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@agent') && contains(github.event.comment.body, 'review-pr')) ||
-        (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@agent') && contains(github.event.comment.body, 'review-pr')) ||
-        (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@agent') && contains(github.event.review.body, 'review-pr'))
-      )
+      github.triggering_actor == github.actor &&
+      github.event_name == 'issue_comment' &&
+      contains(github.event.comment.body, '@agent') &&
+      contains(github.event.comment.body, 'review-pr')
     runs-on: ubuntu-latest
     permissions:
       pull-requests: read
@@ -87,7 +85,7 @@ jobs:
         if: steps.select.outputs.backend == 'claude'
         uses: ./
         with:
-          flow_id: pr-review-multi
+          flow_id: pr-review
           agent_backend: claude
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
@@ -101,7 +99,7 @@ jobs:
         if: steps.select.outputs.backend == 'codex'
         uses: ./
         with:
-          flow_id: pr-review-multi
+          flow_id: pr-review
           agent_backend: codex
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
@@ -115,7 +113,7 @@ jobs:
         if: steps.select.outputs.backend == 'codebuddy'
         uses: ./
         with:
-          flow_id: pr-review-multi
+          flow_id: pr-review
           agent_backend: codebuddy
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
@@ -173,7 +171,7 @@ jobs:
         if: steps.select.outputs.backend == 'claude'
         uses: ./
         with:
-          flow_id: pr-review-multi
+          flow_id: pr-review
           agent_backend: claude
           trigger_phrase: "@agent"
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
@@ -188,7 +186,7 @@ jobs:
         if: steps.select.outputs.backend == 'codex'
         uses: ./
         with:
-          flow_id: pr-review-multi
+          flow_id: pr-review
           agent_backend: codex
           trigger_phrase: "@agent"
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
@@ -203,7 +201,7 @@ jobs:
         if: steps.select.outputs.backend == 'codebuddy'
         uses: ./
         with:
-          flow_id: pr-review-multi
+          flow_id: pr-review
           agent_backend: codebuddy
           trigger_phrase: "@agent"
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
