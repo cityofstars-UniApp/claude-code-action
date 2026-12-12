@@ -5,7 +5,11 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { NodeMeta, NodeStatus } from "./node-meta";
 import type { NodeResultStore } from "./node-result-store";
 import type { WorkflowRunResult } from "./workflow-runtime";
-import type { WorkflowNodePlan, WorkflowPlan } from "./workflow-plan";
+import {
+  canonicalWorkflowPlanJson,
+  type WorkflowNodePlan,
+  type WorkflowPlan,
+} from "./workflow-plan";
 import {
   redactDiagnosticText,
   type DiagnosticMode,
@@ -317,6 +321,7 @@ function sanitizeValue(
   value: unknown,
   secrets: readonly string[],
   depth = 0,
+  arrayLimit: number | null = 1_000,
 ): SanitizedBuild {
   if (depth > 10) {
     return Object.freeze({ value: "[TRUNCATED_DEPTH]", redactions: 1 });
@@ -334,8 +339,10 @@ function sanitizeValue(
   }
   if (Array.isArray(value)) {
     let redactions = 0;
-    const values = value.slice(0, 1_000).map((entry) => {
-      const sanitized = sanitizeValue(entry, secrets, depth + 1);
+    const values = (
+      arrayLimit === null ? value : value.slice(0, arrayLimit)
+    ).map((entry) => {
+      const sanitized = sanitizeValue(entry, secrets, depth + 1, arrayLimit);
       redactions += sanitized.redactions;
       return sanitized.value;
     });
@@ -359,7 +366,12 @@ function sanitizeValue(
         redactions += 1;
         continue;
       }
-      const sanitized = sanitizeValue(source[key], secrets, depth + 1);
+      const sanitized = sanitizeValue(
+        source[key],
+        secrets,
+        depth + 1,
+        arrayLimit,
+      );
       output[keyResult.value] = sanitized.value;
       redactions += sanitized.redactions;
     }
@@ -392,8 +404,9 @@ function stableJson(value: unknown, pretty = true): string {
 function sanitizeJson(
   value: unknown,
   secrets: readonly string[],
+  arrayLimit: number | null = 1_000,
 ): { readonly text: string; readonly redactions: number } {
-  const sanitized = sanitizeValue(value, secrets);
+  const sanitized = sanitizeValue(value, secrets, 0, arrayLimit);
   return Object.freeze({
     text: stableJson(sanitized.value),
     redactions: sanitized.redactions,
@@ -582,7 +595,7 @@ class ArtifactWriter {
     readonly text: string;
     readonly bytes: number;
   } {
-    const sanitized = sanitizeJson(value, this.#secrets);
+    const sanitized = sanitizeJson(value, this.#secrets, null);
     this.#redactions += sanitized.redactions;
     return Object.freeze({
       text: sanitized.text,
@@ -620,6 +633,27 @@ class ArtifactWriter {
   ): Promise<void> {
     const serialized = this.serializeJson(value);
     await this.writeRequiredText(relativePath, serialized.text, maxBytes);
+  }
+
+  async writeExactText(
+    relativePath: string,
+    value: string,
+    maxBytes = this.#limits.maxFileBytes,
+  ): Promise<boolean> {
+    if (!SAFE_RELATIVE_FILE.test(relativePath) || relativePath.includes("..")) {
+      artifactError("DIAGNOSTIC_PATH_INVALID", "Artifact path is invalid.");
+    }
+    const sanitized = sanitizeString(value, this.#secrets);
+    this.#redactions += sanitized.redactions;
+    const bytes = Buffer.byteLength(sanitized.value, "utf8");
+    if (
+      bytes > Math.min(maxBytes, this.#limits.maxFileBytes) ||
+      this.#usedBytes + bytes > this.#limits.maxTotalBytes
+    ) {
+      return false;
+    }
+    await this.#writePrepared(relativePath, sanitized.value, bytes);
+    return true;
   }
 
   async writeText(
@@ -1212,15 +1246,29 @@ async function writeNodeOutputs(input: {
   for (const [name, output] of Object.entries(input.meta.outputs)) {
     let serialized: { readonly text: string; readonly bytes: number } | null =
       null;
-    let failure: "OUTPUT_READ_FAILED" | "OUTPUT_SERIALIZATION_FAILED" | null =
-      null;
+    let failure:
+      | "OUTPUT_READ_FAILED"
+      | "OUTPUT_SERIALIZATION_FAILED"
+      | "OUTPUT_DIGEST_MISMATCH"
+      | null = null;
     if (result === null) {
       failure = "OUTPUT_READ_FAILED";
     } else {
       try {
         const value = await result.readOutput(name);
-        if (value === undefined) failure = "OUTPUT_SERIALIZATION_FAILED";
-        else serialized = input.writer.serializeJson(value);
+        if (value === undefined) {
+          failure = "OUTPUT_SERIALIZATION_FAILED";
+        } else {
+          const canonical = canonicalWorkflowPlanJson(value);
+          if (
+            typeof canonical !== "string" ||
+            sha256(canonical) !== output.digest
+          ) {
+            failure = "OUTPUT_DIGEST_MISMATCH";
+          } else {
+            serialized = input.writer.serializeJson(value);
+          }
+        }
       } catch {
         failure = "OUTPUT_READ_FAILED";
       }
@@ -1263,7 +1311,7 @@ async function writeNodeOutputs(input: {
         continue;
       }
     } else {
-      const written = await input.writer.writeJson(
+      const written = await input.writer.writeExactText(
         artifactPath,
         serialized!.text,
       );
@@ -1501,6 +1549,7 @@ export async function writeWorkflowDiagnosticsArtifact(
     );
   }
   await assertSafeTarget(root, target);
+  const rawSources = attemptSources(input.sources);
 
   const staging = await mkdtemp(join(root, `.${artifactName}.tmp-`));
   const writer = new ArtifactWriter({
@@ -1509,13 +1558,13 @@ export async function writeWorkflowDiagnosticsArtifact(
     secrets: input.secrets ?? [],
   });
   const sources = validateSourceAuthority(
-    attemptSources(input.sources),
+    rawSources,
     input.plan,
     input.run,
     writer,
   );
   try {
-    await writer.writeJson(
+    await writer.writeRequiredJson(
       "workflow.json",
       workflowManifest(input, now.toISOString()),
     );

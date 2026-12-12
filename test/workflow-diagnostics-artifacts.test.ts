@@ -8,10 +8,12 @@ import {
   statSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { join, relative } from "node:path";
 
 import {
   WORKFLOW_DIAGNOSTICS_ARTIFACT_NAME,
+  WORKFLOW_DIAGNOSTICS_OUTPUT_PREVIEW_BYTES,
   WORKFLOW_DIAGNOSTICS_MAX_TOTAL_BYTES,
   writeWorkflowDiagnosticsArtifact,
   writeWorkflowDiagnosticsBestEffort,
@@ -21,6 +23,7 @@ import {
 } from "../src/flows/workflow-diagnostics-artifacts";
 import { NodeResultStore } from "../src/flows/node-result-store";
 import type { WorkflowRunResult } from "../src/flows/workflow-runtime";
+import { canonicalWorkflowPlanJson } from "../src/flows/workflow-plan";
 import type {
   WorkflowNodePlan,
   WorkflowPlan,
@@ -520,12 +523,19 @@ describe("workflow diagnostics artifacts", () => {
       ),
     ).toBe(false);
     const stages = JSON.parse(read["stages.json"]!) as {
+      status: string;
       nodes: Array<{
         nodeId: string;
         status: string;
         currentAttempt: number | null;
+        backend: string | null;
+        modelRole: string | null;
+        model: string | null;
+        route: string | null;
+        cliVersion: string | null;
       }>;
     };
+    expect(stages.status).toBe("incomplete");
     expect(stages.nodes.map(({ nodeId }) => nodeId)).toEqual([...IDS]);
     expect(stages.nodes.map(({ status }) => status)).toEqual([
       "succeeded",
@@ -577,6 +587,73 @@ describe("workflow diagnostics artifacts", () => {
     expect(full.artifactNames).toContain(
       "nodes/router/diagnostics/attempt-1/native.jsonl",
     );
+  });
+
+  test("reports incomplete, cancelled, and workflow-timeout stage status truthfully", async () => {
+    const incomplete = await fixture();
+    const incompleteResult = await writeWorkflowDiagnosticsArtifact(
+      buildInput(incomplete, { artifactName: "incomplete-status" }),
+    );
+    expect(
+      (
+        JSON.parse(
+          readFileSync(
+            join(incompleteResult.diagnosticDir, "stages.json"),
+            "utf8",
+          ),
+        ) as { status: string }
+      ).status,
+    ).toBe("incomplete");
+
+    const cancelled = await fixture();
+    const cancelledRun: WorkflowRunResult = {
+      ...cancelled.run,
+      status: "cancelled",
+    };
+    const cancelledResult = await writeWorkflowDiagnosticsArtifact(
+      buildInput(cancelled, {
+        artifactName: "cancelled-status",
+        run: cancelledRun,
+      }),
+    );
+    expect(
+      (
+        JSON.parse(
+          readFileSync(
+            join(cancelledResult.diagnosticDir, "stages.json"),
+            "utf8",
+          ),
+        ) as { status: string }
+      ).status,
+    ).toBe("cancelled");
+
+    const timedOut = await fixture();
+    const timedOutRun: WorkflowRunResult = {
+      ...timedOut.run,
+      failure: {
+        code: "WORKFLOW_TIMEOUT",
+        phase: "host",
+        message: "deadline",
+        retryable: false,
+        issues: [],
+      },
+    };
+    const timedOutResult = await writeWorkflowDiagnosticsArtifact(
+      buildInput(timedOut, {
+        artifactName: "timed-out-status",
+        run: timedOutRun,
+      }),
+    );
+    expect(
+      (
+        JSON.parse(
+          readFileSync(
+            join(timedOutResult.diagnosticDir, "stages.json"),
+            "utf8",
+          ),
+        ) as { status: string }
+      ).status,
+    ).toBe("timed_out");
   });
 
   test("redacts secrets and removes prompt/body/header fields from every artifact", async () => {
@@ -723,11 +800,48 @@ describe("workflow diagnostics artifacts", () => {
     expect(commands).toContain("TAIL-LINE");
   });
 
-  test("copies oversize outputs as bounded previews and keeps the host digest", async () => {
+  test("writes successful output as one sanitized JSON document", async () => {
+    const f = await fixture();
+    const result = await writeWorkflowDiagnosticsArtifact(
+      buildInput(f, { artifactName: "exact-output" }),
+    );
+    const artifact = readFileSync(
+      join(result.diagnosticDir, "nodes/router/result.json"),
+      "utf8",
+    );
+    const parsed = JSON.parse(artifact) as Record<string, unknown>;
+
+    expect(artifact.trimStart().startsWith("{")).toBe(true);
+    expect(parsed).toMatchObject({
+      body: "[REDACTED_BODY]",
+      selection: { tests: true },
+      token: "[REDACTED_BODY]",
+    });
+    expect(artifact).not.toContain("super-secret-token");
+    expect(artifact).not.toContain("raw model body");
+  });
+  test("uses sanitized pretty bytes for compact-under-limit output previews", async () => {
     const f = await fixture();
     const run = structuredClone(f.run);
     const router = run.nodes.find(({ nodeId }) => nodeId === "router")!;
     const output = router.outputs.result!;
+    const customSecret = "CUSTOM_OUTPUT_SECRET_ABCDEFGHIJK";
+    const value = {
+      items: Array.from({ length: 300_000 }, () => "123456789012"),
+      tail: customSecret,
+    };
+    const compact = canonicalWorkflowPlanJson(value);
+    const pretty = JSON.stringify(value, null, 2) + "\n";
+    expect(Buffer.byteLength(compact, "utf8")).toBeLessThan(5 * 1024 * 1024);
+    expect(Buffer.byteLength(pretty, "utf8")).toBeGreaterThan(5 * 1024 * 1024);
+    const digest = `sha256:${createHash("sha256").update(compact, "utf8").digest("hex")}`;
+    router.outputs = Object.freeze({
+      result: Object.freeze({
+        ...output,
+        bytes: Buffer.byteLength(compact, "utf8"),
+        digest,
+      }),
+    });
     const resultReader = {
       async readResult(nodeId: string) {
         const real = await f.store.readResult(nodeId);
@@ -735,12 +849,17 @@ describe("workflow diagnostics artifacts", () => {
         return {
           ...real,
           meta: router,
-          readOutput: async () => ({ preview: "x".repeat(6 * 1024 * 1024) }),
+          readOutput: async () => value,
         };
       },
     } as unknown as WorkflowDiagnosticsBuildInput["resultReader"];
     const result = await writeWorkflowDiagnosticsArtifact(
-      buildInput(f, { artifactName: "large-output", run, resultReader }),
+      buildInput(f, {
+        artifactName: "large-output",
+        run,
+        resultReader,
+        secrets: [customSecret],
+      }),
     );
 
     const previewPath = join(
@@ -748,16 +867,24 @@ describe("workflow diagnostics artifacts", () => {
       "nodes/router/result.preview.txt",
     );
     expect(existsSync(previewPath)).toBe(true);
-    const preview = JSON.parse(readFileSync(previewPath, "utf8")) as {
+    const previewFile = readFileSync(previewPath, "utf8");
+    const preview = JSON.parse(previewFile) as {
       truncated: boolean;
       reason: string;
       hostDigest: string;
+      preview: string;
     };
     expect(preview).toMatchObject({
       truncated: true,
       reason: "OUTPUT_ARTIFACT_LIMIT",
-      hostDigest: output.digest,
+      hostDigest: digest,
     });
+    expect(preview.preview).toContain("TRUNCATED");
+    expect(previewFile).not.toContain(customSecret);
+    expect(previewFile).toContain("[REDACTED]");
+    expect(Buffer.byteLength(previewFile, "utf8")).toBeLessThanOrEqual(
+      WORKFLOW_DIAGNOSTICS_OUTPUT_PREVIEW_BYTES + 4_096,
+    );
     expect(
       existsSync(join(result.diagnosticDir, "nodes/router/result.json")),
     ).toBe(false);
@@ -771,7 +898,83 @@ describe("workflow diagnostics artifacts", () => {
     };
     const routerStage = stages.nodes.find(({ nodeId }) => nodeId === "router")!;
     expect(routerStage.outputs[0]?.truncated).toBe(true);
-    expect(routerStage.outputs[0]?.digest).toBe(output.digest);
+    expect(routerStage.outputs[0]?.digest).toBe(digest);
+  });
+
+  test("previews later outputs when one node crosses the sixteen MiB output cap", async () => {
+    const f = await fixture();
+    const run = structuredClone(f.run);
+    const router = run.nodes.find(({ nodeId }) => nodeId === "router")!;
+    const values = Object.fromEntries(
+      Array.from({ length: 5 }, (_, index) => [
+        `output-${index}`,
+        "x".repeat(4 * 1024 * 1024),
+      ]),
+    ) as Record<string, string>;
+    router.outputs = Object.freeze(
+      Object.fromEntries(
+        Object.entries(values).map(([name, value], index) => {
+          const canonical = canonicalWorkflowPlanJson(value);
+          return [
+            name,
+            Object.freeze({
+              name,
+              contract: "diagnostic-result@1",
+              canonical: index === 0,
+              ...(index === 0 ? {} : { derivedFrom: "output-0" }),
+              bytes: Buffer.byteLength(canonical, "utf8"),
+              digest: `sha256:${createHash("sha256").update(canonical, "utf8").digest("hex")}`,
+              producedByAttempt: 1,
+            }),
+          ];
+        }),
+      ),
+    );
+    const resultReader = {
+      async readResult(nodeId: string) {
+        const real = await f.store.readResult(nodeId);
+        if (nodeId !== "router") return real;
+        return {
+          ...real,
+          meta: router,
+          readOutput: async (name: string) => values[name],
+        };
+      },
+    } as unknown as WorkflowDiagnosticsBuildInput["resultReader"];
+    const result = await writeWorkflowDiagnosticsArtifact(
+      buildInput(f, { artifactName: "node-cap", run, resultReader }),
+    );
+    const laterPreview = join(
+      result.diagnosticDir,
+      "nodes/router/output-4.preview.txt",
+    );
+    const marker = JSON.parse(readFileSync(laterPreview, "utf8")) as {
+      reason: string;
+      hostBytes: number;
+      hostDigest: string;
+    };
+    const stages = JSON.parse(
+      readFileSync(join(result.diagnosticDir, "stages.json"), "utf8"),
+    ) as {
+      nodes: Array<{
+        nodeId: string;
+        outputs: Array<{
+          name: string;
+          bytes: number;
+          digest: string;
+          truncated: boolean;
+        }>;
+      }>;
+    };
+    const outputs = stages.nodes.find(
+      ({ nodeId }) => nodeId === "router",
+    )!.outputs;
+    const later = outputs.find(({ name }) => name === "output-4")!;
+
+    expect(marker.reason).toBe("OUTPUT_NODE_BUDGET_EXCEEDED");
+    expect(marker.hostBytes).toBe(later.bytes);
+    expect(marker.hostDigest).toBe(later.digest);
+    expect(later.truncated).toBe(true);
   });
 
   test("writes a valid explicit preview when successful output reading fails", async () => {
@@ -796,6 +999,70 @@ describe("workflow diagnostics artifacts", () => {
 
     expect(preview.truncated).toBe(true);
     expect(preview.reason).toBe("OUTPUT_READ_FAILED");
+  });
+
+  test("marks missing, undefined, and changed outputs as truncated error artifacts", async () => {
+    const f = await fixture();
+    for (const scenario of [
+      {
+        name: "throw",
+        read: async () => {
+          throw new Error("missing");
+        },
+        reason: "OUTPUT_READ_FAILED",
+      },
+      {
+        name: "undefined",
+        read: async () => undefined,
+        reason: "OUTPUT_SERIALIZATION_FAILED",
+      },
+      {
+        name: "changed",
+        read: async () => ({ changed: true }),
+        reason: "OUTPUT_DIGEST_MISMATCH",
+      },
+    ]) {
+      const resultReader = {
+        async readResult(nodeId: string) {
+          const real = await f.store.readResult(nodeId);
+          if (nodeId !== "router") return real;
+          return { ...real, readOutput: scenario.read };
+        },
+      } as unknown as WorkflowDiagnosticsBuildInput["resultReader"];
+      const result = await writeWorkflowDiagnosticsArtifact(
+        buildInput(f, {
+          artifactName: `output-error-${scenario.name}`,
+          resultReader,
+        }),
+      );
+      const previewPath = join(
+        result.diagnosticDir,
+        "nodes/router/result.preview.txt",
+      );
+      const preview = JSON.parse(readFileSync(previewPath, "utf8")) as {
+        truncated: boolean;
+        reason: string;
+      };
+      const stages = JSON.parse(
+        readFileSync(join(result.diagnosticDir, "stages.json"), "utf8"),
+      ) as {
+        nodes: Array<{
+          nodeId: string;
+          outputs: Array<{ artifactPath: string; truncated: boolean }>;
+        }>;
+      };
+      const routerOutput = stages.nodes.find(
+        ({ nodeId }) => nodeId === "router",
+      )!.outputs[0]!;
+
+      expect(preview.truncated).toBe(true);
+      expect(preview.reason).toBe(scenario.reason);
+      expect(routerOutput.truncated).toBe(true);
+      expect(routerOutput.artifactPath).toBe("nodes/router/result.preview.txt");
+      expect(
+        existsSync(join(result.diagnosticDir, "nodes/router/result.json")),
+      ).toBe(false);
+    }
   });
 
   test("rebuilds byte-identical artifacts with deterministic clock and id", async () => {
@@ -925,6 +1192,21 @@ describe("workflow diagnostics artifacts", () => {
         ),
       ),
     ).toBe(false);
+
+    const bestEffort = await writeWorkflowDiagnosticsBestEffort(
+      buildInput(f, {
+        artifactBuildId: "build-low-budget-best-effort",
+        limits: {
+          maxFileBytes: 200,
+          maxTotalBytes: 400,
+          maxSummaryBytes: 200,
+        },
+      }),
+    );
+    expect(bestEffort.artifact).toBeNull();
+    expect(bestEffort.warnings).toContain(
+      "DIAGNOSTIC_REQUIRED_EVIDENCE_INCOMPLETE",
+    );
   });
 
   test("best-effort build reports failure without changing the business run", async () => {
@@ -983,6 +1265,25 @@ describe("workflow diagnostics artifacts", () => {
         }),
       ),
     ).rejects.toMatchObject({ code: "DIAGNOSTIC_SOURCE_INVALID" });
+    expect(
+      readdirSync(f.diagnosticsRoot).filter((name) =>
+        name.startsWith(`.${WORKFLOW_DIAGNOSTICS_ARTIFACT_NAME}.tmp-`),
+      ),
+    ).toEqual([]);
+
+    await expect(
+      writeWorkflowDiagnosticsArtifact(
+        buildInput(f, {
+          artifactName: "invalid-source",
+          sources: [{ nodeId: "router", attempt: 0 }],
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "DIAGNOSTIC_SOURCE_INVALID" });
+    expect(
+      readdirSync(f.diagnosticsRoot).filter((name) =>
+        name.startsWith(`.${WORKFLOW_DIAGNOSTICS_ARTIFACT_NAME}.tmp-`),
+      ),
+    ).toEqual([]);
   });
 
   test("enforces file/total limits and records malformed native JSONL", async () => {
