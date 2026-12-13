@@ -41,6 +41,7 @@ export interface LocalScenarioExpect {
   readonly commentCount?: number;
   readonly failureCode?: string;
   readonly nodeStatuses?: Readonly<Record<string, string>>;
+  readonly toolFailureCount?: number;
 }
 
 export interface LocalScenario {

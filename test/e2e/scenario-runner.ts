@@ -144,23 +144,6 @@ export async function runLocalScenario(input: {
   } finally {
     restoreEnv(previousEnv);
   }
-  let assertion = assertLocalScenario({
-    scenario,
-    result: workflowResult,
-    fakeGitHub: fake,
-  });
-  const report = {
-    scenario: { flow: scenario.flow, case: scenario.case },
-    workflowResult,
-    assertions: assertion,
-    fakeGitHub: {
-      calls: fake.calls,
-      reviews: fake.reviews,
-      comments: fake.comments,
-    },
-    promptFiles: Object.fromEntries(promptFiles),
-    diagnosticsRoot,
-  };
   const completedWorkflowResult =
     workflowResult as WorkflowEntrypointResult | null;
   const diagnosticDir =
@@ -175,8 +158,12 @@ export async function runLocalScenario(input: {
     diagnosticsRoot,
     "events.jsonl",
   );
-  const reportPath = join(runRoot, "report.json");
-  await writeJson(reportPath, report);
+  let assertion = assertLocalScenario({
+    scenario,
+    result: workflowResult,
+    fakeGitHub: fake,
+    events: eventRecords,
+  });
   await writeJsonLines(join(runRoot, "github", "calls.jsonl"), fake.calls);
   await writeJsonLines(
     join(runRoot, "result-mcp", "requests.jsonl"),
@@ -198,6 +185,19 @@ export async function runLocalScenario(input: {
       ]),
     });
   }
+  const reportPath = join(runRoot, "report.json");
+  await writeJson(reportPath, {
+    scenario: { flow: scenario.flow, case: scenario.case },
+    workflowResult,
+    assertions: assertion,
+    fakeGitHub: {
+      calls: fake.calls,
+      reviews: fake.reviews,
+      comments: fake.comments,
+    },
+    promptFiles: Object.fromEntries(promptFiles),
+    diagnosticsRoot,
+  });
   if (!input.keep) {
     await rm(tempRoot, { recursive: true, force: true });
   }

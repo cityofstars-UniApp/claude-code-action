@@ -67,7 +67,7 @@ steps:
   - kind: workspace
     tool: Read
     arguments:
-      file_path: /agent/diff/changes.diff
+      file_path: /agent/review/changes.diff
   - kind: sleep
     durationMs: 25
   - kind: result
@@ -110,7 +110,7 @@ steps:
   - kind: workspace
     tool: Read
     arguments:
-      file_path: /agent/diff/changes.diff
+      file_path: /agent/review/changes.diff
   - kind: result
     tool: submit_result
     arguments:
