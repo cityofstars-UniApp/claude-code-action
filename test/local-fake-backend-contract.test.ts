@@ -53,6 +53,9 @@ test("fake E2E is wired into deterministic CI", () => {
     .map((step) => step.run)
     .filter((value): value is string => typeof value === "string")
     .join("\n");
+  expect(commands).toContain(
+    "install -y --no-install-recommends bubblewrap ripgrep",
+  );
   expect(commands).toContain("bun run e2e:local --flow comment --case success");
   expect(commands).toContain(
     "bun run e2e:local --flow pr-review --case one-finding",
