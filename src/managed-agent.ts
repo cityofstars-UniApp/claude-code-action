@@ -1633,7 +1633,7 @@ async function stageFakeAgentBundle(runtimeDir: string): Promise<string> {
   return outputPath;
 }
 
-async function executeManagedFakeCli(input: {
+export async function executeManagedFakeCli(input: {
   readonly cli: IsolatedCliProcess;
   readonly resultFile: string;
   readonly eventsFile: string;
@@ -1660,12 +1660,25 @@ async function executeManagedFakeCli(input: {
     }
   });
   input.cli.process.stdin.end();
+  const outputClosed = Promise.all([
+    waitForReadableEnd(input.cli.process.stdout),
+    waitForReadableEnd(input.cli.process.stderr),
+  ]);
   const onAbort = () => {
     void input.cli.terminate().catch(() => {});
   };
   input.signal.addEventListener("abort", onAbort, { once: true });
   try {
     const exit = await input.cli.exited;
+    if (!(await settleWithin(outputClosed, 10_000))) {
+      return {
+        status: "failure",
+        error: {
+          code: "PROTOCOL_ERROR",
+          message: "Fake CLI output streams did not close",
+        },
+      };
+    }
     if (input.signal.aborted) {
       return {
         status: "cancelled",
@@ -1765,6 +1778,29 @@ async function executeManagedFakeCli(input: {
   } finally {
     input.signal.removeEventListener("abort", onAbort);
   }
+}
+
+export function waitForReadableEnd(
+  stream: NodeJS.ReadableStream,
+): Promise<void> {
+  const closeable = stream as NodeJS.ReadableStream & {
+    readonly readableEnded?: boolean;
+    readonly destroyed?: boolean;
+  };
+  if (closeable.readableEnded === true || closeable.destroyed === true) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    const done = () => {
+      stream.off("end", done);
+      stream.off("close", done);
+      stream.off("error", done);
+      resolve();
+    };
+    stream.once("end", done);
+    stream.once("close", done);
+    stream.once("error", done);
+  });
 }
 
 function createManagedBackend(
