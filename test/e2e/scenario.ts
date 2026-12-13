@@ -1,0 +1,126 @@
+import { join, posix, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import type { ParsedGitHubContext } from "../../src/github/context";
+import type { FlowId } from "../../src/flows/schema";
+
+export interface ScenarioFile {
+  readonly path: string;
+  readonly content: string;
+  readonly mode?: number;
+}
+
+export interface ScenarioReviewFile {
+  readonly path: string;
+  readonly previousPath?: string | null;
+  readonly status: string;
+  readonly patch?: string | null;
+  readonly lineRanges: readonly {
+    readonly start: number;
+    readonly end: number;
+  }[];
+}
+
+export interface LocalScenarioExpect {
+  readonly runStatus: "succeeded" | "failed" | "cancelled";
+  readonly publicationStatus?: "published" | "skipped";
+  readonly reviewCount?: number;
+  readonly commentCount?: number;
+}
+
+export interface LocalScenario {
+  readonly flow: FlowId;
+  readonly case: string;
+  readonly context: ParsedGitHubContext;
+  readonly headFiles: readonly ScenarioFile[];
+  readonly baseFiles?: readonly ScenarioFile[];
+  readonly diff?: string;
+  readonly reviewFiles?: readonly ScenarioReviewFile[];
+  readonly expect: LocalScenarioExpect;
+}
+
+export function defineLocalScenario(scenario: LocalScenario): LocalScenario {
+  validateCaseName(scenario.case);
+  validateScenarioFiles(scenario.headFiles, "headFiles");
+  validateScenarioFiles(scenario.baseFiles ?? [], "baseFiles");
+  for (const file of scenario.reviewFiles ?? [])
+    validateRelativePath(file.path);
+  if (scenario.diff !== undefined && scenario.reviewFiles === undefined) {
+    throw new Error("reviewFiles are required when diff is provided");
+  }
+  return Object.freeze(scenario);
+}
+
+export async function loadLocalScenario(input: {
+  readonly root: string;
+  readonly flow: string;
+  readonly case: string;
+}): Promise<LocalScenario> {
+  if (input.flow !== "comment" && input.flow !== "pr-review") {
+    throw new Error("--flow must be comment or pr-review");
+  }
+  validateCaseName(input.case);
+  const scenarioPath = join(
+    input.root,
+    "test",
+    "e2e",
+    "scenarios",
+    input.flow,
+    `${input.case}.ts`,
+  );
+  let loaded: unknown;
+  try {
+    loaded = await import(pathToFileURL(scenarioPath).href);
+  } catch {
+    throw new Error(`Local scenario could not be loaded: ${scenarioPath}`);
+  }
+  if (typeof loaded !== "object" || loaded === null) {
+    throw new Error("Local scenario module must export a scenario");
+  }
+  const candidate =
+    (loaded as { readonly scenario?: unknown }).scenario ??
+    (loaded as { readonly default?: unknown }).default;
+  const scenario = candidate as LocalScenario;
+  if (scenario.flow !== input.flow || scenario.case !== input.case) {
+    throw new Error(
+      "Local scenario flow/case does not match the CLI selection",
+    );
+  }
+  return defineLocalScenario(scenario);
+}
+
+function validateCaseName(value: string): void {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(value)) {
+    throw new Error("case must match ^[a-z0-9][a-z0-9-]*$");
+  }
+}
+
+function validateScenarioFiles(
+  files: readonly ScenarioFile[],
+  label: string,
+): void {
+  const seen = new Set<string>();
+  for (const file of files) {
+    validateRelativePath(file.path);
+    if (seen.has(file.path))
+      throw new Error(`${label} contains duplicate paths`);
+    seen.add(file.path);
+  }
+}
+
+function validateRelativePath(value: string): void {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.includes("\0") ||
+    value.includes("\\") ||
+    posix.isAbsolute(value) ||
+    value
+      .split("/")
+      .some((part) => part === "" || part === "." || part === "..")
+  ) {
+    throw new Error(`scenario path must be repository-relative: ${value}`);
+  }
+  const resolved = resolve("/", value);
+  if (resolved === "/") throw new Error("scenario path must name a file");
+}

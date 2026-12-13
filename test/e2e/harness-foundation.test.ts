@@ -1,0 +1,106 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { mockPullRequestOpenedContext } from "../mockContext";
+import { createFakeOctokit } from "./fake-octokit";
+import { defineLocalScenario } from "./scenario";
+import { prepareLocalSnapshot } from "./snapshot-fixture";
+
+const roots: string[] = [];
+afterEach(async () => {
+  for (const root of roots.splice(0)) {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+describe("local scenario foundation", () => {
+  test("validates scenario paths and case names", () => {
+    expect(
+      defineLocalScenario({
+        flow: "comment",
+        case: "success",
+        context: mockPullRequestOpenedContext,
+        headFiles: [{ path: "src/example.ts", content: "example\n" }],
+        expect: { runStatus: "succeeded", commentCount: 1 },
+      }).case,
+    ).toBe("success");
+    expect(() =>
+      defineLocalScenario({
+        flow: "comment",
+        case: "Bad Case",
+        context: mockPullRequestOpenedContext,
+        headFiles: [],
+        expect: { runStatus: "succeeded" },
+      }),
+    ).toThrow("case must match");
+    expect(() =>
+      defineLocalScenario({
+        flow: "comment",
+        case: "success",
+        context: mockPullRequestOpenedContext,
+        headFiles: [{ path: "../escape.ts", content: "" }],
+        expect: { runStatus: "succeeded" },
+      }),
+    ).toThrow("repository-relative");
+  });
+
+  test("builds read-only comment and review snapshots", async () => {
+    const root = await mkdtemp(join(tmpdir(), "local-e2e-snapshot-"));
+    roots.push(root);
+    const scenario = defineLocalScenario({
+      flow: "pr-review",
+      case: "one-finding",
+      context: mockPullRequestOpenedContext,
+      headFiles: [{ path: "src/example.ts", content: "example\n" }],
+      baseFiles: [],
+      diff: "diff --git a/src/example.ts b/src/example.ts\n",
+      reviewFiles: [
+        {
+          path: "src/example.ts",
+          status: "added",
+          patch: "+example",
+          lineRanges: [{ start: 1, end: 1 }],
+        },
+      ],
+      expect: { runStatus: "succeeded", publicationStatus: "published" },
+    });
+    const snapshot = await prepareLocalSnapshot({ root, scenario });
+    expect(snapshot.reviewSnapshot?.files[0]?.path).toBe("src/example.ts");
+    expect(
+      await readFile(
+        join(snapshot.snapshot.headPath, "src/example.ts"),
+        "utf8",
+      ),
+    ).toBe("example\n");
+  });
+
+  test("Fake Octokit records review and comment writes", async () => {
+    const fake = createFakeOctokit({ pullRequestNumber: 17 });
+    await fake.octokit.pulls.get({ owner: "o", repo: "r", pull_number: 17 });
+    const review = await fake.octokit.pulls.createReview({
+      owner: "o",
+      repo: "r",
+      pull_number: 17,
+      commit_id: "a".repeat(40),
+      event: "COMMENT",
+      body: "summary",
+      comments: [],
+    });
+    await fake.octokit.issues.createComment({
+      owner: "o",
+      repo: "r",
+      issue_number: 17,
+      body: "reply",
+    });
+    expect(review.data.state).toBe("COMMENT");
+    expect(fake.reviews).toHaveLength(1);
+    expect(fake.comments[0]?.body).toBe("reply");
+    expect(fake.calls.map((call) => call.method)).toEqual([
+      "pulls.get",
+      "pulls.createReview",
+      "issues.createComment",
+    ]);
+  });
+});
