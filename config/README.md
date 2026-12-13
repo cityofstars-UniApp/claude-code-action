@@ -81,7 +81,7 @@ nodes:
       timeoutSeconds: 1800
     agent:
       agentName: comment
-      prompt: comment-reply
+      prompt: comment-agent
       modelRole: main
       context:
         scopes:
@@ -132,7 +132,7 @@ nodes:
       timeoutSeconds: 1800
     agent:
       agentName: router
-      prompt: review-router
+      prompt: router
       modelRole: main
       context:
         scopes:
@@ -299,7 +299,7 @@ nodes:
       timeoutSeconds: 1800
     agent:
       agentName: judge
-      prompt: review-judge
+      prompt: judge
       modelRole: main
       context:
         scopes: [head, diff]
@@ -341,19 +341,19 @@ Resource existence is checked before a backend can be prepared.
 
 <!-- BEGIN GENERATED: flow-resources -->
 
-| Kind     | ID                     | Source                                       | Description                       |
-| -------- | ---------------------- | -------------------------------------------- | --------------------------------- |
-| `prompt` | `comment-reply`        | `config/prompts/comment-reply.md`            | Declarative comment reply prompt. |
-| `prompt` | `review-router`        | `config/prompts/review/router.md`            | Review Router prompt.             |
-| `prompt` | `review-correctness`   | `config/prompts/review/correctness.md`       | Correctness specialist prompt.    |
-| `prompt` | `review-compatibility` | `config/prompts/review/compatibility.md`     | Compatibility specialist prompt.  |
-| `prompt` | `review-tests`         | `config/prompts/review/tests.md`             | Tests specialist prompt.          |
-| `prompt` | `review-security`      | `config/prompts/review/security.md`          | Security specialist prompt.       |
-| `prompt` | `review-performance`   | `config/prompts/review/performance.md`       | Performance specialist prompt.    |
-| `prompt` | `review-documentation` | `config/prompts/review/documentation.md`     | Documentation specialist prompt.  |
-| `prompt` | `review-duplication`   | `config/prompts/review/duplication.md`       | Duplication specialist prompt.    |
-| `prompt` | `review-judge`         | `config/prompts/review/judge.md`             | Review Judge prompt.              |
-| `skill`  | `pr-review-checklist`  | `config/skills/pr-review-checklist/SKILL.md` | Repository review checklist.      |
+| Kind     | ID                     | Source                                             | Description                       |
+| -------- | ---------------------- | -------------------------------------------------- | --------------------------------- |
+| `prompt` | `comment-agent`        | `config/prompts/comment/comment-agent.md`          | Declarative comment reply prompt. |
+| `prompt` | `router`               | `config/prompts/pr-review/router.md`               | Review Router prompt.             |
+| `prompt` | `review-correctness`   | `config/prompts/pr-review/review-correctness.md`   | Correctness specialist prompt.    |
+| `prompt` | `review-compatibility` | `config/prompts/pr-review/review-compatibility.md` | Compatibility specialist prompt.  |
+| `prompt` | `review-tests`         | `config/prompts/pr-review/review-tests.md`         | Tests specialist prompt.          |
+| `prompt` | `review-security`      | `config/prompts/pr-review/review-security.md`      | Security specialist prompt.       |
+| `prompt` | `review-performance`   | `config/prompts/pr-review/review-performance.md`   | Performance specialist prompt.    |
+| `prompt` | `review-documentation` | `config/prompts/pr-review/review-documentation.md` | Documentation specialist prompt.  |
+| `prompt` | `review-duplication`   | `config/prompts/pr-review/review-duplication.md`   | Duplication specialist prompt.    |
+| `prompt` | `judge`                | `config/prompts/pr-review/judge.md`                | Review Judge prompt.              |
+| `skill`  | `pr-review-checklist`  | `config/skills/pr-review-checklist/SKILL.md`       | Repository review checklist.      |
 
 <!-- END GENERATED: flow-resources -->
 

@@ -22,7 +22,7 @@ nodes:
       timeoutSeconds: 1800
     agent:
       agentName: router
-      prompt: review-router
+      prompt: router
       modelRole: main
       context:
         scopes:
@@ -189,7 +189,7 @@ nodes:
       timeoutSeconds: 1800
     agent:
       agentName: judge
-      prompt: review-judge
+      prompt: judge
       modelRole: main
       context:
         scopes: [head, diff]

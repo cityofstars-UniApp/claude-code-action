@@ -348,7 +348,7 @@ describe("registered v2 workflows", () => {
       "schemaVersion: 1",
       "version: 1",
       "scope: [head]",
-      "prompt: comment-reply",
+      "prompt: comment-agent",
       "agents: {main: {tools: [read]}, subagents: {}}",
       "skills: []",
       "output: comment-reply@1",
@@ -415,7 +415,7 @@ describe("registered v2 workflows", () => {
       },
       agent: {
         agentName: "comment",
-        prompt: "comment-reply",
+        prompt: "comment-agent",
         modelRole: "main",
         context: { scopes: ["head"] },
         tools: ["read"],

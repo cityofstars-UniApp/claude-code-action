@@ -196,7 +196,7 @@ function agentNode(input: {
       agentName: input.agentName ?? input.id,
       prompt: Object.freeze({
         id: "review-test",
-        path: "config/prompts/review/test.md",
+        path: "config/prompts/pr-review/test.md",
       }),
       modelRole: "main",
       skills: Object.freeze([]),
@@ -1103,7 +1103,7 @@ describe("declarative workflow runtime", () => {
       },
       agent: {
         agentName: "comment",
-        prompt: "comment-reply",
+        prompt: "comment-agent",
         modelRole: "main",
         context: {
           scopes: ["head"],

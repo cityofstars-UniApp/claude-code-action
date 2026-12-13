@@ -324,7 +324,7 @@ describe("registry-aware workflow compiler", () => {
       },
       agent: {
         agentName: "comment",
-        prompt: "comment-reply",
+        prompt: "comment-agent",
         modelRole: "main",
         context: { scopes: ["head"] },
         tools: ["read"],

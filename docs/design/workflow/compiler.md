@@ -203,7 +203,7 @@ nodes:
           canonical: true
     agent:
       agentName: router
-      prompt: review-router
+      prompt: router
       modelRole: main
 
   - meta:
@@ -254,7 +254,7 @@ Router：不消费上游 output，只读取共享代码与 diff，并产出选�
     timeoutSeconds: 1800
   agent:
     agentName: router
-    prompt: review-router
+    prompt: router
     modelRole: main
     skills: []
     context:
@@ -301,7 +301,7 @@ Judge：需要实际读取 Normalizer 的 canonical output，因此通过 `conte
     timeoutSeconds: 1800
   agent:
     agentName: judge
-    prompt: review-judge
+    prompt: judge
     modelRole: main
     skills: []
     context:
