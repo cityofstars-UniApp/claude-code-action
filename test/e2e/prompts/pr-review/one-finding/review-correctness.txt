@@ -1,0 +1,31 @@
+<local-fake-backend version="1">
+node: review-correctness
+steps:
+  - kind: workspace
+    tool: Read
+    arguments:
+      file_path: /agent/diff/changes.diff
+  - kind: workspace
+    tool: Read
+    arguments:
+      file_path: /agent/workspace/src/first-value.ts
+  - kind: sleep
+    durationMs: 10
+  - kind: result
+    tool: submit_result
+    arguments:
+      items:
+        - kind: summary
+          summary: The helper returns the second array element without a boundary check.
+        - kind: finding
+          path: src/first-value.ts
+          line: 2
+          lineEnd: 2
+          severity: high
+          category: correctness
+          title: Missing empty-array guard
+          body: Calling firstValue with an empty array returns undefined through a non-null assertion.
+          evidence:
+            - src/first-value.ts:2
+          confidence: 0.95
+</local-fake-backend>

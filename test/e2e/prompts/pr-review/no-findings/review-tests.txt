@@ -1,0 +1,16 @@
+<local-fake-backend version="1">
+node: review-tests
+steps:
+  - kind: workspace
+    tool: Read
+    arguments:
+      file_path: /agent/workspace/src/first-value.ts
+  - kind: sleep
+    durationMs: 10
+  - kind: result
+    tool: submit_result
+    arguments:
+      items:
+        - kind: summary
+          summary: review-tests review completed with no findings.
+</local-fake-backend>

@@ -1,0 +1,34 @@
+<local-fake-backend version="1">
+node: router
+steps:
+  - kind: workspace
+    tool: Read
+    arguments:
+      file_path: /agent/diff/changes.diff
+  - kind: sleep
+    durationMs: 10
+  - kind: result
+    tool: submit_result
+    arguments:
+      items:
+        - kind: plan
+          plan:
+            version: 1
+            decision: run
+            risk: medium
+            roles:
+              - role: correctness
+                mandatory: true
+                reason: The diff adds executable logic with boundary behavior.
+                budget: medium
+              - role: tests
+                mandatory: false
+                reason: The diff adds a testable helper.
+                budget: small
+            judgeRequired: true
+            context:
+              mode: repository
+              needsBase: false
+              reason: Inspect the changed helper and diff.
+            skipReason: null
+</local-fake-backend>
