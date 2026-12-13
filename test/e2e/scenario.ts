@@ -21,6 +21,19 @@ export interface ScenarioReviewFile {
   }[];
 }
 
+export interface ScenarioGitHubOptions {
+  readonly headSha?: string;
+  readonly baseSha?: string;
+  readonly headShaChange?: {
+    readonly method: string;
+    readonly occurrence?: number;
+    readonly headSha: string;
+  };
+  readonly createReviewError?: (
+    input: Readonly<Record<string, unknown>>,
+  ) => Error | undefined;
+}
+
 export interface LocalScenarioExpect {
   readonly runStatus: "succeeded" | "failed" | "cancelled";
   readonly publicationStatus?: "published" | "skipped";
@@ -36,6 +49,7 @@ export interface LocalScenario {
   readonly baseFiles?: readonly ScenarioFile[];
   readonly diff?: string;
   readonly reviewFiles?: readonly ScenarioReviewFile[];
+  readonly github?: ScenarioGitHubOptions;
   readonly expect: LocalScenarioExpect;
 }
 

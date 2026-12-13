@@ -76,6 +76,33 @@ describe("local scenario foundation", () => {
     ).toBe("example\n");
   });
 
+  test("Fake Octokit can advance the head before publication", async () => {
+    const changedHead = "c".repeat(40);
+    const fake = createFakeOctokit({
+      pullRequestNumber: 17,
+      headShaChange: {
+        method: "pulls.listReviews",
+        headSha: changedHead,
+      },
+    });
+    const before = await fake.octokit.pulls.get({
+      owner: "o",
+      repo: "r",
+      pull_number: 17,
+    });
+    await fake.octokit.pulls.listReviews({
+      owner: "o",
+      repo: "r",
+      pull_number: 17,
+    });
+    const after = await fake.octokit.pulls.get({
+      owner: "o",
+      repo: "r",
+      pull_number: 17,
+    });
+    expect(before.data.head.sha).toBe("a".repeat(40));
+    expect(after.data.head.sha).toBe(changedHead);
+  });
   test("Fake Octokit records review and comment writes", async () => {
     const fake = createFakeOctokit({ pullRequestNumber: 17 });
     await fake.octokit.pulls.get({ owner: "o", repo: "r", pull_number: 17 });
