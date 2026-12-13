@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -11,6 +11,7 @@ import { prepareLocalSnapshot } from "./snapshot-fixture";
 const roots: string[] = [];
 afterEach(async () => {
   for (const root of roots.splice(0)) {
+    await makeTreeRemovable(root);
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -131,3 +132,14 @@ describe("local scenario foundation", () => {
     ]);
   });
 });
+async function makeTreeRemovable(path: string): Promise<void> {
+  const info = await stat(path);
+  if (info.isDirectory()) {
+    for (const entry of await readdir(path)) {
+      await makeTreeRemovable(`${path}/${entry}`);
+    }
+    await chmod(path, 0o700);
+    return;
+  }
+  await chmod(path, 0o600);
+}
