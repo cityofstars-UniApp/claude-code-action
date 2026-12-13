@@ -16,6 +16,7 @@ New sessions and contributors start at [AGENTS.md](../AGENTS.md). The pages belo
 ## Maintain the Action
 
 - Browse the [workflow reference](workflows/README.md) for triggers, permissions, and execution steps.
+- Review [flow configuration and Agent resources](../config/README.md) for active YAML, prompts, and skills.
 - Look up the [Action interfaces](actions/README.md) for public inputs, outputs, and runtime mappings.
 - See the [shared execution library](base-action/README.md) and [backend index](base-action/backend/README.md) for managed CLI details.
 - Follow the workflow, root Action, managed CLI, and shared runtime paths in the [multi-backend architecture](architecture.md).

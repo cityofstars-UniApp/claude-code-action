@@ -196,7 +196,7 @@ function agentNode(input: {
       agentName: input.agentName ?? input.id,
       prompt: Object.freeze({
         id: "review-test",
-        path: "prompts/review/test.md",
+        path: "config/prompts/review/test.md",
       }),
       modelRole: "main",
       skills: Object.freeze([]),

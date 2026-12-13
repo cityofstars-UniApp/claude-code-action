@@ -81,7 +81,7 @@ function planFixture(
         timeoutSeconds: 1800,
         agent: {
           agentName: "source-agent",
-          prompt: { id: "source", path: "prompts/source.md" },
+          prompt: { id: "source", path: "config/prompts/source.md" },
           modelRole: "main",
           skills: [],
           context: { scopes: ["head"], results: [] },
@@ -105,7 +105,7 @@ function planFixture(
         timeoutSeconds: 1800,
         agent: {
           agentName: "other-agent",
-          prompt: { id: "other", path: "prompts/other.md" },
+          prompt: { id: "other", path: "config/prompts/other.md" },
           modelRole: "main",
           skills: [],
           context: { scopes: ["head"], results: [] },
@@ -129,7 +129,7 @@ function planFixture(
         timeoutSeconds: 1800,
         agent: {
           agentName: "consumer-agent",
-          prompt: { id: "consumer", path: "prompts/consumer.md" },
+          prompt: { id: "consumer", path: "config/prompts/consumer.md" },
           modelRole: "main",
           skills: [],
           context: {

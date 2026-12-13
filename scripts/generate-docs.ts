@@ -52,7 +52,7 @@ const generatedPages: readonly GeneratedPage[] = [
     blocks: codexDocsBlocks,
   },
   {
-    path: "flows/README.md",
+    path: "config/README.md",
     blocks: flowDocsBlocks,
   },
   ...workflowDocsPages,

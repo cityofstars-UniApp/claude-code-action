@@ -11,7 +11,7 @@
 - [当前 serial workflow runtime](../src/flows/workflow-runtime.ts)
 - [当前生产 workflow adapter](../src/flows/workflow-production-runtime.ts)
 - [现有 Result MCP broker](../src/mcp/result-broker.ts)
-- [Review Router、Judge 与七类 Specialist prompts](../prompts/review/README.md)
+- [Review Router、Judge 与七类 Specialist prompts](../config/prompts/review/README.md)
 
 ## 1. 目标
 
@@ -483,26 +483,26 @@ Result MCP 仍然只写，不提供读取前序 Agent 结果的工具。Judge �
 首版 pipeline：
 
 ```text
-Router（LLM，prompts/review/router.md）
+Router（LLM，config/prompts/review/router.md）
   ↓
 Router 选择的 Specialist（并行）
   ↓
 Normalizer（Host 确定性代码）
   ↓
-Judge（LLM，prompts/review/judge.md）
+Judge（LLM，config/prompts/review/judge.md）
   ↓
 Publisher
 ```
 
-| Stage       | 模型运行                 | 输入                                                       | 输出                    | 失败策略                                                  |
-| ----------- | ------------------------ | ---------------------------------------------------------- | ----------------------- | --------------------------------------------------------- |
-| Router      | 独立 LLM run             | PR 元数据、changed-file index、diff 统计和风险信号         | `review-plan@1`         | 非法计划或失败时记录 `degraded`，回退 Correctness + Tests |
-| Specialists | Router-selected LLM runs | 固定 snapshot、diff 和对应 `prompts/review/<role>.md`      | `review-candidates@1`   | 所有被选中专家均为必需；任一失败则不发布                  |
-| Normalizer  | 否，Host 代码            | 所有 specialist artifacts                                  | 去重、校验后的候选集合  | 校验失败不进入 Judge                                      |
-| Judge       | 独立 LLM run             | snapshot + 只读 Context 文件                               | `review-judge-report@1` | 必需，失败则不发布                                        |
-| Publisher   | 否，Host 代码            | accepted findings 映射后的 `pr-review-report@1` + snapshot | GitHub review / skip    | head 变化则跳过                                           |
+| Stage       | 模型运行                 | 输入                                                         | 输出                    | 失败策略                                                  |
+| ----------- | ------------------------ | ------------------------------------------------------------ | ----------------------- | --------------------------------------------------------- |
+| Router      | 独立 LLM run             | PR 元数据、changed-file index、diff 统计和风险信号           | `review-plan@1`         | 非法计划或失败时记录 `degraded`，回退 Correctness + Tests |
+| Specialists | Router-selected LLM runs | 固定 snapshot、diff 和对应 `config/prompts/review/<role>.md` | `review-candidates@1`   | 所有被选中专家均为必需；任一失败则不发布                  |
+| Normalizer  | 否，Host 代码            | 所有 specialist artifacts                                    | 去重、校验后的候选集合  | 校验失败不进入 Judge                                      |
+| Judge       | 独立 LLM run             | snapshot + 只读 Context 文件                                 | `review-judge-report@1` | 必需，失败则不发布                                        |
+| Publisher   | 否，Host 代码            | accepted findings 映射后的 `pr-review-report@1` + snapshot   | GitHub review / skip    | head 变化则跳过                                           |
 
-专家目录以 [Review prompts](../prompts/review/README.md) 为准：Correctness、Compatibility、Tests、Security、Performance、Documentation、Duplication。Router 不得选择目录之外的专家，也不得选择重复专家。
+专家目录以 [Review prompts](../config/prompts/review/README.md) 为准：Correctness、Compatibility、Tests、Security、Performance、Documentation、Duplication。Router 不得选择目录之外的专家，也不得选择重复专家。
 
 ## 9. 每个 Stage 的输入边界
 
@@ -523,7 +523,7 @@ Publisher
 
 - 同一份只读 snapshot；
 - 同一份 diff；
-- 来自 `prompts/review/<role>.md` 的专业化 prompt；
+- 来自 `config/prompts/review/<role>.md` 的专业化 prompt；
 - Host 明确选择的 tool budget；
 - 不属于其他 specialist 的上下文。
 
@@ -806,7 +806,7 @@ checkpoint/recovery
 
 ## 17. 已确定决策
 
-1. Router 使用现有 `prompts/review/router.md`，按路由规则选择所有必要且不重复的专家。
+1. Router 使用现有 `config/prompts/review/router.md`，按路由规则选择所有必要且不重复的专家。
 2. CodeBuddy 的 Router、Specialist 和 Judge 均使用同一个已配置主模型；Codex/Claude 按现有 main/subagent 模型角色能力执行。
 3. Judge 只能接受、拒绝、合并和排序已有候选，不新增 finding。
 4. 每个 finding 是一条 Result item，summary 单独提交。

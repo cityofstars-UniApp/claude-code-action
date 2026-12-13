@@ -190,52 +190,52 @@ export const WORKFLOW_REGISTRY: WorkflowRegistry = Object.freeze({
   prompts: workflowEntries<WorkflowPromptRegistration>([
     {
       id: "comment-reply",
-      path: "flows/prompts/comment-reply.md",
+      path: "config/prompts/comment-reply.md",
       description: "Declarative comment reply prompt.",
     },
     {
       id: "review-router",
-      path: "prompts/review/router.md",
+      path: "config/prompts/review/router.md",
       description: "Review Router prompt.",
     },
     {
       id: "review-correctness",
-      path: "prompts/review/correctness.md",
+      path: "config/prompts/review/correctness.md",
       description: "Correctness specialist prompt.",
     },
     {
       id: "review-compatibility",
-      path: "prompts/review/compatibility.md",
+      path: "config/prompts/review/compatibility.md",
       description: "Compatibility specialist prompt.",
     },
     {
       id: "review-tests",
-      path: "prompts/review/tests.md",
+      path: "config/prompts/review/tests.md",
       description: "Tests specialist prompt.",
     },
     {
       id: "review-security",
-      path: "prompts/review/security.md",
+      path: "config/prompts/review/security.md",
       description: "Security specialist prompt.",
     },
     {
       id: "review-performance",
-      path: "prompts/review/performance.md",
+      path: "config/prompts/review/performance.md",
       description: "Performance specialist prompt.",
     },
     {
       id: "review-documentation",
-      path: "prompts/review/documentation.md",
+      path: "config/prompts/review/documentation.md",
       description: "Documentation specialist prompt.",
     },
     {
       id: "review-duplication",
-      path: "prompts/review/duplication.md",
+      path: "config/prompts/review/duplication.md",
       description: "Duplication specialist prompt.",
     },
     {
       id: "review-judge",
-      path: "prompts/review/judge.md",
+      path: "config/prompts/review/judge.md",
       description: "Review Judge prompt.",
     },
   ]),
@@ -254,7 +254,7 @@ export const WORKFLOW_REGISTRY: WorkflowRegistry = Object.freeze({
   skills: workflowEntries<ResourceRegistration>([
     {
       id: "pr-review-checklist",
-      path: "flows/skills/pr-review-checklist/SKILL.md",
+      path: "config/skills/pr-review-checklist/SKILL.md",
       description: "Repository review checklist.",
     },
   ]),

@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 
-export const defaultDocumentationRoots = ["docs", "flows"] as const;
+export const defaultDocumentationRoots = ["docs", "config"] as const;
 
 export type DocumentationIntegrityIssueCode =
   | "control-character"

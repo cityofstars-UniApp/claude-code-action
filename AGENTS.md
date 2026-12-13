@@ -20,6 +20,7 @@ All Agent entry points use the managed runner. `agent_backend` defaults to `code
 | Area                                                   | First files to read                                                                                                      |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
 | Issue, PR, review, and reusable entry points           | `.github/workflows/claude.yml`, `claude-review.yml`, `agent-run.yml`                                                     |
+| Flow configuration and Agent resources                 | `config/README.md`, `config/flows/`, `config/prompts/`, `config/skills/`                                                 |
 | Root Action contract and lifecycle                     | `action.yml`, `src/entrypoints/run.ts`                                                                                   |
 | Managed installation, isolation, timeout, cancellation | `src/managed-agent.ts`, `base-action/src/run-agent.ts`, `base-action/src/runtime/`                                       |
 | Model catalog, role routing, gateways                  | `src/providers/model-routing.ts`, `src/providers/model-catalog.json`, `src/codex/`, `src/claude/`                        |

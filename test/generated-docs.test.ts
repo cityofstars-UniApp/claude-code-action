@@ -352,13 +352,13 @@ test("integrity failures prevent every generated-doc write", async () => {
   }
 });
 
-test("injected docs and flows failures prevent writes in a temp root", async () => {
+test("injected docs and config failures prevent writes in a temp root", async () => {
   const root = await mkdtemp(join(tmpdir(), "generated-docs-"));
   try {
     await mkdir(join(root, "docs"), { recursive: true });
-    await mkdir(join(root, "flows"), { recursive: true });
+    await mkdir(join(root, "config"), { recursive: true });
     const generated = join(root, "docs/generated.md");
-    const flow = join(root, "flows/bad.md");
+    const flow = join(root, "config/bad.md");
     const originalGenerated = [
       begin("flow-doc"),
       "",
@@ -378,9 +378,9 @@ test("injected docs and flows failures prevent writes in a temp root", async () 
     ];
     await expect(
       syncGeneratedDocs(root, "write", pages, {
-        documentationRoots: ["docs", "flows"],
+        documentationRoots: ["docs", "config"],
       }),
-    ).rejects.toThrow(/flows\/bad\.md:.*forbidden control character U\+0085/);
+    ).rejects.toThrow(/config\/bad\.md:.*forbidden control character U\+0085/);
 
     expect(await readFile(generated, "utf8")).toBe(originalGenerated);
     expect(await readFile(flow, "utf8")).toBe(originalFlow);

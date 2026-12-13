@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const prompt = readFileSync(
-  join(import.meta.dir, "..", "prompts", "review", "judge.md"),
+  join(import.meta.dir, "..", "config", "prompts", "review", "judge.md"),
   "utf8",
 );
 

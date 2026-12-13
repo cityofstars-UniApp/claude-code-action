@@ -73,7 +73,7 @@ function planFixture(
         timeoutSeconds: 123,
         agent: {
           agentName: "worker-agent",
-          prompt: { id: "worker", path: "prompts/worker.md" },
+          prompt: { id: "worker", path: "config/prompts/worker.md" },
           modelRole: "main",
           skills: [...(options.skills ?? [])],
           context: { scopes: [...scopes], results: [] },

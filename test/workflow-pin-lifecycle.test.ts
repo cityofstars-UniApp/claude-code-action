@@ -493,7 +493,7 @@ test("current documentation and callers contain no stale pin variants", () => {
     ".github/workflows/claude.yml",
     ".github/workflows/claude-review.yml",
     "examples/claude.yml",
-    "flows/README.md",
+    "config/README.md",
     "docs/workflows/claude.md",
     "docs/workflows/claude-review.md",
     "docs/workflows/pr-review-multi.md",

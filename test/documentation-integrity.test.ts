@@ -210,11 +210,11 @@ test.each([
 
 test("an unclosed fence is an error rather than a mask to EOF", () => {
   const issues = inspectDocumentationText(
-    "flows/example.md",
+    "config/example.md",
     ["```ts", 'const value = "\\n";'].join("\n"),
   );
   expect(issues).toContainEqual({
-    path: "flows/example.md",
+    path: "config/example.md",
     line: 1,
     column: 1,
     code: "unclosed-fence",
@@ -222,11 +222,11 @@ test("an unclosed fence is an error rather than a mask to EOF", () => {
   });
 });
 
-test("scans only docs and flows while skipping frontmatter literal escapes", async () => {
+test("scans only docs and config while skipping frontmatter literal escapes", async () => {
   const root = await mkdtemp(join(tmpdir(), "documentation-integrity-"));
   try {
     await mkdir(join(root, "docs/nested"), { recursive: true });
-    await mkdir(join(root, "flows/skills/example"), { recursive: true });
+    await mkdir(join(root, "config/skills/example"), { recursive: true });
     await mkdir(join(root, "ignored"), { recursive: true });
     await writeFile(
       join(root, "docs/frontmatter.md"),
@@ -237,7 +237,7 @@ test("scans only docs and flows while skipping frontmatter literal escapes", asy
       "Unexpected \\n outside code.",
     );
     await writeFile(
-      join(root, "flows/skills/example/SKILL.md"),
+      join(root, "config/skills/example/SKILL.md"),
       ["---", 'description: "legal \\r"', "---", "", "Clean skill."].join("\n"),
     );
     await writeFile(
@@ -278,7 +278,7 @@ test("inspection can evaluate prospective generator contents", async () => {
   }
 });
 
-test("repository docs and flows are integrity-clean", async () => {
+test("repository docs and config are integrity-clean", async () => {
   expect(await inspectDocumentation(repositoryRoot)).toEqual([]);
 });
 

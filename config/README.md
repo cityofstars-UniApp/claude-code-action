@@ -1,4 +1,6 @@
-# Flow declarations
+# Flow configuration and Agent resources
+
+This directory owns the declarative flow YAML, Agent prompts, and optional skills. The runtime implementation remains under `src/flows/`; `config/` contains only versioned configuration and Agent-facing resources.
 
 `comment` and `pr-review` are the only versioned host-owned flow configurations. A GitHub workflow selects one flow ID and trigger, while the selected YAML declares its deterministic node graph, scope, prompts, skills, named outputs, transforms, and publisher. Repository settings provide one run-level backend/model route, deadline, and diagnostic level.
 
@@ -339,19 +341,19 @@ Resource existence is checked before a backend can be prepared.
 
 <!-- BEGIN GENERATED: flow-resources -->
 
-| Kind     | ID                     | Source                                      | Description                       |
-| -------- | ---------------------- | ------------------------------------------- | --------------------------------- |
-| `prompt` | `comment-reply`        | `flows/prompts/comment-reply.md`            | Declarative comment reply prompt. |
-| `prompt` | `review-router`        | `prompts/review/router.md`                  | Review Router prompt.             |
-| `prompt` | `review-correctness`   | `prompts/review/correctness.md`             | Correctness specialist prompt.    |
-| `prompt` | `review-compatibility` | `prompts/review/compatibility.md`           | Compatibility specialist prompt.  |
-| `prompt` | `review-tests`         | `prompts/review/tests.md`                   | Tests specialist prompt.          |
-| `prompt` | `review-security`      | `prompts/review/security.md`                | Security specialist prompt.       |
-| `prompt` | `review-performance`   | `prompts/review/performance.md`             | Performance specialist prompt.    |
-| `prompt` | `review-documentation` | `prompts/review/documentation.md`           | Documentation specialist prompt.  |
-| `prompt` | `review-duplication`   | `prompts/review/duplication.md`             | Duplication specialist prompt.    |
-| `prompt` | `review-judge`         | `prompts/review/judge.md`                   | Review Judge prompt.              |
-| `skill`  | `pr-review-checklist`  | `flows/skills/pr-review-checklist/SKILL.md` | Repository review checklist.      |
+| Kind     | ID                     | Source                                       | Description                       |
+| -------- | ---------------------- | -------------------------------------------- | --------------------------------- |
+| `prompt` | `comment-reply`        | `config/prompts/comment-reply.md`            | Declarative comment reply prompt. |
+| `prompt` | `review-router`        | `config/prompts/review/router.md`            | Review Router prompt.             |
+| `prompt` | `review-correctness`   | `config/prompts/review/correctness.md`       | Correctness specialist prompt.    |
+| `prompt` | `review-compatibility` | `config/prompts/review/compatibility.md`     | Compatibility specialist prompt.  |
+| `prompt` | `review-tests`         | `config/prompts/review/tests.md`             | Tests specialist prompt.          |
+| `prompt` | `review-security`      | `config/prompts/review/security.md`          | Security specialist prompt.       |
+| `prompt` | `review-performance`   | `config/prompts/review/performance.md`       | Performance specialist prompt.    |
+| `prompt` | `review-documentation` | `config/prompts/review/documentation.md`     | Documentation specialist prompt.  |
+| `prompt` | `review-duplication`   | `config/prompts/review/duplication.md`       | Duplication specialist prompt.    |
+| `prompt` | `review-judge`         | `config/prompts/review/judge.md`             | Review Judge prompt.              |
+| `skill`  | `pr-review-checklist`  | `config/skills/pr-review-checklist/SKILL.md` | Repository review checklist.      |
 
 <!-- END GENERATED: flow-resources -->
 
