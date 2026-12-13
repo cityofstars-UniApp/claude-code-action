@@ -78,6 +78,26 @@ describe("local scenario foundation", () => {
     ).toBe("example\n");
   });
 
+  test("scenario assertions reject missing tool event evidence", () => {
+    const scenario = defineLocalScenario({
+      flow: "comment",
+      case: "missing-tool-events",
+      context: mockPullRequestOpenedContext,
+      headFiles: [{ path: "src/example.ts", content: "example\n" }],
+      expect: {
+        runStatus: "succeeded",
+        toolFailureCount: 0,
+      },
+    });
+    const assertion = assertLocalScenario({
+      scenario,
+      result: null,
+      fakeGitHub: createFakeOctokit(),
+      events: [],
+    });
+    expect(assertion.ok).toBe(false);
+    expect(assertion.failures).toContain("tool event evidence is missing");
+  });
   test("scenario assertions reject hidden workspace tool failures", () => {
     const scenario = defineLocalScenario({
       flow: "comment",
