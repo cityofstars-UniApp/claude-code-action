@@ -6,6 +6,7 @@ export const scenario = defineLocalScenario({
   case: "invalid-result",
   expect: {
     runStatus: "failed",
+    toolFailureCount: 0,
     publicationStatus: "skipped",
     reviewCount: 0,
     failureCode: "RESULT_INVALID_ITEM",

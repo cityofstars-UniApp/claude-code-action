@@ -23,6 +23,7 @@ export const scenario = defineLocalScenario({
   ],
   expect: {
     runStatus: "succeeded",
+    toolFailureCount: 0,
     publicationStatus: "published",
     commentCount: 1,
     nodeStatuses: {

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { mockPullRequestOpenedContext } from "../mockContext";
+import { assertLocalScenario } from "./assertions";
 import { createFakeOctokit } from "./fake-octokit";
 import { defineLocalScenario } from "./scenario";
 import { prepareLocalSnapshot } from "./snapshot-fixture";
@@ -77,6 +78,33 @@ describe("local scenario foundation", () => {
     ).toBe("example\n");
   });
 
+  test("scenario assertions reject hidden workspace tool failures", () => {
+    const scenario = defineLocalScenario({
+      flow: "comment",
+      case: "tool-failure",
+      context: mockPullRequestOpenedContext,
+      headFiles: [{ path: "src/example.ts", content: "example\n" }],
+      expect: {
+        runStatus: "succeeded",
+        toolFailureCount: 0,
+      },
+    });
+    const assertion = assertLocalScenario({
+      scenario,
+      result: null,
+      fakeGitHub: createFakeOctokit(),
+      events: [
+        {
+          kind: "tool.finished",
+          data: { status: "failure", tool: "Read" },
+        },
+      ],
+    });
+    expect(assertion.ok).toBe(false);
+    expect(assertion.failures).toContain(
+      "tool failure count expected 0, received 1",
+    );
+  });
   test("Fake Octokit can advance the head before publication", async () => {
     const changedHead = "c".repeat(40);
     const fake = createFakeOctokit({

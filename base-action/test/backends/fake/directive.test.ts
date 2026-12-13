@@ -18,7 +18,7 @@ steps:
   - kind: workspace
     tool: Read
     arguments:
-      file_path: /agent/diff/changes.diff
+      file_path: /agent/review/changes.diff
   - kind: workspace
     tool: Glob
     arguments:

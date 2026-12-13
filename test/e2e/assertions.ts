@@ -11,6 +11,7 @@ export function assertLocalScenario(input: {
   readonly scenario: LocalScenario;
   readonly result: WorkflowEntrypointResult | null;
   readonly fakeGitHub: FakeOctokit;
+  readonly events?: readonly unknown[];
 }): LocalAssertionResult {
   const failures: string[] = [];
   const actualRunStatus = input.result?.run.status ?? "failed";
@@ -49,6 +50,14 @@ export function assertLocalScenario(input: {
       );
     }
   }
+  if (input.scenario.expect.toolFailureCount !== undefined) {
+    const actualToolFailures = countToolFailures(input.events ?? []);
+    if (actualToolFailures !== input.scenario.expect.toolFailureCount) {
+      failures.push(
+        `tool failure count expected ${input.scenario.expect.toolFailureCount}, received ${actualToolFailures}`,
+      );
+    }
+  }
   if (
     input.scenario.expect.reviewCount !== undefined &&
     input.fakeGitHub.reviews.length !== input.scenario.expect.reviewCount
@@ -69,4 +78,16 @@ export function assertLocalScenario(input: {
     ok: failures.length === 0,
     failures: Object.freeze(failures),
   });
+}
+function countToolFailures(events: readonly unknown[]): number {
+  let count = 0;
+  for (const event of events) {
+    if (!isRecord(event) || event.kind !== "tool.finished") continue;
+    if (isRecord(event.data) && event.data.status === "failure") count += 1;
+  }
+  return count;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
