@@ -21,7 +21,7 @@ nodes:
       timeoutSeconds: 1800
     agent:
       agentName: comment
-      prompt: comment-reply
+      prompt: comment-agent
       modelRole: main
       context:
         scopes:
