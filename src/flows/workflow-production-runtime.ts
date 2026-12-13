@@ -302,7 +302,10 @@ class DiagnosticCollector {
           nodeId: entry.nodeId,
           attempt: entry.attempt,
           ...(entry.runtime === undefined ? {} : { runtime: entry.runtime }),
+          ...(entry.hostLog === undefined ? {} : { hostLog: entry.hostLog }),
+          ...(entry.commands === undefined ? {} : { commands: entry.commands }),
           ...(entry.events === undefined ? {} : { events: entry.events }),
+          ...(entry.result === undefined ? {} : { result: entry.result }),
           ...(entry.native === undefined ? {} : { native: entry.native }),
           ...(lifecycle === undefined
             ? {}
