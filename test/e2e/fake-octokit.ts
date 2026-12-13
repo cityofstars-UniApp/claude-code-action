@@ -40,6 +40,11 @@ export interface FakeOctokitOptions {
   readonly createReviewError?: (
     input: Readonly<Record<string, unknown>>,
   ) => Error | undefined;
+  readonly headShaChange?: {
+    readonly method: string;
+    readonly occurrence?: number;
+    readonly headSha: string;
+  };
 }
 
 export interface FakeOctokit {
@@ -78,8 +83,17 @@ export function createFakeOctokit(
     throw new Error("Fake Octokit repository must be owner/name");
   }
 
+  const methodOccurrences = new Map<string, number>();
   const record = (method: string, input: Readonly<Record<string, unknown>>) => {
     calls.push(Object.freeze({ method, input: Object.freeze({ ...input }) }));
+    const occurrence = (methodOccurrences.get(method) ?? 0) + 1;
+    methodOccurrences.set(method, occurrence);
+    if (
+      options.headShaChange?.method === method &&
+      occurrence === (options.headShaChange.occurrence ?? 1)
+    ) {
+      headSha = options.headShaChange.headSha;
+    }
   };
   const repository = () => ({
     id: repositoryId,
@@ -88,6 +102,7 @@ export function createFakeOctokit(
   const pulls = {
     get: async (input: Record<string, unknown>) => {
       record("pulls.get", input);
+      const currentHeadSha = headSha;
       return {
         data: {
           number: pullRequestNumber,
@@ -97,7 +112,7 @@ export function createFakeOctokit(
           body: options.body ?? "Local fake pull request body",
           changed_files: changedFiles.length,
           base: { sha: baseSha, repo: repository() },
-          head: { sha: headSha, repo: repository() },
+          head: { sha: currentHeadSha, repo: repository() },
         },
       };
     },

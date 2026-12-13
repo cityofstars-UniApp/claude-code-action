@@ -62,6 +62,7 @@ export async function runLocalScenario(input: {
   const fake = createFakeOctokit({
     repositoryFullName: scenario.context.repository.full_name,
     pullRequestNumber: scenario.context.entityNumber,
+    ...(scenario.github ?? {}),
     changedFiles: scenario.reviewFiles?.map((file) => ({
       filename: file.path,
       status: file.status,

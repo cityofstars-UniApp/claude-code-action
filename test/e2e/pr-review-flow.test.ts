@@ -9,7 +9,13 @@ import { loadLocalScenario } from "./scenario";
 const root = resolve(import.meta.dir, "../..");
 
 describe("PR review local scenarios", () => {
-  for (const caseName of ["one-finding", "no-findings"] as const) {
+  for (const caseName of [
+    "one-finding",
+    "no-findings",
+    "invalid-result",
+    "resume",
+    "stale-head",
+  ] as const) {
     test(`${caseName} uses the real PR review plan and complete prompt set`, async () => {
       const scenario = await loadLocalScenario({
         root,
