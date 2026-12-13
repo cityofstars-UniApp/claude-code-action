@@ -22,6 +22,7 @@ export const WORKFLOW_DIAGNOSTICS_ARTIFACT_NAME =
 export const WORKFLOW_DIAGNOSTICS_RETENTION_DAYS = 7 as const;
 export const WORKFLOW_DIAGNOSTICS_MAX_FILE_BYTES = 5 * 1024 * 1024;
 export const WORKFLOW_DIAGNOSTICS_MAX_TOTAL_BYTES = 64 * 1024 * 1024;
+export const WORKFLOW_DIAGNOSTICS_REQUIRED_RESERVE_BYTES = 16 * 1024 * 1024;
 export const WORKFLOW_DIAGNOSTICS_SUMMARY_COMMAND_TAIL_BYTES = 16 * 1024;
 export const WORKFLOW_DIAGNOSTICS_FULL_COMMAND_TAIL_BYTES = 64 * 1024;
 export const WORKFLOW_DIAGNOSTICS_OUTPUT_NODE_BYTES = 16 * 1024 * 1024;
@@ -552,6 +553,7 @@ class ArtifactWriter {
     readonly digest: string;
   }> = [];
   #usedBytes = 0;
+  #optionalUsedBytes = 0;
   #redactions = 0;
   #warnings: string[] = [];
 
@@ -603,6 +605,17 @@ class ArtifactWriter {
     });
   }
 
+  #optionalRemainingBytes(): number {
+    const reserve = Math.min(
+      WORKFLOW_DIAGNOSTICS_REQUIRED_RESERVE_BYTES,
+      Math.floor(this.#limits.maxTotalBytes / 2),
+    );
+    return Math.max(
+      0,
+      this.#limits.maxTotalBytes - reserve - this.#optionalUsedBytes,
+    );
+  }
+
   async writeRequiredText(
     relativePath: string,
     value: string,
@@ -648,11 +661,12 @@ class ArtifactWriter {
     const bytes = Buffer.byteLength(sanitized.value, "utf8");
     if (
       bytes > Math.min(maxBytes, this.#limits.maxFileBytes) ||
-      this.#usedBytes + bytes > this.#limits.maxTotalBytes
+      bytes > this.#optionalRemainingBytes()
     ) {
       return false;
     }
     await this.#writePrepared(relativePath, sanitized.value, bytes);
+    this.#optionalUsedBytes += bytes;
     return true;
   }
 
@@ -670,7 +684,7 @@ class ArtifactWriter {
       sanitized.value,
       Math.min(maxBytes, this.#limits.maxFileBytes),
     );
-    const remaining = this.#limits.maxTotalBytes - this.#usedBytes;
+    const remaining = this.#optionalRemainingBytes();
     if (remaining <= Buffer.byteLength(TRUNCATED_MARKER, "utf8")) {
       this.#warnings.push("Artifact total byte budget reached.");
       return false;
@@ -678,6 +692,7 @@ class ArtifactWriter {
     text = boundedText(text, remaining);
     const bytes = Buffer.byteLength(text, "utf8");
     await this.#writePrepared(relativePath, text, bytes);
+    this.#optionalUsedBytes += bytes;
     return true;
   }
 

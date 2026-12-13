@@ -1209,6 +1209,41 @@ describe("workflow diagnostics artifacts", () => {
     );
   });
 
+  test("reserves budget for required evidence when optional attempt evidence is large", async () => {
+    const f = await fixture();
+    const huge = "x".repeat(200_000);
+    const sources = f.sources.map((source) =>
+      source.nodeId === "router"
+        ? {
+            ...source,
+            hostLog: [huge],
+            commands: huge,
+            events: huge,
+            result: { status: "success", padding: huge },
+          }
+        : source,
+    );
+    const result = await writeWorkflowDiagnosticsArtifact(
+      buildInput(f, {
+        artifactName: "reserved",
+        mode: "full",
+        sources,
+        limits: {
+          maxFileBytes: 200_000,
+          maxTotalBytes: 128_000,
+          maxSummaryBytes: 32_000,
+          maxNativeBytes: 200_000,
+          commandTailBytes: 64,
+          outputPreviewBytes: 100,
+        },
+      }),
+    );
+
+    expect(result.complete).toBe(true);
+    expect(result.totalBytes).toBeLessThanOrEqual(128_000);
+    expect(result.artifactNames).toContain("stages.json");
+    expect(result.artifactNames).toContain("summary.md");
+  });
   test("best-effort build reports failure without changing the business run", async () => {
     const f = await fixture();
     const result = await writeWorkflowDiagnosticsBestEffort(
