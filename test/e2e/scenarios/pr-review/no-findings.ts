@@ -1,4 +1,4 @@
-import { mockPullRequestOpenedContext } from "../../../mockContext";
+import { createLocalPullRequestOpenedContext } from "../../pr-context";
 import { defineLocalScenario } from "../../scenario";
 
 const diff = [
@@ -18,7 +18,7 @@ const diff = [
 export const scenario = defineLocalScenario({
   flow: "pr-review",
   case: "no-findings",
-  context: structuredClone(mockPullRequestOpenedContext),
+  context: createLocalPullRequestOpenedContext(),
   headFiles: [
     {
       path: "src/first-value.ts",
@@ -41,5 +41,15 @@ export const scenario = defineLocalScenario({
     runStatus: "succeeded",
     publicationStatus: "published",
     reviewCount: 1,
+    nodeStatuses: {
+      router: "succeeded",
+      "review-correctness": "succeeded",
+      "review-tests": "skipped",
+      "review-compatibility": "skipped",
+      "normalize-candidates": "succeeded",
+      judge: "succeeded",
+      "compile-review-report": "succeeded",
+      "publish-review": "succeeded",
+    },
   },
 });

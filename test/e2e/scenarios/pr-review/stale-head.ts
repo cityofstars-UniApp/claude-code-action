@@ -17,5 +17,14 @@ export const scenario = defineLocalScenario({
     runStatus: "succeeded",
     publicationStatus: "skipped",
     reviewCount: 0,
+    nodeStatuses: {
+      router: "succeeded",
+      "review-correctness": "succeeded",
+      "review-tests": "succeeded",
+      "normalize-candidates": "succeeded",
+      judge: "succeeded",
+      "compile-review-report": "succeeded",
+      "publish-review": "succeeded",
+    },
   },
 });

@@ -172,6 +172,7 @@ interface DiagnosticEntry {
   readonly nodeId: string;
   readonly attempt: number;
   readonly runtime?: WorkflowAttemptDiagnosticSource["runtime"];
+  readonly events?: readonly unknown[] | string;
   readonly native?: string;
   readonly publication?: unknown;
 }
@@ -193,16 +194,22 @@ class DiagnosticCollector {
     return this.#lastOutcome;
   }
 
-  recordOutcome(
+  async recordOutcome(
     nodeId: string,
     attempt: number,
     outcome: ManagedAgentOutcome,
     route: WorkflowRunRoute,
     routeKind: "direct" | "gateway",
-  ): void {
+  ): Promise<void> {
     this.#lastOutcome = outcome;
     const key = `${nodeId}\0${attempt}`;
     const previous = this.#entries.get(key);
+    const eventsFile =
+      outcome.diagnostics?.eventsFile ?? outcome.artifacts.eventsFile;
+    const events =
+      eventsFile === undefined
+        ? undefined
+        : await readFile(eventsFile, "utf8").catch(() => undefined);
     this.#entries.set(key, {
       nodeId,
       attempt,
@@ -213,6 +220,7 @@ class DiagnosticCollector {
         route: routeKind,
         cliVersion: undefined,
       }),
+      ...(events === undefined ? {} : { events }),
       ...(previous?.native === undefined ? {} : { native: previous.native }),
       ...(previous?.publication === undefined
         ? {}
@@ -261,6 +269,7 @@ class DiagnosticCollector {
           nodeId: entry.nodeId,
           attempt: entry.attempt,
           ...(entry.runtime === undefined ? {} : { runtime: entry.runtime }),
+          ...(entry.events === undefined ? {} : { events: entry.events }),
           ...(entry.native === undefined ? {} : { native: entry.native }),
           ...(lifecycle === undefined
             ? {}
@@ -851,7 +860,7 @@ function makeAgentExecutor(input: {
               }),
         },
       });
-      input.diagnostics.recordOutcome(
+      await input.diagnostics.recordOutcome(
         request.node.id,
         request.attemptIndex,
         outcome,

@@ -95,6 +95,32 @@ test("writes stable Agent metadata while keeping parallel directory suffixes uni
   expect(summary).toContain("- Stage: router");
 });
 
+test("retains Fake backend events as a durable diagnostic artifact", () => {
+  const root = tempRoot();
+  const eventsFile = join(root, "fake-events.jsonl");
+  writeFileSync(
+    eventsFile,
+    `${JSON.stringify({ kind: "tool.started", data: { tool: "Read" } })}\n`,
+    "utf8",
+  );
+  const session = createDiagnosticSession({
+    runnerTempRoot: root,
+    backend: "fake",
+    agentName: "router",
+    stageId: "router",
+    redact: identity,
+  });
+  const finished = session.finish({
+    backend: "fake",
+    status: "success",
+    eventsFile,
+  });
+
+  expect(finished.artifacts).toContain("events.jsonl");
+  expect(
+    readFileSync(join(finished.diagnosticDir, "events.jsonl"), "utf8"),
+  ).toContain('"tool.started"');
+});
 test("writes a top-level multi-Agent stage index from Agent metadata", () => {
   const root = tempRoot();
   const router = createDiagnosticSession({

@@ -29,6 +29,27 @@ export function assertLocalScenario(input: {
     );
   }
   if (
+    input.scenario.expect.failureCode !== undefined &&
+    input.result?.run.failure?.code !== input.scenario.expect.failureCode
+  ) {
+    failures.push(
+      `failure code expected ${input.scenario.expect.failureCode}, received ${input.result?.run.failure?.code ?? "missing"}`,
+    );
+  }
+  for (const [nodeId, expectedStatus] of Object.entries(
+    input.scenario.expect.nodeStatuses ?? {},
+  )) {
+    const node = input.result?.run.nodes.find(
+      (entry) => entry.nodeId === nodeId,
+    );
+    const actualStatus = node?.status ?? "missing";
+    if (actualStatus !== expectedStatus) {
+      failures.push(
+        `node ${nodeId} status expected ${expectedStatus}, received ${actualStatus}`,
+      );
+    }
+  }
+  if (
     input.scenario.expect.reviewCount !== undefined &&
     input.fakeGitHub.reviews.length !== input.scenario.expect.reviewCount
   ) {

@@ -6,3 +6,4 @@ scripts/.restored-paths
 scripts/.git-repo
 
 **/.claude/settings.local.json
+.artifacts/

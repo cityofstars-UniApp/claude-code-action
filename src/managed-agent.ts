@@ -11,6 +11,7 @@ import { constants } from "node:fs";
 import { spawn, type ChildProcess } from "node:child_process";
 import {
   access,
+  appendFile,
   chmod,
   copyFile,
   lstat,
@@ -109,6 +110,7 @@ export interface ManagedAgentDiagnostics {
   readonly agentFile?: string;
   readonly summaryFile: string;
   readonly nativeFile?: string;
+  readonly eventsFile?: string;
 }
 
 const MANAGED_AGENT_DIAGNOSTICS = Symbol("managed-agent-diagnostics");
@@ -1624,6 +1626,7 @@ async function stageFakeAgentBundle(runtimeDir: string): Promise<string> {
 async function executeManagedFakeCli(input: {
   readonly cli: IsolatedCliProcess;
   readonly resultFile: string;
+  readonly eventsFile: string;
   readonly emit: (event: BackendEvent) => Promise<void>;
   readonly signal: AbortSignal;
 }): Promise<BackendExecutionResult> {
@@ -1672,7 +1675,11 @@ async function executeManagedFakeCli(input: {
     for (const line of stdout.split(/\r?\n/)) {
       if (line.trim() === "") continue;
       try {
-        await input.emit(parseBackendEvent(JSON.parse(line)));
+        const event = parseBackendEvent(JSON.parse(line));
+        await appendFile(input.eventsFile, `${JSON.stringify(event)}\n`, {
+          mode: 0o600,
+        });
+        await input.emit(event);
       } catch {
         return {
           status: "failure",
@@ -2257,6 +2264,10 @@ function createManagedBackend(
             return await executeManagedFakeCli({
               cli,
               resultFile,
+              eventsFile: join(
+                diagnosticContext.session.directory,
+                "fake-events.jsonl",
+              ),
               emit,
               signal: context.signal,
             });
@@ -2739,6 +2750,10 @@ export async function runManagedAgent(
   const request = buildRequest(parsed, cwd, tempRoot);
   const host = buildHostContext(parsed, cwd, tempRoot);
   const diagnosticContext: ManagedDiagnosticContext = { session: diagnostics };
+  const fakeEventsFile =
+    parsed.backend === "fake"
+      ? join(diagnostics.directory, "fake-events.jsonl")
+      : undefined;
   const backend = createManagedBackend(
     MANAGED_AGENT_PINS[parsed.backend],
     parsed.profile,
@@ -2775,9 +2790,11 @@ export async function runManagedAgent(
       ...(diagnosticContext.models ? { models: diagnosticContext.models } : {}),
       ...(diagnosticContext.route ? { route: diagnosticContext.route } : {}),
       cliVersion: MANAGED_AGENT_PINS[parsed.backend].cliVersion,
-      ...(outcome.artifacts.eventsFile
-        ? { eventsFile: outcome.artifacts.eventsFile }
-        : {}),
+      ...(fakeEventsFile !== undefined
+        ? { eventsFile: fakeEventsFile }
+        : outcome.artifacts.eventsFile
+          ? { eventsFile: outcome.artifacts.eventsFile }
+          : {}),
       ...(outcome.artifacts.resultFile
         ? { resultFile: outcome.artifacts.resultFile }
         : {}),
@@ -2789,6 +2806,9 @@ export async function runManagedAgent(
         agentFile: finished.agentPath,
         summaryFile: finished.summaryPath,
         ...(finished.nativePath ? { nativeFile: finished.nativePath } : {}),
+        ...(finished.artifacts.includes("events.jsonl")
+          ? { eventsFile: join(finished.diagnosticDir, "events.jsonl") }
+          : {}),
       },
     };
   } catch (error) {
@@ -2811,6 +2831,7 @@ export async function runManagedAgent(
       ...(diagnosticContext.models ? { models: diagnosticContext.models } : {}),
       ...(diagnosticContext.route ? { route: diagnosticContext.route } : {}),
       cliVersion: MANAGED_AGENT_PINS[parsed.backend].cliVersion,
+      ...(fakeEventsFile === undefined ? {} : { eventsFile: fakeEventsFile }),
     });
     const attached = finished.diagnosticDir
       ? attachManagedAgentDiagnostics(error, {
@@ -2818,6 +2839,9 @@ export async function runManagedAgent(
           agentFile: finished.agentPath,
           summaryFile: finished.summaryPath,
           ...(finished.nativePath ? { nativeFile: finished.nativePath } : {}),
+          ...(finished.artifacts.includes("events.jsonl")
+            ? { eventsFile: join(finished.diagnosticDir, "events.jsonl") }
+            : {}),
         })
       : error;
     throw attached;

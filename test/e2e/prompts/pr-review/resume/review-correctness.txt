@@ -1,14 +1,14 @@
 <local-fake-backend version="1">
 node: review-correctness
 steps:
-  - kind: workspace
-    tool: Read
-    arguments:
-      file_path: /agent/diff/changes.diff
-  - kind: workspace
-    tool: Read
-    arguments:
-      file_path: /agent/workspace/src/first-value.ts
-  - kind: sleep
-    durationMs: 10
+- kind: workspace
+  tool: Read
+  arguments:
+    file_path: /agent/diff/changes.diff
+- kind: workspace
+  tool: Read
+  arguments:
+    file_path: /agent/workspace/src/first-value.ts
+- kind: sleep
+  durationMs: 10
 </local-fake-backend>

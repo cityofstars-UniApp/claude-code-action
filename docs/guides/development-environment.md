@@ -53,6 +53,28 @@ python .github/scripts/check_workflow_hardening.py
 
 For focused work, run the relevant Bun test files first, then the full suite before committing. For workflow changes, always rerun the hardening check.
 
+## Local Fake backend E2E
+
+The repository includes a local-only `fake` backend for exercising the production workflow compiler, runtime, Bubblewrap isolation, Result MCP, transforms, publishers, diagnostics, and cleanup without provider credentials or network calls.
+
+On Linux or WSL with Bubblewrap:
+
+```bash
+bun install --frozen-lockfile
+bun run e2e:local --flow comment --case success --keep
+bun run e2e:local --flow pr-review --case one-finding --keep
+bun run e2e:local --flow pr-review --case no-findings --keep
+bun run e2e:local --flow pr-review --case invalid-result --keep
+bun run e2e:local --flow pr-review --case resume --keep
+bun run e2e:local --flow pr-review --case stale-head --keep
+```
+
+Use a Linux filesystem checkout for meaningful results; running from `/mnt/c` is not representative of the hosted runner. The Fake scenarios use real production flow YAML, prompts, snapshot mount rules, Result MCP validation, host transforms, and publishers. Only the model backend and Octokit network boundary are replaced.
+
+Each run writes `.artifacts/local-e2e/` with `report.json`, prompt provenance, Fake GitHub calls, aggregated backend events, Result MCP control-plane records, and copied workflow diagnostics. `--keep` also retains the full isolated `RUNNER_TEMP` tree so process, mount, home, and IPC behavior can be inspected. CI runs the same scenarios in the `fake-e2e` job and uploads that directory for seven days.
+
+Fake runs are deterministic local tests, not hosted acceptance and not evidence of real CLI installation, provider authentication, model behavior, routing, or GitHub API behavior.
+
 ## Documentation generation
 
 Markdown pages contain generated blocks backed by checked-in YAML, Action metadata, TypeScript builders, and gateway configuration. Do not hand-edit those blocks.
@@ -67,7 +89,7 @@ Review the generated diff. `docs:check` is also enforced in CI.
 ## Platform boundaries
 
 - Local Windows, Linux, and macOS development can run the deterministic Bun tests.
-- Linux CI is authoritative for managed process, filesystem, Bubblewrap, gateway, and hosted-runner behavior.
+- Linux CI is authoritative for managed process, filesystem, Bubblewrap, gateway, Fake E2E, and hosted-runner behavior.
 - The managed CLI requires Linux x64 and Bubblewrap. Do not treat a Windows fixture pass as hosted managed-execution evidence.
 - Agent jobs run on `ubuntu-24.04-firewall`; ordinary CI runs on GitHub-hosted Ubuntu runners.
 
