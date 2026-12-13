@@ -32,6 +32,7 @@ import {
 } from "../src/managed-agent";
 import { spawnIsolatedCli } from "../base-action/src/runtime/isolated-cli";
 import type { RepositorySettings } from "../src/flows/schema";
+import type { WorkflowDiagnosticsBuildInput } from "../src/flows/workflow-diagnostics-artifacts";
 import type { WorkflowAgentExecutionRequest } from "../src/flows/workflow-runtime";
 import type {
   NodeResultMcpTransport,
@@ -830,6 +831,76 @@ cat >/dev/null
     },
   );
 
+  test("retains managed stage evidence in workflow diagnostics sources", async () => {
+    const root = await tempRoot();
+    const github = fakeGitHub();
+    const stageDiagnostics = join(root, "stage-diagnostics");
+    await mkdir(stageDiagnostics, { recursive: true, mode: 0o700 });
+    let captured: WorkflowDiagnosticsBuildInput | undefined;
+
+    const result = await runWorkflowEntrypoint(
+      prepareOptions(commentContext(), github.octokit, root, "comment"),
+      {
+        settings: settings(),
+        prepareSnapshot: async ({ root: runRoot }) =>
+          await prepareSnapshot({ root: runRoot, review: false }),
+        runManaged: async (options) => {
+          await Promise.all([
+            writeFile(
+              join(stageDiagnostics, "host.log"),
+              "host detail\nsecond detail\n",
+            ),
+            writeFile(
+              join(stageDiagnostics, "commands.jsonl"),
+              `${JSON.stringify({ command: "bun test" })}\n`,
+            ),
+            writeFile(
+              join(stageDiagnostics, "events.jsonl"),
+              `${JSON.stringify({ kind: "tool.finished", data: { status: "success" } })}\n`,
+            ),
+            writeFile(
+              join(stageDiagnostics, "result.json"),
+              JSON.stringify({ status: "success" }),
+            ),
+          ]);
+          return {
+            ...managedOutcome("success", options.backend),
+            diagnostics: {
+              directory: stageDiagnostics,
+              summaryFile: join(stageDiagnostics, "summary.md"),
+              eventsFile: join(stageDiagnostics, "events.jsonl"),
+            },
+          };
+        },
+        wrapAgentExecutor: (production) => ({
+          async execute(request) {
+            const outcome = await production.execute(request);
+            await fakeAgent("zero").execute(request);
+            return outcome;
+          },
+        }),
+        agentTransportFactory: () => new MemoryTransport(),
+        writeDiagnostics: async (input) => {
+          captured = input;
+          return { artifact: null, warnings: [] };
+        },
+        cleanupRunRoot: false,
+      },
+    );
+
+    expect(result?.run.status).toBe("succeeded");
+    expect(captured?.sources).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          nodeId: "comment-agent",
+          hostLog: ["host detail", "second detail"],
+          commands: `${JSON.stringify({ command: "bun test" })}\n`,
+          events: `${JSON.stringify({ kind: "tool.finished", data: { status: "success" } })}\n`,
+          result: { status: "success" },
+        }),
+      ]),
+    );
+  });
   test("runs comment through Result MCP and the GitHub reply publisher", async () => {
     const root = await tempRoot();
     const github = fakeGitHub();
