@@ -1,0 +1,16 @@
+<local-fake-backend version="1">
+node: comment-agent
+steps:
+  - kind: workspace
+    tool: Read
+    arguments:
+      file_path: /agent/workspace/src/example.ts
+  - kind: sleep
+    durationMs: 25
+  - kind: result
+    tool: submit_result
+    arguments:
+      items:
+        - kind: reply
+          body: Local fake comment reply
+</local-fake-backend>

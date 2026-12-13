@@ -1,0 +1,20 @@
+{
+  "action": "created",
+  "issue": {
+    "number": 456,
+    "title": "Local fake comment",
+    "user": { "login": "test-actor", "id": 147187107, "type": "User" }
+  },
+  "comment": {
+    "id": 987654,
+    "body": "@agent hello",
+    "user": { "login": "test-actor", "id": 147187107, "type": "User" }
+  },
+  "repository": {
+    "name": "test-repo",
+    "full_name": "test-owner/test-repo",
+    "private": false,
+    "default_branch": "main",
+    "owner": { "login": "test-owner" }
+  }
+}
