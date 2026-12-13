@@ -79,11 +79,16 @@ function nullableSelection(value: string | undefined): string | null {
 
 function parseBackend(inputs: ActionInputs): AgentBackend {
   const backend = read(inputs, "agent_backend") ?? "codex";
-  if (backend === "codex" || backend === "claude" || backend === "codebuddy") {
+  if (
+    backend === "codex" ||
+    backend === "claude" ||
+    backend === "codebuddy" ||
+    backend === "fake"
+  ) {
     return backend;
   }
   throw new RepositorySettingsError(
-    `agent_backend must be codex, claude, or codebuddy: ${backend}`,
+    `agent_backend must be codex, claude, codebuddy, or fake: ${backend}`,
   );
 }
 
@@ -120,6 +125,27 @@ function parseModelRoles(
   if (backend === "codebuddy") {
     const model = nullableSelection(read(inputs, "model"));
     return { mainModel: model, subagentModel: model };
+  }
+  if (backend === "fake") {
+    const model = nullableSelection(read(inputs, "model"));
+    if (model !== null && model !== "fake/local") {
+      throw new RepositorySettingsError(
+        "Fake backend model must be fake/local",
+      );
+    }
+    for (const name of [
+      "codex_main_model",
+      "codex_subagent_model",
+      "claude_main_model",
+      "claude_subagent_model",
+    ]) {
+      if (nullableSelection(read(inputs, name)) !== null) {
+        throw new RepositorySettingsError(
+          "Fake backend does not accept provider model inputs",
+        );
+      }
+    }
+    return { mainModel: "fake/local", subagentModel: "fake/local" };
   }
   return {
     mainModel: nullableSelection(read(inputs, `${backend}_main_model`)),

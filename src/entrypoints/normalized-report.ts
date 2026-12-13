@@ -539,6 +539,7 @@ const BACKEND_LABELS: Record<BackendId, string> = {
   claude: "Claude Code",
   codex: "Codex",
   codebuddy: "CodeBuddy",
+  fake: "Fake Agent",
 };
 
 const STATUS_LABELS: Record<RunStatus, string> = {

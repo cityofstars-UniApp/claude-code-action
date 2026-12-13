@@ -395,6 +395,11 @@ export const WORKFLOW_REGISTRY: WorkflowRegistry = Object.freeze({
       modelRoles: ["main"],
       tools: ["read", "glob", "grep", "write"],
     },
+    {
+      id: "fake",
+      modelRoles: ["main", "subagent"],
+      tools: ["read", "glob", "grep"],
+    },
   ]),
   handlers: workflowEntries<WorkflowHandlerRegistration>([
     {

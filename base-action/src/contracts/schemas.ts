@@ -604,6 +604,8 @@ function backendOptionsIssues(
       return zodIssues(codexBackendOptionsSchema.safeParse(input));
     case "codebuddy":
       return zodIssues(codebuddyBackendOptionsSchema.safeParse(input));
+    case "fake":
+      return [];
     default:
       throw new ContractValidationError("INVALID_INPUT", "Unknown backend");
   }

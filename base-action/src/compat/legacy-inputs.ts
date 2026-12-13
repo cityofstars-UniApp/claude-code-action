@@ -196,6 +196,7 @@ const BACKEND_ARG_FLAGS: Readonly<Record<BackendId, ReadonlySet<string>>> = {
   claude: new Set(),
   codex: new Set(["sandbox", "approval"]),
   codebuddy: new Set(),
+  fake: new Set(),
 };
 
 /** Trusted-host policy fields a user configuration may never carry. */
@@ -370,10 +371,12 @@ function resolveBackend(
       return "codex";
     case "codebuddy":
       return "codebuddy";
+    case "fake":
+      return "fake";
     default:
       fail(
         "INVALID_INPUT",
-        "agent_backend must be one of claude, cc, codex or codebuddy",
+        "agent_backend must be one of claude, cc, codex, codebuddy or fake",
       );
   }
 }

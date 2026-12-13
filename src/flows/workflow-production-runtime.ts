@@ -442,6 +442,17 @@ interface ResolvedWorkflowRoute {
 }
 
 function routeForSettings(settings: RepositorySettings): ResolvedWorkflowRoute {
+  if (settings.backend === "fake") {
+    return Object.freeze({
+      run: Object.freeze({
+        backend: "fake",
+        model: "fake/local",
+      }),
+      kind: "direct",
+      mainModel: "fake/local",
+      subagentModel: "fake/local",
+    });
+  }
   if (settings.backend === "codebuddy") {
     return Object.freeze({
       run: Object.freeze({
@@ -473,7 +484,7 @@ function routeForSettings(settings: RepositorySettings): ResolvedWorkflowRoute {
 
 function nativeTools(
   node: WorkflowAgentNodePlan,
-  backend: "codex" | "claude" | "codebuddy",
+  backend: "codex" | "claude" | "codebuddy" | "fake",
 ): readonly string[] {
   const names =
     backend === "codex"
@@ -501,9 +512,11 @@ function nativeTools(
 
 function workspaceTools(
   node: WorkflowAgentNodePlan,
-  backend: "codex" | "claude" | "codebuddy",
+  backend: "codex" | "claude" | "codebuddy" | "fake",
 ): readonly string[] {
-  return backend === "codex" ? nativeTools(node, backend) : Object.freeze([]);
+  return backend === "codex" || backend === "fake"
+    ? nativeTools(node, backend)
+    : Object.freeze([]);
 }
 
 function contextMounts(

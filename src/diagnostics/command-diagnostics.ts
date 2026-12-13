@@ -6,7 +6,11 @@
  * environment variables or credentials; callers provide redaction explicitly.
  */
 
-export type CommandDiagnosticBackend = "codex" | "claude" | "codebuddy";
+export type CommandDiagnosticBackend =
+  | "codex"
+  | "claude"
+  | "codebuddy"
+  | "fake";
 
 export type CommandDiagnosticStatus = "success" | "failure" | "unknown";
 

@@ -81,7 +81,7 @@ export interface WorkflowDiagnosticsLimits {
 }
 
 export interface WorkflowDiagnosticRuntimeObservation {
-  readonly backend?: "codex" | "claude" | "codebuddy";
+  readonly backend?: "codex" | "claude" | "codebuddy" | "fake";
   readonly modelRole?: "main" | "subagent";
   readonly model?: string;
   readonly route?: "direct" | "gateway";
@@ -210,7 +210,7 @@ interface StageIndexEntry {
   readonly status: NodeStatus;
   readonly activation: "true" | "false" | "error" | "not-evaluated";
   readonly currentAttempt: number | null;
-  readonly backend: "codex" | "claude" | "codebuddy" | null;
+  readonly backend: "codex" | "claude" | "codebuddy" | "fake" | null;
   readonly modelRole: "main" | "subagent" | null;
   readonly model: string | null;
   readonly route: "direct" | "gateway" | null;
