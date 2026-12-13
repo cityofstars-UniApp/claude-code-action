@@ -51,11 +51,16 @@ export function assertLocalScenario(input: {
     }
   }
   if (input.scenario.expect.toolFailureCount !== undefined) {
-    const actualToolFailures = countToolFailures(input.events ?? []);
-    if (actualToolFailures !== input.scenario.expect.toolFailureCount) {
-      failures.push(
-        `tool failure count expected ${input.scenario.expect.toolFailureCount}, received ${actualToolFailures}`,
-      );
+    const events = input.events ?? [];
+    if (events.length === 0) {
+      failures.push("tool event evidence is missing");
+    } else {
+      const actualToolFailures = countToolFailures(events);
+      if (actualToolFailures !== input.scenario.expect.toolFailureCount) {
+        failures.push(
+          `tool failure count expected ${input.scenario.expect.toolFailureCount}, received ${actualToolFailures}`,
+        );
+      }
     }
   }
   if (

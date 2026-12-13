@@ -213,6 +213,16 @@ export interface RunManagedAgentOptions {
   readonly flow?: ManagedFlowOptions;
 }
 
+export type ManagedHostRuntime = "bun" | "npm" | "node";
+
+export function requiredManagedHostRuntimes(
+  backend: ManagedAgentBackend,
+): readonly ManagedHostRuntime[] {
+  return backend === "fake"
+    ? Object.freeze(["bun"])
+    : Object.freeze(["bun", "npm", "node"]);
+}
+
 export interface ManagedAgentPin {
   readonly backend: ManagedAgentBackend;
   readonly runtime: "npm" | "builtin";
@@ -1847,17 +1857,20 @@ function createManagedBackend(
       let nodePath: string | undefined;
       let bunPath: string;
       try {
+        const requiredRuntimes = requiredManagedHostRuntimes(pin.backend);
         bunPath = await resolveHostExecutable(
           ["bun", process.execPath, "/usr/local/bin/bun", "/usr/bin/bun"],
           request.cwd,
           "bun",
         );
-        if (pin.backend !== "fake") {
+        if (requiredRuntimes.includes("npm")) {
           npmPath = await resolveHostExecutable(
             ["npm", "/usr/local/bin/npm", "/usr/bin/npm"],
             request.cwd,
             "npm",
           );
+        }
+        if (requiredRuntimes.includes("node")) {
           nodePath = await resolveHostExecutable(
             ["node", "/usr/local/bin/node", "/usr/bin/node"],
             request.cwd,

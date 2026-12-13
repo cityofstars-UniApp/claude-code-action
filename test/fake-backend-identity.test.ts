@@ -8,7 +8,10 @@ import {
 } from "../base-action/src/backends/registry";
 import { AGENT_BACKENDS } from "../src/flows/schema";
 import { parseRepositorySettings } from "../src/flows/settings";
-import { MANAGED_AGENT_PINS } from "../src/managed-agent";
+import {
+  MANAGED_AGENT_PINS,
+  requiredManagedHostRuntimes,
+} from "../src/managed-agent";
 
 const root = join(import.meta.dir, "..");
 
@@ -31,6 +34,24 @@ describe("fake backend identity", () => {
     );
   });
 
+  test("requires only Bun for the fake backend host runtime", () => {
+    expect(requiredManagedHostRuntimes("fake")).toEqual(["bun"]);
+    expect(requiredManagedHostRuntimes("codex")).toEqual([
+      "bun",
+      "npm",
+      "node",
+    ]);
+    expect(requiredManagedHostRuntimes("claude")).toEqual([
+      "bun",
+      "npm",
+      "node",
+    ]);
+    expect(requiredManagedHostRuntimes("codebuddy")).toEqual([
+      "bun",
+      "npm",
+      "node",
+    ]);
+  });
   test("normalizes fake models to fake/local and rejects provider models", () => {
     expect(
       parseRepositorySettings({ INPUT_AGENT_BACKEND: "fake" }),
