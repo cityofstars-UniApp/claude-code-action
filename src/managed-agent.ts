@@ -37,12 +37,15 @@ import {
   ContractValidationError,
   createTrustedHostContext,
   parseAgentRunRequest,
+  parseBackendEvent,
 } from "../base-action/src/contracts";
 import type {
   AgentBackend,
   AgentRunOutcome,
   AgentRunRequest,
   BackendDescriptor,
+  BackendEvent,
+  BackendExecutionResult,
   PreparedBackend,
   RunErrorCode,
   TrustedHostContext,
@@ -55,6 +58,7 @@ import {
   spawnIsolatedCli,
   type IsolatedCliProcess,
 } from "../base-action/src/runtime/isolated-cli";
+import type { FakeCliInvocation } from "../base-action/src/backends/fake/types";
 import type { IsolatedCliMount } from "../base-action/src/runtime/mount-plan";
 import {
   RESULT_IPC_MOUNT_TARGET,
@@ -274,6 +278,11 @@ const INSTALL_POLICIES = new Set(["auto", "managed"]);
 const RESULT_STDIO_MAIN_SOURCE = fileURLToPath(
   new URL("./mcp/result-stdio-main.ts", import.meta.url),
 );
+const FAKE_AGENT_CLI_SOURCE = fileURLToPath(
+  new URL("../base-action/src/backends/fake/cli.ts", import.meta.url),
+);
+const FAKE_AGENT_BUNDLE_NAME = "local-fake-agent.js";
+const MAX_FAKE_CLI_OUTPUT_BYTES = 5 * 1024 * 1024;
 const RESULT_STDIO_BRIDGE_SOURCE = fileURLToPath(
   new URL("./mcp/result-stdio-bridge.ts", import.meta.url),
 );
@@ -1580,6 +1589,167 @@ export async function probeWorkspaceToolsServer(input: {
     await child.terminate().catch(() => {});
   }
 }
+async function stageFakeAgentBundle(runtimeDir: string): Promise<string> {
+  const outdir = join(runtimeDir, "fake-runtime");
+  const outputPath = join(outdir, FAKE_AGENT_BUNDLE_NAME);
+  try {
+    if ((await stat(outputPath)).isFile()) return outputPath;
+  } catch {
+    // Build the bundle below.
+  }
+  await mkdir(outdir, { recursive: true, mode: 0o700 });
+  let result: Awaited<ReturnType<typeof Bun.build>>;
+  try {
+    result = await Bun.build({
+      entrypoints: [FAKE_AGENT_CLI_SOURCE],
+      outdir,
+      naming: FAKE_AGENT_BUNDLE_NAME,
+      target: "bun",
+      packages: "bundle",
+    });
+  } catch {
+    throw installError("Fake agent CLI could not be bundled");
+  }
+  if (!result.success) {
+    throw installError("Fake agent CLI could not be bundled");
+  }
+  try {
+    if (!(await stat(outputPath)).isFile()) throw new Error();
+  } catch {
+    throw installError("Fake agent CLI bundle is missing");
+  }
+  return outputPath;
+}
+
+async function executeManagedFakeCli(input: {
+  readonly cli: IsolatedCliProcess;
+  readonly resultFile: string;
+  readonly emit: (event: BackendEvent) => Promise<void>;
+  readonly signal: AbortSignal;
+}): Promise<BackendExecutionResult> {
+  let stdout = "";
+  let stderr = "";
+  let outputTooLarge = false;
+  input.cli.process.stdout.setEncoding("utf8");
+  input.cli.process.stderr.setEncoding("utf8");
+  input.cli.process.stdout.on("data", (chunk: string) => {
+    if (outputTooLarge) return;
+    if (stdout.length + chunk.length > MAX_FAKE_CLI_OUTPUT_BYTES) {
+      outputTooLarge = true;
+      void input.cli.terminate().catch(() => {});
+      return;
+    }
+    stdout += chunk;
+  });
+  input.cli.process.stderr.on("data", (chunk: string) => {
+    if (stderr.length < 4_096) {
+      stderr += chunk.slice(0, 4_096 - stderr.length);
+    }
+  });
+  input.cli.process.stdin.end();
+  const onAbort = () => {
+    void input.cli.terminate().catch(() => {});
+  };
+  input.signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    const exit = await input.cli.exited;
+    if (input.signal.aborted) {
+      return {
+        status: "cancelled",
+        session: { backend: "fake", id: "cancelled-fake-session" },
+        error: { code: "CANCELLED", message: "Fake CLI was cancelled" },
+      };
+    }
+    if (outputTooLarge) {
+      return {
+        status: "failure",
+        error: {
+          code: "PROTOCOL_ERROR",
+          message: "Fake CLI output exceeded its limit",
+        },
+      };
+    }
+    for (const line of stdout.split(/\r?\n/)) {
+      if (line.trim() === "") continue;
+      try {
+        await input.emit(parseBackendEvent(JSON.parse(line)));
+      } catch {
+        return {
+          status: "failure",
+          error: {
+            code: "PROTOCOL_ERROR",
+            message: "Fake CLI emitted an invalid event",
+          },
+        };
+      }
+    }
+    let result: unknown;
+    try {
+      result = JSON.parse(await readFile(input.resultFile, "utf8"));
+    } catch {
+      return {
+        status: "failure",
+        error: {
+          code: "BACKEND_ERROR",
+          message: `Fake CLI exited ${String(exit.code)} without a result`,
+        },
+      };
+    }
+    if (typeof result !== "object" || result === null) {
+      return {
+        status: "failure",
+        error: {
+          code: "PROTOCOL_ERROR",
+          message: "Fake CLI result is invalid",
+        },
+      };
+    }
+    const record = result as Record<string, unknown>;
+    const sessionId =
+      typeof record.sessionId === "string" ? record.sessionId : undefined;
+    const status =
+      record.status === "success" ||
+      record.status === "failure" ||
+      record.status === "cancelled"
+        ? record.status
+        : undefined;
+    if (sessionId === undefined || status === undefined) {
+      return {
+        status: "failure",
+        error: {
+          code: "PROTOCOL_ERROR",
+          message: "Fake CLI result is invalid",
+        },
+      };
+    }
+    if (status === "success") {
+      return {
+        status: "success",
+        session: { backend: "fake", id: sessionId },
+        exitCode: exit.code ?? 0,
+      };
+    }
+    if (status === "cancelled") {
+      return {
+        status: "cancelled",
+        session: { backend: "fake", id: sessionId },
+        error: { code: "CANCELLED", message: "Fake CLI was cancelled" },
+      };
+    }
+    return {
+      status: "failure",
+      session: { backend: "fake", id: sessionId },
+      exitCode: exit.code ?? 1,
+      error: {
+        code: "BACKEND_ERROR",
+        message: "Fake CLI execution failed",
+      },
+    };
+  } finally {
+    input.signal.removeEventListener("abort", onAbort);
+  }
+}
+
 function createManagedBackend(
   pin: ManagedAgentPin,
   profile: ManagedAgentProfile,
@@ -1589,6 +1759,7 @@ function createManagedBackend(
   sandboxRoot: string | undefined,
   repositoryContext: ManagedRepositoryContext | undefined,
   beforeModelRequest: (() => Promise<void>) | undefined,
+  stageId: string | undefined,
   flow: ManagedFlowOptions | undefined,
 ): AgentBackend {
   return {
@@ -1613,12 +1784,6 @@ function createManagedBackend(
         throw unsupportedPolicy("Linux bubblewrap isolation is unavailable");
       }
       assertActive(context.signal);
-
-      if (pin.runtime === "builtin") {
-        throw unsupportedPolicy(
-          "Fake backend execution is not available in this commit",
-        );
-      }
 
       diagnosticContext.phase = "install";
       let layout: Awaited<ReturnType<typeof createRuntimeLayout>>;
@@ -1699,24 +1864,26 @@ function createManagedBackend(
       assertActive(context.signal);
 
       if (flow?.reuseRuntime !== true) {
-        try {
-          await installPinnedPackage(
-            pin,
-            layout.runtimeDir,
-            layout.installDir,
-            layout.home,
-            npmPath,
-            nodePath,
-            context.signal,
-            diagnosticContext.session,
-          );
-        } catch (error) {
-          diagnosticContext.session.host(
-            "install failure " + errorMessage(error),
-          );
-          throw error;
+        if (pin.backend !== "fake") {
+          try {
+            await installPinnedPackage(
+              pin,
+              layout.runtimeDir,
+              layout.installDir,
+              layout.home,
+              npmPath,
+              nodePath,
+              context.signal,
+              diagnosticContext.session,
+            );
+          } catch (error) {
+            diagnosticContext.session.host(
+              "install failure " + errorMessage(error),
+            );
+            throw error;
+          }
+          assertActive(context.signal);
         }
-        assertActive(context.signal);
 
         try {
           await mkdir(join(layout.runtimeDir, "bin"), {
@@ -1766,14 +1933,16 @@ function createManagedBackend(
       }
 
       diagnosticContext.phase = "package-validation";
-      let entry: PackageEntry;
-      try {
-        entry = await resolvePackageEntry(pin, layout.runtimeDir);
-      } catch (error) {
-        diagnosticContext.session.host(
-          `failure phase=${diagnosticContext.phase} error=${errorMessage(error)}`,
-        );
-        throw error;
+      let entry: PackageEntry | undefined;
+      if (pin.backend !== "fake") {
+        try {
+          entry = await resolvePackageEntry(pin, layout.runtimeDir);
+        } catch (error) {
+          diagnosticContext.session.host(
+            `failure phase=${diagnosticContext.phase} error=${errorMessage(error)}`,
+          );
+          throw error;
+        }
       }
       let cliWorkspaceTools: AgentWorkspaceToolsCliOptions | undefined;
       let cliFlow: AgentFlowCliOptions | undefined;
@@ -1809,7 +1978,7 @@ function createManagedBackend(
         try {
           bundledRipgrepPath =
             pin.backend === "codex"
-              ? await resolveCodexBundledRipgrep(entry)
+              ? await resolveCodexBundledRipgrep(entry!)
               : undefined;
         } catch (error) {
           diagnosticContext.session.host(
@@ -1973,44 +2142,127 @@ function createManagedBackend(
             : { resumeSessionId: flow.resume.id }),
         };
       }
-      diagnosticContext.phase = "version-probe";
-      try {
-        await probeExecutableVersion(
-          entry.executablePath,
-          entry.nodeEntry,
-          request.cwd,
-          layout.home,
-          layout.runtimeDir,
-          pin.cliVersion,
-          context.signal,
-        );
-      } catch (error) {
-        diagnosticContext.session.host(
-          `failure phase=${diagnosticContext.phase} error=${errorMessage(error)}`,
-        );
-        throw error;
+      if (pin.backend !== "fake") {
+        diagnosticContext.phase = "version-probe";
+        try {
+          await probeExecutableVersion(
+            entry!.executablePath,
+            entry!.nodeEntry,
+            request.cwd,
+            layout.home,
+            layout.runtimeDir,
+            pin.cliVersion,
+            context.signal,
+          );
+        } catch (error) {
+          diagnosticContext.session.host(
+            `failure phase=${diagnosticContext.phase} error=${errorMessage(error)}`,
+          );
+          throw error;
+        }
+        assertActive(context.signal);
       }
-      assertActive(context.signal);
 
       const descriptor: BackendDescriptor = {
         id: pin.backend,
         version: pin.cliVersion,
         platform: "linux",
         architecture: "x64",
-        capabilities: new Set([
-          "managed-install",
-          "linux-bubblewrap",
-          "cli-stream",
-        ]),
+        capabilities:
+          pin.backend === "fake"
+            ? new Set(["builtin", "linux-bubblewrap", "local-fake"])
+            : new Set(["managed-install", "linux-bubblewrap", "cli-stream"]),
       };
 
       return {
         descriptor,
         execute: async (emit) => {
           if (pin.backend === "fake") {
-            throw unsupportedPolicy(
-              "Fake backend execution is not available in this commit",
+            if (flow === undefined || cliFlow === undefined) {
+              throw unsupportedPolicy(
+                "Fake backend requires a declarative flow environment",
+              );
+            }
+            if (cliWorkspaceTools === undefined) {
+              throw unsupportedPolicy(
+                "Fake backend requires workspace MCP tools",
+              );
+            }
+            if (cliFlow.resultMcp === undefined) {
+              throw unsupportedPolicy("Fake backend requires Result MCP");
+            }
+            if (stageId === undefined) {
+              throw unsupportedPolicy("Fake backend requires a node ID");
+            }
+            diagnosticContext.phase = "execute";
+            const promptText = await readFile(
+              request.prompt.requestFile,
+              "utf8",
             );
+            const fakeCliPath = await stageFakeAgentBundle(layout.runtimeDir);
+            const promptFile = join(layout.home, "fake-prompt.txt");
+            const invocationFile = join(layout.home, "fake-invocation.json");
+            const resultFile = join(layout.home, "fake-result.json");
+            const sessionId = flow.resume?.id ?? `fake-${context.runId}`;
+            const invocation: FakeCliInvocation = {
+              version: 1,
+              promptFile,
+              nodeId: stageId,
+              sessionId,
+              workspaceMcp: {
+                command: cliWorkspaceTools.mcpCommand,
+                args: [...cliWorkspaceTools.mcpArgs],
+              },
+              resultMcp: {
+                command: cliFlow.resultMcp.command,
+                args: [...cliFlow.resultMcp.args],
+              },
+              resultFile,
+            };
+            await writeFile(promptFile, promptText, { mode: 0o600 });
+            await writeFile(
+              invocationFile,
+              JSON.stringify(invocation, null, 2),
+              {
+                mode: 0o600,
+              },
+            );
+            let cli: IsolatedCliProcess;
+            try {
+              cli = spawnIsolatedCli({
+                taskRoot: flow.taskRoot,
+                mounts: flow.mounts,
+                ...(flow.sharedRoots === undefined
+                  ? {}
+                  : { sharedRoots: flow.sharedRoots }),
+                cwdTarget: flow.workingDirectory,
+                home: layout.home,
+                runtimeDir: layout.runtimeDir,
+                command: join(layout.runtimeDir, "bin", "bun"),
+                args: [fakeCliPath, invocationFile],
+                env: {
+                  PATH: [
+                    join(layout.runtimeDir, "bin"),
+                    "/usr/local/bin",
+                    "/usr/bin",
+                    "/bin",
+                  ].join(":"),
+                  NO_COLOR: "1",
+                },
+              });
+            } catch {
+              throw backendError("Fake CLI could not be started");
+            }
+            activeCli = cli;
+            return await executeManagedFakeCli({
+              cli,
+              resultFile,
+              emit,
+              signal: context.signal,
+            });
+          }
+          if (entry === undefined) {
+            throw backendError("Managed CLI package entry is missing");
           }
           const cliBackend = pin.backend;
           diagnosticContext.phase =
@@ -2496,6 +2748,7 @@ export async function runManagedAgent(
     sandboxRoot,
     options.repositoryContext,
     options.beforeModelRequest,
+    options.stageId,
     options.flow,
   );
   const runner = createAgentRunner({ backend, platform: "linux" });

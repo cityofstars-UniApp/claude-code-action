@@ -4,10 +4,7 @@ import {
   FakeDirectiveError,
   parseFakeDirective,
 } from "../../../src/backends/fake/directive";
-import {
-  FAKE_DIRECTIVE_MAX_STEPS,
-  FAKE_SLEEP_TOTAL_MAX_MS,
-} from "../../../src/backends/fake/types";
+import { FAKE_DIRECTIVE_MAX_STEPS } from "../../../src/backends/fake/types";
 
 const wrap = (payload: string) =>
   `<local-fake-backend version="1">\n${payload}\n</local-fake-backend>`;
