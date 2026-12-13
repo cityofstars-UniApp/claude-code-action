@@ -1,36 +1,37 @@
 <local-fake-backend version="1">
 node: judge
 steps:
-  - kind: workspace
-    tool: Read
-    arguments:
-      file_path: /agent/context/nodes/normalize-candidates/candidates.json
-  - kind: sleep
-    durationMs: 10
-  - kind: result
-    tool: submit_result
-    arguments:
-      items:
-        - kind: report
-          report:
-            version: 1
-            summary: Accepted one actionable correctness finding.
-            accepted:
-              - candidateIds:
-                  - review:72b866178e91376a96dc5f739a4bd26a
-                path: src/first-value.ts
-                line: 2
-                lineEnd: 2
-                severity: high
-                category: correctness
-                title: Missing empty-array guard
-                body: Calling firstValue with an empty array returns undefined through a non-null assertion.
-                evidence:
-                  - src/first-value.ts:2
-                confidence: 0.95
-            rejected: []
-            coverage:
-              degraded: false
-              missingRoles: []
-              notes: The selected specialists completed successfully.
+- kind: workspace
+  tool: Read
+  arguments:
+    file_path: /agent/context/nodes/normalize-candidates/candidates.json
+- kind: sleep
+  durationMs: 10
+- kind: result
+  tool: submit_result
+  arguments:
+    requestId: result-1
+    item:
+      kind: report
+      report:
+        version: 1
+        summary: Accepted one actionable correctness finding.
+        accepted:
+        - candidateIds:
+          - review:72b866178e91376a96dc5f739a4bd26a
+          path: src/first-value.ts
+          line: 2
+          lineEnd: 2
+          severity: high
+          category: correctness
+          title: Missing empty-array guard
+          body: Calling firstValue with an empty array returns undefined through a non-null assertion.
+          evidence:
+          - src/first-value.ts:2
+          confidence: 0.95
+        rejected: []
+        coverage:
+          degraded: false
+          missingRoles: []
+          notes: The selected specialists completed successfully.
 </local-fake-backend>

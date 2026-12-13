@@ -2,6 +2,12 @@
 
 > 状态：已实现。本目录解释当前 v2 运行时的设计边界和取舍；TypeScript/Zod、测试与运行时行为是最终权威。
 
+## 本地 Fake Backend 验收
+
+生产 workflow 拓扑、节点隔离、Result MCP、transform、publish 映射和诊断由同一套运行时执行；只有模型后端和 Octokit 网络边界在本地测试中替换。实现与 WSL 操作说明见 [本地 Fake Backend 设计](../../LOCAL_FAKE_BACKEND_DESIGN.md)、[文件布局与 WSL 流程](../../LOCAL_FAKE_BACKEND_LAYOUT_AND_FLOW.md) 和 [实现拆分](../../LOCAL_FAKE_BACKEND_IMPLEMENTATION_BACKLOG.md)。
+
+Fake 场景不访问网络、不读取 provider 凭据，也不构成 hosted acceptance。
+
 ## 文档职责
 
 | 层次           | 负责内容                                                           | 入口                                                                                      |

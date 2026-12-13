@@ -28,14 +28,18 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 | Job         | Runner          | Needs | Declared permissions | Condition / reusable call |
 | ----------- | --------------- | ----- | -------------------- | ------------------------- |
+| `fake-e2e`  | `ubuntu-latest` | —     | Not declared         | —                         |
 | `contracts` | `ubuntu-latest` | —     | Not declared         | —                         |
 
 **Action calls**
 
-| Job / step           | Action reference                                             | Declared condition |
-| -------------------- | ------------------------------------------------------------ | ------------------ |
-| `contracts` / Step 1 | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`  | —                  |
-| `contracts` / Step 2 | `oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6` | —                  |
+| Job / step                              | Action reference                                                   | Declared condition |
+| --------------------------------------- | ------------------------------------------------------------------ | ------------------ |
+| `fake-e2e` / Step 1                     | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`        | —                  |
+| `fake-e2e` / Step 2                     | `oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6`       | —                  |
+| `fake-e2e` / Upload local E2E artifacts | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02` | `always()`         |
+| `contracts` / Step 1                    | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`        | —                  |
+| `contracts` / Step 2                    | `oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6`       | —                  |
 
 <!-- END GENERATED: workflow-jobs -->
 

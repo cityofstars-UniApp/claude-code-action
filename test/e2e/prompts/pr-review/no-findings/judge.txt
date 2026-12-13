@@ -1,24 +1,25 @@
 <local-fake-backend version="1">
 node: judge
 steps:
-  - kind: workspace
-    tool: Read
-    arguments:
-      file_path: /agent/context/nodes/normalize-candidates/candidates.json
-  - kind: sleep
-    durationMs: 10
-  - kind: result
-    tool: submit_result
-    arguments:
-      items:
-        - kind: report
-          report:
-            version: 1
-            summary: No actionable findings were found.
-            accepted: []
-            rejected: []
-            coverage:
-              degraded: false
-              missingRoles: []
-              notes: The selected correctness review completed successfully.
+- kind: workspace
+  tool: Read
+  arguments:
+    file_path: /agent/context/nodes/normalize-candidates/candidates.json
+- kind: sleep
+  durationMs: 10
+- kind: result
+  tool: submit_result
+  arguments:
+    requestId: result-1
+    item:
+      kind: report
+      report:
+        version: 1
+        summary: No actionable findings were found.
+        accepted: []
+        rejected: []
+        coverage:
+          degraded: false
+          missingRoles: []
+          notes: The selected correctness review completed successfully.
 </local-fake-backend>

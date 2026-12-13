@@ -166,7 +166,12 @@ export const GATEWAY_DIAGNOSTIC_BUDGET_BYTES = 256 * 1024;
 const MAX_SUMMARY_TEST_COMMANDS = 5;
 const REDACTED = "[REDACTED]";
 const TICK = String.fromCharCode(96);
-const BACKENDS = new Set<DiagnosticBackend>(["codex", "claude", "codebuddy"]);
+const BACKENDS = new Set<DiagnosticBackend>([
+  "codex",
+  "claude",
+  "codebuddy",
+  "fake",
+]);
 const DIAGNOSTIC_STATUSES = new Set<DiagnosticStatus>([
   "success",
   "failure",

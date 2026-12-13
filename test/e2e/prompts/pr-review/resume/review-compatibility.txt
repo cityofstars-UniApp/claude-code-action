@@ -1,16 +1,17 @@
 <local-fake-backend version="1">
 node: review-compatibility
 steps:
-  - kind: workspace
-    tool: Read
-    arguments:
-      file_path: /agent/workspace/src/first-value.ts
-  - kind: sleep
-    durationMs: 10
-  - kind: result
-    tool: submit_result
-    arguments:
-      items:
-        - kind: summary
-          summary: review-compatibility review completed with no findings.
+- kind: workspace
+  tool: Read
+  arguments:
+    file_path: /agent/workspace/src/first-value.ts
+- kind: sleep
+  durationMs: 10
+- kind: result
+  tool: submit_result
+  arguments:
+    requestId: result-1
+    item:
+      kind: summary
+      summary: review-compatibility review completed with no findings.
 </local-fake-backend>

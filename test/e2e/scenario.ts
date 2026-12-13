@@ -39,6 +39,8 @@ export interface LocalScenarioExpect {
   readonly publicationStatus?: "published" | "skipped";
   readonly reviewCount?: number;
   readonly commentCount?: number;
+  readonly failureCode?: string;
+  readonly nodeStatuses?: Readonly<Record<string, string>>;
 }
 
 export interface LocalScenario {

@@ -25,5 +25,9 @@ export const scenario = defineLocalScenario({
     runStatus: "succeeded",
     publicationStatus: "published",
     commentCount: 1,
+    nodeStatuses: {
+      "comment-agent": "succeeded",
+      "publish-reply": "succeeded",
+    },
   },
 });

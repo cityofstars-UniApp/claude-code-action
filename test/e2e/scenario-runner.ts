@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { run } from "../../src/entrypoints/run";
@@ -83,11 +83,17 @@ export async function runLocalScenario(input: {
   await writeFile(outputFile, "", { mode: 0o600 });
   await writeFile(summaryFile, "", { mode: 0o600 });
   const previousEnv = {
+    GITHUB_EVENT_NAME: process.env.GITHUB_EVENT_NAME,
     GITHUB_OUTPUT: process.env.GITHUB_OUTPUT,
+    GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY,
+    GITHUB_RUN_ID: process.env.GITHUB_RUN_ID,
     GITHUB_STEP_SUMMARY: process.env.GITHUB_STEP_SUMMARY,
     RUNNER_TEMP: process.env.RUNNER_TEMP,
   };
+  process.env.GITHUB_EVENT_NAME = scenario.context.eventName;
   process.env.GITHUB_OUTPUT = outputFile;
+  process.env.GITHUB_REPOSITORY = scenario.context.repository.full_name;
+  process.env.GITHUB_RUN_ID = scenario.context.runId;
   process.env.GITHUB_STEP_SUMMARY = summaryFile;
   process.env.RUNNER_TEMP = tempRoot;
   try {
@@ -112,25 +118,33 @@ export async function runLocalScenario(input: {
       checkBotActor: async () => true,
       isCommentOnRefusedForkPr: async () => false,
       runWorkflow: async (options) => {
-        workflowResult = await runWorkflowEntrypoint(options, {
-          settings,
-          prepareSnapshot: async ({ root }) =>
-            await prepareLocalSnapshot({ root, scenario }),
-          runManaged,
-          prReviewLock: {
-            async acquire() {
-              return Object.freeze({ release: async () => undefined });
+        try {
+          workflowResult = await runWorkflowEntrypoint(options, {
+            settings,
+            prepareSnapshot: async ({ root }) =>
+              await prepareLocalSnapshot({ root, scenario }),
+            runManaged,
+            prReviewLock: {
+              async acquire() {
+                return Object.freeze({ release: async () => undefined });
+              },
             },
-          },
-          cleanupRunRoot: false,
-        });
-        return workflowResult;
+            cleanupRunRoot: false,
+          });
+          return workflowResult;
+        } catch (error) {
+          console.error(
+            "Local workflow entrypoint failed:",
+            error instanceof Error ? (error.stack ?? error.message) : error,
+          );
+          throw error;
+        }
       },
     });
   } finally {
     restoreEnv(previousEnv);
   }
-  const assertion = assertLocalScenario({
+  let assertion = assertLocalScenario({
     scenario,
     result: workflowResult,
     fakeGitHub: fake,
@@ -147,11 +161,46 @@ export async function runLocalScenario(input: {
     promptFiles: Object.fromEntries(promptFiles),
     diagnosticsRoot,
   };
+  const completedWorkflowResult =
+    workflowResult as WorkflowEntrypointResult | null;
+  const diagnosticDir =
+    completedWorkflowResult?.diagnostics.artifact?.diagnosticDir ??
+    join(tempRoot, "agent-diagnostics");
+  await copyDiagnostics(diagnosticDir, diagnosticsRoot);
+  const resultMcpRecords = await collectDiagnosticJsonLines(
+    diagnosticsRoot,
+    "result-mcp.jsonl",
+  );
+  const eventRecords = await collectDiagnosticJsonLines(
+    diagnosticsRoot,
+    "events.jsonl",
+  );
   const reportPath = join(runRoot, "report.json");
   await writeJson(reportPath, report);
   await writeJsonLines(join(runRoot, "github", "calls.jsonl"), fake.calls);
-  await writeEmpty(join(runRoot, "result-mcp", "requests.jsonl"));
-  await writeEmpty(join(runRoot, "fake-backend", "events.jsonl"));
+  await writeJsonLines(
+    join(runRoot, "result-mcp", "requests.jsonl"),
+    resultMcpRecords,
+  );
+  await writeJsonLines(
+    join(runRoot, "fake-backend", "events.jsonl"),
+    eventRecords,
+  );
+  const credentialLeaks = await findCredentialLeaks(runRoot, [
+    "local-fake-token",
+  ]);
+  if (credentialLeaks.length > 0) {
+    assertion = Object.freeze({
+      ok: false,
+      failures: Object.freeze([
+        ...assertion.failures,
+        `credential sentinel found in ${credentialLeaks.join(", ")}`,
+      ]),
+    });
+  }
+  if (!input.keep) {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
   return Object.freeze({
     reportPath,
     ok: assertion.ok,
@@ -160,13 +209,83 @@ export async function runLocalScenario(input: {
   });
 }
 
-async function writeEmpty(path: string): Promise<void> {
-  await mkdir(join(path, ".."), { recursive: true, mode: 0o700 });
-  await writeFile(path, "", { mode: 0o600 });
+async function copyDiagnostics(source: string, target: string): Promise<void> {
+  await mkdir(target, { recursive: true, mode: 0o700 });
+  try {
+    await cp(source, target, { recursive: true, force: true });
+  } catch (error) {
+    const code =
+      typeof error === "object" && error !== null && "code" in error
+        ? String((error as { readonly code?: unknown }).code)
+        : "";
+    if (code !== "ENOENT") throw error;
+  }
+}
+
+async function collectDiagnosticJsonLines(
+  root: string,
+  fileName: string,
+): Promise<unknown[]> {
+  const files = await findFiles(root, fileName);
+  const records: unknown[] = [];
+  for (const file of files.sort()) {
+    for (const line of (await readFile(file, "utf8")).split(/\r?\n/)) {
+      if (line.trim().length === 0) continue;
+      records.push(JSON.parse(line));
+    }
+  }
+  return records;
+}
+
+async function findFiles(
+  root: string,
+  fileName: string | undefined,
+): Promise<string[]> {
+  let entries;
+  try {
+    entries = await readdir(root, { withFileTypes: true });
+  } catch (error) {
+    const code =
+      typeof error === "object" && error !== null && "code" in error
+        ? String((error as { readonly code?: unknown }).code)
+        : "";
+    if (code === "ENOENT") return [];
+    throw error;
+  }
+  const files: string[] = [];
+  for (const entry of entries) {
+    const path = join(root, entry.name);
+    if (entry.isDirectory()) files.push(...(await findFiles(path, fileName)));
+    else if (
+      entry.isFile() &&
+      (fileName === undefined || entry.name === fileName)
+    ) {
+      files.push(path);
+    }
+  }
+  return files;
+}
+
+async function findCredentialLeaks(
+  root: string,
+  sentinels: readonly string[],
+): Promise<string[]> {
+  const files = await findFiles(root, undefined);
+  const leaks: string[] = [];
+  for (const file of files) {
+    const bytes = await readFile(file);
+    if (sentinels.some((sentinel) => bytes.includes(Buffer.from(sentinel)))) {
+      leaks.push(file.slice(root.length + 1));
+    }
+  }
+  return leaks;
 }
 
 function restoreEnv(previous: {
+  readonly GITHUB_EVENT_NAME?: string;
   readonly GITHUB_OUTPUT?: string;
+  readonly GITHUB_REPOSITORY?: string;
+  readonly GITHUB_RUN_ID?: string;
   readonly GITHUB_STEP_SUMMARY?: string;
   readonly RUNNER_TEMP?: string;
 }): void {

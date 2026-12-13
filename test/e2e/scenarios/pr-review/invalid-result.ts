@@ -8,5 +8,10 @@ export const scenario = defineLocalScenario({
     runStatus: "failed",
     publicationStatus: "skipped",
     reviewCount: 0,
+    failureCode: "RESULT_INVALID_ITEM",
+    nodeStatuses: {
+      router: "succeeded",
+      "review-correctness": "failed",
+    },
   },
 });
