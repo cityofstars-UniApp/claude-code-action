@@ -1,12 +1,12 @@
 # Issue #43 · Agent 执行配置与 Backend Driver（历史设计）
 
-**历史设计。** 本文中的 v1 flow 配置、旧 `pr-review` 和 `pr-review-multi` 路由已被 v2 声明式 `comment`/`pr-review` 取代；现行行为以 [architecture](./architecture.md)、仓库代码、测试和生成文档为准。
+**历史设计。** 本文中的 v1 flow 配置、旧 `pr-review` 和 `pr-review-multi` 路由已被 v2 声明式 `comment`/`pr-review` 取代；现行行为以 [architecture](../../architecture.md)、仓库代码、测试和生成文档为准。
 
 ## 1. 触发入口与运行职责
 
 GitHub workflow 选择流程和触发条件。`pr-review` 和 `comment` 各有一份执行配置。`comment` 首版使用 `head` 只读目标仓库并发表评论，共用 prompt、agent 集合和输出契约。事件提供输入与回复目标。代码修改流程后续适配。将来 PR 评论需要独立行为时，可登记自己的流程。仓库级配置提供 backend、主模型、子模型、超时和诊断级别。
 
-宿主准备目标文件、初始化工作目录、启动结果 MCP 和主 CLI，最后发布通过校验的结果。Backend Driver 封装后端工具映射、模型路由、原生 agent 和 skill 安装位置，以及 CLI 的启动和恢复。运行期复用已有进程监督、取消和清理。 [现有入口](../src/entrypoints/run.ts) · [Managed runner](../src/managed-agent.ts) · [CLI 参数构造](../base-action/src/backends/cli-stream.ts)
+宿主准备目标文件、初始化工作目录、启动结果 MCP 和主 CLI，最后发布通过校验的结果。Backend Driver 封装后端工具映射、模型路由、原生 agent 和 skill 安装位置，以及 CLI 的启动和恢复。运行期复用已有进程监督、取消和清理。 [现有入口](../../../src/entrypoints/run.ts) · [Managed runner](../../../src/managed-agent.ts) · [CLI 参数构造](../../../base-action/src/backends/cli-stream.ts)
 
 ## 2. 流程执行配置 v1
 
@@ -68,20 +68,20 @@ CodeBuddy 使用 `.agents/skills/` 的项目加载路径需在 Linux 锁定版�
 
 `comment` 的回复正文只通过 `submit_result` 进入草稿。CLI 自己输出的终止文本只属于运行记录。主 CLI 正常结束后草稿缺少有效正文，宿主记录 `missing-result`。Driver 支持恢复且流程仍有剩余时间时，宿主在原会话发起一次补交，保留原 MCP 进程、草稿及条目编号。其他整稿校验失败可走同一补救回合。补交后仍失败时按输出失败结束。
 
-Codex 首版省略 `--ephemeral`。恢复使用原会话 ID、隔离目录和同一任务文件范围，沿用原截止时间。宿主启动并监督结果 MCP，使结果进程跨 CLI 退出和补交保持存活。CLI 重连时复用草稿。结果 MCP 异常退出时，内存草稿随进程丢失，本次任务交付失败。任务结束后关闭结果进程并清理隔离目录。 [现有启动参数](../base-action/src/backends/cli-stream.ts) · [现有清理阶段](../src/managed-agent.ts)
+Codex 首版省略 `--ephemeral`。恢复使用原会话 ID、隔离目录和同一任务文件范围，沿用原截止时间。宿主启动并监督结果 MCP，使结果进程跨 CLI 退出和补交保持存活。CLI 重连时复用草稿。结果 MCP 异常退出时，内存草稿随进程丢失，本次任务交付失败。任务结束后关闭结果进程并清理隔离目录。 [现有启动参数](../../../base-action/src/backends/cli-stream.ts) · [现有清理阶段](../../../src/managed-agent.ts)
 
-结果通过校验后由宿主执行 `publish`。`comment` 共用一个流程，普通 Issue 或 PR 会话评论回到原会话，PR 行内评论回到原线程。涉及 PR 的结果发布前，宿主重新核对 PR 状态、base 和 head，快照过期时结束本次发布。输出及发布失败分别记录。平台发布由现有宿主接口负责。 [现有验证与发布](../src/github/pr-agent-review.ts)
+结果通过校验后由宿主执行 `publish`。`comment` 共用一个流程，普通 Issue 或 PR 会话评论回到原会话，PR 行内评论回到原线程。涉及 PR 的结果发布前，宿主重新核对 PR 状态、base 和 head，快照过期时结束本次发布。输出及发布失败分别记录。平台发布由现有宿主接口负责。 [现有验证与发布](../../../src/github/pr-agent-review.ts)
 
 ## 7. 诊断
 
-沿用现有 managed diagnostics，记录执行配置版本、`scope`、所选 backend 和模型角色、阶段、耗时和稳定错误码。条目正文、源码、diff、prompt 和运行凭据留在各自的运行边界内。可从后端获得的子 agent 生命周期事件用于诊断。 [现有 diagnostics](base-action/diagnostics.md)
+沿用现有 managed diagnostics，记录执行配置版本、`scope`、所选 backend 和模型角色、阶段、耗时和稳定错误码。条目正文、源码、diff、prompt 和运行凭据留在各自的运行边界内。可从后端获得的子 agent 生命周期事件用于诊断。 [现有 diagnostics](../../base-action/diagnostics.md)
 
 ## 8. 实现与验收
 
 1. 用新版流程执行配置声明 `scope`。`AGENT_PR_REVIEW_CONTEXT` 仍为 obsolete；`managed_pr` 和 `managed_pr_context` 已从当前路由面移除，scope 只来自 `config/flows/*.yml`。
 2. 验证 `scope` 组合、挂载与默认工作目录，核对初始化文件加载及待交付变更。按锁定 CLI 验证原生子 agent、主／子模型分配和工具映射。
 3. 验证结果 MCP 的逐条回执、修改与撤回、CLI 正常退出后收尾、漏交时复用草稿，以及 MCP 进程终止时的失败行为。
-4. 把配置、工具映射和结果契约接入自动文档生成，按仓库本地检查要求验证。 [本地检查](guides/development-environment.md#local-checks)
+4. 把配置、工具映射和结果契约接入自动文档生成，按仓库本地检查要求验证。 [本地检查](../../guides/development-environment.md#local-checks)
 
 ## 9. 锁定版本的本地验证
 
@@ -113,7 +113,7 @@ CodeBuddy 首版的仓库配置只使用 `CODEBUDDY_MODEL`，主 agent 和子 ag
 
 ## 10. 文档自动生成
 
-沿用 [`scripts/generate-docs.ts`](../scripts/generate-docs.ts) 的生成区块和现有命令。实现功能时，同一份结构化定义同时供运行时和文档生成器使用。
+沿用 [`scripts/generate-docs.ts`](../../../scripts/generate-docs.ts) 的生成区块和现有命令。实现功能时，同一份结构化定义同时供运行时和文档生成器使用。
 
 | 生成内容                                                                        | 来源                                                                                                     |
 | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
@@ -137,7 +137,7 @@ CodeBuddy 首版的仓库配置只使用 `CODEBUDDY_MODEL`，主 agent 和子 ag
 
 `flowId` 是 workflow 选择的配置登记名，当前有 `pr-review` 和 `comment`。两份流程执行配置各自声明 `scope`、`prompt`、`agents`、`skills`、`output` 和 `publish`。仓库级设置提供 `backend`、`mainModel`、`subagentModel`、`timeoutSeconds` 和 `diagnostics`。宿主把这两份配置组装成一次执行。工作目录和挂载权限由 `scope` 推导。凭据由宿主从现有输入或 Secrets 解析，通过运行时注入。
 
-归一化事件包含目标仓库、事件输入和可选的发布目标。宿主按事件固定 `headSha`，PR 事件还记录 `baseSha`。发布目标包含 Issue 或 PR 编号，行内回复还包含宿主解析的线程锚点。runner 复用现有安装、进程监督、取消和诊断。Driver 只接收启动所需的任务路径及选定后端的运行环境。 [现有 runner 入口](../src/managed-agent.ts) · [现有 PR 快照](../src/github/pr-agent-review.ts)
+归一化事件包含目标仓库、事件输入和可选的发布目标。宿主按事件固定 `headSha`，PR 事件还记录 `baseSha`。发布目标包含 Issue 或 PR 编号，行内回复还包含宿主解析的线程锚点。runner 复用现有安装、进程监督、取消和诊断。Driver 只接收启动所需的任务路径及选定后端的运行环境。 [现有 runner 入口](../../../src/managed-agent.ts) · [现有 PR 快照](../../../src/github/pr-agent-review.ts)
 
 ### 11.2 Backend Driver
 
@@ -149,7 +149,7 @@ CodeBuddy 首版的仓库配置只使用 `CODEBUDDY_MODEL`，主 agent 和子 ag
 
 宿主从固定版本 Action 查找已登记的资源，并将同一个任务随机后缀应用到 skill 和子 agent 名称。Driver 负责各 CLI 的安装布局和名称格式。例如，Claude 从宿主的 `.agents/skills/` 取源文件，生成安装到隔离的 `$CLAUDE_CONFIG_DIR/skills/` 的清单，子 agent 定义则进入同一配置根下的 `agents/`。宿主按清单落盘，再用名称映射渲染 prompt。主 agent 用实际名称调度原生子 agent。
 
-启动模式为首次运行或恢复原会话。恢复时传入 Driver 返回的会话 ID 和补交说明，复用原任务目录、名称映射、MCP 连接和截止时间。Driver 用能力检查报告当前启动方式能否落实流程声明，恢复能力由后端的实际运行结果决定。Codex 的查读能力沿用架构概要中的原生工具映射。 [工具映射](pr-review-workflow-overview.md#4-接口工具怎么映射到三家后端)
+启动模式为首次运行或恢复原会话。恢复时传入 Driver 返回的会话 ID 和补交说明，复用原任务目录、名称映射、MCP 连接和截止时间。Driver 用能力检查报告当前启动方式能否落实流程声明，恢复能力由后端的实际运行结果决定。Codex 的查读能力沿用架构概要中的原生工具映射。 [工具映射](issue-43-flow-overview.md#4-接口工具怎么映射到三家后端)
 
 ### 11.3 流程输出契约与结果 MCP
 
@@ -175,7 +175,7 @@ Claude 和 CodeBuddy 的 Driver 可在子 agent 定义中排除两个结果工�
 
 ### 11.4 宿主发布
 
-`publishResult` 接收通过整稿校验的结果、宿主绑定的 GitHub 发布目标和提交快照。发布器在沙箱外使用 job token。PR 相关发布先复核状态、base 和 head，再按发布目标提交 review、回复原行内线程或发到 Issue / PR 会话。返回 `published`、`skipped-stale` 或 `failed`，以及 GitHub 有返回时的记录 ID 或链接。发布客户端由宿主选择，并沿用架构概要中的发布约定。 [发布约定](pr-review-workflow-overview.md)
+`publishResult` 接收通过整稿校验的结果、宿主绑定的 GitHub 发布目标和提交快照。发布器在沙箱外使用 job token。PR 相关发布先复核状态、base 和 head，再按发布目标提交 review、回复原行内线程或发到 Issue / PR 会话。返回 `published`、`skipped-stale` 或 `failed`，以及 GitHub 有返回时的记录 ID 或链接。发布客户端由宿主选择，并沿用架构概要中的发布约定。 [发布约定](issue-43-flow-overview.md)
 
 流程与仓库配置的字段、Driver 工具和资源映射、MCP 请求及回执都从运行时使用的 schema 和登记表生成文档，沿用第 10 节的生成入口。
 

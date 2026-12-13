@@ -132,9 +132,11 @@ test("diagnostic layout docs match the current Result MCP, Context, and upload p
   const diagnostics = await read("docs/base-action/diagnostics.md");
   const workflow = await read("docs/workflows/pr-review-multi.md");
   const detailedArchitecture = await read(
-    "docs/pr-review-multi-reviewer-architecture.md",
+    "docs/history/2026-12-13-pr-review/v1-multi-reviewer-architecture.md",
   );
-  const overview = await read("docs/pr-review-workflow-overview.md");
+  const overview = await read(
+    "docs/history/2026-12-13-pr-review/issue-43-flow-overview.md",
+  );
   const workflowRuntime = await read("src/flows/workflow-runtime.ts");
   const productionRuntime = await read(
     "src/flows/workflow-production-runtime.ts",

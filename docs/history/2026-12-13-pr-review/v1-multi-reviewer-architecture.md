@@ -1,17 +1,17 @@
 # PR Review 多 Reviewer 历史架构草案
 
-> **历史状态。** 本文记录 v1/命令式多 Reviewer 迁移前的设计。当前生产只有 `comment` 与声明式 v2 `pr-review`，`pr-review-multi` ID、v1 runtime 和命令式编排均已删除。现行行为以 [architecture](./architecture.md)、仓库代码、测试和生成文档为准。
+> **历史状态。** 本文记录 v1/命令式多 Reviewer 迁移前的设计。当前生产只有 `comment` 与声明式 v2 `pr-review`，`pr-review-multi` ID、v1 runtime 和命令式编排均已删除。现行行为以 [architecture](../../architecture.md)、仓库代码、测试和生成文档为准。
 
-本历史设计曾把共享运行时拆分为 `prepareFlowRun`、`runFlowStage` 和 `publishFlowRun`。当前实现已经由 [`workflow-runtime.ts`](../src/flows/workflow-runtime.ts) 与 [`workflow-production-runtime.ts`](../src/flows/workflow-production-runtime.ts) 取代。
+本历史设计曾把共享运行时拆分为 `prepareFlowRun`、`runFlowStage` 和 `publishFlowRun`。当前实现已经由 [`workflow-runtime.ts`](../../../src/flows/workflow-runtime.ts) 与 [`workflow-production-runtime.ts`](../../../src/flows/workflow-production-runtime.ts) 取代。
 
 相关讨论：
 
-- [Agent 流程与执行配置](./pr-review-workflow-design.md)
-- [Agent 流程与执行配置概览](./pr-review-workflow-overview.md)
-- [当前 serial workflow runtime](../src/flows/workflow-runtime.ts)
-- [当前生产 workflow adapter](../src/flows/workflow-production-runtime.ts)
-- [现有 Result MCP broker](../src/mcp/result-broker.ts)
-- [Review Router、Judge 与七类 Specialist prompts](../config/prompts/review/README.md)
+- [Agent 流程与执行配置](./issue-43-execution-config.md)
+- [Agent 流程与执行配置概览](./issue-43-flow-overview.md)
+- [当前 serial workflow runtime](../../../src/flows/workflow-runtime.ts)
+- [当前生产 workflow adapter](../../../src/flows/workflow-production-runtime.ts)
+- [现有 Result MCP broker](../../../src/mcp/result-broker.ts)
+- [Review Router、Judge 与七类 Specialist prompts](../../../config/prompts/review/README.md)
 
 ## 1. 目标
 
@@ -45,7 +45,7 @@ Host Publisher
 
 > 本节记录实现前的基线。Phase 1 已将 `runFlow` 拆为共享的 `prepareFlowRun`、`runFlowStage` 和 `publishFlowRun`；下面的限制描述保留为迁移背景。
 
-当前 flow 模型由 [`schema.ts`](../src/flows/schema.ts) 描述，一个 flow 配置包含：
+当前 flow 模型由 [`schema.ts`](../../../src/flows/schema.ts) 描述，一个 flow 配置包含：
 
 ```text
 scope + prompt + main agent + native subagents + skills + output + publish
@@ -502,7 +502,7 @@ Publisher
 | Judge       | 独立 LLM run             | snapshot + 只读 Context 文件                                 | `review-judge-report@1` | 必需，失败则不发布                                        |
 | Publisher   | 否，Host 代码            | accepted findings 映射后的 `pr-review-report@1` + snapshot   | GitHub review / skip    | head 变化则跳过                                           |
 
-专家目录以 [Review prompts](../config/prompts/review/README.md) 为准：Correctness、Compatibility、Tests、Security、Performance、Documentation、Duplication。Router 不得选择目录之外的专家，也不得选择重复专家。
+专家目录以 [Review prompts](../../../config/prompts/review/README.md) 为准：Correctness、Compatibility、Tests、Security、Performance、Documentation、Duplication。Router 不得选择目录之外的专家，也不得选择重复专家。
 
 ## 9. 每个 Stage 的输入边界
 
