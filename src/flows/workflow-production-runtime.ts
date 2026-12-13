@@ -172,7 +172,10 @@ interface DiagnosticEntry {
   readonly nodeId: string;
   readonly attempt: number;
   readonly runtime?: WorkflowAttemptDiagnosticSource["runtime"];
+  readonly hostLog?: readonly string[];
+  readonly commands?: string;
   readonly events?: readonly unknown[] | string;
+  readonly result?: unknown;
   readonly native?: string;
   readonly publication?: unknown;
 }
@@ -204,12 +207,37 @@ class DiagnosticCollector {
     this.#lastOutcome = outcome;
     const key = `${nodeId}\0${attempt}`;
     const previous = this.#entries.get(key);
+    const diagnosticDirectory = outcome.diagnostics?.directory;
     const eventsFile =
-      outcome.diagnostics?.eventsFile ?? outcome.artifacts.eventsFile;
-    const events =
-      eventsFile === undefined
-        ? undefined
-        : await readFile(eventsFile, "utf8").catch(() => undefined);
+      outcome.diagnostics?.eventsFile ??
+      outcome.artifacts.eventsFile ??
+      (diagnosticDirectory
+        ? join(diagnosticDirectory, "events.jsonl")
+        : undefined);
+    const [events, commands, hostLog, resultText] = await Promise.all([
+      readOptionalText(eventsFile),
+      readOptionalText(
+        diagnosticDirectory
+          ? join(diagnosticDirectory, "commands.jsonl")
+          : undefined,
+      ),
+      readOptionalText(
+        diagnosticDirectory ? join(diagnosticDirectory, "host.log") : undefined,
+      ),
+      readOptionalText(
+        diagnosticDirectory
+          ? join(diagnosticDirectory, "result.json")
+          : undefined,
+      ),
+    ]);
+    let result: unknown;
+    if (resultText !== undefined) {
+      try {
+        result = JSON.parse(resultText);
+      } catch {
+        result = resultText;
+      }
+    }
     this.#entries.set(key, {
       nodeId,
       attempt,
@@ -220,7 +248,12 @@ class DiagnosticCollector {
         route: routeKind,
         cliVersion: undefined,
       }),
+      ...(hostLog === undefined
+        ? {}
+        : { hostLog: Object.freeze(hostLog.split(/\r?\n/).filter(Boolean)) }),
+      ...(commands === undefined ? {} : { commands }),
       ...(events === undefined ? {} : { events }),
+      ...(result === undefined ? {} : { result }),
       ...(previous?.native === undefined ? {} : { native: previous.native }),
       ...(previous?.publication === undefined
         ? {}
@@ -282,6 +315,13 @@ class DiagnosticCollector {
     );
   }
 }
+async function readOptionalText(
+  path: string | undefined,
+): Promise<string | undefined> {
+  if (path === undefined) return undefined;
+  return await readFile(path, "utf8").catch(() => undefined);
+}
+
 function sha256(value: string): string {
   return `sha256:${createHash("sha256").update(value, "utf8").digest("hex")}`;
 }
