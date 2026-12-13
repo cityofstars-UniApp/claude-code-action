@@ -4,7 +4,7 @@
 >
 > 关联设计：[node-meta.md](node-meta.md) · [workflow-compilation.md](workflow-compilation.md)
 >
-> Discussion status：[MULTI_AGENT_DECLARATIVE_WORKFLOW_TODO.md](../MULTI_AGENT_DECLARATIVE_WORKFLOW_TODO.md)
+> Discussion status：[decision-log.md](decision-log.md)
 
 ## 1. 目标
 

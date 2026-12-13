@@ -76,10 +76,10 @@ superseded
 维护一个 `TODO` 或 decision log。大项目使用：
 
 ```text
-design/README.md
-design/<topic>.md
+docs/design/README.md
+docs/design/<topic>.md
 DESIGN_DECISIONS.md 或 *_TODO.md
-design/implementation-backlog.md
+docs/design/implementation-backlog.md
 ```
 
 小项目只用一个设计文件，不要为了形式创建多份重复文档。
@@ -122,7 +122,7 @@ C：效果、代价、风险
 - 保留简短 rejected/superseded 理由，避免以后重复讨论；
 - 设计文档开头标记 `discussion` 或 `confirmed`；
 - 不在同一文件同时保留互相冲突的 current 和 proposed 语义；
-- 大项目维护一个 canonical `design/README.md` 作为入口。
+- 大项目维护一个 canonical `docs/design/README.md` 作为入口。
 
 设计文档结构见 [design-doc-template.md](references/design-doc-template.md)。
 

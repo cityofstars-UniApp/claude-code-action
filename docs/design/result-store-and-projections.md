@@ -1,6 +1,6 @@
 # Agent Result Store 与 Context Projection 设计说明
 
-> 状态：D02/D03/D04/D06/D09 已合并到此说明。实现契约以 [README.md](design/README.md) 链接的专题设计为准。
+> 状态：D02/D03/D04/D06/D09 已合并到此说明。实现契约以 [README.md](README.md) 链接的专题设计为准。
 >
 > 本文不再维护独立待定项。
 
@@ -154,8 +154,8 @@ publication-result@1
 
 ## 7. Related canonical documents
 
-- [Node Meta 与 Named Output](design/node-meta.md)
-- [Result MCP](design/result-mcp.md)
-- [Workflow Compilation](design/workflow-compilation.md)
-- [Transform Nodes](design/transform-nodes.md)
-- [Runtime Diagnostics](design/runtime-diagnostics-artifact.md)
+- [Node Meta 与 Named Output](node-meta.md)
+- [Result MCP](result-mcp.md)
+- [Workflow Compilation](workflow-compilation.md)
+- [Transform Nodes](transform-nodes.md)
+- [Runtime Diagnostics](runtime-diagnostics-artifact.md)

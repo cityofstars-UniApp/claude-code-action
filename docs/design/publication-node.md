@@ -4,7 +4,7 @@
 >
 > 关联设计：[workflow-compilation.md](workflow-compilation.md) · [node-meta.md](node-meta.md) · [scheduler.md](scheduler.md) · [transform-nodes.md](transform-nodes.md)
 >
-> 讨论进度：[MULTI_AGENT_DECLARATIVE_WORKFLOW_TODO.md](../MULTI_AGENT_DECLARATIVE_WORKFLOW_TODO.md)
+> 讨论进度：[decision-log.md](decision-log.md)
 
 ## 1. 目标
 

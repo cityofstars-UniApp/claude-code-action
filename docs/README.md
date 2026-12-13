@@ -20,6 +20,7 @@ New sessions and contributors start at [AGENTS.md](../AGENTS.md). The pages belo
 - Look up the [Action interfaces](actions/README.md) for public inputs, outputs, and runtime mappings.
 - See the [shared execution library](base-action/README.md) and [backend index](base-action/backend/README.md) for managed CLI details.
 - Follow the workflow, root Action, managed CLI, and shared runtime paths in the [multi-backend architecture](architecture.md).
+- Review the current workflow compiler, scheduler, Result MCP, transforms, publisher, and diagnostics design in the [design index](design/README.md).
 - Check trust boundaries, credential handling, and publication rules in [Security](security.md).
 - Check the [managed execution contract](base-action/README.md).
 

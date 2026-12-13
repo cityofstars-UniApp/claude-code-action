@@ -5,7 +5,7 @@ This fork runs managed Claude, Codex, and CodeBuddy on GitHub-hosted runners. De
 ## Start here
 
 - [Contribution and verification commands](CONTRIBUTING.md) and [development environment](docs/guides/development-environment.md)
-- [Documentation index](docs/README.md), [architecture](docs/architecture.md), [workflow reference](docs/workflows/README.md), and [Action interfaces](docs/actions/README.md)
+- [Documentation index](docs/README.md), [architecture](docs/architecture.md), [current workflow design](docs/design/README.md), [workflow reference](docs/workflows/README.md), and [Action interfaces](docs/actions/README.md)
 - [Backend index](docs/base-action/backend/README.md), [configuration checklist](docs/guides/configuration.md#what-to-configure), [security boundaries](docs/security.md), and [hosted acceptance status](docs/README.md#verification-status)
 - [Shared execution library notes](base-action/CLAUDE.md)
 
@@ -21,6 +21,7 @@ All Agent entry points use the managed runner. `agent_backend` defaults to `code
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
 | Issue, PR, review, and reusable entry points           | `.github/workflows/claude.yml`, `claude-review.yml`, `agent-run.yml`                                                     |
 | Flow configuration and Agent resources                 | `config/README.md`, `config/flows/`, `config/prompts/`, `config/skills/`                                                 |
+| Current workflow design and contracts                  | `docs/design/README.md`, `docs/design/overview.md`, `docs/design/node-meta.schema.json`                                  |
 | Root Action contract and lifecycle                     | `action.yml`, `src/entrypoints/run.ts`                                                                                   |
 | Managed installation, isolation, timeout, cancellation | `src/managed-agent.ts`, `base-action/src/run-agent.ts`, `base-action/src/runtime/`                                       |
 | Model catalog, role routing, gateways                  | `src/providers/model-routing.ts`, `src/providers/model-catalog.json`, `src/codex/`, `src/claude/`                        |

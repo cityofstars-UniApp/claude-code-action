@@ -8,7 +8,7 @@ import { zodToJsonSchema } from "zod-to-json-schema";
 
 import { WorkflowDslShape } from "../src/flows/workflow-schema";
 
-export const WORKFLOW_SCHEMA_PATH = "design/workflow.schema.json";
+export const WORKFLOW_SCHEMA_PATH = "docs/design/workflow.schema.json";
 
 export function generateWorkflowJsonSchema(): Record<string, unknown> {
   const generated = zodToJsonSchema(WorkflowDslShape, {
@@ -21,7 +21,7 @@ export function generateWorkflowJsonSchema(): Record<string, unknown> {
   return {
     ...generated,
     $schema: "https://json-schema.org/draft/2020-12/schema",
-    $id: "https://github.com/cityofstars-UniApp/claude-code-action/design/workflow.schema.json",
+    $id: "https://github.com/cityofstars-UniApp/claude-code-action/docs/design/workflow.schema.json",
     title: "Declarative Agent Workflow",
     description:
       "Generated shape-only JSON Schema for the declarative workflow DSL. Runtime Zod validation is the source of truth; registry-aware semantics and compilation rules are documented in workflow-compilation.md.",

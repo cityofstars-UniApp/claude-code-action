@@ -72,7 +72,7 @@ Superseded:
 
 ## Canonical index
 
-For multi-topic work, keep `design/README.md` as the entry point:
+For multi-topic work, keep `docs/design/README.md` as the entry point:
 
 ```md
 # <Program> Design
