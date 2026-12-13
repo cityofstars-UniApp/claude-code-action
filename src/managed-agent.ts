@@ -1843,25 +1843,27 @@ function createManagedBackend(
         { critical: true, timeoutMs: 10_000 },
       );
 
-      let npmPath: string;
-      let nodePath: string;
+      let npmPath: string | undefined;
+      let nodePath: string | undefined;
       let bunPath: string;
       try {
-        npmPath = await resolveHostExecutable(
-          ["npm", "/usr/local/bin/npm", "/usr/bin/npm"],
-          request.cwd,
-          "npm",
-        );
-        nodePath = await resolveHostExecutable(
-          ["node", "/usr/local/bin/node", "/usr/bin/node"],
-          request.cwd,
-          "node",
-        );
         bunPath = await resolveHostExecutable(
           ["bun", process.execPath, "/usr/local/bin/bun", "/usr/bin/bun"],
           request.cwd,
           "bun",
         );
+        if (pin.backend !== "fake") {
+          npmPath = await resolveHostExecutable(
+            ["npm", "/usr/local/bin/npm", "/usr/bin/npm"],
+            request.cwd,
+            "npm",
+          );
+          nodePath = await resolveHostExecutable(
+            ["node", "/usr/local/bin/node", "/usr/bin/node"],
+            request.cwd,
+            "node",
+          );
+        }
       } catch (error) {
         diagnosticContext.session.host(
           `failure phase=${diagnosticContext.phase} error=${errorMessage(error)}`,
@@ -1878,8 +1880,8 @@ function createManagedBackend(
               layout.runtimeDir,
               layout.installDir,
               layout.home,
-              npmPath,
-              nodePath,
+              npmPath!,
+              nodePath!,
               context.signal,
               diagnosticContext.session,
             );
@@ -1897,10 +1899,12 @@ function createManagedBackend(
             recursive: true,
             mode: 0o700,
           });
-          await stageRuntimeExecutable(
-            nodePath,
-            join(layout.runtimeDir, "bin", "node"),
-          );
+          if (pin.backend !== "fake") {
+            await stageRuntimeExecutable(
+              nodePath!,
+              join(layout.runtimeDir, "bin", "node"),
+            );
+          }
           await stageRuntimeExecutable(
             bunPath,
             join(layout.runtimeDir, "bin", "bun"),
