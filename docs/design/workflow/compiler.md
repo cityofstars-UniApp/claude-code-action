@@ -1,6 +1,6 @@
-# Workflow Schema 编译规则草案
+# Workflow compiler
 
-> 状态：D01 已确认。本文描述 v2 目标编译契约；当前代码尚未迁移。
+> Status: implemented. D01 is retained in the decision log; this page describes the current compiler contract. Code and tests are authoritative.
 >
 > Generated shape schema：[workflow.schema.json](../schemas/workflow.schema.json)
 >
@@ -858,7 +858,7 @@ prepare NodeExecutionContextPlan
 - 如果 backend 支持 session resume，最多复用同一个 Result MCP/draft 一次；
 - 仍失败则 node failure。
 
-## 14. 错误代码草案
+## 14. Error codes
 
 ```text
 WF_SCHEMA_INVALID

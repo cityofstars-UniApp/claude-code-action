@@ -1,8 +1,8 @@
-# Workflow Scheduler 设计
+# Workflow scheduler
 
-> 状态：D05 已确认。本文描述 v2 目标调度契约；当前代码尚未迁移。
+> Status: implemented. D05 is retained in the decision log; this page describes the current scheduler contract. Code and tests are authoritative.
 >
-> 现有基线：`src/flows/flow-runtime.ts`、`src/flows/settings.ts`、`src/flows/stage-result.ts`。
+> Implementation entry points: `src/flows/workflow-runtime.ts`, `src/flows/workflow-production-runtime.ts`, and `src/flows/settings.ts`.
 >
 > 关联设计：[compiler.md](compiler.md) · [node-state.md](node-state.md) · [result-mcp.md](result-mcp.md)
 

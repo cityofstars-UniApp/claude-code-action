@@ -1,6 +1,6 @@
-# Result MCP 交互与校验设计
+# Result MCP
 
-> 状态：D03 已确认。当前基线来自 `src/mcp/result-contracts.ts`、`result-draft.ts`、`result-broker.ts` 和 `src/flows/stage-result.ts`。
+> Status: implemented. D03 is retained in the decision log; this page describes the current Result MCP contract. Implementation entry points include `src/mcp/result-contracts.ts`, `result-draft.ts`, `result-broker.ts`, `src/flows/node-result-mcp.ts`, and `src/flows/node-result-store.ts`.
 >
 > 关联设计：[node-state.md](node-state.md) · [compiler.md](compiler.md)
 >

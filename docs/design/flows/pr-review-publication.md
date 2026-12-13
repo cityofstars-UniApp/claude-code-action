@@ -1,6 +1,6 @@
-# Publication Node 设计草案
+# PR review publication
 
-> 状态：D08 已确认。本文描述 v2 目标发布契约；当前代码尚未迁移。
+> Status: implemented. D08 is retained in the decision log; this page describes the current PR review publication contract. Code and tests are authoritative.
 >
 > 关联设计：[compiler.md](../workflow/compiler.md) · [node-state.md](../workflow/node-state.md) · [scheduler.md](../workflow/scheduler.md) · [transforms.md](../workflow/transforms.md)
 >
@@ -395,7 +395,7 @@ Retry 规则：
 - retry 新建 attempt，但 publicationKey 保持稳定；
 - 已成功 persist 的 terminal receipt 不允许原地覆盖。
 
-## 11. 错误代码草案
+## 11. Error codes
 
 ```text
 PUBLICATION_INPUT_INVALID

@@ -131,40 +131,38 @@ test("diagnostic layout docs match the current Result MCP, Context, and upload p
   const architecture = await read("docs/architecture.md");
   const diagnostics = await read("docs/base-action/diagnostics.md");
   const workflow = await read("docs/workflows/pr-review-multi.md");
-  const detailedArchitecture = await read(
-    "docs/history/2026-12-13-pr-review/v1-multi-reviewer-architecture.md",
-  );
-  const overview = await read(
-    "docs/history/2026-12-13-pr-review/issue-43-flow-overview.md",
-  );
+  const prReviewFlow = await read("docs/design/flows/pr-review.md");
+  const diagnosticsDesign = await read("docs/design/workflow/diagnostics.md");
+  const nodeState = await read("docs/design/workflow/node-state.md");
+  const resultMcp = await read("docs/design/workflow/result-mcp.md");
   const workflowRuntime = await read("src/flows/workflow-runtime.ts");
   const productionRuntime = await read(
     "src/flows/workflow-production-runtime.ts",
   );
 
-  expect(detailedArchitecture).toContain("snapshot/workspace");
-  expect(detailedArchitecture).not.toContain("├── head/");
-  expect(detailedArchitecture).toContain("runtime/");
-  expect(detailedArchitecture).not.toContain("runtime/managed-cli/");
-  expect(overview).toContain("snapshot/workspace");
-  expect(overview).not.toContain("├── head/");
-  expect(overview).toContain("├── runtime/");
-  expect(overview).toContain("│   ├── runtime/");
-  expect(overview).not.toContain("runtime/managed-cli/");
-  expect(detailedArchitecture).toContain(
-    "<runRoot>/stages/<stageId>/ipc/result.sock",
-  );
-  expect(detailedArchitecture).toContain(RESULT_SOCKET_TARGET);
-  expect(detailedArchitecture).toContain(
-    "`review-judge-report@1` 当前不写回 Context",
-  );
-  for (const document of [architecture, diagnostics, workflow, overview]) {
+  expect(prReviewFlow).toContain("Host-owned");
+  expect(prReviewFlow).toContain("/agent/context/nodes/<nodeId>/<output>.json");
+  expect(workflow).toContain(RESULT_SOCKET_TARGET);
+  expect(workflow).toContain("nodes/<nodeId>");
+  expect(workflow).toContain("<runRoot>/context");
+  expect(workflow).toContain("manifest.json");
+  expect(prReviewFlow).toContain("review-judge-report@1");
+  for (const document of [
+    architecture,
+    diagnostics,
+    workflow,
+    diagnosticsDesign,
+  ]) {
     expect(document).toContain("stages.json");
   }
-  for (const document of [architecture, diagnostics, overview]) {
-    expect(document).toContain("agent-runs/<run-id>");
-  }
-  expect(workflow).toContain("nodes/<nodeId>");
+  expect(diagnosticsDesign).toContain("agent-workflow-diagnostics/");
+  expect(diagnosticsDesign).toContain("nodes/<nodeId>/");
+  expect(diagnosticsDesign).toContain("7 天");
+  expect(nodeState).toContain("state/nodes/<nodeId>/");
+  expect(nodeState).toContain("meta.json");
+  expect(resultMcp).toContain("submit_result");
+  expect(resultMcp).toContain("update_result");
+  expect(resultMcp).toContain("不开放 finalize/read/validate_result");
   expect(diagnostics).toContain("<runRoot>/context");
   expect(diagnostics).toContain("manifest.json");
   expect(diagnostics).toContain("review-judge-report@1");

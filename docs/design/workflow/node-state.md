@@ -1,6 +1,6 @@
-# Node Meta 与 Named Output 设计草案
+# Node state and named outputs
 
-> 状态：D02 已确认。本文描述 v2 目标持久化契约；当前代码尚未迁移。
+> Status: implemented. D02 is retained in the decision log; this page describes the current persistence contract. Code and tests are authoritative.
 >
 > Generated shape schema：[node-meta.schema.json](../schemas/node-meta.schema.json)
 >
@@ -136,7 +136,7 @@ dependencies terminal
 
 ## 5. Output Registry
 
-草案采用 object map，以 output name 作为唯一 key，不重复保存 `name` 和固定推导出的 `file`：
+案案采用 object map，以 output name 作为唯一 key，不重复保存 `name` 和固定推导出的 `file`：
 
 ```json
 "outputs": {
@@ -532,7 +532,7 @@ JSON Schema 无法完整表达以下约束：
 12. `digest` 和 `bytes` 必须与实际文件一致。
 13. Error message 必须脱敏，不能包含 credentials、prompt、headers、Authorization 或 response body。
 14. Error issues 最多 20 条，details 只能使用已声明字段。
-15. Attempt index 从 1 开始并且唯一；除当前活动 attempt 外，历史 attempt 字段不可修改。
+15. Attempt index 从 1 开始并且唯一；除前前活动 attempt 外，历史 attempt 字段不可修改。
 16. `producedByAttempt` 必须指向同节点存在且已 terminal 的 attempt。
 17. Diagnostics directory 必须属于对应 attempt；resume 不创建新目录，retry 必须创建新目录。
 18. Diagnostic manifest 必须存在且 digest 匹配；diagnostics failure 只记录 warning，不改变节点业务结果。

@@ -1,6 +1,6 @@
 # Workflows
 
-Each page links to the checked-in YAML and describes when it runs, what it calls, and what it reports. The tables below are generated from `.github/workflows/*.yml`; the surrounding interpretation is maintained by hand.
+Each page links to the checked-in YAML and describes the GitHub workflow wrapper: when it runs, which Action it calls, which permissions it grants, and what it uploads. The tables below are generated from `.github/workflows/*.yml`; the surrounding interpretation is maintained by hand. Wrapper documentation is distinct from the internal flow design in [the current flow map](../design/flows/README.md).
 
 <!-- BEGIN GENERATED: workflow-index -->
 

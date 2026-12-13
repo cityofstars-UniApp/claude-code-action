@@ -1,6 +1,6 @@
-# Agent Result Store 与 Context Projection 设计说明
+# Result store and Context projections
 
-> 状态：D02/D03/D04/D06/D09 已合并到此说明。实现契约以 [README.md](../README.md) 链接的专题设计为准。
+> Status: implemented. D02/D03/D04/D06/D09 are summarized here; the linked topic documents remain the detailed contracts.
 >
 > 本文不再维护独立待定项。
 

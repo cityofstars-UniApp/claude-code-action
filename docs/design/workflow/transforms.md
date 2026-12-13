@@ -1,6 +1,6 @@
-# Transform 节点设计草案
+# Transform handlers
 
-> 状态：D06 已确认。本文描述 v2 目标设计；当前代码尚未迁移。
+> Status: implemented. D06 is retained in the decision log; this page describes the current transform-handler contract. Code and tests are authoritative.
 >
 > 关联设计：[compiler.md](compiler.md) · [workflow.schema.json](../schemas/workflow.schema.json) · [node-state.md](node-state.md) · [scheduler.md](scheduler.md) · [result-mcp.md](result-mcp.md)
 >
@@ -509,7 +509,7 @@ Retry 规则：
 - 只有未提交 canonical output 的失败 attempt 可以重开；
 - 相同 immutable 输入上的 deterministic invariant failure 不允许自动重复。
 
-## 8. 错误代码草案
+## 8. Error codes
 
 ```text
 TRANSFORM_INPUT_CONTRACT_MISMATCH

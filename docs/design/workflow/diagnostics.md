@@ -1,6 +1,6 @@
-# Runtime State、Diagnostics 与 Artifact 设计草案
+# Runtime state, diagnostics, and artifacts
 
-> 状态：D09 已确认。本文描述 v2 目标诊断和 artifact 契约；当前代码尚未迁移。
+> Status: implemented. D09 is retained in the decision log; this page describes the current diagnostics and artifact contract. Code and tests are authoritative.
 >
 > 关联设计：[compiler.md](compiler.md) · [node-state.md](node-state.md) · [scheduler.md](scheduler.md) · [transforms.md](transforms.md) · [pr-review-publication.md](../flows/pr-review-publication.md)
 >

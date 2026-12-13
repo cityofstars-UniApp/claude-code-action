@@ -2,7 +2,7 @@
 
 [Workflow YAML](../../.github/workflows/pr-review-multi.yml)
 
-This repository-specific workflow invokes the managed `flow_id: pr-review` v2 graph for automatic `pull_request.opened` reviews and explicit `@agent review-pr` commands. Its root Action steps pin accepted runtime merge `0e699b0530b3892ea3eac2c9058ee648393a58ed` through full `uses:` references rather than a local `./` Action.
+This page documents the GitHub workflow wrapper for automatic `pull_request.opened` reviews and explicit `@agent review-pr` commands. The internal Router-to-publisher graph is documented in [the PR review flow design](../design/flows/pr-review.md). This repository-specific workflow invokes the managed `flow_id: pr-review` v2 graph. Its root Action steps pin accepted runtime merge `0e699b0530b3892ea3eac2c9058ee648393a58ed` through full `uses:` references rather than a local `./` Action.
 
 ## Trigger and runner
 

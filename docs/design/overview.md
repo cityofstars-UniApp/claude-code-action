@@ -10,7 +10,7 @@
 
 ## 1. 目标
 
-把当前固定的 `pr-review-multi` 命令式编排提升为：
+当前架构提供：
 
 - 可版本化的 workflow DSL；
 - 编译期固定的节点和依赖图；
@@ -26,6 +26,8 @@ comment
 pr-review
 ```
 
+Flow-specific details：[flow map](flows/README.md) · [comment](flows/comment.md) · [pr-review](flows/pr-review.md) · [publication](flows/pr-review-publication.md)
+
 ## 2. 三种节点
 
 | 类型      | 执行者          | 作用                                      |
@@ -36,12 +38,12 @@ pr-review
 
 不新增 `transform`、`parallel`、`join`、`condition` 节点类型。`transform` 只是 reduce handler 的讨论名称。
 
-## 3. v2 图
+## 3. Current flow graphs
 
 ### `comment`
 
 ```text
-comment-agent -> publish-comment
+comment-agent -> publish-reply
 ```
 
 ### `pr-review`
@@ -410,7 +412,7 @@ External reusable caller 已配置 event dispatcher。Flow、target 和 prompt �
 explicit caller selection > caller AGENT_BACKEND > codex
 ```
 
-详细规则：[README.md](README.md)。
+详细规则：[flow map](flows/README.md)。
 
 ## 14. Migration
 
