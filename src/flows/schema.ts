@@ -3,7 +3,7 @@ import { z } from "zod";
 export const FLOW_IDS = ["comment", "pr-review"] as const;
 export type FlowId = (typeof FLOW_IDS)[number];
 
-export const AGENT_BACKENDS = ["codex", "claude", "codebuddy"] as const;
+export const AGENT_BACKENDS = ["codex", "claude", "codebuddy", "fake"] as const;
 export type AgentBackend = (typeof AGENT_BACKENDS)[number];
 
 export const DIAGNOSTIC_MODES = ["summary", "full"] as const;
@@ -39,6 +39,17 @@ export const repositorySettingsSchema = z
         code: z.ZodIssueCode.custom,
         path: ["subagentModel"],
         message: "CodeBuddy subagents inherit mainModel",
+      });
+    }
+    if (
+      settings.backend === "fake" &&
+      (settings.mainModel !== "fake/local" ||
+        settings.subagentModel !== "fake/local")
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["mainModel"],
+        message: "Fake backend requires fake/local for both model roles",
       });
     }
   });

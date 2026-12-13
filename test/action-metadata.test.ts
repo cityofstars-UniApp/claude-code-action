@@ -43,6 +43,7 @@ const forbiddenInputs = [
 describe("managed-only root Action metadata", () => {
   test("defaults to the managed Codex backend", () => {
     expect(action.inputs.agent_backend?.default).toBe("codex");
+    expect(action.inputs.agent_backend?.description).toContain("fake");
     expect(action.inputs.publication_concurrency_key?.default).toBe("");
     expect(action.inputs.managed_pr).toBeUndefined();
     expect(action.inputs.managed_pr_context).toBeUndefined();

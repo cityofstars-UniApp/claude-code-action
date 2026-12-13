@@ -203,7 +203,7 @@ export const attemptRecordSchema = z
     status: nodeAttemptStatusSchema,
     startedAt: dateTimeSchema,
     finishedAt: nullableDateTimeSchema,
-    backend: z.enum(["codex", "claude", "codebuddy"]).nullable(),
+    backend: z.enum(["codex", "claude", "codebuddy", "fake"]).nullable(),
     sessionId: z.string().max(256).nullable(),
     resumeCount: z.number().int().min(0).max(1),
     durationMs: nonNegativeSafeIntegerSchema().nullable(),

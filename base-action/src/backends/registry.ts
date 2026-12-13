@@ -1,5 +1,5 @@
 /**
- * Fixed candidate registry for the Claude, Codex and CodeBuddy backends.
+ * Fixed candidate registry for the Claude, Codex, CodeBuddy and local Fake backends.
  *
  * Every version entry is a candidate pin. It records the SDK/CLI pair this
  * checkout is pointed at, not a verified support claim. Every
@@ -15,7 +15,7 @@ import { existsSync, readFileSync, realpathSync } from "fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import { fileURLToPath } from "url";
 
-export type BackendId = "claude" | "codex" | "codebuddy";
+export type BackendId = "claude" | "codex" | "codebuddy" | "fake";
 
 export type AgentPlatform = "linux" | "win32";
 
@@ -36,7 +36,7 @@ export type VerificationState = "candidate" | "verified" | "unsupported";
  * package that owns it, so one install layout describes all three backends.
  * There is no per-backend runtime directory and no second layout to select.
  */
-export type SdkLocation = "dependency";
+export type SdkLocation = "dependency" | "builtin";
 
 export interface BackendVersionCandidate {
   readonly backend: BackendId;
@@ -94,7 +94,12 @@ export class SdkResolutionError extends Error {
   }
 }
 
-const BACKEND_IDS: readonly BackendId[] = ["claude", "codex", "codebuddy"];
+const BACKEND_IDS: readonly BackendId[] = [
+  "claude",
+  "codex",
+  "codebuddy",
+  "fake",
+];
 
 const PLATFORMS: readonly AgentPlatform[] = ["linux", "win32"];
 
@@ -146,6 +151,14 @@ export const BACKEND_CANDIDATES: Readonly<
       "bundled-cli-manifest-version-match",
       "sdk-cli-compatibility-unverified",
     ]),
+  }),
+  fake: Object.freeze({
+    backend: "fake",
+    sdkPackage: "builtin:local-fake",
+    sdkVersion: "1",
+    cliVersion: "local-fake@1",
+    sdkLocation: "builtin",
+    evidence: Object.freeze(["local-deterministic-test-backend"]),
   }),
 });
 
@@ -275,6 +288,12 @@ export function resolveSdkModule(
   trustedRoot?: string,
 ): ResolvedSdkModule {
   const candidate = getBackendCandidate(backend);
+  if (candidate.sdkLocation !== "dependency") {
+    throw new SdkResolutionError(
+      "INVALID_BACKEND",
+      `${backend} uses a builtin runtime and has no SDK module`,
+    );
+  }
   const anchor = getResolutionAnchor(trustedRoot);
   const nodeModulesRoot = join(anchor, "node_modules");
 

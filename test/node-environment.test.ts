@@ -306,7 +306,7 @@ test("copies only declared agent skills into the isolated .agents view", async (
 });
 
 test("environment allowlist keeps only current-backend runtime values and credentials", async () => {
-  for (const backend of ["codex", "claude", "codebuddy"] as const) {
+  for (const backend of ["codex", "claude", "codebuddy", "fake"] as const) {
     const f = fixture();
     const plan = planFixture();
     const options = environmentOptions(f, plan);
@@ -318,10 +318,12 @@ test("environment allowlist keeps only current-backend runtime values and creden
               ANTHROPIC_AUTH_TOKEN: "anthropic-secret",
               ANTHROPIC_BASE_URL: "http://127.0.0.1:4100",
             }
-          : {
-              CODEBUDDY_API_KEY: "codebuddy-secret",
-              CODEBUDDY_INTERNET_ENVIRONMENT: "internal",
-            };
+          : backend === "codebuddy"
+            ? {
+                CODEBUDDY_API_KEY: "codebuddy-secret",
+                CODEBUDDY_INTERNET_ENVIRONMENT: "internal",
+              }
+            : {};
     const prepared = await prepareNodeEnvironment({
       ...options,
       backend,
@@ -359,7 +361,9 @@ test("environment allowlist keeps only current-backend runtime values and creden
           ? "CODEX_HOME"
           : backend === "claude"
             ? "CLAUDE_CONFIG_DIR"
-            : "CODEBUDDY_CONFIG_DIR"
+            : backend === "codebuddy"
+              ? "CODEBUDDY_CONFIG_DIR"
+              : "FAKE_HOME"
       ],
     ).toBe(prepared.homeRoot);
     expect(JSON.stringify(prepared.envAllowlist)).not.toContain(

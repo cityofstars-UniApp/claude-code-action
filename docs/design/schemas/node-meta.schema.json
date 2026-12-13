@@ -276,7 +276,7 @@
                     "anyOf": [
                       {
                         "type": "string",
-                        "enum": ["codex", "claude", "codebuddy"]
+                        "enum": ["codex", "claude", "codebuddy", "fake"]
                       },
                       { "type": "null" }
                     ]

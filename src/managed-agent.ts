@@ -82,7 +82,7 @@ import {
   type ResolvedModelPair,
 } from "./providers/model-routing";
 
-export type ManagedAgentBackend = "claude" | "codex" | "codebuddy";
+export type ManagedAgentBackend = "claude" | "codex" | "codebuddy" | "fake";
 export type ManagedAgentProfile = "read-only" | "workspace-write";
 
 export interface ManagedRepositoryContext {
@@ -209,6 +209,7 @@ export interface RunManagedAgentOptions {
 
 export interface ManagedAgentPin {
   readonly backend: ManagedAgentBackend;
+  readonly runtime: "npm" | "builtin";
   readonly packageName: string;
   readonly packageVersion: string;
   readonly cliVersion: string;
@@ -226,6 +227,7 @@ export const MANAGED_AGENT_PINS: Readonly<
 > = Object.freeze({
   claude: Object.freeze({
     backend: "claude",
+    runtime: "npm",
     packageName: "@anthropic-ai/claude-code-linux-x64",
     packageVersion: "2.1.332",
     cliVersion: "2.1.332",
@@ -234,6 +236,7 @@ export const MANAGED_AGENT_PINS: Readonly<
   }),
   codex: Object.freeze({
     backend: "codex",
+    runtime: "npm",
     packageName: "@openai/codex",
     packageVersion: "0.173.0-linux-x64",
     cliVersion: "0.173.0",
@@ -242,10 +245,19 @@ export const MANAGED_AGENT_PINS: Readonly<
   }),
   codebuddy: Object.freeze({
     backend: "codebuddy",
+    runtime: "npm",
     packageName: "@tencent-ai/codebuddy-code",
     packageVersion: "2.188.1",
     cliVersion: "2.188.1",
     credentialNames: ["CODEBUDDY_API_KEY"],
+  }),
+  fake: Object.freeze({
+    backend: "fake",
+    runtime: "builtin",
+    packageName: "builtin:local-fake",
+    packageVersion: "1",
+    cliVersion: "local-fake@1",
+    credentialNames: [],
   }),
 });
 
@@ -441,7 +453,12 @@ function parseManagedOptions(
     throw invalid("Managed agent options are required");
   }
   const backend = options.backend;
-  if (backend !== "claude" && backend !== "codex" && backend !== "codebuddy") {
+  if (
+    backend !== "claude" &&
+    backend !== "codex" &&
+    backend !== "codebuddy" &&
+    backend !== "fake"
+  ) {
     throw invalid("Managed runs require a supported backend");
   }
   if (
@@ -617,7 +634,12 @@ function parseManagedOptions(
   const genericModel = readInput(options.inputs, "model");
   let model: string | undefined = genericModel;
   let modelPair: ResolvedModelPair | undefined;
-  if (backend === "codex" || backend === "claude") {
+  if (backend === "fake") {
+    if (genericModel !== undefined && genericModel !== "fake/local") {
+      throw invalid("Fake backend model must be fake/local");
+    }
+    model = "fake/local";
+  } else if (backend === "codex" || backend === "claude") {
     const mainSelection = readInput(options.inputs, `${backend}_main_model`);
     const subagentSelection = readInput(
       options.inputs,
@@ -1592,6 +1614,12 @@ function createManagedBackend(
       }
       assertActive(context.signal);
 
+      if (pin.runtime === "builtin") {
+        throw unsupportedPolicy(
+          "Fake backend execution is not available in this commit",
+        );
+      }
+
       diagnosticContext.phase = "install";
       let layout: Awaited<ReturnType<typeof createRuntimeLayout>>;
       try {
@@ -1979,6 +2007,12 @@ function createManagedBackend(
       return {
         descriptor,
         execute: async (emit) => {
+          if (pin.backend === "fake") {
+            throw unsupportedPolicy(
+              "Fake backend execution is not available in this commit",
+            );
+          }
+          const cliBackend = pin.backend;
           diagnosticContext.phase =
             repositoryContext === undefined ? "execute" : "model-request";
           assertActive(context.signal);
@@ -2219,7 +2253,7 @@ function createManagedBackend(
           );
 
           let cli: IsolatedCliProcess;
-          const cliArgs = agentCliArguments(pin.backend, {
+          const cliArgs = agentCliArguments(cliBackend, {
             ...(request.model !== undefined ? { model: request.model } : {}),
             readOnly: profile === "read-only",
             codexConfigOverrides,

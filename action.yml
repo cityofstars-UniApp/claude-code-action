@@ -72,7 +72,7 @@ inputs:
     required: false
     default: "true"
   agent_backend:
-    description: "Managed backend to run: codex, claude, or codebuddy."
+    description: "Managed backend to run: codex, claude, codebuddy, or fake."
     required: false
     default: "codex"
   diagnostic_mode:
