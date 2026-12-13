@@ -15,6 +15,7 @@ import { assertLocalScenario } from "./assertions";
 import { prepareLocalSnapshot } from "./snapshot-fixture";
 import { loadLocalScenario } from "./scenario";
 import { writeJson, writeJsonLines } from "./recording";
+import { makeTreeRemovable } from "./tree-cleanup";
 
 export interface LocalRunResult {
   readonly reportPath: string;
@@ -199,6 +200,7 @@ export async function runLocalScenario(input: {
     diagnosticsRoot,
   });
   if (!input.keep) {
+    await makeTreeRemovable(tempRoot);
     await rm(tempRoot, { recursive: true, force: true });
   }
   return Object.freeze({

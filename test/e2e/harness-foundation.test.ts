@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmod, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -8,6 +16,7 @@ import { assertLocalScenario } from "./assertions";
 import { createFakeOctokit } from "./fake-octokit";
 import { defineLocalScenario } from "./scenario";
 import { prepareLocalSnapshot } from "./snapshot-fixture";
+import { makeTreeRemovable } from "./tree-cleanup";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -98,6 +107,18 @@ describe("local scenario foundation", () => {
     expect(assertion.ok).toBe(false);
     expect(assertion.failures).toContain("tool event evidence is missing");
   });
+  test("makeTreeRemovable unlocks read-only snapshot directories", async () => {
+    const root = await mkdtemp(join(tmpdir(), "local-e2e-readonly-"));
+    roots.push(root);
+    const directory = join(root, "snapshot");
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await writeFile(join(directory, "file.txt"), "fixture\n", { mode: 0o600 });
+    await chmod(join(directory, "file.txt"), 0o400);
+    await chmod(directory, 0o500);
+    await makeTreeRemovable(root);
+    await rm(root, { recursive: true, force: true });
+    await expect(stat(root)).rejects.toThrow();
+  });
   test("scenario assertions reject hidden workspace tool failures", () => {
     const scenario = defineLocalScenario({
       flow: "comment",
@@ -180,14 +201,3 @@ describe("local scenario foundation", () => {
     ]);
   });
 });
-async function makeTreeRemovable(path: string): Promise<void> {
-  const info = await stat(path);
-  if (info.isDirectory()) {
-    for (const entry of await readdir(path)) {
-      await makeTreeRemovable(`${path}/${entry}`);
-    }
-    await chmod(path, 0o700);
-    return;
-  }
-  await chmod(path, 0o600);
-}
