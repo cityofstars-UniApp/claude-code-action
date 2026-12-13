@@ -2,9 +2,9 @@
 
 > 状态：D08 已确认。本文描述 v2 目标发布契约；当前代码尚未迁移。
 >
-> 关联设计：[workflow-compilation.md](workflow-compilation.md) · [node-meta.md](node-meta.md) · [scheduler.md](scheduler.md) · [transform-nodes.md](transform-nodes.md)
+> 关联设计：[compiler.md](../workflow/compiler.md) · [node-state.md](../workflow/node-state.md) · [scheduler.md](../workflow/scheduler.md) · [transforms.md](../workflow/transforms.md)
 >
-> 讨论进度：[decision-log.md](decision-log.md)
+> 讨论进度：[decision-log.md](../decisions/decision-log.md)
 
 ## 1. 目标
 

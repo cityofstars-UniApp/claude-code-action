@@ -1,8 +1,8 @@
 # Declarative Workflow Implementation Backlog
 
-> 状态：D01-D12 设计已确认，本文件是建议的实现 PR 顺序。尚未开始代码修改。
+> Status: historical implementation record. The PR sequence below was used to deliver the declarative runtime; current behavior is defined by the code and tests.
 >
-> 设计总览：[README.md](README.md)
+> 设计总览：[README.md](../../design/README.md)
 
 ## 1. Delivery strategy
 

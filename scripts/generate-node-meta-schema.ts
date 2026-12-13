@@ -8,7 +8,8 @@ import { zodToJsonSchema } from "zod-to-json-schema";
 
 import { NodeMetaShape } from "../src/flows/node-meta";
 
-export const NODE_META_SCHEMA_PATH = "docs/design/node-meta.schema.json";
+export const NODE_META_SCHEMA_PATH =
+  "docs/design/schemas/node-meta.schema.json";
 
 export function generateNodeMetaJsonSchema(): Record<string, unknown> {
   const generated = zodToJsonSchema(NodeMetaShape, {
@@ -21,10 +22,10 @@ export function generateNodeMetaJsonSchema(): Record<string, unknown> {
   return {
     ...generated,
     $schema: "https://json-schema.org/draft/2020-12/schema",
-    $id: "https://github.com/cityofstars-UniApp/claude-code-action/docs/design/node-meta.schema.json",
+    $id: "https://github.com/cityofstars-UniApp/claude-code-action/docs/design/schemas/node-meta.schema.json",
     title: "Agent Workflow Node Meta",
     description:
-      "Generated shape-only JSON Schema for state/nodes/<nodeId>/meta.json. Runtime Zod validation is the source of truth; semantic and filesystem checks are documented in node-meta.md.",
+      "Generated shape-only JSON Schema for state/nodes/<nodeId>/meta.json. Runtime Zod validation is the source of truth; semantic and filesystem checks are documented in workflow/node-state.md.",
   };
 }
 

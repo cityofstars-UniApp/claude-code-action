@@ -4,23 +4,23 @@
 
 ## Canonical documents
 
-| 主题                           | 文档                                                               |
-| ------------------------------ | ------------------------------------------------------------------ |
-| Architecture overview          | [overview.md](overview.md)                                         |
-| Workflow DSL 与编译            | [workflow-compilation.md](workflow-compilation.md)                 |
-| Generated workflow schema      | [workflow.schema.json](workflow.schema.json)                       |
-| Node state 与 named output     | [node-meta.md](node-meta.md)                                       |
-| Generated node meta schema     | [node-meta.schema.json](node-meta.schema.json)                     |
-| Result MCP                     | [result-mcp.md](result-mcp.md)                                     |
-| Scheduler                      | [scheduler.md](scheduler.md)                                       |
-| Transform / Reduce handlers    | [transform-nodes.md](transform-nodes.md)                           |
-| GitHub publication             | [publication-node.md](publication-node.md)                         |
-| Runtime diagnostics / artifact | [runtime-diagnostics-artifact.md](runtime-diagnostics-artifact.md) |
-| Result store and projections   | [result-store-and-projections.md](result-store-and-projections.md) |
-| Decision log                   | [decision-log.md](decision-log.md)                                 |
-| Implementation backlog         | [implementation-backlog.md](implementation-backlog.md)             |
+| 主题                           | 文档                                                                                              |
+| ------------------------------ | ------------------------------------------------------------------------------------------------- |
+| Architecture overview          | [overview.md](overview.md)                                                                        |
+| Workflow DSL 与编译            | [compiler.md](workflow/compiler.md)                                                               |
+| Generated workflow schema      | [workflow.schema.json](schemas/workflow.schema.json)                                              |
+| Node state 与 named output     | [node-state.md](workflow/node-state.md)                                                           |
+| Generated node meta schema     | [node-meta.schema.json](schemas/node-meta.schema.json)                                            |
+| Result MCP                     | [result-mcp.md](workflow/result-mcp.md)                                                           |
+| Scheduler                      | [scheduler.md](workflow/scheduler.md)                                                             |
+| Transform / Reduce handlers    | [transforms.md](workflow/transforms.md)                                                           |
+| GitHub publication             | [pr-review-publication.md](flows/pr-review-publication.md)                                        |
+| Runtime diagnostics / artifact | [diagnostics.md](workflow/diagnostics.md)                                                         |
+| Result store and projections   | [result-store-and-context.md](workflow/result-store-and-context.md)                               |
+| Decision log                   | [decision-log.md](decisions/decision-log.md)                                                      |
+| Implementation backlog         | [implementation-backlog.md](../history/2026-12-13-declarative-workflow/implementation-backlog.md) |
 
-历史方案探索见 [execution-order-options.md](execution-order-options.md)。该文件只记录曾讨论的执行顺序选项，不描述最终行为。
+历史方案探索见 [execution-order-options.md](../history/2026-12-13-declarative-workflow/execution-order-options.md)。该文件只记录曾讨论的执行顺序选项，不描述最终行为。
 
 ## Final public workflows
 

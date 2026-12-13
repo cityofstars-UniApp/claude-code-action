@@ -2,9 +2,9 @@
 
 > 状态：D03 已确认。当前基线来自 `src/mcp/result-contracts.ts`、`result-draft.ts`、`result-broker.ts` 和 `src/flows/stage-result.ts`。
 >
-> 关联设计：[node-meta.md](node-meta.md) · [workflow-compilation.md](workflow-compilation.md)
+> 关联设计：[node-state.md](node-state.md) · [compiler.md](compiler.md)
 >
-> Discussion status：[decision-log.md](decision-log.md)
+> Discussion status：[decision-log.md](../decisions/decision-log.md)
 
 ## 1. 目标
 

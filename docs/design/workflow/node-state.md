@@ -2,11 +2,11 @@
 
 > 状态：D02 已确认。本文描述 v2 目标持久化契约；当前代码尚未迁移。
 >
-> Generated shape schema：[node-meta.schema.json](node-meta.schema.json)
+> Generated shape schema：[node-meta.schema.json](../schemas/node-meta.schema.json)
 >
 > 运行时 source of truth 是 TypeScript/Zod，不是 checked-in JSON Schema。`NodeMetaShape` 生成 TypeScript 类型和 JSON Schema；`NodeMetaSchema.superRefine(...)` 表达跨字段语义；Host verifier 校验文件系统完整性。
 >
-> 讨论进度：[decision-log.md](decision-log.md)
+> 讨论进度：[decision-log.md](../decisions/decision-log.md)
 
 ## 1. 目标
 

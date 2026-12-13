@@ -4,9 +4,9 @@
 >
 > Canonical decision index：[README.md](README.md)
 >
-> 全部决议：[decision-log.md](decision-log.md)
+> 全部决议：[decision-log.md](decisions/decision-log.md)
 >
-> 实现顺序：[implementation-backlog.md](implementation-backlog.md)
+> 实现顺序：[implementation-backlog.md](../history/2026-12-13-declarative-workflow/implementation-backlog.md)
 
 ## 1. 目标
 
@@ -144,7 +144,7 @@ Compiler 只做：
 
 Compiler 不启动 CLI、不写 GitHub、不读取上游 result。
 
-详细规则：[workflow-compilation.md](workflow-compilation.md)。
+详细规则：[compiler.md](workflow/compiler.md)。
 
 ## 6. Node state 与 output
 
@@ -165,7 +165,7 @@ state/nodes/<nodeId>/
 - retry 复用 node directory，但创建新 attempt；
 - cutover 后的 ResultStore 只接受 schemaVersion 2 workflow。
 
-详细规则：[node-meta.md](node-meta.md)。
+详细规则：[node-state.md](workflow/node-state.md)。
 
 ## 7. Result MCP
 
@@ -191,7 +191,7 @@ still invalid
 
 不实现 node 自动 retry/backoff。显式 retry 创建新 attempt。
 
-详细规则：[result-mcp.md](result-mcp.md)。
+详细规则：[result-mcp.md](workflow/result-mcp.md)。
 
 ## 8. Context 与环境
 
@@ -234,7 +234,7 @@ ResultDraft
 diagnostics
 ```
 
-详细规则：[workflow-compilation.md](workflow-compilation.md)。
+详细规则：[compiler.md](workflow/compiler.md)。
 
 ## 9. Transform handlers
 
@@ -291,7 +291,7 @@ pr-review-report@1
 - reject missing/duplicate/unknown candidates；
 - do not add findings。
 
-详细规则：[transform-nodes.md](transform-nodes.md)。
+详细规则：[transforms.md](workflow/transforms.md)。
 
 ## 10. Scheduler
 
@@ -327,7 +327,7 @@ active failure
 
 未调度节点保持 `pending`。
 
-详细规则：[scheduler.md](scheduler.md)。
+详细规则：[scheduler.md](workflow/scheduler.md)。
 
 ## 11. Publication
 
@@ -351,7 +351,7 @@ GitHub COMMENT review
 - 同 trigger rerun 使用 existing review，不重复创建；
 - 不同 comment trigger/head 可以创建新 review。
 
-详细规则：[publication-node.md](publication-node.md)。
+详细规则：[pr-review-publication.md](flows/pr-review-publication.md)。
 
 ## 12. Diagnostics 与 artifact
 
@@ -385,7 +385,7 @@ Summary/full：
 - 7 天 retention；
 - secret redaction 在 truncation 前执行。
 
-详细规则：[runtime-diagnostics-artifact.md](runtime-diagnostics-artifact.md)。
+详细规则：[diagnostics.md](workflow/diagnostics.md)。
 
 ## 13. Trigger binding
 

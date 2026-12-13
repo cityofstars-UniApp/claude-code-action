@@ -2,9 +2,9 @@
 
 > 状态：D06 已确认。本文描述 v2 目标设计；当前代码尚未迁移。
 >
-> 关联设计：[workflow-compilation.md](workflow-compilation.md) · [workflow.schema.json](workflow.schema.json) · [node-meta.md](node-meta.md) · [scheduler.md](scheduler.md) · [result-mcp.md](result-mcp.md)
+> 关联设计：[compiler.md](compiler.md) · [workflow.schema.json](../schemas/workflow.schema.json) · [node-state.md](node-state.md) · [scheduler.md](scheduler.md) · [result-mcp.md](result-mcp.md)
 >
-> 讨论进度：[decision-log.md](decision-log.md)
+> 讨论进度：[decision-log.md](../decisions/decision-log.md)
 
 ## 1. 术语：transform 不是第四种节点
 

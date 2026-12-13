@@ -4,7 +4,7 @@
 >
 > 现有基线：`src/flows/flow-runtime.ts`、`src/flows/settings.ts`、`src/flows/stage-result.ts`。
 >
-> 关联设计：[workflow-compilation.md](workflow-compilation.md) · [node-meta.md](node-meta.md) · [result-mcp.md](result-mcp.md)
+> 关联设计：[compiler.md](compiler.md) · [node-state.md](node-state.md) · [result-mcp.md](result-mcp.md)
 
 ## 1. 目标
 

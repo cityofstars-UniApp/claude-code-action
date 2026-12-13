@@ -1,6 +1,6 @@
 # AGENT WORKFLOW EXECUTION ORDER: ALL-WHEN MODEL
 
-> Status: historical analysis. The ALL-WHEN model was selected and is now canonical in [README.md](README.md) and [workflow-compilation.md](workflow-compilation.md). This file preserves the option analysis only.
+> Status: historical analysis. The ALL-WHEN model was selected and is now canonical in [README.md](../../design/README.md) and [workflow-compilation.md](../../design/workflow/compiler.md). This file preserves the option analysis only.
 >
 > Decision: workflow YAML has no authored `dependsOn`; the compiler derives dependencies from `when`, data inputs, and node-status conditions.
 

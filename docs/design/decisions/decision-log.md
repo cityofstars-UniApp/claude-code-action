@@ -1,8 +1,8 @@
 # 声明式 Multi-Agent Workflow 决议记录
 
-> 状态：D01-D12 已实现。这里保留已确认决策，作为实现和后续维护的决策审计记录；详细契约见 [README.md](README.md) 和各专题设计稿。
+> 状态：D01-D12 已实现。这里保留已确认决策，作为实现和后续维护的决策审计记录；详细契约见 [README.md](../../README.md) 和各专题设计稿。
 >
-> 实现顺序：[implementation-backlog.md](implementation-backlog.md)
+> 实现顺序：[implementation-backlog.md](../../history/2026-12-13-declarative-workflow/implementation-backlog.md)
 
 ## 状态说明
 
@@ -12,20 +12,20 @@
 
 ## 决议总览
 
-| ID  | 主题                                     | 状态 | 主要产物                                                           |
-| --- | ---------------------------------------- | ---- | ------------------------------------------------------------------ |
-| D01 | Workflow DSL 与编译计划                  | [x]  | [workflow-compilation.md](workflow-compilation.md)                 |
-| D02 | NodeResult / meta / named output         | [x]  | [node-meta.md](node-meta.md)                                       |
-| D03 | Result MCP 交互与校验                    | [x]  | [result-mcp.md](result-mcp.md)                                     |
-| D04 | NodeExecutionContextPlan                 | [x]  | [workflow-compilation.md](workflow-compilation.md)                 |
-| D05 | 串行拓扑调度语义                         | [x]  | [scheduler.md](scheduler.md)                                       |
-| D06 | Transform 节点与 Context materialization | [x]  | [transform-nodes.md](transform-nodes.md)                           |
-| D07 | Trigger 到 Workflow 的绑定               | [x]  | [README.md](README.md)                                             |
-| D08 | Publication Node                         | [x]  | [publication-node.md](publication-node.md)                         |
-| D09 | 运行状态、诊断与 Artifact                | [x]  | [runtime-diagnostics-artifact.md](runtime-diagnostics-artifact.md) |
-| D10 | 兼容、迁移与 rollout                     | [x]  | [README.md](README.md)                                             |
-| D11 | 限制、成本与验收矩阵                     | [x]  | [README.md](README.md)                                             |
-| D12 | 延期能力                                 | [x]  | [README.md](README.md)                                             |
+| ID  | 主题                                     | 状态 | 主要产物                                                      |
+| --- | ---------------------------------------- | ---- | ------------------------------------------------------------- |
+| D01 | Workflow DSL 与编译计划                  | [x]  | [compiler.md](../workflow/compiler.md)                        |
+| D02 | NodeResult / meta / named output         | [x]  | [node-state.md](../workflow/node-state.md)                    |
+| D03 | Result MCP 交互与校验                    | [x]  | [result-mcp.md](../workflow/result-mcp.md)                    |
+| D04 | NodeExecutionContextPlan                 | [x]  | [compiler.md](../workflow/compiler.md)                        |
+| D05 | 串行拓扑调度语义                         | [x]  | [scheduler.md](../workflow/scheduler.md)                      |
+| D06 | Transform 节点与 Context materialization | [x]  | [transforms.md](../workflow/transforms.md)                    |
+| D07 | Trigger 到 Workflow 的绑定               | [x]  | [README.md](../../README.md)                                  |
+| D08 | Publication Node                         | [x]  | [pr-review-publication.md](../flows/pr-review-publication.md) |
+| D09 | 运行状态、诊断与 Artifact                | [x]  | [diagnostics.md](../workflow/diagnostics.md)                  |
+| D10 | 兼容、迁移与 rollout                     | [x]  | [README.md](../../README.md)                                  |
+| D11 | 限制、成本与验收矩阵                     | [x]  | [README.md](../../README.md)                                  |
+| D12 | 延期能力                                 | [x]  | [README.md](../../README.md)                                  |
 
 ## D01 · Workflow DSL 与编译计划
 

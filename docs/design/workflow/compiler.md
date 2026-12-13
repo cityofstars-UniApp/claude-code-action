@@ -2,7 +2,7 @@
 
 > 状态：D01 已确认。本文描述 v2 目标编译契约；当前代码尚未迁移。
 >
-> Generated shape schema：[workflow.schema.json](workflow.schema.json)
+> Generated shape schema：[workflow.schema.json](../schemas/workflow.schema.json)
 >
 > 运行时 source of truth 是 TypeScript/Zod。`WorkflowDslShape` 生成 TypeScript 类型和 checked-in JSON Schema；`WorkflowDslSchema.superRefine(...)` 负责不依赖 registry 的文档内语义；Compiler 负责引用解析、依赖推导、条件类型检查、节点输出、拓扑排序和执行计划生成。
 
