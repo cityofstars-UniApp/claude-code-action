@@ -79,7 +79,7 @@ superseded
 docs/design/README.md
 docs/design/<topic>.md
 DESIGN_DECISIONS.md 或 *_TODO.md
-docs/history/2026-12-13-declarative-workflow/implementation-backlog.md
+docs/history/2026-12-11-declarative-workflow/implementation-backlog.md
 ```
 
 小项目只用一个设计文件，不要为了形式创建多份重复文档。

@@ -1,6 +1,6 @@
 # Multi-backend architecture history
 
-See the [current architecture](../architecture.md) for the implementation on this branch.
+See the [current architecture](../../architecture.md) for the implementation on this branch.
 
 ## 历史附录
 
@@ -832,7 +832,7 @@ GitHub Agent job 使用防火墙 runner、强制出网白名单和最小权限�
 
 #### 15.1 使用固定托管 runner 的 Workflow
 
-[调用方示例](../../examples/agent-run.yml) 引用 [可复用 Agent workflow](../../.github/workflows/agent-run.yml) 的固定提交。可复用 workflow 在 job 中指定 `runs-on: ubuntu-24.04-firewall`。调用方负责提供任务输入和所需凭据。
+[调用方示例](../../../examples/agent-run.yml) 引用 [可复用 Agent workflow](../../../.github/workflows/agent-run.yml) 的固定提交。可复用 workflow 在 job 中指定 `runs-on: ubuntu-24.04-firewall`。调用方负责提供任务输入和所需凭据。
 
 这组固定引用仍处于候选阶段，详见第 18 节。`codex` 和 `codebuddy` 路径在模型请求前拒绝。
 

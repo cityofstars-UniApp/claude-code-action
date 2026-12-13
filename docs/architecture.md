@@ -29,4 +29,4 @@ The host validates structured result items as they are submitted, keeps the draf
 
 Deterministic local and Linux verification covers v2 schema and compilation, node lifecycle and integrity, Result MCP draft and broker behavior, Context and environment isolation, transform invariants, serial runtime scheduling, publication reconciliation, diagnostics redaction, workflow selection, and Bubblewrap multi-mount behavior. [Hosted acceptance: Issue #101](guides/hosted-acceptance-issue-101.md) records the current Codex-hosted review evidence, hosted idempotency and stale-head behavior, CodeBuddy WSL acceptance, and the unit-only Claude boundary.
 
-[Historical design and validation records](history/MULTI_CLI_ARCHITECTURE.md)
+[Historical design and validation records](history/README.md)

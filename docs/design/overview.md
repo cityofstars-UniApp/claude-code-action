@@ -6,7 +6,7 @@
 >
 > 全部决议：[decision-log.md](decisions/decision-log.md)
 >
-> 实现顺序：[implementation-backlog.md](../history/2026-12-13-declarative-workflow/implementation-backlog.md)
+> 实现顺序：[implementation-backlog.md](../history/2026-12-11-declarative-workflow/implementation-backlog.md)
 
 ## 1. 目标
 

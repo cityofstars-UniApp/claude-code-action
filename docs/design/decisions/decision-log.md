@@ -2,7 +2,7 @@
 
 > 状态：D01-D12 已实现。这里保留已确认决策，作为实现和后续维护的决策审计记录；详细契约见 [README.md](../../README.md) 和各专题设计稿。
 >
-> 实现顺序：[implementation-backlog.md](../../history/2026-12-13-declarative-workflow/implementation-backlog.md)
+> 实现顺序：[implementation-backlog.md](../../history/2026-12-11-declarative-workflow/implementation-backlog.md)
 
 ## 状态说明
 

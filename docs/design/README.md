@@ -10,7 +10,7 @@
 | 当前 flow 配置 | 实际 YAML、prompt、skill、节点和资源路径                           | [Configuration reference](../../config/README.md)                                         |
 | 当前设计       | 编译器、调度、状态、Result MCP、Context、transform、诊断和发布契约 | 本目录                                                                                    |
 | 决策记录       | D01-D12 的确认过程与对应专题                                       | [Decision log](decisions/decision-log.md)                                                 |
-| 历史设计       | 已被替代的流程、架构和验收记录                                     | [History index](../history/2026-12-13-pr-review/README.md)                                |
+| 历史设计       | 已被替代的流程、架构和验收记录                                     | [History index](../history/README.md)                                                     |
 
 `docs/workflows/*.md` 描述 GitHub workflow wrapper；内部 flow graph 以 `docs/design/flows/` 为准。
 
@@ -58,5 +58,5 @@ JSON Schema 只生成 shape contract；跨字段语义由 Zod `superRefine` 和 
 ## 决策与历史
 
 - [Decision log](decisions/decision-log.md) 保留 D01-D12 的确认和实现映射。
-- [Declarative workflow history](../history/2026-12-13-declarative-workflow/README.md) 保留已完成的实现计划和被替代的执行顺序分析。
-- [PR review history](../history/2026-12-13-pr-review/README.md) 保留 Issue #43、v1 multi-reviewer 和旧 hosted acceptance。
+- [Declarative workflow history](../history/2026-12-11-declarative-workflow/README.md) 保留已完成的实现计划和被替代的执行顺序分析。
+- [PR review history](../history/2026-12-06-pr-review/README.md) 保留 Issue #43、v1 multi-reviewer 和旧 hosted acceptance。
