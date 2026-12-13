@@ -1,0 +1,42 @@
+import { describe, expect, test } from "bun:test";
+import { resolve } from "node:path";
+
+import { loadTriggeredWorkflow } from "../../src/flows/trigger-router";
+import { parseRepositorySettings } from "../../src/flows/settings";
+import { validateFakePromptDirectory } from "./fake-prompt";
+import { loadLocalScenario } from "./scenario";
+
+const root = resolve(import.meta.dir, "../..");
+
+describe("PR review local scenarios", () => {
+  for (const caseName of ["one-finding", "no-findings"] as const) {
+    test(`${caseName} uses the real PR review plan and complete prompt set`, async () => {
+      const scenario = await loadLocalScenario({
+        root,
+        flow: "pr-review",
+        case: caseName,
+      });
+      const settings = parseRepositorySettings({
+        INPUT_AGENT_BACKEND: "fake",
+        INPUT_MODEL: "fake/local",
+      });
+      const routed = await loadTriggeredWorkflow({
+        root,
+        context: scenario.context,
+        settings,
+      });
+      expect(routed?.flowId).toBe("pr-review");
+      const prompts = await validateFakePromptDirectory({
+        root,
+        scenario,
+        plan: routed!.plan,
+      });
+      expect([...prompts.keys()].sort()).toEqual(
+        routed!.plan.nodes
+          .filter((node) => node.type === "agent")
+          .map((node) => node.id)
+          .sort(),
+      );
+    });
+  }
+});
