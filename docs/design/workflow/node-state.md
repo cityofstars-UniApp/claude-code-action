@@ -430,10 +430,10 @@ NodeMetaShape
 - 生成器只接受 `NodeMetaShape`，固定 `$schema`、`$id` 和稳定 definitions 顺序，不写时间戳或随机值；输出统一 LF 并通过 Prettier。
 - Refinement 错误映射至少包括 `META_SCHEMA_INVALID`、`META_CANONICAL_COUNT`、`META_DERIVED_INVALID`、`META_STATUS_TIMING_INVALID`、`META_ATTEMPT_INVALID`、`META_DIAGNOSTICS_INVALID`。
 
-建议模块边界：
+实现模块边界：
 
 ```text
-src/workflow/node-meta-schema.ts
+src/flows/node-meta.ts
   -> NodeMetaShape
   -> NodeMetaSchema = NodeMetaShape.superRefine(...)
   -> type NodeMeta

@@ -82,7 +82,7 @@ compileWorkflow(document, registry)
 - Zod issues 必须映射为稳定的结构化 `WF_*` error code/path，而不是只拼接 message。
 - Registry-aware 和 DAG 语义仍由 Compiler 执行，不能塞入只处理单文档 shape 的 Zod schema。
 
-建议模块边界：
+实现模块边界：
 
 ```text
 src/flows/workflow-schema.ts
