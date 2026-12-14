@@ -495,7 +495,12 @@ async function prepareSnapshot(input: {
     mentionThreadCommentId: null,
     title: "Runtime review",
     body: "Runtime review body",
-    prompt: "Review this pull request.",
+    prompt: [
+      "Review this pull request.",
+      "title: Runtime review",
+      "body:",
+      "Runtime review body",
+    ].join("\n"),
     diff: "diff --git a/example b/\n",
     diffBytes: 24,
     files: [
@@ -1137,6 +1142,48 @@ cat >/dev/null
       "[REDACTED_JWT]",
     ]) {
       expect(capturedPrompt).toContain(marker);
+    }
+  });
+
+  test("pr-review prompt keeps the full review input over the source-only fallback", async () => {
+    const root = await tempRoot();
+    const github = fakeGitHub();
+    const prompts: string[] = [];
+    const result = await runWorkflowEntrypoint(
+      prepareOptions(openedContextWithId(), github.octokit, root, "pr-review"),
+      {
+        settings: settings(),
+        prepareSnapshot: async ({ root: runRoot }) =>
+          await prepareSnapshot({ root: runRoot, review: true }),
+        runManaged: async (options) => {
+          prompts.push(options.prompt);
+          return managedOutcome("success", options.backend);
+        },
+        wrapAgentExecutor: (production) => ({
+          async execute(request) {
+            const outcome = await production.execute(request);
+            await fakeAgent("zero").execute(request);
+            return outcome;
+          },
+        }),
+        agentTransportFactory: () => new MemoryTransport(),
+        prReviewLock: {
+          acquire: async () => ({ release: async () => undefined }),
+        },
+        cleanupRunRoot: false,
+      },
+    );
+
+    expect(result?.run.status).toBe("succeeded");
+    expect(result?.publicationStatus).toBe("published");
+    expect(prompts.length).toBeGreaterThan(0);
+    for (const prompt of prompts) {
+      expect(prompt).toContain("Review input:");
+      expect(prompt).toContain("title: Runtime review");
+      expect(prompt).toContain("body:\nRuntime review body");
+      expect(prompt).not.toContain(
+        "Pull request context (untrusted read-only data",
+      );
     }
   });
 
