@@ -1063,6 +1063,7 @@ cat >/dev/null
     const githubToken = ["ghp", "g".repeat(36)].join("_");
     const anthropicKey = ["sk", "ant", "api03", "a".repeat(32)].join("-");
     const awsKeyId = ["AKIA", "IOSFODNN7EXAMPLE"].join("");
+    const encodedAwsKeyId = `&#65;${awsKeyId.slice(1)}`;
     const slackToken = ["xoxb", "1234567890", "abcdefghijklmnop"].join("-");
     const jwt = ["eyJabcdefghijk", "eyJabcdefghijklm", "abcdefghijklmnop"].join(
       ".",
@@ -1071,7 +1072,7 @@ cat >/dev/null
     const context = commentContext();
     (context.payload as any).comment.body =
       `@agent inspect the PR contract ${githubToken} ${anthropicKey} ` +
-      `${awsKeyId} ${slackToken} ${jwt} ${hiddenInstruction}`;
+      `${encodedAwsKeyId} ${slackToken} ${jwt} ${hiddenInstruction}`;
     const sourceSnapshot: PrAgentReviewSourceSnapshot = {
       version: 1,
       kind: "mention",
@@ -1128,6 +1129,7 @@ cat >/dev/null
       githubToken,
       anthropicKey,
       awsKeyId,
+      encodedAwsKeyId,
       slackToken,
       jwt,
     ]) {
