@@ -69,6 +69,12 @@ test("fake E2E is wired into deterministic CI", () => {
   expect(commands).toContain(
     "bun run e2e:local --flow pr-review --case stale-head",
   );
+  expect(commands).toContain(
+    "bun run e2e:local --flow pr-review --case one-finding --max-parallel-nodes 2",
+  );
+  expect(commands).toContain(
+    "bun run e2e:local --flow pr-review --case one-finding --max-parallel-nodes 3",
+  );
 });
 
 test("active code and documentation use the flow/node prompt layout", () => {

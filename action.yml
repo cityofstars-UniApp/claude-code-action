@@ -122,6 +122,10 @@ inputs:
     description: "Positive managed run deadline in seconds. Empty uses 1800."
     required: false
     default: ""
+  max_parallel_nodes:
+    description: "Maximum simultaneously running workflow nodes, from 1 to 8."
+    required: false
+    default: "1"
 
 outputs:
   conclusion:
@@ -257,6 +261,7 @@ runs:
         CODEBUDDY_API_KEY: ${{ inputs.agent_backend == 'codebuddy' && inputs.codebuddy_api_key || '' }}
         INPUT_MODEL: ${{ inputs.model }}
         INPUT_TIMEOUT_SECONDS: ${{ inputs.timeout_seconds }}
+        INPUT_MAX_PARALLEL_NODES: ${{ inputs.max_parallel_nodes }}
       run: |
         exec bun --no-env-file \
           --config="${GITHUB_ACTION_PATH}/bunfig.toml" \

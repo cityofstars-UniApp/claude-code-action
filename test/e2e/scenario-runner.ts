@@ -29,13 +29,16 @@ export async function runLocalScenario(input: {
   readonly flow: string;
   readonly case: string;
   readonly keep: boolean;
+  readonly maxParallelNodes?: number;
 }): Promise<LocalRunResult> {
+  const maxParallelNodes = input.maxParallelNodes ?? 1;
   const scenario = await loadLocalScenario(input);
   const settings = parseRepositorySettings({
     INPUT_AGENT_BACKEND: "fake",
     INPUT_MODEL: "fake/local",
     INPUT_DIAGNOSTIC_MODE: "full",
     INPUT_TIMEOUT_SECONDS: "7200",
+    INPUT_MAX_PARALLEL_NODES: String(maxParallelNodes),
   });
   const routed = await loadTriggeredWorkflow({
     root: input.root,
@@ -105,6 +108,7 @@ export async function runLocalScenario(input: {
         INPUT_MODEL: "fake/local",
         INPUT_DIAGNOSTIC_MODE: "full",
         INPUT_TIMEOUT_SECONDS: "7200",
+        INPUT_MAX_PARALLEL_NODES: String(maxParallelNodes),
         RUNNER_TEMP: tempRoot,
       },
       cwd: input.root,
@@ -164,6 +168,7 @@ export async function runLocalScenario(input: {
     result: workflowResult,
     fakeGitHub: fake,
     events: eventRecords,
+    maxParallelNodes,
   });
   await writeJsonLines(join(runRoot, "github", "calls.jsonl"), fake.calls);
   await writeJsonLines(
@@ -188,7 +193,11 @@ export async function runLocalScenario(input: {
   }
   const reportPath = join(runRoot, "report.json");
   await writeJson(reportPath, {
-    scenario: { flow: scenario.flow, case: scenario.case },
+    scenario: {
+      flow: scenario.flow,
+      case: scenario.case,
+      maxParallelNodes,
+    },
     workflowResult,
     assertions: assertion,
     fakeGitHub: {

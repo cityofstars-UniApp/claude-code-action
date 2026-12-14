@@ -28,6 +28,7 @@ export const repositorySettingsSchema = z
     subagentModel: modelSelectionSchema,
     timeoutSeconds: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     diagnosticMode: diagnosticModeSchema,
+    maxParallelNodes: z.number().int().min(1).max(8),
   })
   .strict()
   .superRefine((settings, context) => {
@@ -99,5 +100,12 @@ export const REPOSITORY_SETTINGS_FIELD_METADATA: readonly SchemaFieldMetadata[] 
       required: true,
       allowedValues: DIAGNOSTIC_MODES,
       description: "Managed diagnostic capture level.",
+    },
+    {
+      name: "maxParallelNodes",
+      type: "integer",
+      required: true,
+      description:
+        "Maximum simultaneously running workflow nodes, from 1 to 8.",
     },
   ]);

@@ -12,6 +12,7 @@ export function assertLocalScenario(input: {
   readonly result: WorkflowEntrypointResult | null;
   readonly fakeGitHub: FakeOctokit;
   readonly events?: readonly unknown[];
+  readonly maxParallelNodes?: number;
 }): LocalAssertionResult {
   const failures: string[] = [];
   const actualRunStatus = input.result?.run.status ?? "failed";
@@ -79,11 +80,91 @@ export function assertLocalScenario(input: {
       `comment count expected ${input.scenario.expect.commentCount}, received ${input.fakeGitHub.comments.length}`,
     );
   }
+  if (input.maxParallelNodes !== undefined) {
+    const run = input.result?.run;
+    if (run?.maxParallelNodes !== input.maxParallelNodes) {
+      failures.push(
+        `max parallel nodes expected ${input.maxParallelNodes}, received ${run?.maxParallelNodes ?? "missing"}`,
+      );
+    }
+    if (run?.serial !== (input.maxParallelNodes === 1)) {
+      failures.push(
+        `serial expected ${input.maxParallelNodes === 1}, received ${run?.serial ?? "missing"}`,
+      );
+    }
+  }
+  const parallelism = input.scenario.expect.parallelism;
+  if (
+    parallelism !== undefined &&
+    (input.result?.run.maxParallelNodes ?? 0) >=
+      parallelism.minimumMaxParallelNodes
+  ) {
+    for (const [leftId, rightId] of parallelism.overlappingNodeIds ?? []) {
+      const left = attemptInterval(input.result, leftId);
+      const right = attemptInterval(input.result, rightId);
+      if (left === null || right === null) {
+        failures.push(
+          `parallel overlap evidence is missing for ${leftId} and ${rightId}`,
+        );
+      } else if (left.start >= right.end || right.start >= left.end) {
+        failures.push(
+          `nodes ${leftId} and ${rightId} did not overlap: ${left.start}-${left.end}, ${right.start}-${right.end}`,
+        );
+      }
+    }
+    for (const [nodeId, dependencyIds] of Object.entries(
+      parallelism.startsAfter ?? {},
+    )) {
+      const node = input.result?.run.nodes.find(
+        (candidate) => candidate.nodeId === nodeId,
+      );
+      const nodeStartedAt =
+        node?.startedAt === null || node?.startedAt === undefined
+          ? null
+          : Date.parse(node.startedAt);
+      if (nodeStartedAt === null) {
+        failures.push(`join evidence is missing for ${nodeId}`);
+        continue;
+      }
+      for (const dependencyId of dependencyIds) {
+        const dependencyFinishedAt = attemptInterval(
+          input.result,
+          dependencyId,
+        )?.end;
+        if (
+          dependencyFinishedAt === undefined ||
+          nodeStartedAt < dependencyFinishedAt
+        ) {
+          failures.push(
+            `node ${nodeId} started before dependency ${dependencyId} finished`,
+          );
+        }
+      }
+    }
+  }
   return Object.freeze({
     ok: failures.length === 0,
     failures: Object.freeze(failures),
   });
 }
+
+function attemptInterval(
+  result: WorkflowEntrypointResult | null,
+  nodeId: string,
+): { readonly start: number; readonly end: number } | null {
+  const node = result?.run.nodes.find(
+    (candidate) => candidate.nodeId === nodeId,
+  );
+  const attempt = node?.attempts.at(-1);
+  if (attempt?.finishedAt === null || attempt?.finishedAt === undefined)
+    return null;
+  const start = Date.parse(attempt.startedAt);
+  const end = Date.parse(attempt.finishedAt);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start)
+    return null;
+  return { start, end };
+}
+
 function countToolFailures(events: readonly unknown[]): number {
   let count = 0;
   for (const event of events) {

@@ -53,5 +53,12 @@ export const scenario = defineLocalScenario({
       "compile-review-report": "succeeded",
       "publish-review": "succeeded",
     },
+    parallelism: {
+      minimumMaxParallelNodes: 2,
+      overlappingNodeIds: [["review-correctness", "review-tests"]],
+      startsAfter: {
+        "normalize-candidates": ["review-correctness", "review-tests"],
+      },
+    },
   },
 });

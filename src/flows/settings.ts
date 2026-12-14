@@ -10,6 +10,8 @@ import {
 } from "./schema";
 
 export const DEFAULT_FLOW_TIMEOUT_SECONDS = 1_800;
+export const DEFAULT_MAX_PARALLEL_NODES = 1;
+export const MAX_PARALLEL_NODES = 8;
 
 export interface RepositorySettingInput {
   readonly field: keyof RepositorySettings;
@@ -60,6 +62,12 @@ export const REPOSITORY_SETTING_INPUTS: readonly RepositorySettingInput[] =
       defaultValue: "summary",
       description: "Managed diagnostic capture level.",
     },
+    {
+      field: "maxParallelNodes",
+      inputs: Object.freeze(["max_parallel_nodes"]),
+      defaultValue: String(DEFAULT_MAX_PARALLEL_NODES),
+      description: "Maximum simultaneously running workflow nodes.",
+    },
   ]);
 
 export class RepositorySettingsError extends Error {
@@ -104,6 +112,23 @@ function parseTimeout(inputs: ActionInputs): number {
   if (!Number.isSafeInteger(value)) {
     throw new RepositorySettingsError(
       "timeout_seconds must be a positive safe integer",
+    );
+  }
+  return value;
+}
+
+function parseMaxParallelNodes(inputs: ActionInputs): number {
+  const raw = read(inputs, "max_parallel_nodes");
+  if (raw === undefined) return DEFAULT_MAX_PARALLEL_NODES;
+  if (!/^[1-9][0-9]*$/.test(raw)) {
+    throw new RepositorySettingsError(
+      "max_parallel_nodes must be an integer from 1 to 8",
+    );
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value > MAX_PARALLEL_NODES) {
+    throw new RepositorySettingsError(
+      "max_parallel_nodes must be an integer from 1 to 8",
     );
   }
   return value;
@@ -172,6 +197,7 @@ export function parseRepositorySettings(
     ...models,
     timeoutSeconds: parseTimeout(inputs),
     diagnosticMode: parseDiagnosticMode(inputs),
+    maxParallelNodes: parseMaxParallelNodes(inputs),
   });
   if (!parsed.success) {
     throw new RepositorySettingsError(formatValidationError(parsed.error));

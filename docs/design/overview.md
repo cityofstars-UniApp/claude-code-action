@@ -301,15 +301,16 @@ pr-review-report@1
 
 ```text
 one workflow
-one active node
-one Agent process
-serial topological order
+topological evaluation order
+ready nodes start in declaration order
+maximum active nodes = AGENT_MAX_PARALLEL_NODES (1..8, default 1)
+all dependencies form a deterministic join
 ```
 
 Deadline：
 
 ```text
-workflow: 3600s
+workflow: 7200s
 Agent attempt: min(1800s, remaining)
 Reduce attempt: min(120s, remaining)
 Publish attempt: min(120s, remaining)
@@ -324,6 +325,7 @@ active failure
   -> terminal meta
   -> cleanup attempt
   -> stop scheduling
+  -> abort and await active siblings
   -> no partial publish
 ```
 

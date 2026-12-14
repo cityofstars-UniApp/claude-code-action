@@ -61,6 +61,7 @@ jobs:
           prompt: "Return exactly SMOKE_OK. Do not use tools and do not edit files."
           diagnostic_mode: ${{ inputs.diagnostic_mode }}
           timeout_seconds: "600"
+          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
           codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
           codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
           codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
@@ -85,6 +86,7 @@ jobs:
             additional agents.
           diagnostic_mode: ${{ inputs.diagnostic_mode }}
           timeout_seconds: "600"
+          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
           codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
           codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
           codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
@@ -113,6 +115,7 @@ jobs:
           prompt: "Return exactly SMOKE_OK. Do not use tools and do not edit files."
           diagnostic_mode: ${{ inputs.diagnostic_mode }}
           timeout_seconds: "600"
+          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
           model: ${{ vars.CODEBUDDY_MODEL }}
           codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
           codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
@@ -126,6 +129,7 @@ jobs:
           prompt: "Return exactly SMOKE_OK. Do not use tools and do not edit files."
           diagnostic_mode: ${{ inputs.diagnostic_mode }}
           timeout_seconds: "600"
+          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
           claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
           claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
           claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}

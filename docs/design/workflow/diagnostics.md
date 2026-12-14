@@ -199,6 +199,8 @@ interface WorkflowRunManifest {
     readonly main: string;
     readonly subagent: string | null;
   };
+  readonly maxParallelNodes: number;
+  readonly serial: boolean;
   readonly plannedNodeIds: readonly string[];
   readonly createdAt: string;
 }
@@ -211,6 +213,7 @@ interface WorkflowRunManifest {
 - `planDigest` 绑定最终 compiled plan；
 - `trigger.identity` 不含 prompt、token 或完整评论；
 - `models` 保存配置的 provider/model ID，不保存 key；
+- `maxParallelNodes` 保存本次 run 的并发上限，`serial` 仅在上限为 `1` 时为 true；
 - `workflow.json` 不保存最终 status，节点状态从 metas 派生。
 
 ## 6. `stages.json`

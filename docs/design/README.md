@@ -48,7 +48,7 @@ Fake 场景不访问网络、不读取 provider 凭据，也不构成 hosted acc
 
 - 唯一 runtime：`linux-bubblewrap`。
 - 节点类型只有 `agent`、`reduce`、`publish`。
-- 编译后的执行固定为 serial-topological；一次最多一个 running node。
+- 编译后的计划仍使用固定的 topological evaluation order；运行时按依赖形成 ready queue，并由 `AGENT_MAX_PARALLEL_NODES` 限制同时运行的节点数（`1..8`，默认 `1`）。
 - 依赖从 `when`、`context.results`、reduce inputs 和 publish input 推导。
 - 每个 Agent attempt 独占 HOME、TMPDIR、IPC socket、ResultDraft 和 diagnostics。
 - Agent 只能通过 Host-owned Result MCP 提交结构化结果；不能发布 GitHub 内容。

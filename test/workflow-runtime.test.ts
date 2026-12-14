@@ -550,6 +550,7 @@ function runtimeOptions(input: {
   readonly clock?: WorkflowRuntimeClock;
   readonly signal?: AbortSignal;
   readonly maxAttempts?: number;
+  readonly maxParallelNodes?: number;
   readonly retryPolicy?: WorkflowRuntimeOptions["retryPolicy"];
   readonly transports?: ReturnType<typeof memoryTransports>;
   readonly resolveAgentResult?: WorkflowRuntimeOptions["resolveAgentResult"];
@@ -586,6 +587,9 @@ function runtimeOptions(input: {
       : { publishExecutor: input.publishExecutor }),
     agentTransportFactory: transports.factory,
     ...(input.clock === undefined ? {} : { clock: input.clock }),
+    ...(input.maxParallelNodes === undefined
+      ? {}
+      : { maxParallelNodes: input.maxParallelNodes }),
     ...(input.maxAttempts === undefined
       ? {}
       : { maxAttempts: input.maxAttempts }),
@@ -1088,6 +1092,141 @@ describe("declarative workflow runtime", () => {
     expect(result.nodes[1]!.attempts).toEqual([]);
   });
 
+  test("runs independent nodes in parallel and joins all dependencies", async () => {
+    const fixture = runtimeFixture();
+    const agentA = valueContract("parallel-agent-a@1");
+    const agentB = valueContract("parallel-agent-b@1");
+    const reduced = valueContract("parallel-joined@1");
+    const contracts = {
+      [agentA.id]: cloneContract(agentA),
+      [agentB.id]: cloneContract(agentB),
+      [reduced.id]: cloneContract(reduced),
+    };
+    const a = agentNode({ id: "a", contract: agentA.id });
+    const b = agentNode({ id: "b", contract: agentB.id });
+    const joined = reduceNode({
+      id: "joined",
+      contract: reduced.id,
+      handler: "test-reducer@1",
+      dependencies: ["a", "b"],
+      bindings: {
+        a: { ref: "results.a.result", contract: agentA.id },
+        b: { ref: "results.b.result", contract: agentB.id },
+      },
+    });
+    const plan = planFixture([a, b, joined]);
+    const started: string[] = [];
+    let resolveBothStarted!: () => void;
+    const bothStarted = new Promise<void>((resolve) => {
+      resolveBothStarted = resolve;
+    });
+    let releaseA!: () => void;
+    let releaseB!: () => void;
+    const gateA = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    const gateB = new Promise<void>((resolve) => {
+      releaseB = resolve;
+    });
+    const agentExecutor: WorkflowAgentExecutor = {
+      async execute(input) {
+        started.push(input.node.id);
+        if (started.length === 2) resolveBothStarted();
+        await (input.node.id === "a" ? gateA : gateB);
+        await submit(input.lifecycle, `submit-${input.node.id}`, {
+          kind: "value",
+          value: { from: input.node.id },
+        });
+        return {
+          status: "success",
+          session: { backend: "codex", id: `session-${input.node.id}` },
+        };
+      },
+    };
+    let joinedStarted = false;
+    const reduceExecutor: NonNullable<
+      WorkflowRuntimeOptions["reduceExecutor"]
+    > = {
+      async execute(input) {
+        joinedStarted = true;
+        expect(started.sort()).toEqual(["a", "b"]);
+        expect(input.inputs.a).toMatchObject({
+          nodeId: "a",
+          status: "succeeded",
+        });
+        expect(input.inputs.b).toMatchObject({
+          nodeId: "b",
+          status: "succeeded",
+        });
+        return [
+          {
+            name: "result",
+            contract: reduced.id,
+            canonical: true,
+            value: { joined: true },
+          },
+        ];
+      },
+    };
+
+    const execution = runDeclarativeWorkflow(
+      plan,
+      runtimeOptions({
+        fixture,
+        plan,
+        contracts,
+        agentExecutor,
+        reduceExecutor,
+        maxParallelNodes: 2,
+      }),
+    );
+    await Promise.race([
+      bothStarted,
+      new Promise<never>((_, reject) =>
+        setTimeout(
+          () => reject(new Error("parallel agents did not start")),
+          1_000,
+        ),
+      ),
+    ]);
+    expect(started).toEqual(["a", "b"]);
+    expect(joinedStarted).toBe(false);
+    releaseA();
+    releaseB();
+    const result = await execution;
+
+    expect(result.status).toBe("succeeded");
+    expect(result.serial).toBe(false);
+    expect(result.maxParallelNodes).toBe(2);
+    expect(result.executedNodeIds).toEqual(["a", "b", "joined"]);
+    expect(result.nodes.map(({ nodeId }) => nodeId)).toEqual([
+      "a",
+      "b",
+      "joined",
+    ]);
+    expect(joinedStarted).toBe(true);
+  });
+  test("rejects max parallel node counts outside one through eight", async () => {
+    for (const value of [0, 1.5, 9]) {
+      const fixture = runtimeFixture();
+      const contract = valueContract(`invalid-parallel-${value}@1`);
+      const plan = planFixture([
+        agentNode({ id: "agent", contract: contract.id }),
+      ]);
+      await expect(
+        runDeclarativeWorkflow(
+          plan,
+          runtimeOptions({
+            fixture,
+            plan,
+            contracts: { [contract.id]: cloneContract(contract) },
+            agentExecutor: simpleAgentExecutor({}),
+            maxParallelNodes: value,
+          }),
+        ),
+      ).rejects.toThrow("1 to 8");
+    }
+  });
   test("executes compiler-derived topological order across declaration permutations serially", async () => {
     const commentAgent = (
       id: string,
@@ -1984,6 +2123,143 @@ describe("declarative workflow runtime", () => {
     expect(result.unstartedNodeIds).toEqual(["second", "publish"]);
     expect(environmentCalls).toBe(1);
     expect(publishCalls).toBe(0);
+  });
+  test("parallel fail-fast aborts active siblings and leaves joins pending", async () => {
+    const fixture = runtimeFixture();
+    const firstContract = valueContract("parallel-fail-first@1");
+    const secondContract = valueContract("parallel-fail-second@1");
+    const joinedContract = valueContract("parallel-fail-joined@1");
+    const plan = planFixture([
+      agentNode({ id: "first", contract: firstContract.id }),
+      agentNode({ id: "second", contract: secondContract.id }),
+      reduceNode({
+        id: "joined",
+        contract: joinedContract.id,
+        handler: "parallel-fail-join@1",
+        dependencies: ["first", "second"],
+        bindings: {
+          first: { ref: "results.first.result", contract: firstContract.id },
+          second: { ref: "results.second.result", contract: secondContract.id },
+        },
+      }),
+    ]);
+    let releaseBoth!: () => void;
+    const bothStarted = new Promise<void>((resolve) => {
+      releaseBoth = resolve;
+    });
+    const started: string[] = [];
+    let siblingAborted = false;
+    let joinedCalls = 0;
+    const result = await runDeclarativeWorkflow(
+      plan,
+      runtimeOptions({
+        fixture,
+        plan,
+        contracts: {
+          [firstContract.id]: cloneContract(firstContract),
+          [secondContract.id]: cloneContract(secondContract),
+          [joinedContract.id]: cloneContract(joinedContract),
+        },
+        maxParallelNodes: 2,
+        agentExecutor: {
+          async execute(input) {
+            started.push(input.node.id);
+            if (started.length === 2) releaseBoth();
+            if (input.node.id === "first") {
+              await bothStarted;
+              throw new Error("first failed");
+            }
+            await new Promise<void>((resolve, reject) => {
+              const timer = setTimeout(
+                () => reject(new Error("sibling was not aborted")),
+                1_000,
+              );
+              input.signal.addEventListener(
+                "abort",
+                () => {
+                  clearTimeout(timer);
+                  siblingAborted = true;
+                  resolve();
+                },
+                { once: true },
+              );
+            });
+            throw new Error("sibling aborted");
+          },
+        },
+        reduceExecutor: {
+          async execute() {
+            joinedCalls += 1;
+            return [
+              {
+                name: "result",
+                contract: joinedContract.id,
+                canonical: true,
+                value: { joined: true },
+              },
+            ];
+          },
+        },
+      }),
+    );
+    expect(result.status).toBe("failed");
+    expect(result.failure?.code).toBe("NODE_EXECUTION_FAILED");
+    expect(started).toEqual(["first", "second"]);
+    expect(siblingAborted).toBe(true);
+    expect(result.nodes.map(({ status }) => status)).toEqual([
+      "failed",
+      "cancelled",
+      "pending",
+    ]);
+    expect(result.unstartedNodeIds).toEqual(["joined"]);
+    expect(joinedCalls).toBe(0);
+  });
+  test("external cancellation terminates all active parallel nodes", async () => {
+    const fixture = runtimeFixture();
+    const firstContract = valueContract("parallel-cancel-first@1");
+    const secondContract = valueContract("parallel-cancel-second@1");
+    const plan = planFixture([
+      agentNode({ id: "first", contract: firstContract.id }),
+      agentNode({ id: "second", contract: secondContract.id }),
+    ]);
+    const controller = new AbortController();
+    const started: string[] = [];
+    const result = await runDeclarativeWorkflow(
+      plan,
+      runtimeOptions({
+        fixture,
+        plan,
+        contracts: {
+          [firstContract.id]: cloneContract(firstContract),
+          [secondContract.id]: cloneContract(secondContract),
+        },
+        maxParallelNodes: 2,
+        signal: controller.signal,
+        agentExecutor: {
+          async execute(input) {
+            started.push(input.node.id);
+            if (started.length === 2) {
+              setTimeout(() => controller.abort(), 0);
+            }
+            await new Promise<void>((_resolve, reject) => {
+              input.signal.addEventListener(
+                "abort",
+                () => reject(new Error("cancelled")),
+                { once: true },
+              );
+            });
+            return { status: "success" };
+          },
+        },
+      }),
+    );
+    expect(result.status).toBe("cancelled");
+    expect(result.failure?.code).toBe("WORKFLOW_CANCELLED");
+    expect(started).toEqual(["first", "second"]);
+    expect(result.nodes.map(({ status }) => status)).toEqual([
+      "cancelled",
+      "cancelled",
+    ]);
   });
 
   test("maps remaining workflow deadline exhaustion to WORKFLOW_TIMEOUT", async () => {

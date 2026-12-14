@@ -211,6 +211,8 @@ export interface RunManagedAgentOptions {
   /** Final host revalidation immediately before the backend CLI is started. */
   readonly beforeModelRequest?: () => Promise<void>;
   readonly flow?: ManagedFlowOptions;
+  /** Host-only barrier signal invoked after shared managed runtime preparation completes. */
+  readonly onRuntimeReady?: () => void;
 }
 
 export type ManagedHostRuntime = "bun" | "npm" | "node";
@@ -1814,6 +1816,7 @@ function createManagedBackend(
   beforeModelRequest: (() => Promise<void>) | undefined,
   stageId: string | undefined,
   flow: ManagedFlowOptions | undefined,
+  onRuntimeReady: (() => void) | undefined,
 ): AgentBackend {
   return {
     id: pin.backend,
@@ -2234,6 +2237,7 @@ function createManagedBackend(
             : new Set(["managed-install", "linux-bubblewrap", "cli-stream"]),
       };
 
+      onRuntimeReady?.();
       return {
         descriptor,
         execute: async (emit) => {
@@ -2818,6 +2822,7 @@ export async function runManagedAgent(
     options.beforeModelRequest,
     options.stageId,
     options.flow,
+    options.onRuntimeReady,
   );
   const runner = createAgentRunner({ backend, platform: "linux" });
   try {

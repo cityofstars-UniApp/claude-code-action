@@ -1055,6 +1055,7 @@ function renderSummary(input: {
     `- Models: main=${input.manifest.models.main} subagent=${input.manifest.models.subagent ?? "none"}`,
     `- Trigger: ${input.manifest.trigger.kind}`,
     `- Snapshot: base=${input.manifest.snapshot.baseSha} head=${input.manifest.snapshot.headSha} diff=${input.manifest.snapshot.diffDigest}`,
+    `- Node concurrency: max=${input.run.maxParallelNodes} serial=${input.run.serial ? "yes" : "no"}`,
     `- Gateway requests: main=${gateways.main} subagent=${gateways.subagent}`,
     `- Delegation: spawns=${delegation.spawns} completions=${delegation.completions}`,
     `- Result MCP: finalize=${resultMcp.finalize} resume=${resultMcp.resume}`,
@@ -1522,6 +1523,8 @@ function workflowManifest(
     snapshot: input.manifest.snapshot,
     backend: input.run.route.backend,
     models: input.manifest.models,
+    maxParallelNodes: input.run.maxParallelNodes,
+    serial: input.run.serial,
     plannedNodeIds: input.plan.evaluationOrder,
     createdAt,
   });

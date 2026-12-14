@@ -66,6 +66,7 @@ function settings(): RepositorySettings {
     subagentModel: MODEL,
     timeoutSeconds: 7_200,
     diagnosticMode: "full",
+    maxParallelNodes: 1,
   });
 }
 

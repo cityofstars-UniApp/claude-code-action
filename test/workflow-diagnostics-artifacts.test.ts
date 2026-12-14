@@ -274,6 +274,7 @@ async function createRun(input: {
     planDigest: plan.digest,
     status: input.status ?? "failed",
     serial: true,
+    maxParallelNodes: 1,
     route: Object.freeze({ backend: "codex", model: "openai/gpt-test" }),
     startedAt: "2026-03-04T05:06:07.000Z",
     finishedAt: "2026-03-04T05:07:07.000Z",
@@ -554,6 +555,7 @@ describe("workflow diagnostics artifacts", () => {
     expect(summary).toContain("Plan digest: sha256:");
     expect(summary).toContain("Mode: summary");
     expect(summary).toContain("Gateway requests: main=1 subagent=0");
+    expect(summary).toContain("Node concurrency: max=1 serial=yes");
     expect(summary).toContain("Delegation: spawns=1 completions=1");
     expect(summary).toContain("Result MCP: finalize=1 resume=1");
     expect(summary).toContain("published key=sha256:");
