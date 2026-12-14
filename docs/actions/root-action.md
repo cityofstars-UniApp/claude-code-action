@@ -6,16 +6,18 @@ The root Action is the only public Agent Action in this repository. It runs a fi
 
 ## Inputs
 
-| Input group                                                                                     | Behavior                                                                                   |
-| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `flow_id`, `publication_concurrency_key`, `agent_backend`, `diagnostic_mode`, `timeout_seconds` | Select the declarative flow, publication lease, backend, diagnostics, and shared deadline. |
-| `codex_main_model`, `codex_subagent_model`, `codex_main_api_key`, `codex_subagent_api_key`      | Codex role model references and credentials.                                               |
-| `claude_main_model`, `claude_subagent_model`, `claude_main_api_key`, `claude_subagent_api_key`  | Claude role model references and credentials.                                              |
-| `model`, `codebuddy_api_key`, `codebuddy_internet_environment`                                  | Native CodeBuddy model, credential, and network environment.                               |
-| `trigger_phrase`, actor controls                                                                | Apply the leading comment trigger and owner-only repository checks.                        |
-| Legacy branch controls                                                                          | Compatibility-only pre-flow inputs; unused by declarative flows.                           |
+| Input group                                                                                                           | Behavior                                                                                                             |
+| --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `flow_id`, `publication_concurrency_key`, `agent_backend`, `diagnostic_mode`, `timeout_seconds`, `max_parallel_nodes` | Select the declarative flow, publication lease, backend, diagnostics, shared deadline, and bounded node concurrency. |
+| `codex_main_model`, `codex_subagent_model`, `codex_main_api_key`, `codex_subagent_api_key`                            | Codex role model references and credentials.                                                                         |
+| `claude_main_model`, `claude_subagent_model`, `claude_main_api_key`, `claude_subagent_api_key`                        | Claude role model references and credentials.                                                                        |
+| `model`, `codebuddy_api_key`, `codebuddy_internet_environment`                                                        | Native CodeBuddy model, credential, and network environment.                                                         |
+| `trigger_phrase`, actor controls                                                                                      | Apply the leading comment trigger and owner-only repository checks.                                                  |
+| Legacy branch controls                                                                                                | Compatibility-only pre-flow inputs; unused by declarative flows.                                                     |
 
 `flow_id` accepts only `comment` or `pr-review`. `agent_backend` defaults to `codex`. GitHub operations use the current job's `github.token`; no GitHub credential is an Action input.
+
+`max_parallel_nodes` accepts an integer from `1` to `8` and defaults to `1`. Workflows normally map it from repository variable `AGENT_MAX_PARALLEL_NODES`; `1` preserves serial execution.
 
 `publication_concurrency_key` is required for `pr-review` publication. The reviewed workflow must derive the same repository/PR/trigger key in both job-level `concurrency.group` and this Action input; the action does not introspect GitHub's concurrency configuration. A missing, invalid, or mismatched key fails closed before any GitHub review write.
 

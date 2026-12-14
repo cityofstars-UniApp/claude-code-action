@@ -1227,6 +1227,123 @@ describe("declarative workflow runtime", () => {
       ).rejects.toThrow("1 to 8");
     }
   });
+  test("honors the parallelism limit for three independent nodes", async () => {
+    const fixture = runtimeFixture();
+    const contracts = Array.from({ length: 3 }, (_, index) =>
+      valueContract(`limit-agent-${index}@1`),
+    );
+    const nodes = contracts.map((contract, index) =>
+      agentNode({ id: `agent-${index}`, contract: contract.id }),
+    );
+    const plan = planFixture(nodes);
+    const started: string[] = [];
+    let active = 0;
+    let maxActive = 0;
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let releaseSecond!: () => void;
+    const secondGate = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+    let resolveTwoStarted!: () => void;
+    const twoStarted = new Promise<void>((resolve) => {
+      resolveTwoStarted = resolve;
+    });
+    let resolveThirdStarted!: () => void;
+    const thirdStarted = new Promise<void>((resolve) => {
+      resolveThirdStarted = resolve;
+    });
+    const execution = runDeclarativeWorkflow(
+      plan,
+      runtimeOptions({
+        fixture,
+        plan,
+        contracts: Object.fromEntries(
+          contracts.map((contract) => [contract.id, cloneContract(contract)]),
+        ),
+        maxParallelNodes: 2,
+        agentExecutor: {
+          async execute(input) {
+            started.push(input.node.id);
+            if (started.length === 2) resolveTwoStarted();
+            if (input.node.id === "agent-2") resolveThirdStarted();
+            active += 1;
+            maxActive = Math.max(maxActive, active);
+            try {
+              if (input.node.id === "agent-0") await firstGate;
+              if (input.node.id === "agent-1") await secondGate;
+              await submit(input.lifecycle, `submit-${input.node.id}`, {
+                kind: "value",
+                value: { from: input.node.id },
+              });
+              return { status: "success" };
+            } finally {
+              active -= 1;
+            }
+          },
+        },
+      }),
+    );
+    await twoStarted;
+    expect(started).toEqual(["agent-0", "agent-1"]);
+    releaseFirst();
+    await Promise.race([
+      thirdStarted,
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("third node did not start")), 1_000),
+      ),
+    ]);
+    expect(started).toEqual(["agent-0", "agent-1", "agent-2"]);
+    expect(maxActive).toBe(2);
+    releaseSecond();
+    const result = await execution;
+    expect(result.status).toBe("succeeded");
+    expect(result.maxParallelNodes).toBe(2);
+  });
+  test("max=1 keeps independent ready nodes serial", async () => {
+    const fixture = runtimeFixture();
+    const firstContract = valueContract("serial-limit-first@1");
+    const secondContract = valueContract("serial-limit-second@1");
+    const plan = planFixture([
+      agentNode({ id: "first", contract: firstContract.id }),
+      agentNode({ id: "second", contract: secondContract.id }),
+    ]);
+    let active = 0;
+    let maxActive = 0;
+    const order: string[] = [];
+    const result = await runDeclarativeWorkflow(
+      plan,
+      runtimeOptions({
+        fixture,
+        plan,
+        contracts: {
+          [firstContract.id]: cloneContract(firstContract),
+          [secondContract.id]: cloneContract(secondContract),
+        },
+        maxParallelNodes: 1,
+        agentExecutor: {
+          async execute(input) {
+            order.push(input.node.id);
+            active += 1;
+            maxActive = Math.max(maxActive, active);
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            await submit(input.lifecycle, `submit-${input.node.id}`, {
+              kind: "value",
+              value: { from: input.node.id },
+            });
+            active -= 1;
+            return { status: "success" };
+          },
+        },
+      }),
+    );
+    expect(result.status).toBe("succeeded");
+    expect(result.serial).toBe(true);
+    expect(order).toEqual(["first", "second"]);
+    expect(maxActive).toBe(1);
+  });
   test("executes compiler-derived topological order across declaration permutations serially", async () => {
     const commentAgent = (
       id: string,
