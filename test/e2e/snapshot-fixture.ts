@@ -69,6 +69,8 @@ export async function prepareLocalSnapshot(input: {
     headSha: HEAD_SHA,
     expectedChangedFiles: files.length,
     mentionThreadCommentId: null,
+    title: "Local fixture review",
+    body: "Local fixture review body",
     prompt: "Review this local fixture pull request.",
     diff,
     diffBytes: Buffer.byteLength(diff, "utf8"),

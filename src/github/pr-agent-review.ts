@@ -24,7 +24,8 @@ export const MAX_PR_AGENT_REVIEW_PROMPT_CHARS = 60_000;
 export { MAX_PR_AGENT_REVIEW_FINDINGS };
 
 const MAX_REQUEST_CHARS = 8_000;
-const MAX_PR_BODY_CHARS = 8_000;
+export const MAX_PR_TITLE_CHARS = 2_000;
+export const MAX_PR_BODY_CHARS = 8_000;
 export const MAX_DIFF_CHARS = 42_000;
 const MAX_DIFF_FILES = 300;
 export const MAX_REPOSITORY_PR_FILES = 5_000;
@@ -74,6 +75,8 @@ export type PrAgentReviewSourceSnapshot = {
   readonly headSha: string;
   readonly expectedChangedFiles: number | null;
   readonly mentionThreadCommentId: number | null;
+  readonly title: string;
+  readonly body: string;
 };
 
 export type PrAgentReviewSnapshot = PrAgentReviewSourceSnapshot & {
@@ -463,7 +466,7 @@ function buildPrompt(input: {
   request: string;
   diff: string;
 }): string {
-  const title = boundedText(input.title, 2_000);
+  const title = boundedText(input.title, MAX_PR_TITLE_CHARS);
   const body = boundedText(input.body, MAX_PR_BODY_CHARS);
   const request = boundedText(input.request, MAX_REQUEST_CHARS);
   const prefix = `You are a read-only pull request review assistant.
@@ -518,7 +521,7 @@ function buildRepositoryPrompt(input: {
   body: string;
   request: string;
 }): string {
-  const title = boundedText(input.title, 2_000);
+  const title = boundedText(input.title, MAX_PR_TITLE_CHARS);
   const body = boundedText(input.body, MAX_PR_BODY_CHARS);
   const request = boundedText(input.request, MAX_REQUEST_CHARS);
   const prompt = `You are a read-only pull request review assistant.
@@ -717,6 +720,8 @@ function sourceSnapshot(
     headSha: pull.headSha,
     expectedChangedFiles: pull.changedFiles,
     mentionThreadCommentId: threadId,
+    title: boundedText(pull.title, MAX_PR_TITLE_CHARS),
+    body: boundedText(pull.body, MAX_PR_BODY_CHARS),
   };
 }
 

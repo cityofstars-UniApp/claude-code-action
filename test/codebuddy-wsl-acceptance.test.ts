@@ -209,6 +209,8 @@ async function prepareAcceptanceSnapshot(
     headSha: HEAD_SHA,
     expectedChangedFiles: 1,
     mentionThreadCommentId: null,
+    title: "CodeBuddy acceptance review",
+    body: "Acceptance review body",
     prompt:
       "Review this pull request. It adds a first-value helper; inspect the changed code carefully for boundary behavior.",
     diff,
