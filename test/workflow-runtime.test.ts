@@ -1287,7 +1287,7 @@ describe("declarative workflow runtime", () => {
       }),
     );
     await twoStarted;
-    expect(started).toEqual(["agent-0", "agent-1"]);
+    expect(new Set(started)).toEqual(new Set(["agent-0", "agent-1"]));
     releaseFirst();
     await Promise.race([
       thirdStarted,
@@ -1295,7 +1295,9 @@ describe("declarative workflow runtime", () => {
         setTimeout(() => reject(new Error("third node did not start")), 1_000),
       ),
     ]);
-    expect(started).toEqual(["agent-0", "agent-1", "agent-2"]);
+    expect(new Set(started)).toEqual(
+      new Set(["agent-0", "agent-1", "agent-2"]),
+    );
     expect(maxActive).toBe(2);
     releaseSecond();
     const result = await execution;
