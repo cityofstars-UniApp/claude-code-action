@@ -2086,18 +2086,20 @@ function createManagedBackend(
           },
         });
         try {
-          await Promise.all([
-            copyFile(WORKSPACE_TOOLS_SERVER_SOURCE, serverPath),
-            copyFile(WORKSPACE_TOOLS_LAUNCHER_SOURCE, launcherPath),
-            writeFile(bunfigPath, WORKSPACE_TOOLS_BUNFIG, {
-              flag: "w",
-              mode: 0o600,
-            }),
-            writeFile(tsconfigPath, WORKSPACE_TOOLS_TSCONFIG, {
-              flag: "w",
-              mode: 0o600,
-            }),
-          ]);
+          if (flow?.reuseRuntime !== true) {
+            await Promise.all([
+              copyFile(WORKSPACE_TOOLS_SERVER_SOURCE, serverPath),
+              copyFile(WORKSPACE_TOOLS_LAUNCHER_SOURCE, launcherPath),
+              writeFile(bunfigPath, WORKSPACE_TOOLS_BUNFIG, {
+                flag: "w",
+                mode: 0o600,
+              }),
+              writeFile(tsconfigPath, WORKSPACE_TOOLS_TSCONFIG, {
+                flag: "w",
+                mode: 0o600,
+              }),
+            ]);
+          }
         } catch (error) {
           diagnosticContext.session.host(
             `failure phase=${diagnosticContext.phase} error=${errorMessage(error)}`,
@@ -2150,19 +2152,21 @@ function createManagedBackend(
           "result-stdio-tsconfig.json",
         );
         try {
-          await Promise.all([
-            copyFile(WORKSPACE_TOOLS_LAUNCHER_SOURCE, launcherPath),
-            copyFile(RESULT_STDIO_MAIN_SOURCE, mainPath),
-            copyFile(RESULT_STDIO_BRIDGE_SOURCE, bridgePath),
-            writeFile(bunfigPath, WORKSPACE_TOOLS_BUNFIG, {
-              flag: "w",
-              mode: 0o600,
-            }),
-            writeFile(tsconfigPath, WORKSPACE_TOOLS_TSCONFIG, {
-              flag: "w",
-              mode: 0o600,
-            }),
-          ]);
+          if (flow?.reuseRuntime !== true) {
+            await Promise.all([
+              copyFile(WORKSPACE_TOOLS_LAUNCHER_SOURCE, launcherPath),
+              copyFile(RESULT_STDIO_MAIN_SOURCE, mainPath),
+              copyFile(RESULT_STDIO_BRIDGE_SOURCE, bridgePath),
+              writeFile(bunfigPath, WORKSPACE_TOOLS_BUNFIG, {
+                flag: "w",
+                mode: 0o600,
+              }),
+              writeFile(tsconfigPath, WORKSPACE_TOOLS_TSCONFIG, {
+                flag: "w",
+                mode: 0o600,
+              }),
+            ]);
+          }
         } catch (error) {
           diagnosticContext.session.host(
             `failure phase=${diagnosticContext.phase} error=${errorMessage(error)}`,

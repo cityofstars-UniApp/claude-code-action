@@ -146,6 +146,8 @@ async function createRun(input: {
   readonly ids: readonly string[];
   readonly status?: "succeeded" | "failed" | "cancelled";
   readonly failure?: WorkflowRunResult["failure"];
+  readonly maxParallelNodes?: number;
+  readonly serial?: boolean;
 }): Promise<Fixture> {
   const runRoot = join(input.root, "run");
   const diagnosticsRoot = join(input.root, "artifacts");
@@ -273,8 +275,8 @@ async function createRun(input: {
     workflowVersion: 2,
     planDigest: plan.digest,
     status: input.status ?? "failed",
-    serial: true,
-    maxParallelNodes: 1,
+    serial: input.serial ?? true,
+    maxParallelNodes: input.maxParallelNodes ?? 1,
     route: Object.freeze({ backend: "codex", model: "openai/gpt-test" }),
     startedAt: "2026-03-04T05:06:07.000Z",
     finishedAt: "2026-03-04T05:07:07.000Z",
@@ -552,6 +554,10 @@ describe("workflow diagnostics artifacts", () => {
       stages.nodes.find(({ nodeId }) => nodeId === "judge")?.currentAttempt,
     ).toBe(2);
     const summary = read["summary.md"]!;
+    expect(JSON.parse(read["workflow.json"]!)).toMatchObject({
+      maxParallelNodes: 1,
+      serial: true,
+    });
     expect(summary).toContain("Plan digest: sha256:");
     expect(summary).toContain("Mode: summary");
     expect(summary).toContain("Gateway requests: main=1 subagent=0");
@@ -569,6 +575,27 @@ describe("workflow diagnostics artifacts", () => {
     expect(summary).toContain("Phase: execution");
     expect(summary).toContain("Code: NODE_EXECUTION_FAILED");
     expect(summary).toContain("## Artifacts");
+  });
+  test("records non-serial concurrency in workflow.json and summary.md", async () => {
+    const root = mkdtempSync(join(tmpdir(), "workflow-diagnostics-parallel-"));
+    roots.push(root);
+    const fixture = await createRun({
+      root,
+      ids: IDS,
+      maxParallelNodes: 2,
+      serial: false,
+      failure: null,
+    });
+    const result = await writeWorkflowDiagnosticsArtifact(buildInput(fixture));
+    const workflow = JSON.parse(
+      readFileSync(join(result.diagnosticDir, "workflow.json"), "utf8"),
+    ) as Record<string, unknown>;
+    const summary = readFileSync(
+      join(result.diagnosticDir, "summary.md"),
+      "utf8",
+    );
+    expect(workflow).toMatchObject({ maxParallelNodes: 2, serial: false });
+    expect(summary).toContain("Node concurrency: max=2 serial=no");
   });
 
   test("full mode adds native JSONL while summary mode omits it", async () => {

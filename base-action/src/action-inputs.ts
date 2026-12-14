@@ -16,6 +16,7 @@ export const MANAGED_INPUT_NAMES: readonly string[] = Object.freeze([
   "codebuddy_internet_environment",
   "model",
   "timeout_seconds",
+  "max_parallel_nodes",
 ]);
 
 const NAMED_ENVIRONMENT_NAMES: readonly string[] = Object.freeze([

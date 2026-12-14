@@ -4,6 +4,7 @@ import {
   RepositorySettingsError,
   parseRepositorySettings,
 } from "../src/flows/settings";
+import { collectActionInputs } from "../base-action/src/action-inputs";
 
 describe("repository workflow settings", () => {
   test("defaults maximum node parallelism to one", () => {
@@ -26,5 +27,18 @@ describe("repository workflow settings", () => {
         parseRepositorySettings({ INPUT_MAX_PARALLEL_NODES: value }),
       ).toThrow(RepositorySettingsError);
     }
+  });
+
+  test("collects max_parallel_nodes from the root Action environment", () => {
+    expect(
+      parseRepositorySettings(
+        collectActionInputs({ INPUT_MAX_PARALLEL_NODES: "4" }),
+      ).maxParallelNodes,
+    ).toBe(4);
+    expect(() =>
+      parseRepositorySettings(
+        collectActionInputs({ INPUT_MAX_PARALLEL_NODES: "9" }),
+      ),
+    ).toThrow(RepositorySettingsError);
   });
 });

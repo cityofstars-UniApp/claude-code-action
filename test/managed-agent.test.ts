@@ -440,8 +440,18 @@ test("managed worker fixture", async () => {
     fixture.scenario === "codex warm reuse flow",
   );
   if (fixture.scenario === "codex warm reuse flow") {
-    const warmOutcome = await runManaged(true, false);
+    const stagedScriptRelative = [
+      ...new Bun.Glob("**/result-stdio-main.ts").scanSync({ cwd: fixture.root }),
+    ][0];
+    if (stagedScriptRelative === undefined) {
+      throw new Error("result MCP script was not staged");
+    }
+    const stagedScript = join(fixture.root, stagedScriptRelative);
+    const sentinel = "// warm reuse sentinel\\n";
+    writeFileSync(stagedScript, sentinel);
+    const warmOutcome = await runManaged(true, true);
     expect(warmOutcome.status).toBe("success");
+    expect(readFileSync(stagedScript, "utf8")).toBe(sentinel);
     writeFileSync(fixture.resultFile, JSON.stringify({ outcome: warmOutcome, isolatedCalls }));
     return;
   }

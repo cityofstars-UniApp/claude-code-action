@@ -225,7 +225,7 @@ nodes:
 原因：
 
 - YAML 数组显式保留声明顺序；
-- 首版串行拓扑调度使用声明顺序作为 ready-node tie-breaker；
+- 运行时把声明顺序作为 dependency-ready queue 的确定性 tie-breaker；
 - 不依赖 YAML map 的隐式键顺序。
 
 Compiler 必须保证：
@@ -761,19 +761,19 @@ interface NodeExecutionContextPlan {
 - symlink、`.git`、`.agent-ipc` mask 继续复用现有 sandbox 策略；
 - `worktree` scope 首版只保留 schema，不实现 writable Agent flow。
 
-## 12. 拓扑排序与串行执行计划
+## 12. 拓扑排序与有界并发执行计划
 
-首版不生成并发调度组，只生成一个确定性的执行顺序：
+Compiler 只生成固定 evaluation order，不生成任意并发图。Runtime 在该顺序上构造 ready queue：
 
 1. 计算所有节点的依赖集合；
 2. 检测环；
 3. 从 dependency-satisfied pending nodes 中求值 activation；
 4. activation true → ready；false → skipped；invalid/unavailable → failed；
-5. 在 ready nodes 中按 YAML 声明顺序选择第一个进入 running；
-6. 节点进入 terminal state 后继续选择下一个；
+5. 按 YAML 声明顺序启动 ready nodes，直到达到 `AGENT_MAX_PARALLEL_NODES`；
+6. 节点进入 terminal state 后重新计算 ready queue，并形成所有 dependencies 的确定性 join；
 7. 直到所有节点 processed 或 fail-fast 触发。
 
-Compiler 输出的是 `evaluationOrder` 候选顺序；运行时 activation 仍可能让节点 skipped。
+Compiler 输出的是 `evaluationOrder` 候选顺序；运行时 activation 仍可能让节点 skipped。并发上限来自仓库设置，不属于 Flow YAML，`1` 表示历史串行行为。
 
 ### 12.1 Node 状态
 

@@ -728,6 +728,61 @@ describe("production v2 workflow runtime", () => {
       { status: "success" },
     ]);
   });
+  test("rejects every waiter when initial runtime preparation fails", async () => {
+    const root = await tempRoot();
+    const runtimeRoot = join(root, "runtime");
+    await mkdir(runtimeRoot, { recursive: true, mode: 0o700 });
+    let failPreparation = true;
+    let releaseFailure!: () => void;
+    const failureGate = new Promise<void>((resolve) => {
+      releaseFailure = resolve;
+    });
+    const calls: Array<{ stageId: string | undefined; reuseRuntime: boolean }> =
+      [];
+    const runner = createRuntimeAwareManagedAgentRunner({
+      runtimeRoot,
+      runManaged: async (options) => {
+        calls.push({
+          stageId: options.stageId,
+          reuseRuntime: options.flow!.reuseRuntime,
+        });
+        if (!options.flow!.reuseRuntime && failPreparation) {
+          await failureGate;
+          throw new Error("runtime preparation failed");
+        }
+        options.onRuntimeReady?.();
+        return managedOutcome("success", options.backend);
+      },
+    });
+    const first = runner({
+      ...runManagedOptions(root, runtimeRoot),
+      stageId: "first",
+    });
+    await Promise.resolve();
+    const second = runner({
+      ...runManagedOptions(root, runtimeRoot),
+      stageId: "second",
+    });
+    await Promise.resolve();
+    releaseFailure();
+    const settled = await Promise.allSettled([first, second]);
+    expect(settled.map(({ status }) => status)).toEqual([
+      "rejected",
+      "rejected",
+    ]);
+
+    failPreparation = false;
+    await expect(
+      runner({
+        ...runManagedOptions(root, runtimeRoot),
+        stageId: "retry",
+      }),
+    ).resolves.toMatchObject({ status: "success" });
+    expect(calls).toEqual([
+      { stageId: "first", reuseRuntime: false },
+      { stageId: "retry", reuseRuntime: false },
+    ]);
+  });
   test("a router and dependent specialist share the production runtime install", async () => {
     const root = await tempRoot();
     const github = fakeGitHub();
