@@ -58,4 +58,4 @@ The managed CLI's per-attempt runtime files are temporary and are removed with a
 
 ## Hosted acceptance
 
-The final Issue #101 acceptance record covers the automatic opened-review path, explicit `@agent review-pr`, no-finding publication, hosted idempotency, stale-head zero-write behavior, diagnostics/redaction, and the real CodeBuddy WSL harness. See [Hosted acceptance: Issue #101 declarative workflows](../guides/hosted-acceptance-issue-101.md). Claude remains unit/integration-only for this acceptance slice.
+The final Issue #101 acceptance record covers the automatic opened-review path, explicit `@agent review-pr`, no-finding publication, hosted idempotency, stale-head zero-write behavior, diagnostics/redaction, CodeBuddy hosted explicit-review publication, and the real CodeBuddy WSL harness. See [Hosted acceptance: Issue #101 declarative workflows](../guides/hosted-acceptance-issue-101.md). Claude remains unit/integration-only for this acceptance slice.

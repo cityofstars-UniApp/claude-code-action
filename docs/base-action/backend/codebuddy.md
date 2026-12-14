@@ -47,3 +47,7 @@ CodeBuddy reaches MCP tools through its fixed `ToolSearch` and `DeferExecuteTool
 Workspace `Read` is a UTF-8 text-only subset with `file_path`, `offset`, `limit`, and `allow_large`. PDF, image, and notebook support is tracked by Issue #71.
 
 The workspace server is started through a host-owned launcher. The launcher itself inherits the backend process environment, but it starts a new MCP server process with a minimal replacement environment rather than forwarding that environment. The server therefore receives no GitHub or model credentials and still fails closed if a sensitive variable reaches it. If the pinned CLI cannot preserve this policy, current flow or legacy repository mode fails before the model request rather than falling back to the normal read/write tool set.
+
+## Verification
+
+A GitHub-hosted explicit `@agent review-pr` run [49155894125](https://github.com/cityofstars-UniApp/claude-code-action/actions/runs/49155894125) selected CodeBuddy, skipped the Codex and Claude steps, exercised the full v2 multi-Reviewer graph with `deepseek-v4.1-flash`, and published [review 6321992598](https://github.com/cityofstars-UniApp/claude-code-action/pull/129#pullrequestreview-6321992598) at head `0ebc24a5f3b9641149745ab3b673289b6eeaf4fa`. The artifact `agent-diagnostics-codebuddy-49155894125-1` records all selected stages as successful, publication status `published`, and no credential-pattern matches. The separate real-model WSL harness is recorded in [Hosted acceptance: Issue #101](../../guides/hosted-acceptance-issue-101.md).

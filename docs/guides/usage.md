@@ -1,6 +1,6 @@
 # Usage
 
-This fork runs managed Claude, Codex, and CodeBuddy on GitHub-hosted, egress-firewall runners. Start with the [configuration checklist](configuration.md#what-to-configure). Deterministic local and Linux checks cover the v2 declarative flows, scope and mount handling, Result MCP behavior, publication reconciliation, diagnostics, and generated documentation. Final Issue #101 Codex-hosted, CodeBuddy WSL, and Claude unit-only boundaries are recorded in [Hosted acceptance: Issue #101](hosted-acceptance-issue-101.md).
+This fork runs managed Claude, Codex, and CodeBuddy on GitHub-hosted, egress-firewall runners. Start with the [configuration checklist](configuration.md#what-to-configure). Deterministic local and Linux checks cover the v2 declarative flows, scope and mount handling, Result MCP behavior, publication reconciliation, diagnostics, and generated documentation. Final Issue #101 Codex- and CodeBuddy-hosted evidence, CodeBuddy WSL, and Claude unit-only boundaries are recorded in [Hosted acceptance: Issue #101](hosted-acceptance-issue-101.md).
 
 The repository trigger is `@agent`. `agent_backend` defaults to `codex`. The root Action, repository workflows, PR mentions, automatic reviews, and reusable tasks all use the managed runner; there is no direct-provider fallback.
 
