@@ -24,11 +24,11 @@ The read-only `fork-check` job runs on `ubuntu-latest` to resolve PR identity. A
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
-| Job          | Runner                  | Needs        | Declared permissions                                                                      | Condition / reusable call                                                                                                                                                                                            |
-| ------------ | ----------------------- | ------------ | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fork-check` | `ubuntu-latest`         | —            | `pull-requests`: `read`                                                                   | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event_name == 'issue_comment' && contains(github.event.comment.body, '@agent')`                                             |
-| `claude`     | `ubuntu-24.04-firewall` | `fork-check` | `contents`: `write`<br>`pull-requests`: `write`<br>`issues`: `write`<br>`actions`: `read` | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && needs.fork-check.outputs.run-claude == 'true' && github.event.pull_request == null && github.event.issue.pull_request == null`     |
-| `pr-mention` | `ubuntu-24.04-firewall` | `fork-check` | `contents`: `read`<br>`pull-requests`: `write`                                            | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && needs.fork-check.outputs.run-claude == 'true' && (github.event.pull_request != null \|\| github.event.issue.pull_request != null)` |
+| Job          | Runner                  | Needs        | Declared permissions                           | Condition / reusable call                                                                                                                                                                                            |
+| ------------ | ----------------------- | ------------ | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fork-check` | `ubuntu-latest`         | —            | `pull-requests`: `read`                        | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event_name == 'issue_comment' && contains(github.event.comment.body, '@agent')`                                             |
+| `claude`     | `ubuntu-24.04-firewall` | `fork-check` | `contents`: `read`<br>`issues`: `write`        | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && needs.fork-check.outputs.run-claude == 'true' && github.event.pull_request == null && github.event.issue.pull_request == null`     |
+| `pr-mention` | `ubuntu-24.04-firewall` | `fork-check` | `contents`: `read`<br>`pull-requests`: `write` | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && needs.fork-check.outputs.run-claude == 'true' && (github.event.pull_request != null \|\| github.event.issue.pull_request != null)` |
 
 **Action calls**
 
@@ -47,7 +47,7 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 <!-- END GENERATED: workflow-jobs -->
 
-The claude job handles ordinary Issue comments with `flow_id: comment`. The pr-mention job keeps ordinary PR comments on `flow_id: comment`; explicit `@agent review-pr` commands are handled by the separate `pr-review-multi` workflow. The Action answers the original Issue or PR conversation after the result MCP validates one reply. PR tasks recheck freshness before publication. No branch is pushed.
+The `claude` job handles ordinary Issue comments with `flow_id: comment` and has only `contents: read` plus `issues: write`. Checkout and the head-only read access use `contents: read`; the single validated Issue reply uses `issues: write`. The job has no repository or pull-request write permission and does not request Actions-data access. The pr-mention job keeps ordinary PR comments on `flow_id: comment`; explicit `@agent review-pr` commands are handled by the separate `pr-review-multi` workflow. The Action answers the original Issue or PR conversation after the result MCP validates one reply. PR tasks recheck freshness before publication. No branch is pushed.
 
 Ordinary PR `@agent` comments continue to use `comment`. Explicit `@agent review-pr` requests are skipped by this workflow and run through `pr-review-multi.yml`.
 
