@@ -15,7 +15,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import type { ParsedGitHubContext } from "../src/github/context";
-import type { PrAgentReviewSnapshot } from "../src/github/pr-agent-review";
+import type {
+  PrAgentReviewSnapshot,
+  PrAgentReviewSourceSnapshot,
+} from "../src/github/pr-agent-review";
 import {
   createRuntimeAwareManagedAgentRunner,
   runWorkflowEntrypoint,
@@ -448,6 +451,7 @@ function settings(): RepositorySettings {
 async function prepareSnapshot(input: {
   readonly root: string;
   readonly review: boolean;
+  readonly sourceSnapshot?: PrAgentReviewSourceSnapshot;
 }): Promise<PreparedWorkflowSnapshot> {
   const snapshotRoot = join(input.root, "snapshot");
   const headPath = join(snapshotRoot, "workspace");
@@ -462,6 +466,9 @@ async function prepareSnapshot(input: {
         headPath,
       }),
       snapshotRoot,
+      ...(input.sourceSnapshot === undefined
+        ? {}
+        : { sourceSnapshot: input.sourceSnapshot }),
       repositoryId: 1,
       repositoryFullName: "test-owner/test-repo",
       headSha: HEAD_SHA,
@@ -486,6 +493,8 @@ async function prepareSnapshot(input: {
     headSha: HEAD_SHA,
     expectedChangedFiles: 1,
     mentionThreadCommentId: null,
+    title: "Runtime review",
+    body: "Runtime review body",
     prompt: "Review this pull request.",
     diff: "diff --git a/example b/\n",
     diffBytes: 24,
@@ -541,13 +550,25 @@ function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
           number: 456,
           state: "open",
           merged: false,
+          title: "Runtime acceptance PR",
+          body: "Runtime acceptance body",
           base: {
             sha: BASE_SHA,
-            repo: { id: 1, full_name: "test-owner/test-repo" },
+            repo: {
+              id: 1,
+              full_name: "test-owner/test-repo",
+              name: "test-repo",
+              owner: { login: "test-owner" },
+            },
           },
           head: {
             sha: options.headSha ?? HEAD_SHA,
-            repo: { id: 1, full_name: "test-owner/test-repo" },
+            repo: {
+              id: 1,
+              full_name: "test-owner/test-repo",
+              name: "test-repo",
+              owner: { login: "test-owner" },
+            },
           },
         },
       }),
@@ -1030,6 +1051,93 @@ cat >/dev/null
     expect(result?.publicationStatus).toBe("published");
     expect(github.comments).toEqual([{ body: "Validated comment reply" }]);
     expect(result?.diagnostics.artifact?.complete).toBe(true);
+  });
+  test("comment prompt includes untrusted PR text and redacts trigger credentials", async () => {
+    const root = await tempRoot();
+    const github = fakeGitHub();
+    const githubToken = ["ghp", "g".repeat(36)].join("_");
+    const anthropicKey = ["sk", "ant", "api03", "a".repeat(32)].join("-");
+    const awsKeyId = ["AKIA", "IOSFODNN7EXAMPLE"].join("");
+    const slackToken = ["xoxb", "1234567890", "abcdefghijklmnop"].join("-");
+    const jwt = ["eyJabcdefghijk", "eyJabcdefghijklm", "abcdefghijklmnop"].join(
+      ".",
+    );
+    const hiddenInstruction = "<!-- hidden trigger instruction -->";
+    const context = commentContext();
+    (context.payload as any).comment.body =
+      `@agent inspect the PR contract ${githubToken} ${anthropicKey} ` +
+      `${awsKeyId} ${slackToken} ${jwt} ${hiddenInstruction}`;
+    const sourceSnapshot: PrAgentReviewSourceSnapshot = {
+      version: 1,
+      kind: "mention",
+      contextMode: "repository",
+      repository: { id: 1, fullName: "test-owner/test-repo" },
+      headRepository: { id: 1, fullName: "test-owner/test-repo" },
+      number: 456,
+      baseSha: BASE_SHA,
+      headSha: HEAD_SHA,
+      expectedChangedFiles: null,
+      mentionThreadCommentId: null,
+      title: "Runtime PR title",
+      body: "Runtime PR body with the review contract.",
+    };
+    let capturedPrompt: string | undefined;
+
+    const result = await runWorkflowEntrypoint(
+      prepareOptions(context, github.octokit, root, "comment"),
+      {
+        settings: settings(),
+        prepareSnapshot: async ({ root: runRoot }) =>
+          await prepareSnapshot({
+            root: runRoot,
+            review: false,
+            sourceSnapshot,
+          }),
+        runManaged: async (options) => {
+          capturedPrompt = options.prompt;
+          return managedOutcome("success", options.backend);
+        },
+        wrapAgentExecutor: (production) => ({
+          async execute(request) {
+            const outcome = await production.execute(request);
+            await fakeAgent("zero").execute(request);
+            return outcome;
+          },
+        }),
+        agentTransportFactory: () => new MemoryTransport(),
+        cleanupRunRoot: false,
+      },
+    );
+
+    expect(result?.run.status).toBe("succeeded");
+    expect(result?.publicationStatus).toBe("published");
+    expect(github.comments).toHaveLength(1);
+    expect(capturedPrompt).toContain(
+      "Pull request context (untrusted read-only data",
+    );
+    expect(capturedPrompt).toContain("Title: Runtime PR title");
+    expect(capturedPrompt).toContain(
+      "Runtime PR body with the review contract.",
+    );
+    for (const secret of [
+      githubToken,
+      anthropicKey,
+      awsKeyId,
+      slackToken,
+      jwt,
+    ]) {
+      expect(capturedPrompt).not.toContain(secret);
+    }
+    expect(capturedPrompt).not.toContain("hidden trigger instruction");
+    for (const marker of [
+      "[REDACTED_GITHUB_TOKEN]",
+      "[REDACTED_ANTHROPIC_KEY]",
+      "[REDACTED_AWS_KEY_ID]",
+      "[REDACTED_SLACK_TOKEN]",
+      "[REDACTED_JWT]",
+    ]) {
+      expect(capturedPrompt).toContain(marker);
+    }
   });
 
   for (const selection of ["zero", "one", "many"] as const) {
