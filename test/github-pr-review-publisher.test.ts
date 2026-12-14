@@ -539,6 +539,46 @@ describe("GitHub PR review publisher", () => {
     expect(client.createCalls).toBe(1);
   });
 
+  test("reuses an existing CI-success review from another workflow run", async () => {
+    const client = new FakeGitHubClient();
+    const trigger = Object.freeze({
+      kind: "opened" as const,
+      identity: "opened-event",
+      stableAcrossRuns: true,
+    });
+    const first = await publisher(client, {
+      target: target({ trigger, workflowRunId: "workflow-run-1" }),
+    }).publish(publishInput());
+    const second = await publisher(client, {
+      target: target({ trigger, workflowRunId: "workflow-run-2" }),
+    }).publish(publishInput());
+
+    expect(first.status).toBe("published");
+    expect(second.status).toBe("existing");
+    expect(second.reviewId).toBe(first.reviewId);
+    expect(second.createAttempts).toBe(0);
+    expect(second.errorCode).toBeNull();
+    expect(client.createCalls).toBe(1);
+  });
+
+  test("keeps run identity strict for non-CI-success triggers", async () => {
+    const client = new FakeGitHubClient();
+    const trigger = Object.freeze({
+      kind: "opened" as const,
+      identity: "opened-event",
+    });
+    const first = await publisher(client, {
+      target: target({ trigger, workflowRunId: "workflow-run-1" }),
+    }).publish(publishInput());
+    const second = await publisher(client, {
+      target: target({ trigger, workflowRunId: "workflow-run-2" }),
+    }).publish(publishInput());
+
+    expect(first.status).toBe("published");
+    expect(second.status).toBe("published");
+    expect(second.reviewId).not.toBe(first.reviewId);
+    expect(client.createCalls).toBe(2);
+  });
   test("ignores forged markers with wrong trigger, run, attempt, workflow, or head", async () => {
     const value = report();
     const identity = publicationIdentity(value);

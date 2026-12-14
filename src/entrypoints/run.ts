@@ -344,9 +344,12 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
 
     githubToken ??= (dependencies.setupToken ?? setupGitHubToken)();
     octokit ??= (dependencies.createOctokit ?? createOctokit)(githubToken);
+    // workflow_run review resolves a pull_request context for routing, but the
+    // write-permission guard must inspect the original workflow_run payload so
+    // the upstream run actor is checked as well.
     const hasWritePermissions = await (
       dependencies.checkWritePermissions ?? checkWritePermissions
-    )(octokit.rest, context);
+    )(octokit.rest, parsedContext);
     if (!hasWritePermissions) {
       throw new Error(
         "Actor does not have write permissions to the repository",

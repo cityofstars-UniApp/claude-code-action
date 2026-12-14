@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Octokit } from "@octokit/rest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -195,50 +195,86 @@ describe("managed v2 entrypoint", () => {
     expect(workflowCalls).toBe(0);
   });
 
-  test("skips a workflow_run when CI review resolution is not eligible", async () => {
+  test("skips a workflow_run after CI review resolution and records the skip summary", async () => {
     let workflowCalls = 0;
+    let resolverCalls = 0;
     const octokit = {
       rest: {} as Octokit,
     } as import("../src/github/api/client").Octokits;
-    await run({
-      inputs: {
-        RUNNER_TEMP: tempRoot(),
-        INPUT_AGENT_BACKEND: "codex",
-        INPUT_FLOW_ID: "pr-review",
-      },
-      context: {
-        eventName: "workflow_run",
-        payload: {
-          action: "completed",
-          workflow_run: { id: 9001 },
-          repository: { full_name: "test-owner/test-repo" },
+    const testedHead = "a".repeat(40);
+    const currentHead = "c".repeat(40);
+    const summaryFile = join(tempRoot(), "summary.md");
+    writeFileSync(summaryFile, "");
+    const previousSummary = process.env.GITHUB_STEP_SUMMARY;
+    process.env.GITHUB_STEP_SUMMARY = summaryFile;
+    try {
+      await run({
+        inputs: {
+          RUNNER_TEMP: tempRoot(),
+          INPUT_AGENT_BACKEND: "codex",
+          INPUT_FLOW_ID: "pr-review",
         },
-        repo: { owner: "test-owner", repo: "test-repo" },
-        actor: "test-actor",
-      },
-      registerCancellation: () => () => undefined,
-      setupToken: () => "fixture-token",
-      createOctokit: () => octokit,
-      resolveWorkflowRunReview: async () => ({
-        status: "skipped" as const,
-        reason: "upstream-ci-not-successful" as const,
-        workflowRunId: "9001",
-        workflowRunAttempt: 1,
-        conclusion: "failure",
-        testedHeadSha: "a".repeat(40),
-        currentHeadSha: "a".repeat(40),
-        pullRequestNumber: 456,
-      }),
-      runWorkflow: (async () => {
-        workflowCalls += 1;
-        return null;
-      }) as typeof import("../src/flows/workflow-production-runtime").runWorkflowEntrypoint,
-    });
-    expect(workflowCalls).toBe(0);
+        context: {
+          eventName: "workflow_run",
+          payload: {
+            action: "completed",
+            workflow_run: {
+              id: 9001,
+              run_attempt: 1,
+              name: "CI All",
+              path: ".github/workflows/ci-all.yml",
+              event: "pull_request",
+              status: "completed",
+              conclusion: "success",
+              head_sha: testedHead,
+              head_repository: { full_name: "test-owner/test-repo" },
+              repository: { full_name: "test-owner/test-repo" },
+              pull_requests: [{ number: 456 }],
+            },
+            repository: { full_name: "test-owner/test-repo" },
+          },
+          repo: { owner: "test-owner", repo: "test-repo" },
+          actor: "test-actor",
+        },
+        registerCancellation: () => () => undefined,
+        setupToken: () => "fixture-token",
+        createOctokit: () => octokit,
+        resolveWorkflowRunReview: async (input) => {
+          resolverCalls += 1;
+          expect(input.context.eventName).toBe("workflow_run");
+          return {
+            status: "skipped" as const,
+            reason: "stale-head" as const,
+            workflowRunId: "9001",
+            workflowRunAttempt: 1,
+            conclusion: "success",
+            testedHeadSha: testedHead,
+            currentHeadSha: currentHead,
+            pullRequestNumber: 456,
+          };
+        },
+        checkWritePermissions: async () => true,
+        runWorkflow: (async () => {
+          workflowCalls += 1;
+          return null;
+        }) as typeof import("../src/flows/workflow-production-runtime").runWorkflowEntrypoint,
+      });
+
+      expect(resolverCalls).toBe(1);
+      expect(workflowCalls).toBe(0);
+      const summary = readFileSync(summaryFile, "utf8");
+      expect(summary).toContain("stale-head");
+      expect(summary).toContain(testedHead);
+      expect(summary).toContain(currentHead);
+    } finally {
+      if (previousSummary === undefined) delete process.env.GITHUB_STEP_SUMMARY;
+      else process.env.GITHUB_STEP_SUMMARY = previousSummary;
+    }
   });
 
   test("passes a workflow_run CI-success invocation to the v2 workflow runner", async () => {
     let workflowCalls = 0;
+    let permissionContext: GitHubContext | undefined;
     const octokit = {
       rest: {} as Octokit,
     } as import("../src/github/api/client").Octokits;
@@ -294,6 +330,7 @@ describe("managed v2 entrypoint", () => {
             head_repository: { full_name: "test-owner/test-repo" },
             repository: { full_name: "test-owner/test-repo" },
             pull_requests: [{ number: 456 }],
+            actor: { login: "workflow-triggerer" },
           },
           repository: { full_name: "test-owner/test-repo" },
         },
@@ -307,7 +344,10 @@ describe("managed v2 entrypoint", () => {
         status: "ready" as const,
         context: resolved,
       }),
-      checkWritePermissions: async () => true,
+      checkWritePermissions: async (_octokit, context) => {
+        permissionContext = context;
+        return true;
+      },
       checkBotActor: async () => true,
       checkHumanActor: async () => undefined,
       isCommentOnRefusedForkPr: async () => false,
@@ -317,6 +357,10 @@ describe("managed v2 entrypoint", () => {
       }) as typeof import("../src/flows/workflow-production-runtime").runWorkflowEntrypoint,
     });
     expect(workflowCalls).toBe(1);
+    expect(permissionContext?.eventName).toBe("workflow_run");
+    expect(permissionContext?.payload).toMatchObject({
+      workflow_run: { actor: { login: "workflow-triggerer" } },
+    });
   });
 
   test("passes a routed invocation to the v2 workflow runner", async () => {

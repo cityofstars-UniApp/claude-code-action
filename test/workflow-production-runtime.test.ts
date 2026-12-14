@@ -1483,6 +1483,43 @@ cat >/dev/null
     }
   });
 
+  test("deduplicates a rerun of CI All for the same PR head across workflow runs", async () => {
+    const root = await tempRoot();
+    const github = fakeGitHub();
+    const sharedLock = {
+      acquire: async () => ({ release: async () => undefined }),
+    };
+    const dependencies = {
+      settings: settings(),
+      prepareSnapshot: async ({ root: runRoot }: { readonly root: string }) =>
+        await prepareSnapshot({ root: runRoot, review: true }),
+      agentExecutor: fakeAgent("one"),
+      agentTransportFactory: () => new MemoryTransport(),
+      prReviewLock: sharedLock,
+    };
+    const first = await runWorkflowEntrypoint(
+      prepareOptions(
+        { ...ciSuccessReviewContext(), runId: "workflow-run-1" },
+        github.octokit,
+        root,
+        "pr-review",
+      ),
+      dependencies,
+    );
+    const second = await runWorkflowEntrypoint(
+      prepareOptions(
+        { ...ciSuccessReviewContext(), runId: "workflow-run-2" },
+        github.octokit,
+        root,
+        "pr-review",
+      ),
+      dependencies,
+    );
+
+    expect(first?.run.status).toBe("succeeded");
+    expect(second?.run.status).toBe("succeeded");
+    expect(github.reviews).toHaveLength(1);
+  });
   test("fails closed without a supported host concurrency mode", async () => {
     const root = await tempRoot();
     const github = fakeGitHub();
