@@ -1,5 +1,12 @@
-import { isIssueCommentEvent, isPullRequestEvent } from "../github/context";
-import type { ParsedGitHubContext } from "../github/context";
+import {
+  isIssueCommentEvent,
+  isPullRequestCiSuccessContext,
+  isPullRequestEvent,
+} from "../github/context";
+import type {
+  ParsedGitHubContext,
+  PullRequestCiSuccessEvent,
+} from "../github/context";
 
 export const AGENT_TRIGGER_PHRASE = "@agent" as const;
 export const REVIEW_PR_COMMAND = "review-pr" as const;
@@ -12,7 +19,8 @@ const REVIEW_PR = /^review-pr(?=\s|$)/;
 export type WorkflowTriggerKind =
   | "issue-comment"
   | "pull-request-comment"
-  | "pull-request-opened";
+  | "pull-request-opened"
+  | "pull-request-ci-success";
 export type WorkflowTriggerCommand = "comment" | "review-pr";
 export type WorkflowTriggerTargetKind = "issue" | "pull-request";
 
@@ -29,6 +37,7 @@ export interface WorkflowTriggerContext {
   readonly repositoryFullName: string;
   readonly target: WorkflowTriggerTarget;
   readonly prompt: string;
+  readonly ci?: PullRequestCiSuccessEvent["ci"];
 }
 
 function commentCommand(
@@ -61,6 +70,22 @@ export function deriveWorkflowTrigger(
   context: ParsedGitHubContext,
 ): WorkflowTriggerContext | null {
   const sourceEventName = context.sourceEventName ?? context.eventName;
+  if (isPullRequestCiSuccessContext(context)) {
+    return Object.freeze({
+      version: 1,
+      kind: "pull-request-ci-success",
+      command: "review-pr",
+      identity: `pull-request-opened:${context.payload.pull_request.id}`,
+      repositoryFullName: context.repository.full_name,
+      target: Object.freeze({
+        kind: "pull-request",
+        number: context.entityNumber,
+      }),
+      prompt: PULL_REQUEST_OPENED_PROMPT,
+      ci: context.payload.ci,
+    });
+  }
+
   if (sourceEventName === "pull_request" && isPullRequestEvent(context)) {
     if (context.eventAction !== "opened") return null;
     return Object.freeze({

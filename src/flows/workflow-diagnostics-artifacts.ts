@@ -110,8 +110,17 @@ export interface WorkflowDiagnosticsManifestContext {
       | "issue-comment"
       | "pull-request-comment"
       | "pull-request-opened"
+      | "pull-request-ci-success"
       | "reusable";
     readonly identity: string;
+    readonly ci?: {
+      readonly workflowRunId: number;
+      readonly workflowRunAttempt: number;
+      readonly workflowName: string;
+      readonly workflowPath: string;
+      readonly conclusion: "success";
+      readonly testedHeadSha: string;
+    };
   };
   readonly repository: {
     readonly id: number;
@@ -1054,6 +1063,11 @@ function renderSummary(input: {
     `- Model route: ${input.manifest.route}`,
     `- Models: main=${input.manifest.models.main} subagent=${input.manifest.models.subagent ?? "none"}`,
     `- Trigger: ${input.manifest.trigger.kind}`,
+    ...(input.manifest.trigger.ci === undefined
+      ? []
+      : [
+          `- CI completion: run=${input.manifest.trigger.ci.workflowRunId} attempt=${input.manifest.trigger.ci.workflowRunAttempt} conclusion=${input.manifest.trigger.ci.conclusion} tested_head=${input.manifest.trigger.ci.testedHeadSha}`,
+        ]),
     `- Snapshot: base=${input.manifest.snapshot.baseSha} head=${input.manifest.snapshot.headSha} diff=${input.manifest.snapshot.diffDigest}`,
     `- Node concurrency: max=${input.run.maxParallelNodes} serial=${input.run.serial ? "yes" : "no"}`,
     `- Gateway requests: main=${gateways.main} subagent=${gateways.subagent}`,

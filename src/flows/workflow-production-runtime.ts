@@ -350,7 +350,11 @@ function publicationTrigger(
   routed: RoutedWorkflowTrigger,
 ): GitHubPrReviewTrigger {
   return Object.freeze({
-    kind: routed.trigger.kind === "pull-request-opened" ? "opened" : "comment",
+    kind:
+      routed.trigger.kind === "pull-request-opened" ||
+      routed.trigger.kind === "pull-request-ci-success"
+        ? "opened"
+        : "comment",
     identity: routed.trigger.identity,
   });
 }
@@ -1074,6 +1078,9 @@ function manifestContext(input: {
     trigger: Object.freeze({
       kind: input.routed.trigger.kind,
       identity: input.routed.trigger.identity,
+      ...(input.routed.trigger.ci === undefined
+        ? {}
+        : { ci: input.routed.trigger.ci }),
     }),
     repository: Object.freeze({
       id: input.snapshot.repositoryId,

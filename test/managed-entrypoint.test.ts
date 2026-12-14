@@ -195,6 +195,130 @@ describe("managed v2 entrypoint", () => {
     expect(workflowCalls).toBe(0);
   });
 
+  test("skips a workflow_run when CI review resolution is not eligible", async () => {
+    let workflowCalls = 0;
+    const octokit = {
+      rest: {} as Octokit,
+    } as import("../src/github/api/client").Octokits;
+    await run({
+      inputs: {
+        RUNNER_TEMP: tempRoot(),
+        INPUT_AGENT_BACKEND: "codex",
+        INPUT_FLOW_ID: "pr-review",
+      },
+      context: {
+        eventName: "workflow_run",
+        payload: {
+          action: "completed",
+          workflow_run: { id: 9001 },
+          repository: { full_name: "test-owner/test-repo" },
+        },
+        repo: { owner: "test-owner", repo: "test-repo" },
+        actor: "test-actor",
+      },
+      registerCancellation: () => () => undefined,
+      setupToken: () => "fixture-token",
+      createOctokit: () => octokit,
+      resolveWorkflowRunReview: async () => ({
+        status: "skipped" as const,
+        reason: "upstream-ci-not-successful" as const,
+        workflowRunId: "9001",
+        workflowRunAttempt: 1,
+        conclusion: "failure",
+        testedHeadSha: "a".repeat(40),
+        currentHeadSha: "a".repeat(40),
+        pullRequestNumber: 456,
+      }),
+      runWorkflow: (async () => {
+        workflowCalls += 1;
+        return null;
+      }) as typeof import("../src/flows/workflow-production-runtime").runWorkflowEntrypoint,
+    });
+    expect(workflowCalls).toBe(0);
+  });
+
+  test("passes a workflow_run CI-success invocation to the v2 workflow runner", async () => {
+    let workflowCalls = 0;
+    const octokit = {
+      rest: {} as Octokit,
+    } as import("../src/github/api/client").Octokits;
+    const resolved = structuredClone(mockPullRequestOpenedContext);
+    const openedPayload = resolved.payload as {
+      readonly pull_request: { readonly id: number; readonly number: number };
+      readonly repository: unknown;
+    };
+    resolved.sourceEventName = "workflow_run";
+    resolved.eventAction = "completed";
+    resolved.payload = {
+      action: "completed",
+      pull_request: {
+        ...openedPayload.pull_request,
+        id: 98765,
+        head: {
+          sha: "a".repeat(40),
+          repo: { id: 1, full_name: "test-owner/test-repo" },
+        },
+        base: {
+          sha: "b".repeat(40),
+          repo: { id: 1, full_name: "test-owner/test-repo" },
+        },
+      },
+      repository: openedPayload.repository,
+      ci: {
+        workflowRunId: 9001,
+        workflowRunAttempt: 1,
+        workflowName: "CI All",
+        workflowPath: ".github/workflows/ci-all.yml",
+        conclusion: "success",
+        testedHeadSha: "a".repeat(40),
+      },
+    } as unknown as typeof resolved.payload;
+    await run({
+      inputs: {
+        RUNNER_TEMP: tempRoot(),
+        INPUT_AGENT_BACKEND: "codex",
+        INPUT_FLOW_ID: "pr-review",
+      },
+      context: {
+        eventName: "workflow_run",
+        payload: {
+          action: "completed",
+          workflow_run: {
+            id: 9001,
+            run_attempt: 1,
+            name: "CI All",
+            path: ".github/workflows/ci-all.yml",
+            event: "pull_request",
+            conclusion: "success",
+            head_sha: "a".repeat(40),
+            head_repository: { full_name: "test-owner/test-repo" },
+            repository: { full_name: "test-owner/test-repo" },
+            pull_requests: [{ number: 456 }],
+          },
+          repository: { full_name: "test-owner/test-repo" },
+        },
+        repo: { owner: "test-owner", repo: "test-repo" },
+        actor: "test-actor",
+      },
+      registerCancellation: () => () => undefined,
+      setupToken: () => "fixture-token",
+      createOctokit: () => octokit,
+      resolveWorkflowRunReview: async () => ({
+        status: "ready" as const,
+        context: resolved,
+      }),
+      checkWritePermissions: async () => true,
+      checkBotActor: async () => true,
+      checkHumanActor: async () => undefined,
+      isCommentOnRefusedForkPr: async () => false,
+      runWorkflow: (async () => {
+        workflowCalls += 1;
+        return null;
+      }) as typeof import("../src/flows/workflow-production-runtime").runWorkflowEntrypoint,
+    });
+    expect(workflowCalls).toBe(1);
+  });
+
   test("passes a routed invocation to the v2 workflow runner", async () => {
     let workflowCalls = 0;
     const octokit = {
