@@ -441,6 +441,7 @@ function settings(): RepositorySettings {
     subagentModel: "test-model",
     timeoutSeconds: 7_200,
     diagnosticMode: "summary",
+    maxParallelNodes: 1,
   });
 }
 
@@ -653,6 +654,7 @@ describe("production v2 workflow runtime", () => {
       expect(await pathExists(join(runtimeRoot, "partial-install"))).toBe(
         false,
       );
+      options.onRuntimeReady?.();
       return managedOutcome("success");
     };
     const runner = createRuntimeAwareManagedAgentRunner({
@@ -673,6 +675,59 @@ describe("production v2 workflow runtime", () => {
     ]);
   });
 
+  test("releases concurrent agents after runtime preparation completes", async () => {
+    const root = await tempRoot();
+    const runtimeRoot = join(root, "runtime");
+    await mkdir(runtimeRoot, { recursive: true, mode: 0o700 });
+    let releaseInitial!: () => void;
+    const initialRelease = new Promise<void>((resolve) => {
+      releaseInitial = resolve;
+    });
+    let initialPrepared!: () => void;
+    const prepared = new Promise<void>((resolve) => {
+      initialPrepared = resolve;
+    });
+    const calls: Array<{ stageId: string | undefined; reuseRuntime: boolean }> =
+      [];
+    const runner = createRuntimeAwareManagedAgentRunner({
+      runtimeRoot,
+      runManaged: async (options) => {
+        calls.push({
+          stageId: options.stageId,
+          reuseRuntime: options.flow!.reuseRuntime,
+        });
+        if (!options.flow!.reuseRuntime) {
+          options.onRuntimeReady?.();
+          initialPrepared();
+          await initialRelease;
+        }
+        return managedOutcome("success", options.backend);
+      },
+    });
+    const firstOptions = {
+      ...runManagedOptions(root, runtimeRoot),
+      stageId: "first",
+    };
+    const secondOptions = {
+      ...runManagedOptions(root, runtimeRoot),
+      stageId: "second",
+    };
+
+    const first = runner(firstOptions);
+    await prepared;
+    const second = runner(secondOptions);
+    await Promise.resolve();
+    expect(calls).toEqual([
+      { stageId: "first", reuseRuntime: false },
+      { stageId: "second", reuseRuntime: true },
+    ]);
+
+    releaseInitial();
+    await expect(Promise.all([first, second])).resolves.toMatchObject([
+      { status: "success" },
+      { status: "success" },
+    ]);
+  });
   test("a router and dependent specialist share the production runtime install", async () => {
     const root = await tempRoot();
     const github = fakeGitHub();
@@ -689,6 +744,7 @@ describe("production v2 workflow runtime", () => {
             stageId: options.stageId,
             reuseRuntime: options.flow!.reuseRuntime,
           });
+          options.onRuntimeReady?.();
           return managedOutcome("success", options.backend);
         },
         wrapAgentExecutor: (production) => ({

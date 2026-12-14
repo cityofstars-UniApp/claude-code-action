@@ -45,6 +45,11 @@ on:
         required: false
         type: string
         default: ""
+      max_parallel_nodes:
+        description: "Maximum simultaneously running workflow nodes, from 1 to 8."
+        required: false
+        type: string
+        default: "1"
       claude_main_model:
         description: "Provider/model reference for the Claude main agent, for example allin-ai/model-id."
         required: false
@@ -396,6 +401,7 @@ jobs:
           claude_main_api_key: ${{ secrets.claude_main_api_key }}
           claude_subagent_api_key: ${{ secrets.claude_subagent_api_key }}
           timeout_seconds: ${{ inputs.timeout_seconds }}
+          max_parallel_nodes: ${{ inputs.max_parallel_nodes }}
 
       - name: Run the Codex backend
         id: codex
@@ -411,6 +417,7 @@ jobs:
           codex_main_api_key: ${{ secrets.codex_main_api_key }}
           codex_subagent_api_key: ${{ secrets.codex_subagent_api_key }}
           timeout_seconds: ${{ inputs.timeout_seconds }}
+          max_parallel_nodes: ${{ inputs.max_parallel_nodes }}
 
       - name: Run the CodeBuddy backend
         id: codebuddy
@@ -424,6 +431,7 @@ jobs:
           codebuddy_api_key: ${{ secrets.codebuddy_api_key }}
           codebuddy_internet_environment: ${{ steps.select.outputs.codebuddy_internet_environment }}
           timeout_seconds: ${{ inputs.timeout_seconds }}
+          max_parallel_nodes: ${{ inputs.max_parallel_nodes }}
           model: ${{ steps.select.outputs.model }}
 
       - name: Upload agent diagnostics

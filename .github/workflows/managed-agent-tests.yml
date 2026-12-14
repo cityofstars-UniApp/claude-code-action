@@ -44,6 +44,8 @@ jobs:
           bun run e2e:local --flow pr-review --case invalid-result --keep
           bun run e2e:local --flow pr-review --case resume --keep
           bun run e2e:local --flow pr-review --case stale-head --keep
+          bun run e2e:local --flow pr-review --case one-finding --max-parallel-nodes 2 --keep
+          bun run e2e:local --flow pr-review --case one-finding --max-parallel-nodes 3 --keep
       - name: Upload local E2E artifacts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

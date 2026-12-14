@@ -39,13 +39,14 @@ The tables and examples below are generated from the runtime Zod schemas, field 
 
 <!-- BEGIN GENERATED: flow-repository-settings -->
 
-| Field            | Type             | Required | Allowed values                         | Action inputs                                                                   | Default   | Description                                                                        |
-| ---------------- | ---------------- | -------- | -------------------------------------- | ------------------------------------------------------------------------------- | --------- | ---------------------------------------------------------------------------------- |
-| `backend`        | enum             | Yes      | `codex`, `claude`, `codebuddy`, `fake` | `agent_backend`                                                                 | `codex`   | CLI backend selected for the task.                                                 |
-| `mainModel`      | string \| null   | Yes      | —                                      | `codex_main_model`, `claude_main_model`, `model (codebuddy)`                    | `empty`   | Main model selection. Codex and Claude require a catalog provider/model reference. |
-| `subagentModel`  | string \| null   | Yes      | —                                      | `codex_subagent_model`, `claude_subagent_model`, `model (codebuddy, inherited)` | `empty`   | Subagent model selection. CodeBuddy requires this to equal mainModel.              |
-| `timeoutSeconds` | positive integer | Yes      | —                                      | `timeout_seconds`                                                               | `1800`    | Whole-run deadline, including a potential resume turn.                             |
-| `diagnosticMode` | enum             | Yes      | `summary`, `full`                      | `diagnostic_mode`                                                               | `summary` | Managed diagnostic capture level.                                                  |
+| Field              | Type             | Required | Allowed values                         | Action inputs                                                                   | Default   | Description                                                                        |
+| ------------------ | ---------------- | -------- | -------------------------------------- | ------------------------------------------------------------------------------- | --------- | ---------------------------------------------------------------------------------- |
+| `backend`          | enum             | Yes      | `codex`, `claude`, `codebuddy`, `fake` | `agent_backend`                                                                 | `codex`   | CLI backend selected for the task.                                                 |
+| `mainModel`        | string \| null   | Yes      | —                                      | `codex_main_model`, `claude_main_model`, `model (codebuddy)`                    | `empty`   | Main model selection. Codex and Claude require a catalog provider/model reference. |
+| `subagentModel`    | string \| null   | Yes      | —                                      | `codex_subagent_model`, `claude_subagent_model`, `model (codebuddy, inherited)` | `empty`   | Subagent model selection. CodeBuddy requires this to equal mainModel.              |
+| `timeoutSeconds`   | positive integer | Yes      | —                                      | `timeout_seconds`                                                               | `1800`    | Whole-run deadline, including a potential resume turn.                             |
+| `diagnosticMode`   | enum             | Yes      | `summary`, `full`                      | `diagnostic_mode`                                                               | `summary` | Managed diagnostic capture level.                                                  |
+| `maxParallelNodes` | integer          | Yes      | —                                      | `max_parallel_nodes`                                                            | `1`       | Maximum simultaneously running workflow nodes, from 1 to 8.                        |
 
 <!-- END GENERATED: flow-repository-settings -->
 

@@ -94,7 +94,10 @@ import {
   type WorkflowRunResult,
   type WorkflowRunRoute,
 } from "./workflow-runtime";
-import type { ManagedAgentOutcome } from "../managed-agent";
+import type {
+  ManagedAgentOutcome,
+  RunManagedAgentOptions,
+} from "../managed-agent";
 import { runManagedAgent } from "../managed-agent";
 import { readActionInput } from "../../base-action/src/action-inputs";
 
@@ -762,53 +765,81 @@ export function createRuntimeAwareManagedAgentRunner(input: {
   readonly runManaged: typeof runManagedAgent;
   readonly runtimeRoot: string;
 }): typeof runManagedAgent {
-  let runtimeReady = false;
+  let state: "idle" | "initializing" | "ready" = "idle";
+  let readyPromise: Promise<void> | undefined;
+  let resolveReady!: () => void;
+  let rejectReady!: (error: unknown) => void;
 
   const resetRuntime = async (): Promise<void> => {
     await rm(input.runtimeRoot, { recursive: true, force: true });
     await mkdir(input.runtimeRoot, { recursive: true, mode: 0o700 });
   };
 
-  return (async (options) => {
+  const runWithRuntime = (
+    options: RunManagedAgentOptions,
+    reuseRuntime: boolean,
+    onRuntimeReady: (() => void) | undefined,
+  ) => {
     if (options.flow === undefined) {
       throw new Error("Managed workflow execution requires flow options.");
     }
-    const reuseRuntime = runtimeReady;
-    let outcome: Awaited<ReturnType<typeof runManagedAgent>>;
+    return input.runManaged({
+      ...options,
+      ...(onRuntimeReady === undefined ? {} : { onRuntimeReady }),
+      flow: {
+        ...options.flow,
+        reuseRuntime,
+        retainRuntime: true,
+      },
+    });
+  };
+
+  return (async (options) => {
+    if (state === "ready") {
+      return await runWithRuntime(options, true, undefined);
+    }
+    if (state === "initializing") {
+      await readyPromise;
+      return await runWithRuntime(options, true, undefined);
+    }
+
+    state = "initializing";
+    readyPromise = new Promise<void>((resolve, reject) => {
+      resolveReady = resolve;
+      rejectReady = reject;
+    });
+    readyPromise.catch(() => {});
+
+    let prepared = false;
     try {
-      outcome = await input.runManaged({
-        ...options,
-        flow: {
-          ...options.flow,
-          reuseRuntime,
-          retainRuntime: true,
-        },
+      const outcome = await runWithRuntime(options, false, () => {
+        if (prepared) return;
+        prepared = true;
+        state = "ready";
+        resolveReady();
       });
+      if (!prepared) {
+        state = "idle";
+        rejectReady(
+          new Error(
+            "Managed runtime preparation did not complete before execution.",
+          ),
+        );
+        await resetRuntime();
+      }
+      return outcome;
     } catch (error) {
-      if (!reuseRuntime) {
-        try {
-          await resetRuntime();
-        } catch (cleanupError) {
-          throw new AggregateError(
-            [error, cleanupError],
-            "Managed CLI runtime reset failed after the first attempt threw",
-          );
-        }
+      if (prepared) {
+        state = "ready";
+      } else {
+        state = "idle";
+        rejectReady(error);
+        await resetRuntime().catch(() => {});
       }
       throw error;
     }
-
-    if (outcome.status === "success") {
-      runtimeReady = true;
-    } else if (!reuseRuntime) {
-      // A failed first run may have left an incomplete retained install. Remove
-      // it before any retry so the next attempt starts from an empty runtime.
-      await resetRuntime();
-    }
-    return outcome;
   }) as typeof runManagedAgent;
 }
-
 function makeAgentExecutor(input: {
   readonly root: string;
   readonly runOptions: RunWorkflowEntrypointOptions;
@@ -1215,6 +1246,7 @@ export async function runWorkflowEntrypoint(
         : { agentTransportFactory: dependencies.agentTransportFactory }),
       environmentSourceRoots: Object.freeze([snapshot.snapshotRoot]),
       workflowTimeoutSeconds: settings.timeoutSeconds,
+      maxParallelNodes: settings.maxParallelNodes,
       diffLineIndex:
         snapshot.reviewSnapshot === undefined
           ? undefined

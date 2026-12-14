@@ -82,6 +82,11 @@ const variableHelp: Record<string, Omit<VariableDefinition, "name">> = {
       "Managed runner diagnostics: summary records commands and bounded output tails; full also keeps native JSONL.",
     suggestedValue: "summary",
   },
+  AGENT_MAX_PARALLEL_NODES: {
+    description:
+      "Maximum simultaneously running declarative workflow nodes. Integer from 1 to 8; 1 preserves serial execution.",
+    suggestedValue: "1",
+  },
 };
 
 export async function discoverWorkflowVariables(

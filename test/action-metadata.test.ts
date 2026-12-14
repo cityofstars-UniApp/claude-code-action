@@ -49,6 +49,7 @@ describe("managed-only root Action metadata", () => {
     expect(action.inputs.managed_pr_context).toBeUndefined();
     expect(action.inputs.diagnostic_mode?.default).toBe("summary");
     expect(action.inputs.timeout_seconds).toBeDefined();
+    expect(action.inputs.max_parallel_nodes?.default).toBe("1");
   });
 
   test("exposes only the managed role credentials", () => {
@@ -106,6 +107,9 @@ describe("managed-only root Action metadata", () => {
     expect(run?.env?.INPUT_MANAGED_PR_CONTEXT).toBeUndefined();
     expect(run?.env?.INPUT_PUBLICATION_CONCURRENCY_KEY).toBe(
       "${{ inputs.publication_concurrency_key }}",
+    );
+    expect(run?.env?.INPUT_MAX_PARALLEL_NODES).toBe(
+      "${{ inputs.max_parallel_nodes }}",
     );
     expect(run?.env?.PUBLICATION_CONCURRENCY_MODE).toBe(
       "github-actions-workflow-concurrency",

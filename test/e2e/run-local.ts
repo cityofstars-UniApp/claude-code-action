@@ -9,14 +9,24 @@ const parsed = parseArgs({
     flow: { type: "string" },
     case: { type: "string" },
     keep: { type: "boolean", default: false },
+    "max-parallel-nodes": { type: "string", default: "1" },
   },
 });
 const flow = parsed.values.flow;
 const testCase = parsed.values.case;
+const maxParallelNodes = Number(parsed.values["max-parallel-nodes"]);
 if (!flow || !testCase) {
   process.stderr.write(
-    "usage: bun run e2e:local --flow <flow> --case <case> [--keep]\n",
+    "usage: bun run e2e:local --flow <flow> --case <case> [--max-parallel-nodes <1..8>] [--keep]\n",
   );
+  process.exit(2);
+}
+if (
+  !Number.isSafeInteger(maxParallelNodes) ||
+  maxParallelNodes < 1 ||
+  maxParallelNodes > 8
+) {
+  process.stderr.write("--max-parallel-nodes must be an integer from 1 to 8\n");
   process.exit(2);
 }
 const result = await runLocalScenario({
@@ -24,10 +34,12 @@ const result = await runLocalScenario({
   flow,
   case: testCase,
   keep: parsed.values.keep === true,
+  maxParallelNodes,
 });
 process.stdout.write(
   [
     `scenario: ${flow}/${testCase}`,
+    `max parallel nodes: ${maxParallelNodes}`,
     `status: ${result.ok ? "PASS" : "FAIL"}`,
     `report: ${result.reportPath}`,
     ...result.failures.map((failure) => `failure: ${failure}`),

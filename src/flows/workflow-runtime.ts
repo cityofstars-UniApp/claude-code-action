@@ -248,6 +248,8 @@ export interface WorkflowRuntimeOptions {
   readonly runtimeHooks?: WorkflowRuntimeHooks;
   /** Repository timeout override, always clamped by the registered workflow cap. */
   readonly workflowTimeoutSeconds?: number;
+  /** Maximum simultaneously running nodes. Defaults to one for compatibility. */
+  readonly maxParallelNodes?: number;
 }
 
 export interface WorkflowRunResult {
@@ -257,7 +259,8 @@ export interface WorkflowRunResult {
   readonly workflowVersion: number;
   readonly planDigest: string;
   readonly status: WorkflowRunStatus;
-  readonly serial: true;
+  readonly serial: boolean;
+  readonly maxParallelNodes: number;
   readonly route: WorkflowRunRoute;
   readonly startedAt: string;
   readonly finishedAt: string;
@@ -1001,6 +1004,12 @@ class ActivationFailure extends Error {
   }
 }
 
+interface NodeTaskCompletion {
+  readonly nodeId: string;
+  readonly failure: NodeErrorRecord | null;
+  readonly cancelled: boolean;
+}
+
 class RuntimeExecution {
   readonly #options: WorkflowRuntimeOptions;
   readonly #clock: WorkflowRuntimeClock;
@@ -1013,11 +1022,17 @@ class RuntimeExecution {
   readonly #snapshot: WorkflowRunSnapshot;
   readonly #warnings: string[] = [];
   readonly #cleanupErrors: NodeErrorRecord[] = [];
-  readonly #resolvedOutputs: ResolvedWorkflowOutput[] = [];
+  readonly #resolvedOutputsByNode = new Map<
+    string,
+    readonly ResolvedWorkflowOutput[]
+  >();
   readonly #resolvedOutputKeys = new Set<string>();
-  readonly #executedNodeIds: string[] = [];
+  readonly #executedNodeIds = new Set<string>();
   readonly #seenStageRoots = new Set<string>();
   readonly #seenResultSockets = new Set<string>();
+  readonly #maxParallelNodes: number;
+  readonly #failFastController = new AbortController();
+  readonly #signal: AbortSignal;
   #contextManifest: WorkflowContextManifestReference | null = null;
   #workflowDeadlineAt = 0;
   #currentPlan: WorkflowPlan | undefined;
@@ -1026,6 +1041,11 @@ class RuntimeExecution {
     this.#options = options;
     this.#clock = options.clock ?? DEFAULT_CLOCK;
     this.#nodes = new Map(plan.nodes.map((node) => [node.id, node]));
+    this.#maxParallelNodes = options.maxParallelNodes ?? 1;
+    this.#signal = AbortSignal.any([
+      options.signal,
+      this.#failFastController.signal,
+    ]);
     this.#store =
       options.store ??
       new NodeResultStore({
@@ -1076,82 +1096,72 @@ class RuntimeExecution {
     let failure: NodeErrorRecord | null = null;
     let cancelled = false;
 
-    for (const nodeId of plan.evaluationOrder) {
+    const pending = new Set(plan.evaluationOrder);
+    const active = new Map<string, Promise<NodeTaskCompletion>>();
+    while (pending.size > 0 || active.size > 0) {
       if (this.#options.signal.aborted) {
         cancelled = true;
         failure ??= cancelledError();
-        break;
+        this.#failFastController.abort();
       }
-      if (this.#clock.now() >= this.#workflowDeadlineAt) {
-        failure = runtimeError(
-          "WORKFLOW_TIMEOUT",
-          "host",
-          "The workflow deadline was exhausted before the next node started.",
-        );
+
+      if (
+        !cancelled &&
+        failure === null &&
+        active.size < this.#maxParallelNodes
+      ) {
+        if (this.#clock.now() >= this.#workflowDeadlineAt) {
+          failure = runtimeError(
+            "WORKFLOW_TIMEOUT",
+            "host",
+            "The workflow deadline was exhausted before the next node started.",
+          );
+          this.#failFastController.abort();
+        } else {
+          const next = await this.nextReadyNode(pending);
+          if (next.failure !== null) {
+            failure ??= next.failure;
+            this.#failFastController.abort();
+          } else if (next.node !== null && next.activation !== null) {
+            const node = next.node;
+            try {
+              await this.#store.markReady(node.id, next.activation);
+              this.#executedNodeIds.add(node.id);
+              this.#options.runtimeHooks?.afterNodeReady?.(node.id);
+              pending.delete(node.id);
+              active.set(node.id, this.runNodeTask(node));
+              continue;
+            } catch (error) {
+              pending.delete(node.id);
+              failure ??= await this.failNodeError(node.id, error);
+              this.#failFastController.abort();
+            }
+          }
+        }
+      }
+
+      if (active.size === 0) {
+        if (failure === null && !cancelled && pending.size > 0) {
+          failure = runtimeError(
+            "DEPENDENCY_DEADLOCK",
+            "host",
+            "No pending node became ready in the compiled workflow.",
+          );
+        }
         break;
       }
 
-      const node = this.#nodes.get(nodeId)!;
-      try {
-        await this.dependenciesTerminal(node);
-        const activation = await this.evaluateActivation(node);
-        if (!activation.result) {
-          await this.#store.skip(node.id, activation.activation);
-          continue;
-        }
-        await this.#store.markReady(node.id, activation.activation);
-        this.#executedNodeIds.push(node.id);
-        this.#options.runtimeHooks?.afterNodeReady?.(node.id);
-        const outcome = await this.runAttempts(node);
-        if (outcome.status === "integrity-failed") {
-          failure = outcome.error;
-          break;
-        }
-        if (outcome.status === "cancelled") {
-          cancelled = true;
-          failure = outcome.error ?? cancelledError();
-          break;
-        }
-        if (outcome.status === "failed") {
-          failure =
-            outcome.error ??
-            runtimeError(
-              "NODE_EXECUTION_FAILED",
-              "execution",
-              "The node failed without a structured error.",
-            );
-          break;
-        }
-        if (outcome.cleanupError !== undefined) {
-          failure = outcome.cleanupError;
-          break;
-        }
-        await this.collectResolvedOutputs(node.id);
-      } catch (error) {
-        if (error instanceof ActivationFailure) {
-          await this.failNode(node.id, error.error, error.activation);
-          failure = error.error;
-        } else if (error instanceof NodeExecutionFailure) {
-          await this.failNode(node.id, error.error);
-          failure = error.error;
-        } else if (error instanceof WorkflowRuntimeError) {
-          const record = runtimeError(
-            error.code,
-            error.phase,
-            error.message,
-            error.retryable,
-          );
-          await this.failNode(node.id, record);
-          failure = record;
-        } else {
-          const record = normalizeError(error, "host");
-          await this.failNode(node.id, record);
-          failure = record;
-        }
-        break;
+      const completion = await Promise.race(active.values());
+      active.delete(completion.nodeId);
+      if (completion.failure !== null) {
+        failure ??= completion.failure;
+        this.#failFastController.abort();
+      }
+      if (completion.cancelled && this.#options.signal.aborted) {
+        cancelled = true;
+        failure ??= completion.failure ?? cancelledError();
       }
     }
-
     if (this.#contextManifest !== null) {
       try {
         await (
@@ -1176,9 +1186,15 @@ class RuntimeExecution {
     );
     const failedNode = nodes.find(({ status }) => status === "failed");
     const cancelledNode = nodes.find(({ status }) => status === "cancelled");
-    const pending = nodes.filter(({ status }) => !isTerminalStatus(status));
-    if (this.#options.signal.aborted || cancelledNode !== undefined)
+    const pendingNodes = nodes.filter(
+      ({ status }) => !isTerminalStatus(status),
+    );
+    if (
+      this.#options.signal.aborted ||
+      (failure === null && cancelledNode !== undefined)
+    ) {
       cancelled = true;
+    }
     if (
       failure === null &&
       failedNode?.error !== null &&
@@ -1188,7 +1204,7 @@ class RuntimeExecution {
     }
     const status: WorkflowRunStatus = cancelled
       ? "cancelled"
-      : failure !== null || failedNode !== undefined || pending.length > 0
+      : failure !== null || failedNode !== undefined || pendingNodes.length > 0
         ? "failed"
         : "succeeded";
     if (status === "cancelled" && failure === null) failure = cancelledError();
@@ -1200,12 +1216,17 @@ class RuntimeExecution {
       workflowVersion: plan.workflowVersion,
       planDigest: plan.digest,
       status,
-      serial: true,
+      serial: this.#maxParallelNodes === 1,
       route: this.#route,
       startedAt: startedAtIso,
       finishedAt: this.#clock.nowIso(),
       durationMs: Math.max(0, finishedAt - startedAt),
-      executedNodeIds: Object.freeze([...this.#executedNodeIds]),
+      executedNodeIds: Object.freeze(
+        plan.evaluationOrder.filter((nodeId) =>
+          this.#executedNodeIds.has(nodeId),
+        ),
+      ),
+      maxParallelNodes: this.#maxParallelNodes,
       unstartedNodeIds: Object.freeze(
         nodes
           .filter(({ status: nodeStatus }) => nodeStatus === "pending")
@@ -1313,6 +1334,17 @@ class RuntimeExecution {
       );
     }
     if (
+      !Number.isSafeInteger(this.#maxParallelNodes) ||
+      this.#maxParallelNodes < 1 ||
+      this.#maxParallelNodes > 8
+    ) {
+      throw new WorkflowRuntimeError(
+        "RUNTIME_PLAN_INVALID",
+        "host",
+        "The maximum parallel node count must be from 1 to 8.",
+      );
+    }
+    if (
       this.#options.maxAttempts !== undefined &&
       (!Number.isSafeInteger(this.#options.maxAttempts) ||
         this.#options.maxAttempts <= 0)
@@ -1355,27 +1387,141 @@ class RuntimeExecution {
       }
     }
   }
-  private async dependenciesTerminal(node: WorkflowNodePlan): Promise<void> {
-    for (const dependency of node.dependencies) {
-      const meta = await this.#store.readMeta(dependency).catch(() => {
-        throw new NodeExecutionFailure(
-          runtimeError(
+  private async nextReadyNode(pending: Set<string>): Promise<{
+    readonly node: WorkflowNodePlan | null;
+    readonly activation: NodeActivation | null;
+    readonly failure: NodeErrorRecord | null;
+  }> {
+    for (const nodeId of pending) {
+      const node = this.#nodes.get(nodeId)!;
+      try {
+        const dependencies = await Promise.all(
+          node.dependencies.map(async (dependency) => {
+            try {
+              return await this.#store.readMeta(dependency);
+            } catch {
+              throw new NodeExecutionFailure(
+                runtimeError(
+                  "DEPENDENCY_UNAVAILABLE",
+                  "activation",
+                  "A node dependency is unavailable.",
+                ),
+              );
+            }
+          }),
+        );
+        if (dependencies.some(({ status }) => !isTerminalStatus(status))) {
+          continue;
+        }
+        if (
+          dependencies.some(
+            ({ status }) => status === "failed" || status === "cancelled",
+          )
+        ) {
+          const record = runtimeError(
             "DEPENDENCY_UNAVAILABLE",
             "activation",
-            "A node dependency is unavailable.",
-          ),
-        );
-      });
-      if (!isTerminalStatus(meta.status)) {
-        throw new NodeExecutionFailure(
-          runtimeError(
-            "DEPENDENCY_NOT_TERMINAL",
-            "activation",
-            "A node dependency is not terminal.",
-          ),
-        );
+            "A node dependency did not succeed.",
+          );
+          await this.failNode(node.id, record);
+          pending.delete(node.id);
+          return { node: null, activation: null, failure: record };
+        }
+        const activation = await this.evaluateActivation(node);
+        if (!activation.result) {
+          await this.#store.skip(node.id, activation.activation);
+          pending.delete(node.id);
+          continue;
+        }
+        return {
+          node,
+          activation: activation.activation,
+          failure: null,
+        };
+      } catch (error) {
+        const record = await this.failNodeError(node.id, error);
+        pending.delete(node.id);
+        return { node: null, activation: null, failure: record };
       }
     }
+    return { node: null, activation: null, failure: null };
+  }
+
+  private async runNodeTask(
+    node: WorkflowNodePlan,
+  ): Promise<NodeTaskCompletion> {
+    try {
+      const outcome = await this.runAttempts(node);
+      if (outcome.status === "integrity-failed") {
+        return {
+          nodeId: node.id,
+          failure: outcome.error,
+          cancelled: false,
+        };
+      }
+      if (outcome.status === "cancelled") {
+        return {
+          nodeId: node.id,
+          failure: outcome.error ?? cancelledError(),
+          cancelled: true,
+        };
+      }
+      if (outcome.status === "failed") {
+        return {
+          nodeId: node.id,
+          failure:
+            outcome.error ??
+            runtimeError(
+              "NODE_EXECUTION_FAILED",
+              "execution",
+              "The node failed without a structured error.",
+            ),
+          cancelled: false,
+        };
+      }
+      if (outcome.cleanupError !== undefined) {
+        return {
+          nodeId: node.id,
+          failure: outcome.cleanupError,
+          cancelled: false,
+        };
+      }
+      await this.collectResolvedOutputs(node.id);
+      return { nodeId: node.id, failure: null, cancelled: false };
+    } catch (error) {
+      return {
+        nodeId: node.id,
+        failure: await this.failNodeError(node.id, error),
+        cancelled: false,
+      };
+    }
+  }
+
+  private async failNodeError(
+    nodeId: string,
+    error: unknown,
+  ): Promise<NodeErrorRecord> {
+    if (error instanceof ActivationFailure) {
+      await this.failNode(nodeId, error.error, error.activation);
+      return error.error;
+    }
+    if (error instanceof NodeExecutionFailure) {
+      await this.failNode(nodeId, error.error);
+      return error.error;
+    }
+    if (error instanceof WorkflowRuntimeError) {
+      const record = runtimeError(
+        error.code,
+        error.phase,
+        error.message,
+        error.retryable,
+      );
+      await this.failNode(nodeId, record);
+      return record;
+    }
+    const record = normalizeError(error, "host");
+    await this.failNode(nodeId, record);
+    return record;
   }
 
   private async evaluateActivation(node: WorkflowNodePlan): Promise<{
@@ -1442,7 +1588,7 @@ class RuntimeExecution {
   ): Promise<NodeAttemptOutcome> {
     let attemptKind: NodeAttemptKind = "initial";
     while (true) {
-      if (this.#options.signal.aborted) {
+      if (this.#signal.aborted) {
         return await this.cancelNode(node.id, cancelledError());
       }
       const started = this.#clock.now();
@@ -1511,7 +1657,7 @@ class RuntimeExecution {
                   error.retryable,
                 )
               : normalizeError(error, "execution");
-        if (this.#options.signal.aborted) {
+        if (this.#signal.aborted) {
           return await this.cancelNode(node.id, cancelledError());
         }
         outcome = await this.failNode(node.id, record);
@@ -1595,7 +1741,7 @@ class RuntimeExecution {
     let timed: TimedResult<unknown>;
     try {
       timed = await runTimed({
-        parent: this.#options.signal,
+        parent: this.#signal,
         deadline,
         clock: this.#clock,
         ...(this.#options.runtimeHooks?.afterCancellationListenerAttached ===
@@ -1615,7 +1761,7 @@ class RuntimeExecution {
             runRoot: this.#options.runRoot,
             runtimeRoot: this.#options.runtimeRoot,
             snapshot: this.#snapshot,
-            resolvedOutputs: Object.freeze([...this.#resolvedOutputs]),
+            resolvedOutputs: this.orderedResolvedOutputs(),
             deadline,
             signal,
           });
@@ -1656,7 +1802,7 @@ class RuntimeExecution {
             attemptKind,
             environment,
             contextManifest: this.#contextManifest,
-            resolvedOutputs: Object.freeze([...this.#resolvedOutputs]),
+            resolvedOutputs: this.orderedResolvedOutputs(),
             lifecycle,
             store: this.#store,
             resume: undefined,
@@ -1680,7 +1826,7 @@ class RuntimeExecution {
               attemptKind,
               environment,
               contextManifest: this.#contextManifest,
-              resolvedOutputs: Object.freeze([...this.#resolvedOutputs]),
+              resolvedOutputs: this.orderedResolvedOutputs(),
               lifecycle,
               store: this.#store,
               resume: turn.session,
@@ -2013,7 +2159,7 @@ class RuntimeExecution {
         this.defaultReduce(input),
     };
     const timed = await runTimed({
-      parent: this.#options.signal,
+      parent: this.#signal,
       deadline,
       clock: this.#clock,
       ...(this.#options.runtimeHooks?.afterCancellationListenerAttached ===
@@ -2064,7 +2210,7 @@ class RuntimeExecution {
       );
     }
     const timed = await runTimed({
-      parent: this.#options.signal,
+      parent: this.#signal,
       deadline,
       clock: this.#clock,
       ...(this.#options.runtimeHooks?.afterCancellationListenerAttached ===
@@ -2422,6 +2568,14 @@ class RuntimeExecution {
     }
   }
 
+  private orderedResolvedOutputs(): readonly ResolvedWorkflowOutput[] {
+    return Object.freeze(
+      this.#currentPlan!.evaluationOrder.flatMap(
+        (nodeId) => this.#resolvedOutputsByNode.get(nodeId) ?? [],
+      ),
+    );
+  }
+
   private async readMetaOrThrow(nodeId: string): Promise<NodeMeta> {
     try {
       return await this.#store.readMeta(nodeId);
@@ -2455,11 +2609,12 @@ class RuntimeExecution {
         ),
       );
     }
+    const outputs: ResolvedWorkflowOutput[] = [];
     for (const [outputName, output] of Object.entries(result.outputs)) {
       const key = `${nodeId}\0${outputName}`;
       if (this.#resolvedOutputKeys.has(key)) continue;
       this.#resolvedOutputKeys.add(key);
-      this.#resolvedOutputs.push(
+      outputs.push(
         Object.freeze({
           nodeId,
           outputName,
@@ -2470,6 +2625,14 @@ class RuntimeExecution {
         }),
       );
     }
+    this.#resolvedOutputsByNode.set(
+      nodeId,
+      Object.freeze(
+        outputs.sort((left, right) =>
+          left.outputName.localeCompare(right.outputName),
+        ),
+      ),
+    );
   }
 }
 

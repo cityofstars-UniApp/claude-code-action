@@ -92,6 +92,7 @@ jobs:
           trigger_phrase: "@agent"
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
           claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
           claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
           claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
@@ -107,6 +108,7 @@ jobs:
           trigger_phrase: "@agent"
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
           codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
           codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
           codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
@@ -123,6 +125,7 @@ jobs:
           model: ${{ vars.CODEBUDDY_MODEL }}
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
           codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
           codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
 
@@ -187,6 +190,7 @@ jobs:
           agent_backend: claude
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
           trigger_phrase: "@agent"
           claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
           claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
@@ -202,6 +206,7 @@ jobs:
           agent_backend: codex
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
           trigger_phrase: "@agent"
           codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
           codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
@@ -217,6 +222,7 @@ jobs:
           agent_backend: codebuddy
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
           trigger_phrase: "@agent"
           model: ${{ vars.CODEBUDDY_MODEL }}
           codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}

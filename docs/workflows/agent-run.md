@@ -77,6 +77,7 @@ Generated from `on.workflow_call`.
 | `publication_concurrency_key`    | `string` | No       | `""`                   | Host-derived key required for PR review publication; the caller job must use the same concurrency group.        |
 | `repository_default_backend`     | `string` | No       | `""`                   | The calling repository's default backend, normally its AGENT_BACKEND variable. Empty means 'codex'.             |
 | `timeout_seconds`                | `string` | No       | `""`                   | Run deadline in seconds for the backend contract. Empty keeps the action's timing.                              |
+| `max_parallel_nodes`             | `string` | No       | `"1"`                  | Maximum simultaneously running workflow nodes, from 1 to 8.                                                     |
 | `claude_main_model`              | `string` | No       | `""`                   | Provider/model reference for the Claude main agent, for example allin-ai/model-id.                              |
 | `claude_subagent_model`          | `string` | No       | `""`                   | Provider/model reference for Claude subagents. Required.                                                        |
 | `codex_main_model`               | `string` | No       | `""`                   | Provider/model reference for the Codex main agent, for example allin-ai/gpt-6.2-sol.                            |

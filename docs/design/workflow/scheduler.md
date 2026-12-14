@@ -1,6 +1,6 @@
 # Workflow scheduler
 
-> Status: implemented. D05 is retained in the decision log; this page describes the current scheduler contract. Code and tests are authoritative.
+> Status: implemented. This page describes the current bounded ready-queue scheduler. Code and tests are authoritative.
 >
 > Implementation entry points: `src/flows/workflow-runtime.ts`, `src/flows/workflow-production-runtime.ts`, and `src/flows/settings.ts`.
 >
@@ -8,19 +8,32 @@
 
 ## 1. 目标
 
-首版 scheduler 使用确定性、串行、拓扑顺序：
+Scheduler 使用确定性的拓扑 ready queue：
 
 ```text
-one workflow
-  -> one active node
-  -> one managed Agent process or one Host payload
+topological evaluation order
+  -> dependency-ready nodes
+  -> declaration-order tie-breaker
+  -> up to AGENT_MAX_PARALLEL_NODES active nodes
 ```
 
-不开放并行节点、并行 Agent 或并发 Reduce/Publish。
+仓库变量：
+
+```text
+AGENT_MAX_PARALLEL_NODES
+  -> Action input max_parallel_nodes
+  -> RepositorySettings.maxParallelNodes
+  -> WorkflowRuntimeOptions.maxParallelNodes
+```
+
+规则：
+
+- 默认 `1`，合法范围 `1..8`。
+- `1` 完全保持原有串行节点顺序和错误阶段。
+- 所有 Agent、reduce、publish 节点都计入并发上限。
+- 并发上限不写入 Flow YAML；Flow 只声明节点、依赖和 `when`。
 
 ## 2. Timeout 来源
-
-仓库级变量已经存在：
 
 ```text
 AGENT_TIMEOUT_SECONDS
@@ -28,39 +41,13 @@ AGENT_TIMEOUT_SECONDS
   -> RepositorySettings.timeoutSeconds
 ```
 
-当前默认值：
-
-```text
-3600 seconds
-```
-
-`pr-review` workflow limit：
-
-```text
-min(AGENT_TIMEOUT_SECONDS, 3600 seconds)
-```
-
-首版不新增 timeout 仓库变量，直接复用现有变量和解析逻辑。
-
-### Workflow deadline
-
-在 workflow 开始调度时冻结绝对 deadline：
+Workflow deadline 在调度开始时冻结：
 
 ```text
 workflowDeadline = schedulerStart + settings.timeoutSeconds
 ```
 
-它覆盖：
-
-- 初始节点执行；
-- Result MCP finalize；
-- 一次自动 resume；
-- Reduce；
-- Publish。
-
-### Node / attempt deadline
-
-每个 attempt 使用：
+`pr-review` 当前仓库上限为 `7200` 秒。每个 attempt 使用：
 
 ```text
 attemptDeadline =
@@ -75,177 +62,119 @@ Reduce node: min(120 seconds, workflowDeadline)
 Publish node: min(120 seconds, workflowDeadline)
 ```
 
-规则：
+Resume 不重新计时；retry 创建新 attempt，但仍受 workflow deadline 限制。Workflow deadline 到期后不再启动新节点，active attempts 由各自 deadline/parent abort 收敛。
 
-- `node.timeoutSeconds` 是单次 attempt 的执行上限。
-- Resume 属于同一 attempt，继续使用原 attemptDeadline，不重新计时。
-- Retry 创建新 attempt，可以重新获得该节点 timeout，但仍不能超过 workflowDeadline。
-- Reduce/Publish 同样受节点 timeout 和 workflowDeadline 限制。
-- Workflow deadline 到期后不再启动任何新节点。
+## 3. Ready queue 与 join
 
-## 3. Ready Node 排序
+每次调度迭代：
 
-Scheduler 每次：
+1. 按 plan evaluation order 扫描 pending nodes。
+2. 只考虑全部 dependencies 已 terminal 的节点。
+3. dependency 为 `failed`/`cancelled` 时 fail closed。
+4. 求值 `when`；`false` 立即标记 `skipped` 并继续扫描。
+5. activation=true 的节点进入 ready queue。
+6. 按声明顺序启动节点，直到 active 数达到并发上限。
+7. 有节点 terminal 后重新计算 ready queue。
 
-1. 计算所有 pending node 已满足的 dependencies；
-2. 从 dependency-satisfied 节点求值 activation；
-3. activation=true 的节点进入 ready；
-4. 按 workflow YAML 声明顺序选择第一个 ready node；
-5. 该节点进入 running；
-6. 进入 terminal 后才选择下一个。
+下游节点必须等待全部 dependencies；不存在 partial join。多个互不依赖的节点可以在上限内同时进入 running。
 
-YAML declaration order 只作为 ready-node tie-breaker，不能替代依赖关系。
+## 4. Managed runtime 预热
 
-## 4. Fail-fast
-
-首版固定 `failFast=true`：
+一个 workflow run 共享一次 Host-owned managed CLI runtime preparation：
 
 ```text
-active node failure
+first managed Agent caller
+  -> prepares runtime
+  -> signals runtime-ready
+concurrent Agent callers
+  -> wait for runtime-ready
+  -> execute with reuseRuntime=true
+```
+
+每个节点仍拥有独立的 stage root、HOME、TMPDIR、Result MCP socket、draft、diagnostics、进程、attempt deadline 和 cleanup。共享 runtime 只消除并发安装冲突，不共享 Agent session 或业务临时目录。
+
+## 5. Fail-fast
+
+固定 `failFast=true`：
+
+```text
+first active failure
   -> write terminal meta
-  -> cleanup current attempt
+  -> cleanup failed attempt
   -> stop scheduling new nodes
+  -> abort active siblings
+  -> await sibling cancellation/cleanup
   -> no publication of partial results
 ```
 
-尚未开始的下游节点：
+未启动节点保持 `pending`。Workflow conclusion 为 failed，不因 sibling 被 abort 而改写为 cancelled。
 
-- 保持 `pending`；
-- 不创建 attempt；
-- 不创建 CLI/HOME/TMPDIR/Context/Result MCP；
-- 不写业务 output；
-- 不新增 `not-run` 状态。
-
-Run-level summary 记录这些节点因上游失败未执行。Workflow conclusion 为 failed。
-
-## 5. Node Timeout、Workflow Timeout 与 Cancellation
+## 6. Node timeout、workflow timeout 与 cancellation
 
 ### Node timeout
 
 ```text
-node attempt deadline reached
-  -> current attempt failed
-  -> error.code = NODE_TIMEOUT
-  -> error.phase = execution
-  -> retryable = true
+attempt deadline reached
+  -> NODE_TIMEOUT
   -> fail-fast
 ```
 
 ### Workflow timeout
 
 ```text
-workflowDeadline reached
-  -> current node/attempt failed
-  -> error.code = WORKFLOW_TIMEOUT
-  -> error.phase = execution or host
+workflow deadline reached
+  -> WORKFLOW_TIMEOUT
   -> no new nodes
-  -> workflow failed
+  -> active attempts converge through timeout/abort
 ```
 
 ### Explicit cancellation
 
 ```text
 parent workflow signal aborted
-  -> terminate current process
-  -> current attempt status = cancelled
-  -> discard ResultDraft
-  -> remove non-terminal outputs
+  -> abort active attempts
+  -> cancelled terminal status
   -> unscheduled nodes remain pending
+  -> workflow cancelled
   -> no publish
-  -> workflow conclusion cancelled
 ```
 
-Timeout 和 explicit cancellation 必须区分，不能都映射成同一 status。
+Timeout 与 external cancellation 必须保持不同 status/error code。
 
-## 6. Retry 与 Resume
+## 7. Retry、Resume 与 Cleanup
 
-### Resume
-
-- Resume 是 Node internal operation，不产生新的 attempt。
-- 只允许一次。
-- 只处理 `missing-result` / `invalid-item`。
-- 复用同 session、draft、socket、Context 和 attempt-specific resources。
-- 受相同 attemptDeadline 和 workflowDeadline 限制。
-
-### Retry
-
-- 首版不自动 retry。
-- `failed/cancelled` node 可以由显式 Host policy/命令重开。
-- Retry 追加新的 attempt。
-- Retry 新建 attempt-local HOME/TMPDIR/IPC/socket/draft/diagnostics。
-- Retry 复用同一 node directory 和逻辑 output path。
-- Retry 使用新的 node timeout，但受 workflowDeadline 限制。
+- Resume 是 attempt 内部操作，只允许一次，复用同 session/draft/socket/environment。
+- Retry 追加新 attempt，并重建 attempt-local resources。
 - Succeeded/skipped node 不允许 retry。
-
-## 7. Cleanup
-
-每个激活 attempt 使用 `try/finally`：
-
-```text
-create attempt resources
-  -> run payload
-  -> finalize
-  -> commit terminal meta
-  -> cleanup process/socket/home/temp/context view
-```
-
-规则：
-
-- Cleanup 失败不撤销已经提交的 terminal business result。
-- Cleanup failure 写入 diagnostics 和 run-level warning/error。
-- 如果 cleanup failure 发生在 publication 之前，publish node fail closed，不发布。
-- Publish 已经发生后的 cleanup failure 无法回滚外部副作用，但 workflow 仍记录失败/告警。
+- Cleanup failure 不撤销已提交 terminal business result。
+- Publication 前 cleanup failure 仍然 fail closed。
 - Terminal meta/output 不因 cleanup 删除。
 
-## 8. Failure 分类
+## 8. 确定性输出
 
-```text
-node failure
-  -> activation/context/execution/finalize
+完成顺序可以不同，但以下视图始终按 plan evaluation order 归一化：
 
-host invariant failure
-  -> meta schema/status/timing inconsistency
-  -> output missing/digest/bytes mismatch
-  -> mount/revision/attempt inconsistency
+- `WorkflowRunResult.nodes`；
+- `executedNodeIds`；
+- `unstartedNodeIds`；
+- diagnostics `stages.json`；
+- per-node artifact ordering；
+- publication report 的 candidate/source ordering。
 
-workflow failure
-  -> fail-fast, workflow timeout or cleanup failure before publish
+`WorkflowRunResult` 记录：
 
-publication failure
-  -> GitHub publisher/stale head/idempotency failure
+```ts
+serial: maxParallelNodes === 1;
+maxParallelNodes: settings.maxParallelNodes;
 ```
-
-所有失败都使用结构化 `error.phase/code`，不依赖自由文本判断。
 
 ## 9. 不变量
 
-- Workflow 同时最多一个 running node。
-- Workflow 同时最多一个 Agent CLI。
-- Reduce/Publish 不与 Agent 同时运行。
+- Workflow 同时运行的节点数不超过 `maxParallelNodes`。
+- 下游节点等待所有 dependencies。
 - 一个 node 同时最多一个 active writer。
-- Attempt resources 独立。
-- Immutable upstream Context 可共享只读 mount。
-- 未调度节点保持 pending。
+- Attempt resources 独立，只有 immutable upstream Context 和已安装 CLI runtime 可共享只读。
 - Failure 后不发布部分结果。
 - Cancellation 后不发布。
-- Scheduler 顺序可重放、可审计。
-
-## 10. 复用现有实现
-
-直接复用：
-
-- `createFlowDeadlineSignal`
-- `createStageDeadlineSignal`
-- `prepareFlowRun`
-- `runFlowStage`
-- `executeDraft` 的单次 resume
-- `stageRoot/homeRoot/tempRoot/ipcDirectory` 生成
-- Result MCP socket/draft 生命周期
-- Resource cleanup helpers
-
-需要新增或调整：
-
-- 将现有 flow/stage deadline 映射到 declarative `WorkflowDeadline` / `AttemptDeadline`。
-- Scheduler 在 node terminal 后再选择下一个 ready node。
-- Fail-fast 后保持未调度节点 pending。
-- Cleanup failure 产生结构化 run-level outcome。
+- `maxParallelNodes=1` 的顺序、错误和输出与历史串行行为一致。
+- Scheduler 顺序和最终 diagnostics 可重放、可审计。

@@ -102,6 +102,7 @@ describe("reusable managed workflow", () => {
       "publication_concurrency_key",
       "repository_default_backend",
       "timeout_seconds",
+      "max_parallel_nodes",
       "claude_main_model",
       "claude_subagent_model",
       "codex_main_model",
@@ -135,6 +136,9 @@ describe("reusable managed workflow", () => {
       expect(step.with?.flow_id).toBe("${{ steps.route.outputs.flow }}");
       expect(step.with?.publication_concurrency_key).toBe(
         "${{ inputs.publication_concurrency_key }}",
+      );
+      expect(step.with?.max_parallel_nodes).toBe(
+        "${{ inputs.max_parallel_nodes }}",
       );
       expect(step.with?.prompt).toBeUndefined();
       for (const name of legacyInputs) {

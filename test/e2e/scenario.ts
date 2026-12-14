@@ -42,6 +42,11 @@ export interface LocalScenarioExpect {
   readonly failureCode?: string;
   readonly nodeStatuses?: Readonly<Record<string, string>>;
   readonly toolFailureCount?: number;
+  readonly parallelism?: {
+    readonly minimumMaxParallelNodes: number;
+    readonly overlappingNodeIds?: readonly (readonly [string, string])[];
+    readonly startsAfter?: Readonly<Record<string, readonly string[]>>;
+  };
 }
 
 export interface LocalScenario {
@@ -62,6 +67,17 @@ export function defineLocalScenario(scenario: LocalScenario): LocalScenario {
   validateScenarioFiles(scenario.baseFiles ?? [], "baseFiles");
   for (const file of scenario.reviewFiles ?? [])
     validateRelativePath(file.path);
+  const parallelism = scenario.expect.parallelism;
+  if (
+    parallelism !== undefined &&
+    (!Number.isSafeInteger(parallelism.minimumMaxParallelNodes) ||
+      parallelism.minimumMaxParallelNodes < 2 ||
+      parallelism.minimumMaxParallelNodes > 8)
+  ) {
+    throw new Error(
+      "parallelism.minimumMaxParallelNodes must be an integer from 2 to 8",
+    );
+  }
   if (scenario.diff !== undefined && scenario.reviewFiles === undefined) {
     throw new Error("reviewFiles are required when diff is provided");
   }

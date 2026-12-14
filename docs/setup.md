@@ -13,6 +13,8 @@ This fork runs managed Claude, Codex, and CodeBuddy agents on GitHub-hosted runn
 
 Set `AGENT_BACKEND` to `codex`, `claude`, or `codebuddy`. An empty value defaults to `codex`.
 
+`AGENT_MAX_PARALLEL_NODES` is optional. It accepts an integer from `1` to `8`; the default `1` preserves serial execution. Values above `1` only overlap nodes whose dependencies are complete.
+
 Codex and Claude use strict `provider/model` references from [`src/providers/model-catalog.json`](../src/providers/model-catalog.json). Both main and subagent roles are required. The host chooses direct routing or the loopback gateway from the selected providers and role keys.
 
 | Backend   | Repository variables                                | Repository secrets                               |
@@ -25,7 +27,7 @@ The reusable caller maps values explicitly. See [Reusable workflow inputs](workf
 
 ## Declarative flows
 
-The repository workflows select `flow_id: comment` for ordinary comments and `flow_id: pr-review` for automatic or explicit PR reviews. These are the only public v2 flows. Each checked-in flow configuration declares its node graph, read-only scope, prompts, resources, output contracts, transforms, and publisher. Repository variables continue to select the backend, model roles, deadline, and diagnostics. See [Flow declarations](../config/README.md).
+The repository workflows select `flow_id: comment` for ordinary comments and `flow_id: pr-review` for automatic or explicit PR reviews. These are the only public v2 flows. Each checked-in flow configuration declares its node graph, read-only scope, prompts, resources, output contracts, transforms, and publisher. Repository variables continue to select the backend, model roles, deadline, diagnostics, and bounded node parallelism. See [Flow declarations](../config/README.md).
 
 The `comment` flow is head-only and publishes one validated Issue, PR, or review-thread reply. It does not create or push a task branch. A writable Issue path is not part of v1 and requires a separately designed write flow.
 

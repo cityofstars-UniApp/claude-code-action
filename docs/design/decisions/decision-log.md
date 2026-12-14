@@ -18,7 +18,7 @@
 | D02 | NodeResult / meta / named output         | [x]  | [node-state.md](../workflow/node-state.md)                    |
 | D03 | Result MCP 交互与校验                    | [x]  | [result-mcp.md](../workflow/result-mcp.md)                    |
 | D04 | NodeExecutionContextPlan                 | [x]  | [compiler.md](../workflow/compiler.md)                        |
-| D05 | 串行拓扑调度语义                         | [x]  | [scheduler.md](../workflow/scheduler.md)                      |
+| D05 | 拓扑调度与有界并发语义                   | [x]  | [scheduler.md](../workflow/scheduler.md)                      |
 | D06 | Transform 节点与 Context materialization | [x]  | [transforms.md](../workflow/transforms.md)                    |
 | D07 | Trigger 到 Workflow 的绑定               | [x]  | [README.md](../../README.md)                                  |
 | D08 | Publication Node                         | [x]  | [pr-review-publication.md](../flows/pr-review-publication.md) |
@@ -34,7 +34,7 @@
 - [x] 使用 ALL-WHEN：不提供 author-facing `dependsOn`。
 - [x] 依赖来自 `when`、`context.results`、reduce inputs 和 publish input。
 - [x] 条件 AST 支持 `all/any/not/nodeStatus/equals/notEquals/contains/exists`。
-- [x] 固定 `serial-topological`，ready node 按声明顺序选择。
+- [x] 固定 topological evaluation order；ready node 按声明顺序选择。
 - [x] Public scopes：`head/base/diff/worktree`；worktree 独占。
 - [x] Zod 是 runtime/TS source；JSON Schema 只生成 shape。
 - [x] Compiler 是纯阶段，不启动 CLI、不写 GitHub、不做 Context I/O。
@@ -79,13 +79,14 @@
 
 ## D05 · Scheduler
 
-- [x] 固定 serial-topological，一次一个 running node/Agent。
-- [x] Workflow deadline 3600s。
+- [x] `AGENT_MAX_PARALLEL_NODES` 限制同时运行的节点数为 `1..8`；默认 `1` 保持串行行为。
+- [x] Ready node 按声明顺序启动；下游等待全部 succeeded/skipped dependencies。
+- [x] Workflow deadline 7200s。
 - [x] Agent attempt `min(1800s, remaining)`。
 - [x] Reduce/Publish attempt `min(120s, remaining)`。
 - [x] Activation false -> skipped；invalid/unavailable -> failed。
 - [x] succeeded/skipped satisfy dependencies；failed/cancelled fail closed。
-- [x] Fail-fast=true；未调度节点保持 pending。
+- [x] Fail-fast=true；首个失败停止启动新节点、中止并等待 active siblings，未调度节点保持 pending。
 - [x] 没有 automatic node retry/backoff。
 - [x] Explicit retry 创建新 attempt。
 - [x] Resume 不新建 attempt、不重置 deadline。

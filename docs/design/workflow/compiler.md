@@ -182,11 +182,11 @@ mode: serial-topological
 order: declaration
 ```
 
-首版不允许配置并发模式。
+编译器固定拓扑 evaluation order，不声明任意边或用户自定义执行图。运行时并发上限来自仓库设置 `AGENT_MAX_PARALLEL_NODES`，不写入 Flow YAML；`1` 表示完全串行，`2..8` 允许 dependency-ready 节点并行。
 
 ### `settings.failFast`
 
-固定为 `true`。任何执行中的节点失败时停止调度后续节点，不发布部分结果。
+固定为 `true`。任何执行中的节点失败时停止调度后续节点，中止并等待 active siblings，不发布部分结果。
 
 ## 3. 节点声明
 

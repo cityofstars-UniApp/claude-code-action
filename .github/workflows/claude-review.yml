@@ -51,6 +51,7 @@ jobs:
           claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
           claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
           claude_subagent_api_key: ${{ secrets.CLAUDE_SUBAGENT_API_KEY }}
 
@@ -66,6 +67,7 @@ jobs:
           codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
           codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
           codex_subagent_api_key: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
 
@@ -79,6 +81,7 @@ jobs:
           publication_concurrency_key: ${{ format('github-pr-review:{0}#0:workflow_dispatch:{1}', github.repository, github.run_id) }}
           diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
           timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
           model: ${{ vars.CODEBUDDY_MODEL }}
           codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
           codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
