@@ -8,6 +8,7 @@ New sessions and contributors start at [AGENTS.md](../AGENTS.md). The pages belo
 | ------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | Ask about an Issue, run a reusable task, review a PR, or use a worktree   | [Usage](guides/usage.md)                                               |
 | Prepare Bun, Python, worktrees, and local checks                          | [Development environment](guides/development-environment.md)           |
+| Run the production comment/review graphs locally under Linux Bubblewrap   | [Local Fake backend WSL E2E](guides/local-fake-e2e-wsl.md)             |
 | Set credentials and prepare the hosted runner                             | [Setup](setup.md)                                                      |
 | Map GitHub variables to workflow inputs, Action inputs, and CLI arguments | [Configuration](guides/configuration.md)                               |
 | Check supported operations and their limits                               | [Capabilities and limitations](guides/capabilities-and-limitations.md) |
@@ -20,7 +21,7 @@ New sessions and contributors start at [AGENTS.md](../AGENTS.md). The pages belo
 - Look up the [Action interfaces](actions/README.md) for public inputs, outputs, and runtime mappings.
 - See the [shared execution library](base-action/README.md) and [backend index](base-action/backend/README.md) for managed CLI details.
 - Follow the workflow, root Action, managed CLI, and shared runtime paths in the [multi-backend architecture](architecture.md).
-- Review the current workflow compiler, scheduler, Result MCP, transforms, publisher, and diagnostics design in the [design index](design/README.md).
+- Review the current workflow compiler, scheduler, Result MCP, transforms, publisher, Fake backend, and diagnostics design in the [design index](design/README.md).
 - Check trust boundaries, credential handling, and publication rules in [Security](security.md).
 - Check the [managed execution contract](base-action/README.md).
 

@@ -1,8 +1,8 @@
 # 本地 Fake Backend 实现拆分
 
-> 状态：已确认，待实施
+> 状态：已完成，保留为历史实施记录
 >
-> 设计依据：[本地 Fake Backend 与 WSL E2E 设计](LOCAL_FAKE_BACKEND_DESIGN.md) · [文件布局与 WSL 流程](LOCAL_FAKE_BACKEND_LAYOUT_AND_FLOW.md)
+> 设计依据：[本地 Fake Backend 与 WSL E2E 设计](../../design/testing/local-fake-backend.md) · [WSL 操作指南](../../guides/local-fake-e2e-wsl.md)
 >
 > 目标：在同一分支上按顺序提交可独立测试和回滚的 commit；全部完成后统一创建一个 PR。
 
@@ -487,7 +487,8 @@ scripts/generate-docs.ts
 docs/guides/development-environment.md
 docs/design/*
 docs/workflows/*
-LOCAL_FAKE_BACKEND_*.md
+docs/design/testing/local-fake-backend.md
+docs/guides/local-fake-e2e-wsl.md
 相关 generated docs tests
 ```
 

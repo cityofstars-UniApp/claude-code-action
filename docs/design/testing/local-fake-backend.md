@@ -1,10 +1,10 @@
 # 本地 Fake Backend 与 WSL E2E 设计
 
-> 状态：已确认
+> 状态：已实现
 >
-> 关联设计：[声明式工作流](docs/design/README.md) · [Result MCP](docs/design/workflow/result-mcp.md) · [文件布局与 WSL 流程](LOCAL_FAKE_BACKEND_LAYOUT_AND_FLOW.md)
+> 关联设计：[声明式工作流](../README.md) · [Result MCP](../workflow/result-mcp.md) · [文件布局与 WSL 流程](../../guides/local-fake-e2e-wsl.md)
 >
-> 实现拆分：[本地 Fake Backend 实现拆分](LOCAL_FAKE_BACKEND_IMPLEMENTATION_BACKLOG.md)
+> 实现拆分：[本地 Fake Backend 实现拆分](../../history/2026-12-13-local-fake-backend/implementation-backlog.md)
 >
 > 权威来源：TypeScript/Zod 契约、编译器与运行时测试，以及生产运行时行为。
 
@@ -97,13 +97,11 @@ runManagedAgent(options)
 - Result MCP server ID 与 sandbox socket 路径；
 - 可选 resume session。
 
-### 3.3 当前尚未具备的能力
+### 3.3 已解决的实现缺口
 
-- `BackendId` 当前只包含 `claude`、`codex` 和 `codebuddy`。
-- `ManagedAgentBackend` 与 `NodeBackend` 也只包含这三个值。
-- 当前没有生产或测试用 Fake backend adapter。
-- `createManagedBackend()` 不能由本地 harness 注入或替换。
-- 当前生产 prompt 仍位于旧路径 `config/prompts/comment-reply.md` 和 `config/prompts/review/*.md`。
+- `BackendId`、`ManagedAgentBackend` 与 `NodeBackend` 已包含 `fake`。
+- 生产 managed backend 与本地 harness 已支持 Fake adapter。
+- Prompt 已收敛为 `config/prompts/comment/` 和 `config/prompts/pr-review/`。
 - `act` 只执行 GitHub Actions YAML，不执行声明式 workflow runtime 或 Result MCP。
 
 ## 4. 术语
@@ -235,13 +233,16 @@ steps:
   - kind: workspace
     tool: Read
     arguments:
-      file_path: /agent/diff/changes.diff
+      file_path: /agent/review/changes.diff
   - kind: sleep
     durationMs: 1000
   - kind: result
     tool: submit_result
     arguments:
-      items: []
+      requestId: result-1
+      item:
+        kind: summary
+        summary: review-correctness review completed with no findings.
 </local-fake-backend>
 ```
 
@@ -316,11 +317,10 @@ config/prompts/
 
 - Flow 名称必须与 `FlowId` 一致。
 - 文件名必须与 FlowPlan Agent node ID 一致。
-- `config/prompts/review/` 不再保留兼容副本。
+- 当前目录为 `config/prompts/pr-review/`；旧的 review 目录不再保留兼容副本。
 - prompt registration ID 同步改为 Agent node ID。
 - config/flows/\*.yml 的 prompt 字段同步指向新 ID。
 - Result contract ID 保持独立，例如 comment-reply@1 不随 prompt ID 改名。
-- Prompt registration ID 按 D12 同步改为 Agent node ID。\n- Result contract ID 保持独立，不随 prompt ID 改名。
 - `config/prompts/pr-review/README.md` 继续记录 specialist/Judge prompt 说明。
 - 生成文档、测试和路径审计必须同步更新。
 
@@ -370,13 +370,16 @@ steps:
   - kind: workspace
     tool: Read
     arguments:
-      file_path: /agent/diff/changes.diff
+      file_path: /agent/review/changes.diff
   - kind: sleep
     durationMs: 1500
   - kind: result
     tool: submit_result
     arguments:
-      items: []
+      requestId: result-1
+      item:
+        kind: summary
+        summary: review-correctness review completed with no findings.
 </local-fake-backend>
 ```
 

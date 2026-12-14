@@ -6,6 +6,7 @@
 - Review the historical pre-v2 hosted records. [Hosted acceptance: multi-reviewer PR review](../history/2026-12-06-pr-review/hosted-acceptance-pr-review-multi.md)
 - Check which operations each workflow supports. [Capabilities and limitations](capabilities-and-limitations.md)
 - Configure the local toolchain and platform boundaries. [Development environment](development-environment.md)
+- Run the production comment/review graphs against deterministic model and GitHub boundaries under Linux Bubblewrap. [Local Fake backend WSL E2E](local-fake-e2e-wsl.md)
 - Set up authentication or troubleshoot a run. [Setup](../setup.md) · [FAQ](../faq.md)
 
 ## Managed backend model
