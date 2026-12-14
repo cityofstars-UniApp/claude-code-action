@@ -21,7 +21,16 @@ import {
   isWorkflowRunEvent,
   parseGitHubContext,
 } from "../github/context";
-import type { GitHubContext, GitHubContextSource } from "../github/context";
+import type {
+  GitHubContext,
+  GitHubContextSource,
+  ParsedGitHubContext,
+} from "../github/context";
+import {
+  isWorkflowRunReviewCandidate,
+  resolveWorkflowRunReviewContext,
+  type WorkflowRunReviewSkipped,
+} from "../github/workflow-run-review";
 import {
   collectActionInputs,
   readActionInput,
@@ -66,6 +75,7 @@ export interface RunDependencies {
   readonly registerCancellation?: typeof registerAsyncCancellation;
   readonly createOctokit?: typeof createOctokit;
   readonly runWorkflow?: typeof runWorkflowEntrypoint;
+  readonly resolveWorkflowRunReview?: typeof resolveWorkflowRunReviewContext;
   /** Host/test seams for GitHub policy checks. */
   readonly setupToken?: typeof setupGitHubToken;
   readonly checkWritePermissions?: typeof checkWritePermissions;
@@ -198,6 +208,28 @@ export function hasManagedTrigger(
 ): boolean {
   return routeManagedInvocation(context, requestedFlowId) !== null;
 }
+async function appendWorkflowRunReviewSkipSummary(
+  resolution: WorkflowRunReviewSkipped,
+): Promise<void> {
+  if (!process.env.GITHUB_STEP_SUMMARY) return;
+  const lines = [
+    "## Automatic PR review skipped",
+    "",
+    `- Reason: \`${resolution.reason}\``,
+    `- CI run: \`${resolution.workflowRunId}\` attempt \`${resolution.workflowRunAttempt}\``,
+    `- CI conclusion: \`${resolution.conclusion ?? "unknown"}\``,
+    `- Tested head: \`${resolution.testedHeadSha ?? "unknown"}\``,
+    `- Current head: \`${resolution.currentHeadSha ?? "unknown"}\``,
+    `- Pull request: \`${resolution.pullRequestNumber ?? "unknown"}\``,
+    "",
+  ];
+  try {
+    await core.summary.addRaw(lines.join("\n")).write();
+  } catch {
+    core.warning("Automatic PR review skip summary could not be written.");
+  }
+}
+
 async function appendWorkflowSummary(
   result: WorkflowEntrypointResult,
 ): Promise<void> {
@@ -225,7 +257,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
 
   let githubToken: string | undefined;
   let octokit: Octokits | undefined;
-  let context: GitHubContext | undefined;
+  let context: ParsedGitHubContext | undefined;
   let result: WorkflowEntrypointResult | null = null;
   let isFinishing = false;
 
@@ -246,17 +278,17 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
   };
 
   try {
-    context = parseGitHubContext(dependencies.context);
-    assertFlowCallerInputs(actionInputs, context);
-    if (context.inputs.allowedNonWriteUsers) {
+    const parsedContext = parseGitHubContext(dependencies.context);
+    assertFlowCallerInputs(actionInputs, parsedContext);
+    if (parsedContext.inputs.allowedNonWriteUsers) {
       throw new Error(
         "allowed_non_write_users is not supported with the GitHub Actions job token",
       );
     }
     if (
-      context.inputs.allowedBots ||
-      context.inputs.useCommitSigning ||
-      context.inputs.sshSigningKey
+      parsedContext.inputs.allowedBots ||
+      parsedContext.inputs.useCommitSigning ||
+      parsedContext.inputs.sshSigningKey
     ) {
       throw new Error(
         "Managed workflows require a human with standard repository permissions and unsigned task commits",
@@ -264,10 +296,38 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     }
     assertAgentNotCancelled();
 
-    if (!isEntityContext(context)) {
+    if (isWorkflowRunEvent(parsedContext)) {
+      if (!isWorkflowRunReviewCandidate(parsedContext)) {
+        console.log(
+          "No comment or pull_request workflow trigger is available.",
+        );
+        return;
+      }
+      if (requestedFlowId !== undefined && requestedFlowId !== "pr-review") {
+        throw new Error(
+          "INVALID_INPUT: workflow_run review dispatch requires flow_id pr-review",
+        );
+      }
+      githubToken = (dependencies.setupToken ?? setupGitHubToken)();
+      octokit = (dependencies.createOctokit ?? createOctokit)(githubToken);
+      const resolution = await (
+        dependencies.resolveWorkflowRunReview ?? resolveWorkflowRunReviewContext
+      )({
+        context: parsedContext,
+        octokit: octokit.rest,
+      });
+      if (resolution.status === "skipped") {
+        await appendWorkflowRunReviewSkipSummary(resolution);
+        return;
+      }
+      context = resolution.context;
+    } else if (isEntityContext(parsedContext)) {
+      context = parsedContext;
+    } else {
       console.log("No comment or pull_request workflow trigger is available.");
       return;
     }
+
     const routed = routeReusableWorkflow(context, {
       ...(requestedFlowId === undefined ? {} : { requestedFlowId }),
     });
@@ -282,8 +342,8 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       return;
     }
 
-    githubToken = (dependencies.setupToken ?? setupGitHubToken)();
-    octokit = (dependencies.createOctokit ?? createOctokit)(githubToken);
+    githubToken ??= (dependencies.setupToken ?? setupGitHubToken)();
+    octokit ??= (dependencies.createOctokit ?? createOctokit)(githubToken);
     const hasWritePermissions = await (
       dependencies.checkWritePermissions ?? checkWritePermissions
     )(octokit.rest, context);

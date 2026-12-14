@@ -40,6 +40,20 @@ export type RepositoryDispatchEvent = {
   };
 };
 
+export type PullRequestCiSuccessEvent = {
+  readonly action: "completed";
+  readonly pull_request: PullRequestEvent["pull_request"];
+  readonly repository: PullRequestEvent["repository"];
+  readonly ci: {
+    readonly workflowRunId: number;
+    readonly workflowRunAttempt: number;
+    readonly workflowName: string;
+    readonly workflowPath: string;
+    readonly conclusion: "success";
+    readonly testedHeadSha: string;
+  };
+};
+
 export type ScheduleEvent = {
   action?: never;
   schedule?: string;
@@ -114,6 +128,7 @@ export type ParsedGitHubContext = BaseContext & {
     | IssuesEvent
     | IssueCommentEvent
     | PullRequestEvent
+    | PullRequestCiSuccessEvent
     | PullRequestReviewEvent
     | PullRequestReviewCommentEvent;
   entityNumber: number;
@@ -294,6 +309,18 @@ export function isPullRequestEvent(
   context: GitHubContext,
 ): context is ParsedGitHubContext & { payload: PullRequestEvent } {
   return context.eventName === "pull_request";
+}
+
+export function isPullRequestCiSuccessContext(
+  context: GitHubContext,
+): context is ParsedGitHubContext & { payload: PullRequestCiSuccessEvent } {
+  return (
+    context.eventName === "pull_request" &&
+    context.sourceEventName === "workflow_run" &&
+    context.eventAction === "completed" &&
+    "ci" in context.payload &&
+    "pull_request" in context.payload
+  );
 }
 
 export function isPullRequestReviewEvent(

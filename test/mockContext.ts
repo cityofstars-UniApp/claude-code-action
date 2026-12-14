@@ -353,6 +353,7 @@ export const mockPullRequestOpenedContext: ParsedGitHubContext = {
     action: "opened",
     number: 456,
     pull_request: {
+      id: 98765,
       number: 456,
       title: "Feature: Add user authentication",
       body: "## Summary\n\nThis PR adds JWT-based authentication to the API.\n\n## Changes\n\n- Added auth middleware\n- Added login endpoint\n- Added JWT token generation\n\n/claude please review the security aspects",

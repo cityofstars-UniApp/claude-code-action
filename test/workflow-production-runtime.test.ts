@@ -631,6 +631,39 @@ function openedContextWithId(): ParsedGitHubContext {
   return context;
 }
 
+function ciSuccessReviewContext(): ParsedGitHubContext {
+  const context = openedContextWithId();
+  const payload = context.payload as any;
+  return {
+    ...context,
+    sourceEventName: "workflow_run",
+    eventAction: "completed",
+    payload: {
+      action: "completed",
+      pull_request: {
+        ...payload.pull_request,
+        head: {
+          sha: HEAD_SHA,
+          repo: { id: 1, full_name: "test-owner/test-repo" },
+        },
+        base: {
+          sha: BASE_SHA,
+          repo: { id: 1, full_name: "test-owner/test-repo" },
+        },
+      },
+      repository: payload.repository,
+      ci: {
+        workflowRunId: 9001,
+        workflowRunAttempt: 1,
+        workflowName: "CI All",
+        workflowPath: ".github/workflows/ci-all.yml",
+        conclusion: "success",
+        testedHeadSha: HEAD_SHA,
+      },
+    },
+  };
+}
+
 function prepareOptions(
   context: ParsedGitHubContext,
   octokit: Octokit,
@@ -1371,6 +1404,74 @@ cat >/dev/null
       expect(result?.run.status).toBe("succeeded");
       expect(result?.publicationStatus).toBe("published");
       expect(github.reviews).toHaveLength(1);
+    } finally {
+      if (previous.actions === undefined) delete process.env.GITHUB_ACTIONS;
+      else process.env.GITHUB_ACTIONS = previous.actions;
+      if (previous.runId === undefined) delete process.env.GITHUB_RUN_ID;
+      else process.env.GITHUB_RUN_ID = previous.runId;
+      if (previous.mode === undefined)
+        delete process.env.PUBLICATION_CONCURRENCY_MODE;
+      else process.env.PUBLICATION_CONCURRENCY_MODE = previous.mode;
+    }
+  });
+
+  test("publishes an automatic review for a successful CI workflow_run", async () => {
+    const root = await tempRoot();
+    const github = fakeGitHub();
+    const context = ciSuccessReviewContext();
+    const publicationConcurrencyKey = computeGitHubPrReviewConcurrencyKey({
+      repositoryFullName: context.repository.full_name,
+      pullRequestNumber: context.entityNumber,
+      trigger: {
+        kind: "opened",
+        identity: "pull-request-opened:456",
+      },
+      headSha: HEAD_SHA,
+    });
+    const options = prepareOptions(context, github.octokit, root, "pr-review");
+    const previous = {
+      actions: process.env.GITHUB_ACTIONS,
+      runId: process.env.GITHUB_RUN_ID,
+      mode: process.env.PUBLICATION_CONCURRENCY_MODE,
+    };
+    process.env.GITHUB_ACTIONS = "true";
+    process.env.GITHUB_RUN_ID = "123";
+    process.env.PUBLICATION_CONCURRENCY_MODE =
+      GITHUB_PR_REVIEW_CONCURRENCY_MODE;
+    try {
+      const result = await runWorkflowEntrypoint(
+        {
+          ...options,
+          inputs: {
+            ...options.inputs,
+            INPUT_PUBLICATION_CONCURRENCY_KEY: publicationConcurrencyKey,
+          },
+        },
+        {
+          settings: settings(),
+          prepareSnapshot: async ({ root: runRoot }) =>
+            await prepareSnapshot({ root: runRoot, review: true }),
+          agentExecutor: fakeAgent("one"),
+          agentTransportFactory: () => new MemoryTransport(),
+        },
+      );
+
+      expect(result?.run.status).toBe("succeeded");
+      expect(result?.publicationStatus).toBe("published");
+      expect(github.reviews).toHaveLength(1);
+      const manifest = JSON.parse(
+        await readFile(result!.diagnostics.artifact!.manifestPath, "utf8"),
+      );
+      expect(manifest.trigger).toMatchObject({
+        kind: "pull-request-ci-success",
+        identity: "pull-request-opened:456",
+        ci: {
+          workflowRunId: 9001,
+          workflowRunAttempt: 1,
+          conclusion: "success",
+          testedHeadSha: HEAD_SHA,
+        },
+      });
     } finally {
       if (previous.actions === undefined) delete process.env.GITHUB_ACTIONS;
       else process.env.GITHUB_ACTIONS = previous.actions;

@@ -51,6 +51,29 @@ function pullRequestAction(
   return clone;
 }
 
+function ciSuccessContext(): ParsedGitHubContext {
+  const clone = structuredClone(mockPullRequestOpenedContext);
+  const payload = clone.payload as PullRequestEvent;
+  return {
+    ...clone,
+    sourceEventName: "workflow_run",
+    eventAction: "completed",
+    payload: {
+      action: "completed",
+      pull_request: payload.pull_request,
+      repository: payload.repository,
+      ci: {
+        workflowRunId: 9001,
+        workflowRunAttempt: 1,
+        workflowName: "CI All",
+        workflowPath: ".github/workflows/ci-all.yml",
+        conclusion: "success",
+        testedHeadSha: "a".repeat(40),
+      },
+    } as unknown as ParsedGitHubContext["payload"],
+  };
+}
+
 describe("v2 workflow trigger routing", () => {
   test("accepts only comments whose first non-whitespace token is @agent", () => {
     for (const body of [
@@ -168,6 +191,24 @@ describe("v2 workflow trigger routing", () => {
         ),
       ),
     ).toBeNull();
+  });
+
+  test("routes a CI-success workflow_run as automatic review", () => {
+    const routed = routeReusableWorkflow(ciSuccessContext());
+    expect(routed).toMatchObject({
+      flowId: "pr-review",
+      trigger: {
+        kind: "pull-request-ci-success",
+        command: "review-pr",
+        identity: "pull-request-opened:98765",
+        target: { kind: "pull-request", number: 456 },
+        ci: {
+          workflowRunId: 9001,
+          conclusion: "success",
+          testedHeadSha: "a".repeat(40),
+        },
+      },
+    });
   });
 
   test("accepts requestedFlowId only when it matches the derived flow", () => {
