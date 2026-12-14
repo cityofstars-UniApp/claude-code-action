@@ -5,6 +5,8 @@ import {
   assertPrDiffFetchBudget,
   MAX_DIFF_CHARS,
   MAX_PR_AGENT_REVIEW_PROMPT_CHARS,
+  MAX_PR_BODY_CHARS,
+  MAX_PR_TITLE_CHARS,
   MAX_REPOSITORY_PR_DIFF_BYTES,
   MAX_REPOSITORY_PR_FILES,
   preparePrAgentReview,
@@ -236,6 +238,37 @@ describe("preparePrAgentReview", () => {
     expect(fake.writes).toHaveLength(0);
   });
 
+  test("captures bounded sanitized pull request title and body without file pages", async () => {
+    const githubToken = `ghp_${"g".repeat(36)}`;
+    const anthropicKey = `sk-ant-api03-${"a".repeat(32)}`;
+    const fake = fakeOctokit({
+      pulls: () => ({
+        ...pullRequest(),
+        title: `Contract title ${githubToken} <!-- hidden title --> ${"t".repeat(MAX_PR_TITLE_CHARS)}`,
+        body: `Contract body ${anthropicKey}\n<!-- hidden body -->\n${"b".repeat(MAX_PR_BODY_CHARS)}`,
+      }),
+    });
+    const snapshot = await preparePrAgentReviewSource(
+      fake.octokit,
+      context(),
+      "mention",
+    );
+
+    expect(snapshot.title).toContain("[REDACTED_GITHUB_TOKEN]");
+    expect(snapshot.body).toContain("[REDACTED_ANTHROPIC_KEY]");
+    expect(snapshot.title).not.toContain(githubToken);
+    expect(snapshot.body).not.toContain(anthropicKey);
+    expect(snapshot.title).not.toContain("hidden title");
+    expect(snapshot.body).not.toContain("hidden body");
+    expect(snapshot.title).toHaveLength(MAX_PR_TITLE_CHARS);
+    expect(snapshot.body).toHaveLength(MAX_PR_BODY_CHARS);
+    expect(snapshot.title).toContain("[content truncated]");
+    expect(snapshot.body).toContain("[content truncated]");
+    expect(fake.getCount()).toBe(1);
+    expect(fake.listFileCalls).toHaveLength(0);
+    expect(fake.writes).toHaveLength(0);
+  });
+
   test("allows a missing changed-file count for metadata-only source capture", async () => {
     const fake = fakeOctokit({
       pulls: () => {
@@ -286,6 +319,8 @@ describe("preparePrAgentReview", () => {
     expect(snapshot.headSha).toBe("head-sha");
     expect(snapshot.diff).toContain("+new right-side line");
     expect(snapshot.prompt).toContain("head_sha: head-sha");
+    expect(snapshot.prompt).toContain("title: Shared review helper");
+    expect(snapshot.prompt).toContain("body:\nPR body");
     expect(snapshot.prompt).toContain("escape literal double quotes");
     expect(snapshot.prompt).toContain("+new right-side line");
     expect(snapshot.prompt).toContain(

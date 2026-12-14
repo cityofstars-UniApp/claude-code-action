@@ -104,6 +104,8 @@ function snapshot(
     ],
     lineRanges: {},
     mentionThreadCommentId: null,
+    title: "Repository review",
+    body: "Review body",
   };
 }
 

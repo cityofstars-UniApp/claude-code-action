@@ -88,6 +88,8 @@ function snapshot(baseSha: string, headSha: string): PrAgentReviewSnapshot {
     ],
     lineRanges: { "src/app.ts": [{ start: 1, end: 1 }] },
     mentionThreadCommentId: null,
+    title: "Repository review",
+    body: "Review body",
   };
 }
 
