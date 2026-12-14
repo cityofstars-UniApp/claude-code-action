@@ -27,9 +27,9 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 | Job / step                              | Action reference                                                                 | Declared condition                                     |
 | --------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | `review` / Checkout the default branch  | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                      |
-| `review` / `claude`<br>Run Claude Code  | `cityofstars-UniApp/claude-code-action@be69993dd4c04bd11fe37042316b510949b6e8b7` | `steps.select.outputs.backend == 'claude'`             |
-| `review` / `codex`<br>Run Codex         | `cityofstars-UniApp/claude-code-action@be69993dd4c04bd11fe37042316b510949b6e8b7` | `steps.select.outputs.backend == 'codex'`              |
-| `review` / `codebuddy`<br>Run CodeBuddy | `cityofstars-UniApp/claude-code-action@be69993dd4c04bd11fe37042316b510949b6e8b7` | `steps.select.outputs.backend == 'codebuddy'`          |
+| `review` / `claude`<br>Run Claude Code  | `cityofstars-UniApp/claude-code-action@4326c24d1e83c4dc724e5afff9c28409a48907e0` | `steps.select.outputs.backend == 'claude'`             |
+| `review` / `codex`<br>Run Codex         | `cityofstars-UniApp/claude-code-action@4326c24d1e83c4dc724e5afff9c28409a48907e0` | `steps.select.outputs.backend == 'codex'`              |
+| `review` / `codebuddy`<br>Run CodeBuddy | `cityofstars-UniApp/claude-code-action@4326c24d1e83c4dc724e5afff9c28409a48907e0` | `steps.select.outputs.backend == 'codebuddy'`          |
 | `review` / Upload agent diagnostics     | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}` |
 
 <!-- END GENERATED: workflow-jobs -->
@@ -42,7 +42,7 @@ This workflow is a disabled legacy single-stage review path (`workflow_dispatch`
 
 1. Select the backend with AGENT_BACKEND. An empty value selects codex.
 2. Check out the default branch at depth 1 with credential persistence disabled.
-   Legacy manual execution is disabled. Active review execution calls accepted runtime root Action `be69993dd4c04bd11fe37042316b510949b6e8b7` with `flow_id: pr-review` from [pr-review-multi](pr-review-multi.md).
+   Legacy manual execution is disabled. Active review execution calls accepted runtime root Action `4326c24d1e83c4dc724e5afff9c28409a48907e0` with `flow_id: pr-review` from [pr-review-multi](pr-review-multi.md).
 
 ## Results
 
