@@ -2,6 +2,7 @@
 
 - Choose how to run a read-only Issue/PR reply, reusable task, or local worktree. [Usage](usage.md)
 - Set GitHub variables and secrets and trace how the workflow passes them to the managed CLI. [Configuration](configuration.md)
+- Review CI-gated automatic review acceptance and hosted diagnostics. [Hosted acceptance: Issue #16](hosted-acceptance-issue-16.md)
 - Review final Issue #101 acceptance, hosted run evidence, diagnostics, and backend boundaries. [Hosted acceptance: Issue #101](hosted-acceptance-issue-101.md)
 - Review the historical pre-v2 hosted records. [Hosted acceptance: multi-reviewer PR review](../history/2026-12-06-pr-review/hosted-acceptance-pr-review-multi.md)
 - Check which operations each workflow supports. [Capabilities and limitations](capabilities-and-limitations.md)

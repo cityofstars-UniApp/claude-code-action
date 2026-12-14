@@ -111,3 +111,4 @@ The harness drives production `runWorkflowEntrypoint` and `runManagedAgent` boun
 - Claude has no hosted acceptance claim in this record; its coverage remains unit/integration focused.
 - PRs #123 and #127 were temporary probes closed without merge. PR #125 provides the final reusable caller pin, and PR #126 provides the final-review baseline.
 - GitHub review and artifact records are authoritative for hosted facts. This page does not infer success from local fixtures or skipped tests.
+- The later CI-success gate and workflow_run trigger acceptance is recorded separately in [Hosted acceptance: Issue #16](hosted-acceptance-issue-16.md).
