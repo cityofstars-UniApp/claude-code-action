@@ -27,9 +27,9 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 | Job / step                                             | Action reference                                                                 | Declared condition                                                                          |
 | ------------------------------------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `agent-run` / Checkout the calling repository          | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                                                           |
-| `agent-run` / `claude`<br>Run the Claude backend       | `cityofstars-UniApp/claude-code-action@0e699b0530b3892ea3eac2c9058ee648393a58ed` | `steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'claude'`             |
-| `agent-run` / `codex`<br>Run the Codex backend         | `cityofstars-UniApp/claude-code-action@0e699b0530b3892ea3eac2c9058ee648393a58ed` | `steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'codex'`              |
-| `agent-run` / `codebuddy`<br>Run the CodeBuddy backend | `cityofstars-UniApp/claude-code-action@0e699b0530b3892ea3eac2c9058ee648393a58ed` | `steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'codebuddy'`          |
+| `agent-run` / `claude`<br>Run the Claude backend       | `cityofstars-UniApp/claude-code-action@be69993dd4c04bd11fe37042316b510949b6e8b7` | `steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'claude'`             |
+| `agent-run` / `codex`<br>Run the Codex backend         | `cityofstars-UniApp/claude-code-action@be69993dd4c04bd11fe37042316b510949b6e8b7` | `steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'codex'`              |
+| `agent-run` / `codebuddy`<br>Run the CodeBuddy backend | `cityofstars-UniApp/claude-code-action@be69993dd4c04bd11fe37042316b510949b6e8b7` | `steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'codebuddy'`          |
 | `agent-run` / Upload agent diagnostics                 | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.route.outputs.run == 'true' && steps.select.outcome == 'success' }}` |
 
 <!-- END GENERATED: workflow-jobs -->
@@ -47,7 +47,7 @@ The event job declares `contents: read`, `issues: write`, and `pull-requests: wr
 5. Check out the calling repository at depth 1 with credential persistence disabled.
 6. Run the selected literal backend step from a read-only snapshot. All three Action steps pin the same reviewed v2 runtime and receive the event-derived `flow_id` plus the caller-owned publication key.
 
-The reusable workflow object is pinned at final caller commit `58ef293971cb9dfc72174b8296c1deef4cd21e52`; its internal Action steps pin the accepted runtime `0e699b0530b3892ea3eac2c9058ee648393a58ed`. The checked-in `examples/agent-run.yml` and `.github/workflows/agent-reusable-acceptance.yml` invoke that final object.
+The reusable workflow object is pinned at final caller commit `58ef293971cb9dfc72174b8296c1deef4cd21e52`; its internal Action steps pin the accepted runtime `be69993dd4c04bd11fe37042316b510949b6e8b7`. The checked-in `examples/agent-run.yml` and `.github/workflows/agent-reusable-acceptance.yml` invoke that final object.
 
 The optional `prompt` input remains in the `workflow_call` interface only for legacy compatibility. Event-routed v2 runs derive the target and prompt from the GitHub event and do not forward a caller prompt override.
 
@@ -128,4 +128,4 @@ When the host starts a gateway, provider keys remain in the host process. The CL
 
 The workflow returns scalar backend and run status outputs. A routed `comment` run publishes one host-validated reply to the originating Issue or PR conversation. A routed `pr-review` run publishes one idempotent formal `COMMENT` review for the current head. The generated `branch_name` output remains for root Action compatibility; the current reusable flows do not create a branch.
 
-`examples/agent-run.yml` and the event-routed acceptance caller pin `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@58ef293971cb9dfc72174b8296c1deef4cd21e52`. The reusable workflow object pins its internal Action steps to `cityofstars-UniApp/claude-code-action@0e699b0530b3892ea3eac2c9058ee648393a58ed`. [Verification status](../README.md#verification-status)
+`examples/agent-run.yml` and the event-routed acceptance caller pin `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@58ef293971cb9dfc72174b8296c1deef4cd21e52`. The reusable workflow object pins its internal Action steps to `cityofstars-UniApp/claude-code-action@be69993dd4c04bd11fe37042316b510949b6e8b7`. [Verification status](../README.md#verification-status)

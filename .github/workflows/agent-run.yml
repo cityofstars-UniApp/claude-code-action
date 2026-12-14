@@ -390,7 +390,7 @@ jobs:
       - name: Run the Claude backend
         id: claude
         if: steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'claude'
-        uses: cityofstars-UniApp/claude-code-action@0e699b0530b3892ea3eac2c9058ee648393a58ed
+        uses: cityofstars-UniApp/claude-code-action@be69993dd4c04bd11fe37042316b510949b6e8b7
         with:
           agent_backend: claude
           flow_id: ${{ steps.route.outputs.flow }}
@@ -406,7 +406,7 @@ jobs:
       - name: Run the Codex backend
         id: codex
         if: steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'codex'
-        uses: cityofstars-UniApp/claude-code-action@0e699b0530b3892ea3eac2c9058ee648393a58ed
+        uses: cityofstars-UniApp/claude-code-action@be69993dd4c04bd11fe37042316b510949b6e8b7
         with:
           agent_backend: codex
           flow_id: ${{ steps.route.outputs.flow }}
@@ -422,7 +422,7 @@ jobs:
       - name: Run the CodeBuddy backend
         id: codebuddy
         if: steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'codebuddy'
-        uses: cityofstars-UniApp/claude-code-action@0e699b0530b3892ea3eac2c9058ee648393a58ed
+        uses: cityofstars-UniApp/claude-code-action@be69993dd4c04bd11fe37042316b510949b6e8b7
         with:
           agent_backend: codebuddy
           flow_id: ${{ steps.route.outputs.flow }}
