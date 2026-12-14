@@ -54,10 +54,8 @@ jobs:
     # filters the job's outbound network traffic (allow list: .github/egress-firewall.yaml).
     runs-on: ubuntu-24.04-firewall
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
       issues: write
-      actions: read # Lets Claude read CI results on pull requests
     steps:
       - name: Checkout repository
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
