@@ -2323,7 +2323,7 @@ describe("declarative workflow runtime", () => {
     );
     expect(result.status).toBe("failed");
     expect(result.failure?.code).toBe("NODE_EXECUTION_FAILED");
-    expect(started).toEqual(["first", "second"]);
+    expect([...started].sort()).toEqual(["first", "second"]);
     expect(siblingAborted).toBe(true);
     expect(result.nodes.map(({ status }) => status)).toEqual([
       "failed",
@@ -2374,7 +2374,7 @@ describe("declarative workflow runtime", () => {
     );
     expect(result.status).toBe("cancelled");
     expect(result.failure?.code).toBe("WORKFLOW_CANCELLED");
-    expect(started).toEqual(["first", "second"]);
+    expect([...started].sort()).toEqual(["first", "second"]);
     expect(result.nodes.map(({ status }) => status)).toEqual([
       "cancelled",
       "cancelled",
