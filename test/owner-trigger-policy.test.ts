@@ -27,7 +27,7 @@ const agentWorkflows = [
   },
   {
     path: ".github/workflows/pr-review-multi.yml",
-    jobs: ["fork-check", "review-opened", "review-command"],
+    jobs: ["fork-check", "review-ci-success", "review-command"],
   },
   {
     path: ".github/workflows/agent-run.yml",

@@ -30,6 +30,7 @@ A direct route gives the CLI only the selected provider key. A gateway route kee
 
 - Agent jobs run on `ubuntu-24.04-firewall` with `.github/egress-firewall.yaml` in `mode: enforce`.
 - Managed execution requires Linux x64, Bubblewrap, and the fixed CLI package pin.
+- Automatic PR review accepts only a successful `CI All` `workflow_run` whose workflow name/path, same-repository head, open PR, and live head SHA are revalidated through GitHub APIs. The workflow-run payload alone cannot authorize model execution; failed, cancelled, ambiguous, fork, closed, and stale-head completions skip publication.
 - Current declarative `comment` and `pr-review` flows use read-only workspaces: `comment` mounts head only, while `pr-review` mounts head and diff. Executable project configuration is removed from the snapshots, while trusted project memory files remain readable and are loaded normally by the selected backend.
 - Project memory is trusted for the current deployment model: this repository is solo-maintained, managed Agent jobs are owner-triggered, and fork PRs are blocked before sensitive execution. Memory gives agents fast project context; executable configuration remains untrusted and isolated. Revisit this trust decision before enabling untrusted multi-contributor execution.
 - The host owns timeout, cancellation, process-tree termination, cleanup, and normalized artifacts.

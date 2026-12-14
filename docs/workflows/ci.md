@@ -12,7 +12,6 @@ Run the repository's fast, model-free checks for tests, formatting, and TypeScri
 
 | Event           | Activity types | Filters                    |
 | --------------- | -------------- | -------------------------- |
-| `pull_request`  | —              | All/default activity       |
 | `workflow_call` | —              | Reusable workflow contract |
 
 <!-- END GENERATED: workflow-triggers -->

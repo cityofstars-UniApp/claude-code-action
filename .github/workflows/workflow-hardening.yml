@@ -3,7 +3,7 @@
 name: Security check for workflows that call Claude
 
 on:
-  pull_request:
+  workflow_call:
   push:
     branches: [main]
 

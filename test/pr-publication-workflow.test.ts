@@ -23,7 +23,15 @@ type Workflow = {
     string,
     {
       readonly if?: unknown;
+      readonly needs?: string | string[];
+      readonly concurrency?: {
+        readonly group?: string;
+        readonly "cancel-in-progress"?: boolean;
+      };
+      readonly permissions?: Record<string, unknown>;
+      readonly outputs?: Record<string, unknown>;
       readonly steps?: Step[];
+      readonly uses?: string;
       readonly with?: Record<string, unknown>;
     }
   >;
@@ -130,43 +138,74 @@ function expectUpload(step: Step): void {
   });
 }
 
-test("active multi-review workflow handles opened reviews and review commands", () => {
+test("workflow_run CI success gates automatic review while review commands stay immediate", () => {
   const workflow = read("pr-review-multi.yml");
-  const concurrencyKey =
-    "${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.head.sha || github.event.comment.id) }}";
-  expect(workflow.on).toMatchObject({
-    pull_request: { types: ["opened"] },
+  const commandKey =
+    "${{ format('github-pr-review:{0}#{1}:issue_comment:{2}', github.repository, github.event.issue.number, github.event.comment.id) }}";
+  expect(workflow.on).toEqual({
+    workflow_run: {
+      workflows: ["CI All"],
+      types: ["completed"],
+    },
     issue_comment: { types: ["created"] },
   });
-  expect(workflow.concurrency).toEqual({
-    group: concurrencyKey,
+  expect(workflow.concurrency).toBeUndefined();
+
+  const resolve = workflow.jobs?.["resolve-ci"];
+  expect(resolve?.if).toContain("github.event_name == 'workflow_run'");
+  expect(resolve?.permissions).toEqual({
+    contents: "read",
+    "pull-requests": "read",
+  });
+  expect(resolve?.outputs?.run).toBe("${{ steps.resolve.outputs.run }}");
+  expect(resolve?.outputs?.concurrency_key).toBe(
+    "${{ steps.resolve.outputs.concurrency_key }}",
+  );
+  expect(
+    resolve?.steps?.some((step) =>
+      step.run?.includes("bun scripts/resolve-ci-success-review.ts"),
+    ),
+  ).toBe(true);
+
+  const opened = workflow.jobs?.["review-ci-success"];
+  expect(opened?.needs).toBe("resolve-ci");
+  expect(String(opened?.if)).toContain(
+    "needs.resolve-ci.outputs.run == 'true'",
+  );
+  expect(opened?.concurrency).toEqual({
+    group: "${{ needs.resolve-ci.outputs.concurrency_key }}",
     "cancel-in-progress": false,
   });
-  expect(evaluateConcurrencyExpression(concurrencyKey, "pull_request")).toBe(
-    `github-pr-review:owner/repo#115:pull_request:${"a".repeat(40)}`,
-  );
-  expect(evaluateConcurrencyExpression(concurrencyKey, "issue_comment")).toBe(
+  const command = workflow.jobs?.["review-command"];
+  expect(String(command?.if)).toContain("github.event_name == 'issue_comment'");
+  expect(command?.concurrency).toEqual({
+    group: commandKey,
+    "cancel-in-progress": false,
+  });
+  expect(evaluateConcurrencyExpression(commandKey, "issue_comment")).toBe(
     "github-pr-review:owner/repo#115:issue_comment:987654",
   );
-  for (const event of ["pull_request", "issue_comment"] as const) {
-    expect(
-      isGitHubPrReviewConcurrencyKey(
-        evaluateConcurrencyExpression(concurrencyKey, event),
-      ),
-    ).toBe(true);
-  }
-  expectUpload(uploadStep(workflow, "review-opened"));
+  expect(
+    isGitHubPrReviewConcurrencyKey(
+      evaluateConcurrencyExpression(commandKey, "issue_comment"),
+    ),
+  ).toBe(true);
+
+  expectUpload(uploadStep(workflow, "review-ci-success"));
   expectUpload(uploadStep(workflow, "review-command"));
-  for (const job of ["review-opened", "review-command"]) {
+  for (const [job, expectedKey] of [
+    ["review-ci-success", "${{ needs.resolve-ci.outputs.concurrency_key }}"],
+    ["review-command", commandKey],
+  ] as const) {
     for (const backend of ["claude", "codex", "codebuddy"]) {
       const action = workflow.jobs?.[job]?.steps?.find(
         (step) => step.id === backend,
       );
-      expect(action?.uses).toBe(
-        "cityofstars-UniApp/claude-code-action@be69993dd4c04bd11fe37042316b510949b6e8b7",
+      expect(action?.uses).toMatch(
+        /^cityofstars-UniApp\/claude-code-action@[0-9a-f]{40}$/,
       );
       expect(action?.with?.flow_id).toBe("pr-review");
-      expect(action?.with?.publication_concurrency_key).toBe(concurrencyKey);
+      expect(action?.with?.publication_concurrency_key).toBe(expectedKey);
       expect(action?.with?.diagnostic_mode).toBe(
         "${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}",
       );
@@ -175,6 +214,29 @@ test("active multi-review workflow handles opened reviews and review commands", 
       );
     }
   }
+});
+
+test("CI All is the only direct pull-request CI workflow", () => {
+  for (const filename of [
+    "ci.yml",
+    "managed-agent-tests.yml",
+    "workflow-hardening.yml",
+    "non-write-users-check.yml",
+  ]) {
+    expect(read(filename).on?.pull_request, filename).toBeUndefined();
+  }
+  const aggregate = read("ci-all.yml");
+  expect(aggregate.on?.pull_request).toBeDefined();
+  expect(aggregate.jobs?.["ci"]?.uses).toBe("./.github/workflows/ci.yml");
+  expect(aggregate.jobs?.["managed-agent-tests"]?.uses).toBe(
+    "./.github/workflows/managed-agent-tests.yml",
+  );
+  expect(aggregate.jobs?.["workflow-hardening"]?.uses).toBe(
+    "./.github/workflows/workflow-hardening.yml",
+  );
+  expect(aggregate.jobs?.["non-write-users-check"]?.uses).toBe(
+    "./.github/workflows/non-write-users-check.yml",
+  );
 });
 
 test("enabled reusable callers produce valid runtime keys and reuse them as Action inputs", () => {

@@ -36,7 +36,7 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 The job-level condition restricts automatic review to GitHub actor ID `147187107` (`Cityofstarso-O`), the same triggering actor, and same-repository pull requests. Other actors, reruns by another actor, and fork PRs stop before runner allocation. The runner uses the enforced egress policy in [`.github/egress-firewall.yaml`](../../.github/egress-firewall.yaml).
 
-This workflow is a disabled legacy single-stage review path (`workflow_dispatch`, job condition false). Automatic opened reviews and explicit `@agent review-pr` commands use the v2 `pr-review` graph from [pr-review-multi](pr-review-multi.md) instead.
+This workflow is a disabled legacy single-stage review path (`workflow_dispatch`, job condition false). CI-gated automatic reviews and explicit `@agent review-pr` commands use the v2 `pr-review` graph from [pr-review-multi](pr-review-multi.md) instead.
 
 ## Configuration and execution
 

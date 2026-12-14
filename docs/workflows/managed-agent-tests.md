@@ -12,7 +12,6 @@ Run deterministic tests for the managed-only root Action, backend role routing, 
 
 | Event               | Activity types | Filters                    |
 | ------------------- | -------------- | -------------------------- |
-| `pull_request`      | —              | All/default activity       |
 | `workflow_call`     | —              | Reusable workflow contract |
 | `workflow_dispatch` | —              | Manual dispatch            |
 
@@ -49,4 +48,4 @@ The workflow uses `contents: read` and no repository or model secrets. Provider-
 
 ## Process and result
 
-The contract job installs the checked-in dependencies, runs the managed test set, checks generated documentation, and runs workflow hardening. A failure fails the workflow before any provider request could occur.
+The contract job installs the checked-in dependencies, runs the managed test set, and checks generated documentation. A failure fails the workflow before any provider request could occur. CI All runs the separate workflow-hardening job.

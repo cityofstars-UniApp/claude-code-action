@@ -72,7 +72,7 @@ test("flow documentation preserves complete flow IDs and repaired structure", as
     "a writable Issue path requires a separately designed write flow.",
   );
   expect(pages.get("docs/guides/usage.md")).toContain(
-    "Ordinary PR comments use `flow_id: comment`. Automatic review and explicit `@agent review-pr` use `flow_id: pr-review`",
+    "Ordinary PR comments use `flow_id: comment`. Automatic review waits for successful `CI All` on the same head; explicit `@agent review-pr` runs immediately. Both use `flow_id: pr-review`",
   );
   expect(pages.get("docs/setup.md")).toContain(
     "## Declarative flows\n\nThe repository workflows select `flow_id: comment`",
@@ -105,7 +105,7 @@ test("the variable table combines references into one numbered row per variable"
   expect(backend).toContain("1, 2: [`.github/workflows/claude.yml`]");
   expect(backend).toContain("3, 4: [`.github/workflows/pr-review-multi.yml`]");
   expect(backend).toContain(
-    "1. `claude / select · env.AGENT_BACKEND`<br>2. `pr-mention / select · env.AGENT_BACKEND`<br>3. `review-opened / select · env.AGENT_BACKEND`<br>4. `review-command / select · env.AGENT_BACKEND`",
+    "1. `claude / select · env.AGENT_BACKEND`<br>2. `pr-mention / select · env.AGENT_BACKEND`<br>3. `review-ci-success / select · env.AGENT_BACKEND`<br>4. `review-command / select · env.AGENT_BACKEND`",
   );
 
   const codexModel = rows.find(
@@ -183,7 +183,7 @@ test("workflow variable references identify model role values", async () => {
   );
   expect(review).toContainEqual({
     variable: "CODEX_MAIN_MODEL",
-    destination: "review-opened / codex · with.codex_main_model",
+    destination: "review-ci-success / codex · with.codex_main_model",
     use: "Value",
   });
   expect(review).toContainEqual({

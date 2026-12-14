@@ -1,8 +1,6 @@
 name: Non-write Users Check
 on:
-  pull_request:
-    paths:
-      - ".github/**"
+  workflow_call:
 
 permissions:
   contents: read
@@ -10,9 +8,10 @@ permissions:
 
 jobs:
   allowed-non-write-check:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - run: |
           DIFF=$(gh pr diff "$PR_NUMBER" -R "$REPO" || true)

@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Run the repository's core checks and all four Action integration suites through one workflow.
+Run the repository's complete deterministic PR validation through one workflow, including core tests, managed Agent tests, workflow hardening, and the advisory non-write-users check. Automatic PR review is triggered only after this workflow succeeds for the tested head.
 
 ## Trigger and filters
 
@@ -28,10 +28,12 @@ The push filter is branch-only. Pull requests have no path filter, so every revi
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
-| Job                   | Runner                       | Needs | Declared permissions | Condition / reusable call                               |
-| --------------------- | ---------------------------- | ----- | -------------------- | ------------------------------------------------------- |
-| `ci`                  | Delegated to called workflow | —     | Not declared         | Reusable: `./.github/workflows/ci.yml`                  |
-| `managed-agent-tests` | Delegated to called workflow | —     | Not declared         | Reusable: `./.github/workflows/managed-agent-tests.yml` |
+| Job                     | Runner                       | Needs | Declared permissions                           | Condition / reusable call                                 |
+| ----------------------- | ---------------------------- | ----- | ---------------------------------------------- | --------------------------------------------------------- |
+| `ci`                    | Delegated to called workflow | —     | Not declared                                   | Reusable: `./.github/workflows/ci.yml`                    |
+| `managed-agent-tests`   | Delegated to called workflow | —     | Not declared                                   | Reusable: `./.github/workflows/managed-agent-tests.yml`   |
+| `workflow-hardening`    | Delegated to called workflow | —     | `contents`: `read`                             | Reusable: `./.github/workflows/workflow-hardening.yml`    |
+| `non-write-users-check` | Delegated to called workflow | —     | `contents`: `read`<br>`pull-requests`: `write` | Reusable: `./.github/workflows/non-write-users-check.yml` |
 
 **Action calls**
 
@@ -47,4 +49,4 @@ The generated declarations are the complete workflow permissions. The caller dec
 
 ## Process and result
 
-The five called workflows run as parallel jobs. CI All succeeds only when all called workflows succeed. It publishes no artifacts or outputs.
+The four called workflows run as parallel jobs. CI All succeeds only when all called jobs succeed. It publishes no artifacts or outputs. `pr-review-multi.yml` listens to successful CI All completion through `workflow_run` and independently revalidates the live PR head before review.

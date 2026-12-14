@@ -398,7 +398,7 @@ Summary/full：
 | Issue 评论开头 `@agent`                     | `comment`   |
 | PR conversation 评论开头普通 `@agent`       | `comment`   |
 | PR conversation 评论开头 `@agent review-pr` | `pr-review` |
-| `pull_request.opened`                       | `pr-review` |
+| successful `CI All` `workflow_run`          | `pr-review` |
 
 不触发：
 
