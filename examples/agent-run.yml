@@ -6,7 +6,7 @@
 # but when present it must match that derived flow.
 #
 # This caller pins the final reviewed reusable workflow object at
-# `58ef293971cb9dfc72174b8296c1deef4cd21e52`. Its internal Action steps pin the
+# `e6fefdc5e25c6e61cfe498387931612515946676`. Its internal Action steps pin the
 # accepted runtime `be69993dd4c04bd11fe37042316b510949b6e8b7`.
 #
 # Repository variables:
@@ -19,6 +19,7 @@
 #   CODEBUDDY_INTERNET_ENVIRONMENT  CodeBuddy network environment (default: internal)
 #   AGENT_TIMEOUT_SECONDS      optional managed task timeout
 #   AGENT_DIAGNOSTIC_MODE      managed diagnostics: summary or full (default: summary)
+#   AGENT_MAX_PARALLEL_NODES   maximum simultaneous workflow nodes, 1..8 (default: 1)
 #
 # Repository secrets:
 #   CLAUDE_MAIN_API_KEY, CLAUDE_SUBAGENT_API_KEY, CODEX_MAIN_API_KEY,
@@ -53,7 +54,7 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@58ef293971cb9dfc72174b8296c1deef4cd21e52
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@e6fefdc5e25c6e61cfe498387931612515946676
     with:
       agent_backend: ${{ vars.AGENT_BACKEND || 'repository-default' }}
       publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.head.sha || github.event.comment.id) }}
@@ -65,6 +66,7 @@ jobs:
       codebuddy_model: ${{ vars.CODEBUDDY_MODEL }}
       diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
       codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
+      max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
       timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
     secrets:
       claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}

@@ -8,7 +8,7 @@ const root = join(import.meta.dir, "..");
 const configuredBaseRef = process.env.PIN_LIFECYCLE_BASE_REF?.trim();
 const githubBaseRef = process.env.GITHUB_BASE_REF?.trim();
 const finalRuntimePin: string = "be69993dd4c04bd11fe37042316b510949b6e8b7";
-const finalCallerPin: string = "58ef293971cb9dfc72174b8296c1deef4cd21e52";
+const finalCallerPin: string = "e6fefdc5e25c6e61cfe498387931612515946676";
 const runtimePinWithoutJudgeWrapper =
   "2446890604425b151fe1c112f77602dd54af2735";
 const requiredActionWorkflows = [
