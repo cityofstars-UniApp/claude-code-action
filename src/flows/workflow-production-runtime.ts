@@ -349,13 +349,14 @@ function repositoryId(context: ParsedGitHubContext): number {
 function publicationTrigger(
   routed: RoutedWorkflowTrigger,
 ): GitHubPrReviewTrigger {
+  const ciSuccess = routed.trigger.kind === "pull-request-ci-success";
   return Object.freeze({
     kind:
-      routed.trigger.kind === "pull-request-opened" ||
-      routed.trigger.kind === "pull-request-ci-success"
+      routed.trigger.kind === "pull-request-opened" || ciSuccess
         ? "opened"
         : "comment",
     identity: routed.trigger.identity,
+    ...(ciSuccess ? { stableAcrossRuns: true } : {}),
   });
 }
 

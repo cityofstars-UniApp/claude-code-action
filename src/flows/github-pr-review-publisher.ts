@@ -118,6 +118,8 @@ export interface GitHubPrReviewRepositoryRef {
 export interface GitHubPrReviewTrigger {
   readonly kind: "opened" | "comment" | "review" | "manual";
   readonly identity: string;
+  /** Allow an existing marker from another workflow run to satisfy this trigger. */
+  readonly stableAcrossRuns?: boolean;
 }
 
 export interface GitHubPrReviewTarget {
@@ -785,14 +787,15 @@ function markerMatchesExpected(
   marker: PublicationMarker,
   expected: PublicationMarker,
   includeReport: boolean,
+  ignoreRunIdentity = false,
 ): boolean {
   return (
     marker.operation === expected.operation &&
     marker.key === expected.key &&
     marker.workflow === expected.workflow &&
     marker.trigger === expected.trigger &&
-    marker.run === expected.run &&
-    marker.attempt === expected.attempt &&
+    (ignoreRunIdentity ||
+      (marker.run === expected.run && marker.attempt === expected.attempt)) &&
     marker.head === expected.head &&
     (!includeReport || marker.report === expected.report)
   );
@@ -1417,7 +1420,12 @@ export class GitHubPrReviewPublisher implements WorkflowPublishExecutor {
       const marker = parseMarker(review.body);
       if (
         marker === null ||
-        !markerMatchesExpected(marker, expectedMarker, false)
+        !markerMatchesExpected(
+          marker,
+          expectedMarker,
+          false,
+          this.#target.trigger.stableAcrossRuns === true,
+        )
       )
         continue;
       matches.push(
