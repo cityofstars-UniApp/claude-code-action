@@ -10,7 +10,7 @@ The repository trigger is `@agent`. `agent_backend` defaults to `codex`. The roo
 | -------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | Issue comment              | A new ordinary Issue comment contains `@agent`                            | `AGENT_BACKEND`, or `codex` when unset                                                               | The host posts one validated reply after read-only repository inspection.                          |
 | PR conversation comment    | A new PR conversation comment starts with `@agent`                        | `AGENT_BACKEND`, or `codex` when unset                                                               | The host posts a validated reply after read-only analysis of the PR head snapshot.                 |
-| Automatic PR review        | A same-repository pull request is opened                                  | `AGENT_BACKEND`, or `codex` when unset                                                               | The host posts a validated `COMMENT` review with inline findings, if any.                          |
+| Automatic PR review        | `CI All` succeeds for the current same-repository PR head                 | `AGENT_BACKEND`, or `codex` when unset                                                               | The host posts a validated `COMMENT` review with inline findings, if any.                          |
 | Reusable event-routed task | `pull_request.opened` or a leading `@agent` Issue/PR conversation comment | Explicit `agent_backend`, then `vars.AGENT_BACKEND`, then `repository_default_backend`, then `codex` | The selected `comment` or `pr-review` flow publishes through the caller-granted write permissions. |
 | Local worktree             | A developer starts a task locally                                         | Developer-selected                                                                                   | The developer edits, tests, commits, and pushes a branch for a PR.                                 |
 
@@ -18,7 +18,7 @@ The checked-in entry points are [the Issue and PR workflow](../workflows/claude.
 
 For a focused Issue or PR question, post a comment such as @agent Explain why the parser regression in #42 happens and suggest the smallest fix. The comment flow reads a head snapshot and responds with a host-validated reply. It does not create or push a task branch. Code-changing flows are not enabled in v1; a writable Issue path requires a separately designed write flow.
 
-Ordinary PR comments use `flow_id: comment`. Automatic review and explicit `@agent review-pr` use `flow_id: pr-review` with read-only head and diff scopes. Both run the v2 declarative workflow runtime, submit structured items through Result MCP, and cannot access a GitHub credential, arbitrary workflow YAML, or an arbitrary MCP server.
+Ordinary PR comments use `flow_id: comment`. Automatic review waits for successful `CI All` on the same head; explicit `@agent review-pr` runs immediately. Both use `flow_id: pr-review` with read-only head and diff scopes. Both run the v2 declarative workflow runtime, submit structured items through Result MCP, and cannot access a GitHub credential, arbitrary workflow YAML, or an arbitrary MCP server.
 
 ## Local development
 

@@ -10,14 +10,14 @@ Reject workflow changes that weaken the security controls around jobs that invok
 
 <!-- BEGIN GENERATED: workflow-triggers -->
 
-| Event          | Activity types | Filters              |
-| -------------- | -------------- | -------------------- |
-| `pull_request` | —              | All/default activity |
-| `push`         | —              | `branches`: `main`   |
+| Event           | Activity types | Filters                    |
+| --------------- | -------------- | -------------------------- |
+| `workflow_call` | —              | Reusable workflow contract |
+| `push`          | —              | `branches`: `main`         |
 
 <!-- END GENERATED: workflow-triggers -->
 
-There are no path filters, so workflow, action, policy, and check-script changes are all reviewed.
+CI All calls this reusable workflow for pull requests, and the same check also runs on pushes to `main`. There are no path filters, so workflow, action, policy, and check-script changes are all reviewed.
 
 ## Runner and jobs
 

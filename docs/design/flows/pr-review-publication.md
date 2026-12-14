@@ -32,7 +32,7 @@ pr-review-report@1
 
 `review-pr` 路径统一使用该发布方式，包括：
 
-- `pull_request.opened` 自动 review；
+- successful `CI All` `workflow_run` 自动 review；
 - PR conversation 开头的 `@agent review-pr ...` 显式 review；
 - 以后其他受控入口显式选择的 `pr-review`。
 
@@ -486,7 +486,7 @@ id-token: write
 
 ### Hosted 验收
 
-- `pull_request.opened` 自动发布一个 `COMMENT` review；
+- successful `CI All` `workflow_run` 自动发布一个 `COMMENT` review；
 - review 的 `commit_id` 等于 opening head SHA；
 - review body 非空，含隐藏 marker；
 - inline findings 位于合法 RIGHT-side lines；

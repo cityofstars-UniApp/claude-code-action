@@ -570,7 +570,7 @@ Upload step：
 
 ### Hosted 验收
 
-- `pull_request.opened` run 产生完整 artifact；
+- successful `CI All` `workflow_run` run 产生完整 artifact；
 - artifact 中存在 Router、实际 Specialist、normalize、Judge、compile 和 publish；
 - 未选中 Specialist 在 stages.json 中为 skipped；
 - 每个 Agent 的 model 和 gateway route 可定位；

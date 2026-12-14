@@ -10,13 +10,13 @@ Warn maintainers when a pull request adds `allowed_non_write_users` to `.github`
 
 <!-- BEGIN GENERATED: workflow-triggers -->
 
-| Event          | Activity types | Filters               |
-| -------------- | -------------- | --------------------- |
-| `pull_request` | —              | `paths`: `.github/**` |
+| Event           | Activity types | Filters                    |
+| --------------- | -------------- | -------------------------- |
+| `workflow_call` | —              | Reusable workflow contract |
 
 <!-- END GENERATED: workflow-triggers -->
 
-The path filter limits the advisory check to changes below `.github/`.
+CI All calls this reusable workflow on pull requests; the job inspects the PR diff and exits successfully when no `.github` YAML change adds `allowed_non_write_users`.
 
 ## Runner and jobs
 
@@ -26,9 +26,9 @@ The path filter limits the advisory check to changes below `.github/`.
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
-| Job                       | Runner          | Needs | Declared permissions | Condition / reusable call |
-| ------------------------- | --------------- | ----- | -------------------- | ------------------------- |
-| `allowed-non-write-check` | `ubuntu-latest` | —     | Not declared         | —                         |
+| Job                       | Runner          | Needs | Declared permissions | Condition / reusable call                 |
+| ------------------------- | --------------- | ----- | -------------------- | ----------------------------------------- |
+| `allowed-non-write-check` | `ubuntu-latest` | —     | Not declared         | if: `github.event_name == 'pull_request'` |
 
 **Action calls**
 

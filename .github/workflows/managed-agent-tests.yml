@@ -1,7 +1,6 @@
 name: Managed Agent Tests
 
 on:
-  pull_request:
   workflow_call:
   workflow_dispatch:
 
@@ -115,5 +114,3 @@ jobs:
             base-action/test/run-agent.test.ts
       - name: Check generated docs
         run: bun run docs:check
-      - name: Check workflow hardening
-        run: python .github/scripts/check_workflow_hardening.py

@@ -17,3 +17,14 @@ jobs:
 
   managed-agent-tests:
     uses: ./.github/workflows/managed-agent-tests.yml
+
+  workflow-hardening:
+    uses: ./.github/workflows/workflow-hardening.yml
+    permissions:
+      contents: read
+
+  non-write-users-check:
+    uses: ./.github/workflows/non-write-users-check.yml
+    permissions:
+      contents: read
+      pull-requests: write

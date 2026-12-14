@@ -45,7 +45,7 @@ test("generated trigger tables preserve event activity types and filters", async
     "pr-review-multi",
   );
   expect(review).toContain(
-    "| `pull_request` | `opened` | All/default activity |",
+    "| `workflow_run` | `completed` | `workflows`: `CI All` |",
   );
   expect(review).toContain(
     "| `issue_comment` | `created` | All/default activity |",
