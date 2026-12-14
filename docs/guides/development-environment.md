@@ -57,6 +57,8 @@ For focused work, run the relevant Bun test files first, then the full suite bef
 
 The repository includes a local-only `fake` backend for exercising the production workflow compiler, runtime, Bubblewrap isolation, Result MCP, transforms, publishers, diagnostics, and cleanup without provider credentials or network calls.
 
+See [Local Fake backend WSL E2E](local-fake-e2e-wsl.md) for the WSL filesystem setup, current scenario layout, artifacts, and troubleshooting.
+
 On Linux or WSL with Bubblewrap:
 
 ```bash
@@ -67,6 +69,8 @@ bun run e2e:local --flow pr-review --case no-findings --keep
 bun run e2e:local --flow pr-review --case invalid-result --keep
 bun run e2e:local --flow pr-review --case resume --keep
 bun run e2e:local --flow pr-review --case stale-head --keep
+bun run e2e:local --flow pr-review --case one-finding --max-parallel-nodes 2 --keep
+bun run e2e:local --flow pr-review --case one-finding --max-parallel-nodes 3 --keep
 ```
 
 Use a Linux filesystem checkout for meaningful results; running from `/mnt/c` is not representative of the hosted runner. The Fake scenarios use real production flow YAML, prompts, snapshot mount rules, Result MCP validation, host transforms, and publishers. Only the model backend and Octokit network boundary are replaced.

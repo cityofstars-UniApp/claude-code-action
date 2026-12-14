@@ -1,0 +1,239 @@
+# Local Fake Backend WSL E2E
+
+> 状态：已实现。
+>
+> 关联设计：[Local Fake Backend design](../design/testing/local-fake-backend.md) · [Implementation backlog](../history/2026-12-13-local-fake-backend/implementation-backlog.md)
+>
+> 权威来源：生产 Flow YAML、运行时源码、`test/e2e/` 和 CI workflow。
+
+## 1. 目标
+
+本指南说明如何在 Linux/WSL 中运行生产 declarative workflow 的本地端到端测试，而不安装或调用真实 Codex、Claude、CodeBuddy CLI。
+
+Fake 路径替换：
+
+- Agent 模型执行：使用 `fake/local` backend 和机器可读 directive prompt；
+- GitHub 网络副作用：使用 Fake Octokit。
+
+生产路径继续执行：
+
+- root Action 入口与事件路由；
+- `config/flows/comment.yml`、`config/flows/pr-review.yml`；
+- Workflow compiler、scheduler、依赖与 `when`；
+- Bubblewrap、snapshot、Context、workspace tools；
+- Result MCP、transform、Judge、report compiler；
+- publisher 映射、diagnostics、timeout、cancellation 和 cleanup。
+
+## 2. 非目标
+
+本地 Fake E2E 不证明：
+
+- 真实 provider CLI 安装或版本兼容性；
+- provider 鉴权、模型质量、gateway 或路由行为；
+- GitHub 权限、hosted runner、egress firewall 或 Actions 并发；
+- artifact retention；
+- 真实 CodeBuddy WSL 或 GitHub-hosted acceptance。
+
+真实 CodeBuddy 验收记录见 [Hosted acceptance: Issue #101](hosted-acceptance-issue-101.md)。
+
+## 3. WSL 环境
+
+在 WSL2 Ubuntu 24.04 或等效 Linux 环境中安装：
+
+```bash
+bun --version       # CI 使用 Bun 1.4.4；本地可用兼容版本
+git --version
+python3 --version
+bwrap --version
+rg --version
+```
+
+需要：
+
+- Linux x64；
+- 可用的 user namespace 和 Bubblewrap；
+- 支持 Unix-domain socket 的 Linux 文件系统。
+
+### 不要从 `/mnt/c` 运行
+
+`/mnt/c` 通常不支持 Unix-domain socket，Result MCP broker 会报 `ENOTSUP`。请使用 WSL ext4 路径，例如：
+
+```bash
+mkdir -p "$HOME/work"
+cd "$HOME/work"
+git clone --branch codex <repository-url> claude-code-action
+cd claude-code-action
+```
+
+若在 Windows 上已有 worktree，可将其复制到 WSL ext4 后再运行：
+
+```bash
+target="$HOME/work/claude-code-action-e2e"
+rsync -a --exclude=.git --exclude=node_modules --exclude=.artifacts     /mnt/c/path/to/claude-code-action/ "$target/"
+cd "$target"
+```
+
+## 4. 安装依赖
+
+```bash
+bun install --frozen-lockfile
+```
+
+Fake E2E 不需要模型 API key、GitHub token、真实 provider CLI 或网络访问。
+
+## 5. 当前测试布局
+
+```text
+config/
+├── flows/
+│   ├── comment.yml
+│   └── pr-review.yml
+└── prompts/
+    ├── comment/comment-agent.md
+    └── pr-review/
+        ├── router.md
+        ├── review-*.md
+        └── judge.md
+
+test/e2e/
+├── run-local.ts                 # bun run e2e:local CLI
+├── scenario.ts                  # Scenario schema 与校验
+├── scenario-runner.ts           # 加载 Flow、运行 Action、断言与报告
+├── fake-octokit.ts              # Fake GitHub API
+├── fake-prompt.ts               # Fake directive 加载与 prompt provenance
+├── snapshot-fixture.ts          # 本地 head/base/diff snapshot
+├── assertions.ts                # 结果、工具、发布与并行断言
+├── recording.ts                 # JSON / JSONL 输出
+├── tree-cleanup.ts              # 只读 snapshot 清理
+├── prompts/<flow>/<case>/<agent-node-id>.txt
+├── scenarios/<flow>/<case>.ts
+└── fixtures/                    # 当前事件 fixture
+```
+
+Prompt 路径规则：
+
+```text
+test/e2e/prompts/<flow>/<case>/<agent-node-id>.txt
+```
+
+`<agent-node-id>` 是 Flow YAML 中 Agent 节点的 `meta.id`。Reduce 和 publish 节点不需要 Fake prompt。
+
+## 6. 运行场景
+
+默认 `--max-parallel-nodes 1`。
+
+```bash
+bun run e2e:local --flow comment --case success --keep
+bun run e2e:local --flow pr-review --case one-finding --keep
+bun run e2e:local --flow pr-review --case no-findings --keep
+bun run e2e:local --flow pr-review --case invalid-result --keep
+bun run e2e:local --flow pr-review --case resume --keep
+bun run e2e:local --flow pr-review --case stale-head --keep
+```
+
+并行验收：
+
+```bash
+bun run e2e:local --flow pr-review --case one-finding --max-parallel-nodes 2 --keep
+bun run e2e:local --flow pr-review --case one-finding --max-parallel-nodes 3 --keep
+```
+
+`one-finding` 场景包含独立的 Correctness 与 Tests Specialist。当上限大于等于 `2` 时，assertions 会验证：
+
+- 两个 Specialist 的执行时间区间真实重叠；
+- Normalizer 在两个 Specialist 都结束后才启动；
+- 最终节点和 artifact 顺序仍按 plan evaluation order 归一化。
+
+## 7. 场景语义
+
+| Case                       | 预期                                                                                      |
+| :------------------------- | :---------------------------------------------------------------------------------------- |
+| `comment/success`          | 通过真实 Result MCP 发布一条 Fake GitHub reply                                            |
+| `pr-review/one-finding`    | 两个 Specialist、Normalizer、Judge、compiler 和 publisher 完成，发布一个 `COMMENT` review |
+| `pr-review/no-findings`    | Zero-finding `COMMENT` publication                                                        |
+| `pr-review/invalid-result` | 一次自动 resume 后以 `RESULT_INVALID_ITEM` 失败，无 review                                |
+| `pr-review/resume`         | 一次自动 resume 后以 `RESULT_MISSING_RESULT` 失败，无 review                              |
+| `pr-review/stale-head`     | publication 前检测 head 变化，返回 `skipped-stale`，零 review                             |
+
+负向 case 由 assertions 判定为 PASS；终端仍会显示预期 workflow failure code。
+
+## 8. 产物
+
+每次运行写入：
+
+```text
+.artifacts/local-e2e/<flow>-<case>-<timestamp>/
+├── report.json
+├── github/
+│   └── calls.jsonl
+├── result-mcp/
+│   └── requests.jsonl
+├── fake-backend/
+│   ├── events.jsonl
+│   └── prompt-provenance/
+├── diagnostics/
+│   ├── workflow.json
+│   ├── stages.json
+│   ├── summary.md
+│   └── nodes/<node-id>/
+└── temp/                        # 仅 --keep 时保留
+```
+
+`report.json` 包含：
+
+- Scenario 和 selection；
+- workflow result 与 node states；
+- assertions 和 failures；
+- Fake GitHub reviews/comments/calls；
+- prompt provenance；
+- diagnostics 路径。
+
+`--keep` 保留隔离的 `RUNNER_TEMP` 树，便于检查 stageRoot、HOME、TMPDIR、IPC、Result MCP socket 和进程输出。默认运行在断言后移除临时树，但保留 `.artifacts/` 报告。
+
+## 9. 断言边界
+
+Harness 至少验证：
+
+- run/publication status；
+- executed/skipped node IDs；
+- 所有 Agent result 经过真实 Result MCP；
+- prompt provenance 与生产 prompt SHA-256；
+- review 使用 `COMMENT`，`commit_id` 等于 snapshot head；
+- 无 APPROVE、REQUEST_CHANGES、merge 或 branch write；
+- Reviewer 重叠与 Normalizer join（并行场景）；
+- workspace tool failures 不被隐藏；
+- 子进程环境和 artifact 中没有 provider/GitHub credential；
+- diagnostics 文件存在且可解析。
+
+## 10. CI
+
+`.github/workflows/managed-agent-tests.yml` 在 `ubuntu-24.04-firewall` 运行：
+
+- `contracts`：确定性 workflow、Result MCP、diagnostics 和 Action 契约测试；
+- `fake-e2e`：上述六个串行场景以及 `max=2/3` 并行场景。
+
+CI 安装 Bubblewrap 和 ripgrep，并把 `.artifacts/local-e2e` 作为七天保留的 artifact 上传。
+
+## 11. 常见问题
+
+### `bwrap` 不可用
+
+确认 WSL/Linux 启用了 user namespace，并安装 `bubblewrap`。
+
+### `ENOTSUP` 或 Result MCP socket 启动失败
+
+运行目录仍在 `/mnt/c` 或其他不支持 Unix socket 的文件系统。复制到 WSL ext4 后重跑。
+
+### 使用 `--keep` 后清理失败
+
+只读 snapshot 应由 `makeTreeRemovable` 解锁。若手工中断进程，可先检查 `.artifacts/local-e2e/<run>/temp` 的权限再清理；不要删除仍需要的诊断证据。
+
+### Scenario 找不到 prompt
+
+确认目录同时满足：
+
+```text
+test/e2e/prompts/<flow>/<case>/
+```
+
+并为 FlowPlan 中所有 Agent node ID 各提供一个 `.txt` 文件。
