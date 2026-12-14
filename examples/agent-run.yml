@@ -7,7 +7,7 @@
 #
 # This caller pins the final reviewed reusable workflow object at
 # `58ef293971cb9dfc72174b8296c1deef4cd21e52`. Its internal Action steps pin the
-# accepted runtime `0e699b0530b3892ea3eac2c9058ee648393a58ed`.
+# accepted runtime `be69993dd4c04bd11fe37042316b510949b6e8b7`.
 #
 # Repository variables:
 #   AGENT_BACKEND              default backend: claude, codex or codebuddy (empty means codex)

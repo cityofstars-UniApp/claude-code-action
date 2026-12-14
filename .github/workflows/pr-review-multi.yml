@@ -83,7 +83,7 @@ jobs:
       - name: Run Claude Code
         id: claude
         if: steps.select.outputs.backend == 'claude'
-        uses: cityofstars-UniApp/claude-code-action@0e699b0530b3892ea3eac2c9058ee648393a58ed
+        uses: cityofstars-UniApp/claude-code-action@be69993dd4c04bd11fe37042316b510949b6e8b7
         with:
           flow_id: pr-review
           publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.head.sha || github.event.comment.id) }}
@@ -99,7 +99,7 @@ jobs:
       - name: Run Codex
         id: codex
         if: steps.select.outputs.backend == 'codex'
-        uses: cityofstars-UniApp/claude-code-action@0e699b0530b3892ea3eac2c9058ee648393a58ed
+        uses: cityofstars-UniApp/claude-code-action@be69993dd4c04bd11fe37042316b510949b6e8b7
         with:
           flow_id: pr-review
           publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.head.sha || github.event.comment.id) }}
@@ -115,7 +115,7 @@ jobs:
       - name: Run CodeBuddy
         id: codebuddy
         if: steps.select.outputs.backend == 'codebuddy'
-        uses: cityofstars-UniApp/claude-code-action@0e699b0530b3892ea3eac2c9058ee648393a58ed
+        uses: cityofstars-UniApp/claude-code-action@be69993dd4c04bd11fe37042316b510949b6e8b7
         with:
           flow_id: pr-review
           publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.head.sha || github.event.comment.id) }}
@@ -175,7 +175,7 @@ jobs:
       - name: Run Claude Code
         id: claude
         if: steps.select.outputs.backend == 'claude'
-        uses: cityofstars-UniApp/claude-code-action@0e699b0530b3892ea3eac2c9058ee648393a58ed
+        uses: cityofstars-UniApp/claude-code-action@be69993dd4c04bd11fe37042316b510949b6e8b7
         with:
           flow_id: pr-review
           publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.head.sha || github.event.comment.id) }}
@@ -192,7 +192,7 @@ jobs:
       - name: Run Codex
         id: codex
         if: steps.select.outputs.backend == 'codex'
-        uses: cityofstars-UniApp/claude-code-action@0e699b0530b3892ea3eac2c9058ee648393a58ed
+        uses: cityofstars-UniApp/claude-code-action@be69993dd4c04bd11fe37042316b510949b6e8b7
         with:
           flow_id: pr-review
           publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.head.sha || github.event.comment.id) }}
@@ -209,7 +209,7 @@ jobs:
       - name: Run CodeBuddy
         id: codebuddy
         if: steps.select.outputs.backend == 'codebuddy'
-        uses: cityofstars-UniApp/claude-code-action@0e699b0530b3892ea3eac2c9058ee648393a58ed
+        uses: cityofstars-UniApp/claude-code-action@be69993dd4c04bd11fe37042316b510949b6e8b7
         with:
           flow_id: pr-review
           publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.head.sha || github.event.comment.id) }}

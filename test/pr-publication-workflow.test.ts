@@ -163,7 +163,7 @@ test("active multi-review workflow handles opened reviews and review commands", 
         (step) => step.id === backend,
       );
       expect(action?.uses).toBe(
-        "cityofstars-UniApp/claude-code-action@0e699b0530b3892ea3eac2c9058ee648393a58ed",
+        "cityofstars-UniApp/claude-code-action@be69993dd4c04bd11fe37042316b510949b6e8b7",
       );
       expect(action?.with?.flow_id).toBe("pr-review");
       expect(action?.with?.publication_concurrency_key).toBe(concurrencyKey);

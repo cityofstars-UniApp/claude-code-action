@@ -24,7 +24,7 @@ type Workflow = {
 };
 
 const root = join(import.meta.dir, "..");
-const bridgeRuntimePin = "0e699b0530b3892ea3eac2c9058ee648393a58ed";
+const bridgeRuntimePin = "be69993dd4c04bd11fe37042316b510949b6e8b7";
 const finalCallerPin = "58ef293971cb9dfc72174b8296c1deef4cd21e52";
 const parse = (path: string): Workflow =>
   YAML.parse(readFileSync(join(root, path), "utf8")) as Workflow;
