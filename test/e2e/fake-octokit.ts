@@ -1,4 +1,8 @@
 import type { Octokit } from "@octokit/rest";
+import {
+  GITHUB_ACTIONS_BOT_ID,
+  GITHUB_ACTIONS_BOT_LOGIN,
+} from "../../src/github/constants";
 
 export interface FakeOctokitCall {
   readonly method: string;
@@ -42,8 +46,16 @@ interface FakePullRequest {
   readonly title: string;
   readonly body: string;
   readonly html_url: string;
-  readonly base: { readonly ref: string; readonly sha: string };
-  readonly head: { readonly ref: string; readonly sha: string };
+  readonly base: {
+    readonly ref: string;
+    readonly sha: string;
+    readonly repo: { readonly id: number };
+  };
+  readonly head: {
+    readonly ref: string;
+    readonly sha: string;
+    readonly repo: { readonly id: number };
+  };
 }
 
 export interface FakeOctokitOptions {
@@ -184,8 +196,8 @@ export function createFakeOctokit(
         title: String(input.title),
         body: String(input.body),
         html_url: `https://github.com/${repositoryFullName}/pull/${number}`,
-        base: { ref: base, sha: baseRef.object.sha },
-        head: { ref: head, sha: headRef.object.sha },
+        base: { ref: base, sha: baseRef.object.sha, repo: repository() },
+        head: { ref: head, sha: headRef.object.sha, repo: repository() },
       };
       pullRequests.push(pr);
       return { data: pr };
@@ -272,7 +284,11 @@ export function createFakeOctokit(
         body: String(input.body ?? ""),
         created_at: now,
         updated_at: now,
-        user: { login: "github-actions[bot]", id: 1, type: "Bot" },
+        user: {
+          login: GITHUB_ACTIONS_BOT_LOGIN,
+          id: GITHUB_ACTIONS_BOT_ID,
+          type: "Bot",
+        },
       });
       issueComments.set(comment.id, comment);
       comments.push(comment);

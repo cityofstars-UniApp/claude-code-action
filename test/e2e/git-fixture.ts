@@ -1,12 +1,23 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join } from "node:path";
 import type { ScenarioFile } from "./scenario";
 
 export async function fixtureGit(
   cwd: string,
   ...args: string[]
 ): Promise<string> {
-  const child = Bun.spawn(["git", ...args], {
+  const trustedPaths =
+    process.platform === "win32"
+      ? [
+          await realpath(cwd),
+          ...args.filter((arg) => isAbsolute(arg) && arg.endsWith(".git")),
+        ]
+      : [];
+  const safeDirectories = trustedPaths.flatMap((path) => [
+    "-c",
+    `safe.directory=${path.replaceAll("\\", "/")}`,
+  ]);
+  const child = Bun.spawn(["git", ...safeDirectories, ...args], {
     cwd,
     env: {
       PATH: process.env.PATH,
