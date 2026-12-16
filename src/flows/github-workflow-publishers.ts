@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 
 import type { Octokit } from "@octokit/rest";
 
-import type { ParsedGitHubContext } from "../github/context";
+import {
+  isIssueCommentEvent,
+  type ParsedGitHubContext,
+} from "../github/context";
 import {
   revalidatePrAgentReview,
   type PrAgentReviewSourceSnapshot,
@@ -13,6 +16,7 @@ import {
   type CommentReplyResult,
 } from "../mcp/result-contracts";
 import type { NodeOutputInput } from "./node-result-store";
+import { issueReplyMarker } from "./issue-implementation-authorization";
 import { canonicalWorkflowPlanJson } from "./workflow-plan";
 import type {
   WorkflowPublishExecutionRequest,
@@ -179,11 +183,24 @@ export class GitHubReplyPublisher implements WorkflowPublishExecutor {
     if (status === "published") {
       const owner = this.#input.context.repository.owner;
       const repo = this.#input.context.repository.repo;
+      const context = this.#input.context;
+      const marker =
+        isIssueCommentEvent(context) && !context.isPR
+          ? issueReplyMarker({
+              repositoryId: this.#input.repositoryId,
+              issueNumber: context.entityNumber,
+              commentId: context.payload.comment.id,
+              runId: this.#input.workflowRunId,
+            })
+          : undefined;
       await this.#input.octokit.issues.createComment({
         owner,
         repo,
         issue_number: this.#input.context.entityNumber,
-        body: value.reply.body,
+        body:
+          marker === undefined
+            ? value.reply.body
+            : `${value.reply.body}\n\n${marker}`,
         request: { signal: request.signal },
       });
     }

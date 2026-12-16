@@ -1087,7 +1087,11 @@ cat >/dev/null
     );
     expect(result?.run.status).toBe("succeeded");
     expect(result?.publicationStatus).toBe("published");
-    expect(github.comments).toEqual([{ body: "Validated comment reply" }]);
+    expect(github.comments).toEqual([
+      {
+        body: "Validated comment reply\n\n<!-- agent-issue-reply v=1 repository=1 issue=55 trigger=issue-comment:12345678 run=1234567890 -->",
+      },
+    ]);
     expect(result?.diagnostics.artifact?.complete).toBe(true);
   });
   test("comment prompt includes untrusted PR text and redacts trigger credentials", async () => {

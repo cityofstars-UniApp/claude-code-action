@@ -157,6 +157,16 @@ export const commentReplyContract: ResultContract<
       "item.body",
       issues,
     );
+    const reservedMarker = /<!--\s*agent-(?:issue-reply|implementation)\b/i;
+    if (
+      reservedMarker.test(parsed.data.body) ||
+      (typeof body === "string" && reservedMarker.test(body))
+    ) {
+      issues.push({
+        path: "item.body",
+        message: "The reply contains a reserved Host marker.",
+      });
+    }
     if (issues.length > 0) {
       return invalidItem("The comment reply is not valid.", issues);
     }
