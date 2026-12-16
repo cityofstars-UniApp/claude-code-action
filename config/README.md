@@ -12,10 +12,12 @@ The tables and examples below are generated from the runtime Zod schemas, field 
 
 <!-- BEGIN GENERATED: flow-index -->
 
-| Flow        | YAML                         | Read-only | Description                                                            |
-| ----------- | ---------------------------- | --------- | ---------------------------------------------------------------------- |
-| `comment`   | `config/flows/comment.yml`   | Yes       | Answers one entity comment with a validated conversation reply.        |
-| `pr-review` | `config/flows/pr-review.yml` | Yes       | Runs the declarative Router, specialists, Judge and publication graph. |
+| Flow           | YAML                            | Read-only | Description                                                            |
+| -------------- | ------------------------------- | --------- | ---------------------------------------------------------------------- |
+| `comment`      | `config/flows/comment.yml`      | Yes       | Answers one entity comment with a validated conversation reply.        |
+| `pr-review`    | `config/flows/pr-review.yml`    | Yes       | Runs the declarative Router, specialists, Judge and publication graph. |
+| `implement`    | `config/flows/implement.yml`    | Yes       | Implements an authorized Issue plan and delivers a task branch.        |
+| `implement-pr` | `config/flows/implement-pr.yml` | Yes       | Implements an authorized Issue plan and delivers a draft pull request. |
 
 <!-- END GENERATED: flow-index -->
 
@@ -320,6 +322,107 @@ nodes:
       input: results.compile-review-report.report
 ```
 
+### `implement`
+
+Source: `config/flows/implement.yml`. Implements an authorized Issue plan and delivers a task branch.
+
+```yaml
+schemaVersion: 2
+workflow: implement
+version: 1
+runtime: linux-bubblewrap
+scope: [worktree]
+settings:
+  totalTimeoutSeconds: 3600
+  execution:
+    mode: serial-topological
+    order: declaration
+  failFast: true
+nodes:
+  - meta:
+      id: implement
+      type: agent
+      outputs:
+        implementation:
+          contract: implementation-result@1
+          canonical: true
+      timeoutSeconds: 1800
+    agent:
+      agentName: implement
+      prompt: implement-issue
+      modelRole: main
+      context:
+        scopes: [worktree]
+      tools: [read, glob, grep, write, shell]
+  - meta:
+      id: publish-branch
+      type: publish
+      outputs:
+        publication:
+          contract: implementation-publication@1
+          canonical: true
+      timeoutSeconds: 120
+    publish:
+      handler: publish-branch
+      input: results.implement.implementation
+```
+
+### `implement-pr`
+
+Source: `config/flows/implement-pr.yml`. Implements an authorized Issue plan and delivers a draft pull request.
+
+```yaml
+schemaVersion: 2
+workflow: implement-pr
+version: 1
+runtime: linux-bubblewrap
+scope: [worktree]
+settings:
+  totalTimeoutSeconds: 3600
+  execution:
+    mode: serial-topological
+    order: declaration
+  failFast: true
+nodes:
+  - meta:
+      id: implement
+      type: agent
+      outputs:
+        implementation:
+          contract: implementation-result@1
+          canonical: true
+      timeoutSeconds: 1800
+    agent:
+      agentName: implement
+      prompt: implement-issue
+      modelRole: main
+      context:
+        scopes: [worktree]
+      tools: [read, glob, grep, write, shell]
+  - meta:
+      id: publish-branch
+      type: publish
+      outputs:
+        publication:
+          contract: implementation-publication@1
+          canonical: true
+      timeoutSeconds: 120
+    publish:
+      handler: publish-branch
+      input: results.implement.implementation
+  - meta:
+      id: publish-draft-pr
+      type: publish
+      outputs:
+        publication:
+          contract: implementation-publication@1
+          canonical: true
+      timeoutSeconds: 120
+    publish:
+      handler: publish-draft-pr
+      input: results.publish-branch.publication
+```
+
 <!-- END GENERATED: flow-config-examples -->
 
 ## Required resources
@@ -330,6 +433,7 @@ Resource existence is checked before a backend can be prepared.
 
 | Kind     | ID                     | Source                                             | Description                       |
 | -------- | ---------------------- | -------------------------------------------------- | --------------------------------- |
+| `prompt` | `implement-issue`      | `config/prompts/implementation/implement.md`       | Issue implementation prompt.      |
 | `prompt` | `comment-agent`        | `config/prompts/comment/comment-agent.md`          | Declarative comment reply prompt. |
 | `prompt` | `router`               | `config/prompts/pr-review/router.md`               | Review Router prompt.             |
 | `prompt` | `review-correctness`   | `config/prompts/pr-review/review-correctness.md`   | Correctness specialist prompt.    |

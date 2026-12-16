@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixtureGit } from "./git-fixture";
+import { makeTreeRemovable } from "./tree-cleanup";
 import { exerciseWriteScenario, type WriteScenario } from "./write-scenario";
 
 const scenario = {
@@ -108,6 +109,7 @@ test("write harness checks real remote state across separate invocations", async
     );
     expect(failures).toEqual([]);
   } finally {
+    await makeTreeRemovable(root);
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -148,6 +150,7 @@ test("write harness requires empty no-change outputs and detects unexpectedly mi
       "attempt 2: unexpected GitHub output commit_sha",
     ]);
   } finally {
+    await makeTreeRemovable(root);
     await rm(root, { recursive: true, force: true });
   }
 });

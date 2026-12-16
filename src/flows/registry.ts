@@ -1,6 +1,6 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
-import type { AgentBackend } from "./schema";
+import { FLOW_IDS, type AgentBackend } from "./schema";
 import {
   COMMENT_REPLY_CONTRACT_ID,
   PR_REVIEW_REPORT_CONTRACT_ID,
@@ -10,6 +10,7 @@ import {
   REVIEW_JUDGE_REPORT_CONTRACT_ID,
 } from "./review-stage-contracts";
 import type { WorkflowScope, WorkflowTool } from "./workflow-schema";
+import { IMPLEMENTATION_RESULT_CONTRACT_ID } from "./implementation-result";
 
 export interface ResourceRegistration {
   readonly id: string;
@@ -63,7 +64,7 @@ export type WorkflowPathType =
   | "object"
   | "unknown";
 
-export const WORKFLOW_V2_IDS = ["comment", "pr-review"] as const;
+export const WORKFLOW_V2_IDS = FLOW_IDS;
 export type WorkflowV2Id = (typeof WORKFLOW_V2_IDS)[number];
 
 export interface WorkflowRegistration {
@@ -108,7 +109,10 @@ export interface WorkflowPublisherRegistration {
   readonly acceptedContract: string;
   readonly outputContract: string;
   readonly requiredScopes: readonly WorkflowScope[];
-  readonly freshness: "pull-request-if-present" | "pull-request-required";
+  readonly freshness:
+    | "pull-request-if-present"
+    | "pull-request-required"
+    | "issue-implementation";
 }
 
 export interface WorkflowLimitsRegistration {
@@ -139,6 +143,8 @@ export interface WorkflowRegistry {
 const REVIEW_SELECTION_CONTRACT_ID = "review-selection@1";
 const NORMALIZED_CANDIDATES_CONTRACT_ID = "normalized-candidates@1";
 const PUBLICATION_RESULT_CONTRACT_ID = "publication-result@1";
+export const IMPLEMENTATION_PUBLICATION_CONTRACT_ID =
+  "implementation-publication@1";
 
 function workflowEntry<T extends object>(value: T): T {
   return Object.freeze(value);
@@ -180,8 +186,25 @@ export const WORKFLOW_REGISTRY: WorkflowRegistry = Object.freeze({
         "Runs the declarative Router, specialists, Judge and publication graph.",
       configPath: "config/flows/pr-review.yml",
     },
+    {
+      id: "implement",
+      description:
+        "Implements an authorized Issue plan and delivers a task branch.",
+      configPath: "config/flows/implement.yml",
+    },
+    {
+      id: "implement-pr",
+      description:
+        "Implements an authorized Issue plan and delivers a draft pull request.",
+      configPath: "config/flows/implement-pr.yml",
+    },
   ]),
   prompts: workflowEntries<WorkflowPromptRegistration>([
+    {
+      id: "implement-issue",
+      path: "config/prompts/implementation/implement.md",
+      description: "Issue implementation prompt.",
+    },
     {
       id: "comment-agent",
       path: "config/prompts/comment/comment-agent.md",
@@ -234,6 +257,7 @@ export const WORKFLOW_REGISTRY: WorkflowRegistry = Object.freeze({
     },
   ]),
   agents: workflowEntries<WorkflowAgentRegistration>([
+    { id: "implement", description: "Issue implementation agent identity." },
     { id: "comment", description: "Comment reply agent identity." },
     { id: "router", description: "Review routing agent identity." },
     { id: "correctness", description: "Correctness specialist identity." },
@@ -253,6 +277,22 @@ export const WORKFLOW_REGISTRY: WorkflowRegistry = Object.freeze({
     },
   ]),
   contracts: workflowEntries<WorkflowContractRegistration>([
+    {
+      id: IMPLEMENTATION_RESULT_CONTRACT_ID,
+      rootType: "object",
+      pathTypes: pathTypes({ prTitle: "string", prBody: "string" }),
+    },
+    {
+      id: IMPLEMENTATION_PUBLICATION_CONTRACT_ID,
+      rootType: "object",
+      pathTypes: pathTypes({
+        status: "string",
+        commitSha: "string",
+        branchName: "string",
+        prNumber: "number",
+        prUrl: "string",
+      }),
+    },
     {
       id: COMMENT_REPLY_CONTRACT_ID,
       rootType: "object",
@@ -372,27 +412,28 @@ export const WORKFLOW_REGISTRY: WorkflowRegistry = Object.freeze({
     { id: "glob", readOnly: true, worktreeOnly: false },
     { id: "grep", readOnly: true, worktreeOnly: false },
     { id: "write", readOnly: false, worktreeOnly: true },
+    { id: "shell", readOnly: false, worktreeOnly: true },
   ]),
   backends: workflowEntries<WorkflowBackendRegistration>([
     {
       id: "codex",
       modelRoles: ["main", "subagent"],
-      tools: ["read", "glob", "grep", "write"],
+      tools: ["read", "glob", "grep", "write", "shell"],
     },
     {
       id: "claude",
       modelRoles: ["main", "subagent"],
-      tools: ["read", "glob", "grep", "write"],
+      tools: ["read", "glob", "grep", "write", "shell"],
     },
     {
       id: "codebuddy",
       modelRoles: ["main"],
-      tools: ["read", "glob", "grep", "write"],
+      tools: ["read", "glob", "grep", "write", "shell"],
     },
     {
       id: "fake",
       modelRoles: ["main", "subagent"],
-      tools: ["read", "glob", "grep"],
+      tools: ["read", "glob", "grep", "write", "shell"],
     },
   ]),
   handlers: workflowEntries<WorkflowHandlerRegistration>([
@@ -413,6 +454,20 @@ export const WORKFLOW_REGISTRY: WorkflowRegistry = Object.freeze({
     },
   ]),
   publishers: workflowEntries<WorkflowPublisherRegistration>([
+    {
+      id: "publish-branch",
+      acceptedContract: IMPLEMENTATION_RESULT_CONTRACT_ID,
+      outputContract: IMPLEMENTATION_PUBLICATION_CONTRACT_ID,
+      requiredScopes: ["worktree"],
+      freshness: "issue-implementation",
+    },
+    {
+      id: "publish-draft-pr",
+      acceptedContract: IMPLEMENTATION_PUBLICATION_CONTRACT_ID,
+      outputContract: IMPLEMENTATION_PUBLICATION_CONTRACT_ID,
+      requiredScopes: ["worktree"],
+      freshness: "issue-implementation",
+    },
     {
       id: "github-reply",
       acceptedContract: COMMENT_REPLY_CONTRACT_ID,

@@ -280,7 +280,7 @@
                         "type": "array",
                         "items": {
                           "type": "string",
-                          "enum": ["read", "glob", "grep", "write"]
+                          "enum": ["read", "glob", "grep", "write", "shell"]
                         },
                         "minItems": 1
                       }

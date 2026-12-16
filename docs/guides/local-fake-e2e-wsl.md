@@ -122,6 +122,17 @@ test/e2e/prompts/<flow>/<case>/<agent-node-id>.txt
 
 `bun test test/e2e/write-scenario.test.ts` 验证写入场景的运行器可在不同的 attempt 目录之间共享 Git remote 和 Fake GitHub 状态。运行器为每次调用准备独立的 `GITHUB_OUTPUT` 文件，并检查远端分支、评论、PR 和每次调用的 GitHub 写操作。
 
+写入流程使用同一命令入口。例如：
+
+```bash
+bun run e2e:local --flow implement --case success
+bun run e2e:local --flow implement-pr --case success
+bun run e2e:local --flow implement-pr --case no-change
+bun run e2e:local --flow implement-pr --case retry-pr
+```
+
+CI 还运行 base 线性前进、symlink 拒绝、plan 过期、重复事件和默认关闭场景。本地流程使用真实 Git、Bubblewrap 和 Result MCP。PR 创建和描述存储使用本地 fixture。
+
 ## 6. 运行场景
 
 默认 `--max-parallel-nodes 1`。

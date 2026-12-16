@@ -4,6 +4,8 @@ export type InputSource = "default" | "env" | "config" | "explicit";
 /** Inputs that configure the managed runner. */
 export const MANAGED_INPUT_NAMES: readonly string[] = Object.freeze([
   "flow_id",
+  "write_policy",
+  "base_branch",
   "publication_concurrency_key",
   "agent_backend",
   "managed_pr",
@@ -20,6 +22,8 @@ export const MANAGED_INPUT_NAMES: readonly string[] = Object.freeze([
 ]);
 
 const NAMED_ENVIRONMENT_NAMES: readonly string[] = Object.freeze([
+  "AGENT_IMPLEMENTATION_AUTHORIZATION",
+  "AGENT_ARTIFACT_SESSION",
   "GITHUB_WORKSPACE",
   "RUNNER_TEMP",
 ]);

@@ -46,6 +46,20 @@ jobs:
           bun run e2e:local --flow pr-review --case stale-head --keep
           bun run e2e:local --flow pr-review --case one-finding --max-parallel-nodes 2 --keep
           bun run e2e:local --flow pr-review --case one-finding --max-parallel-nodes 3 --keep
+          bun run e2e:local --flow implement --case success
+          bun run e2e:local --flow implement-pr --case success
+          bun run e2e:local --flow implement-pr --case no-change
+          bun run e2e:local --flow implement-pr --case retry-pr
+          bun run e2e:local --flow implement --case base-advanced
+          bun run e2e:local --flow implement --case unsafe
+          bun run e2e:local --flow implement --case stale-plan
+          bun run e2e:local --flow implement-pr --case duplicate
+          bun run e2e:local --flow implement --case policy-disabled
+          bun run e2e:local --flow implement --case unauthorized
+          bun run e2e:local --flow implement --case conflict
+          bun run e2e:local --flow implement --case cancelled
+          bun run e2e:local --flow implement --case timeout
+          bun run e2e:local --flow implement --case redaction
       - name: Upload local E2E artifacts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

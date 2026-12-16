@@ -59,7 +59,8 @@ import {
 } from "./review-stage-contracts";
 import { buildReviewDiffContext } from "./review-diff-context";
 import { type NormalizedCandidatesResult } from "./review-transform-contracts";
-import { actionPath } from "./registry";
+import { actionPath, IMPLEMENTATION_PUBLICATION_CONTRACT_ID } from "./registry";
+import type { NodeErrorRecord } from "./node-meta";
 import {
   RESULT_IPC_MOUNT_TARGET,
   RESULT_IPC_SCOPE,
@@ -100,6 +101,23 @@ import type {
 } from "../managed-agent";
 import { runManagedAgent } from "../managed-agent";
 import { readActionInput } from "../../base-action/src/action-inputs";
+import {
+  prepareImplementationRun,
+  type PreparedImplementationRun,
+} from "./implementation-run";
+import {
+  IssueImplementationAuthorizationError,
+  type FrozenIssueAuthorization,
+} from "./issue-implementation-authorization";
+import {
+  ImplementationPublicationError,
+  type ImplementationPublicationReceipt,
+} from "./implementation-publication";
+import {
+  ImplementationGitError,
+  type ImplementationGitRemote,
+} from "./implementation-git";
+import type { PrDescriptionStorage } from "./implementation-pr-storage";
 
 const WORKFLOW_RUN_PREFIX = "agent-workflow-";
 const EMPTY_DIGEST = `sha256:${"0".repeat(64)}`;
@@ -127,7 +145,8 @@ export interface WorkflowEntrypointResult {
   readonly flowId: WorkflowV2Id;
   readonly routed: RoutedWorkflowTrigger;
   readonly run: WorkflowRunResult;
-  readonly publicationStatus: "published" | "skipped";
+  readonly publicationStatus: "published" | "skipped" | "no-change" | "failed";
+  readonly implementationPublication?: ImplementationPublicationReceipt;
   readonly diagnostics: WorkflowDiagnosticsBestEffortResult;
   readonly agentOutcome?: ManagedAgentOutcome;
 }
@@ -169,6 +188,10 @@ export interface WorkflowEntrypointDependencies {
   readonly writeDiagnostics?: typeof writeWorkflowDiagnosticsBestEffort;
   readonly cleanupRunRoot?: boolean;
   readonly now?: () => Date;
+  readonly implementationRemote?: ImplementationGitRemote;
+  readonly implementationStorage?: PrDescriptionStorage;
+  readonly fetchImplementationSkill?: typeof fetch;
+  readonly implementationAuthorization?: FrozenIssueAuthorization;
 }
 
 interface DiagnosticEntry {
@@ -206,17 +229,21 @@ class DiagnosticCollector {
     outcome: ManagedAgentOutcome,
     route: WorkflowRunRoute,
     routeKind: "direct" | "gateway",
+    includeAgentDetails = true,
   ): Promise<void> {
     this.#lastOutcome = outcome;
     const key = `${nodeId}\0${attempt}`;
     const previous = this.#entries.get(key);
-    const diagnosticDirectory = outcome.diagnostics?.directory;
-    const eventsFile =
-      outcome.diagnostics?.eventsFile ??
-      outcome.artifacts.eventsFile ??
-      (diagnosticDirectory
-        ? join(diagnosticDirectory, "events.jsonl")
-        : undefined);
+    const diagnosticDirectory = includeAgentDetails
+      ? outcome.diagnostics?.directory
+      : undefined;
+    const eventsFile = includeAgentDetails
+      ? (outcome.diagnostics?.eventsFile ??
+        outcome.artifacts.eventsFile ??
+        (diagnosticDirectory
+          ? join(diagnosticDirectory, "events.jsonl")
+          : undefined))
+      : undefined;
     const [events, commands, hostLog, resultText] = await Promise.all([
       readOptionalText(eventsFile),
       readOptionalText(
@@ -564,6 +591,10 @@ function nativeTools(
         if (tool === "read") return [names.read];
         if (tool === "glob") return [names.list];
         if (tool === "grep") return [names.search];
+        if (tool === "write" && backend !== "codex" && backend !== "fake")
+          return ["Write", "Edit"];
+        if (tool === "shell" && backend !== "codex" && backend !== "fake")
+          return ["Bash"];
         return [];
       }),
     ),
@@ -583,6 +614,16 @@ function contextMounts(
   environment: NodeExecutionContextPlan,
 ): readonly IsolatedCliMount[] {
   return Object.freeze([
+    ...(environment.sandbox === "workspace-write"
+      ? [
+          {
+            scope: "worktree" as const,
+            source: environment.worktreeRoot,
+            target: "/agent/workspace",
+            readOnly: false,
+          },
+        ]
+      : []),
     ...environment.context.mounts.map((mount) => ({
       scope: mount.scope === "diff" ? ("review" as const) : mount.scope,
       kind: mount.kind,
@@ -867,6 +908,7 @@ function makeAgentExecutor(input: {
   readonly diagnostics: DiagnosticCollector;
   readonly contextRoot: string;
   readonly runtimeRoot: string;
+  readonly implementation?: PreparedImplementationRun;
 }): WorkflowAgentExecutor {
   return Object.freeze({
     async execute(request: WorkflowAgentExecutionRequest) {
@@ -879,24 +921,37 @@ function makeAgentExecutor(input: {
         request.attemptIndex,
         request.lifecycle,
       );
-      let prompt = nodePrompt({
-        base: promptFile,
-        routed: input.routed,
-        node: request.node,
-        ...(input.snapshot.reviewSnapshot === undefined
-          ? {}
-          : { reviewSnapshot: input.snapshot.reviewSnapshot }),
-        ...(input.snapshot.sourceSnapshot === undefined
-          ? {}
-          : { sourceSnapshot: input.snapshot.sourceSnapshot }),
-      });
+      let prompt =
+        input.implementation === undefined
+          ? nodePrompt({
+              base: promptFile,
+              routed: input.routed,
+              node: request.node,
+              ...(input.snapshot.reviewSnapshot === undefined
+                ? {}
+                : { reviewSnapshot: input.snapshot.reviewSnapshot }),
+              ...(input.snapshot.sourceSnapshot === undefined
+                ? {}
+                : { sourceSnapshot: input.snapshot.sourceSnapshot }),
+            })
+          : promptFile;
       if (request.resume !== undefined) {
         prompt = `${prompt}\n\n---\n\n${RESUME_PROMPT}`;
       }
+      await input.implementation?.beforeAgent(request.signal);
       const outcome = await input.runManaged({
         backend: request.route.backend,
-        inputs: input.runOptions.inputs,
-        cwd: input.snapshot.snapshot.headPath,
+        inputs:
+          input.implementation === undefined
+            ? input.runOptions.inputs
+            : {
+                ...input.runOptions.inputs,
+                diagnostic_mode: "summary",
+              },
+        cwd:
+          input.implementation === undefined
+            ? input.snapshot.snapshot.headPath
+            : request.environment.worktreeRoot,
         agentName: request.node.agent.agentName,
         stageId: request.node.id,
         diagnosticsRoot: request.environment.diagnosticsDirectory,
@@ -935,8 +990,8 @@ function makeAgentExecutor(input: {
           nativeTools: nativeTools(request.node, request.route.backend),
           enableSubagents: false,
           enableSkills: request.node.agent.skills.length > 0,
-          shellEnabled: false,
-          applyPatchEnabled: false,
+          shellEnabled: request.node.agent.tools.includes("shell"),
+          applyPatchEnabled: request.node.agent.tools.includes("write"),
           workspaceTools: workspaceTools(request.node, request.route.backend),
           homeFiles: [],
           resultMcp: {
@@ -959,12 +1014,18 @@ function makeAgentExecutor(input: {
         outcome,
         input.route,
         input.routeKind,
+        input.implementation === undefined,
       );
-      await input.diagnostics.attachNative(
-        request.node.id,
-        request.attemptIndex,
-        outcome,
-      );
+      if (input.implementation === undefined) {
+        await input.diagnostics.attachNative(
+          request.node.id,
+          request.attemptIndex,
+          outcome,
+        );
+      }
+      if (outcome.status === "success") {
+        await input.implementation?.sealAfterAgent(request.signal);
+      }
       return {
         status: outcome.status,
         ...(outcome.session === undefined ? {} : { session: outcome.session }),
@@ -980,6 +1041,7 @@ function makeEnvironmentFactory(input: {
   readonly runRoot: string;
   readonly runtimeRoot: string;
   readonly contextRoot: string;
+  readonly implementation?: PreparedImplementationRun;
 }): WorkflowAgentEnvironmentFactory {
   const materializer = new WorkflowContextMaterializer({
     runRoot: input.runRoot,
@@ -994,7 +1056,21 @@ function makeEnvironmentFactory(input: {
     let contextManifest:
       | import("./workflow-runtime").WorkflowContextManifestReference
       | null = null;
-    if (request.node.agent.context.results.length === 0) {
+    if (input.implementation !== undefined) {
+      contextView = {
+        scopes: ["context"] as const,
+        mounts: [
+          {
+            kind: "directory" as const,
+            scope: "context" as const,
+            source: input.implementation.contextRoot,
+            target: "/agent/context",
+            readOnly: true as const,
+          },
+        ],
+        resultFiles: [],
+      };
+    } else if (request.node.agent.context.results.length === 0) {
       contextView = await snapshotOnlyNodeContextView(
         input.plan,
         request.node.id,
@@ -1029,6 +1105,12 @@ function makeEnvironmentFactory(input: {
       skillSourceRoot: input.root,
       safeEnvironment: process.env,
       credentials: process.env,
+      ...(input.implementation === undefined
+        ? {}
+        : {
+            prepareWorktree: (path: string) =>
+              input.implementation!.prepareWorktree(path, request.signal),
+          }),
     });
     if (prepared.status !== "ready") {
       throw new Error(
@@ -1104,6 +1186,99 @@ function manifestContext(input: {
     route: input.route.kind,
   });
 }
+
+async function recoverImplementationWorkflow(input: {
+  readonly implementation: PreparedImplementationRun;
+  readonly plan: WorkflowPlan;
+  readonly store: NodeResultStore;
+  readonly workflowRunId: string;
+  readonly route: WorkflowRunRoute;
+  readonly now: () => Date;
+  readonly signal: AbortSignal;
+  readonly collector: DiagnosticCollector;
+}): Promise<WorkflowRunResult> {
+  const { implementation, plan, store, now, signal } = input;
+  const startedAt = now();
+  const active = plan.publications.at(-1)!;
+  for (const node of plan.nodes) {
+    await store.createNode({
+      nodeId: node.id,
+      nodeType: node.type,
+      dependencies: node.dependencies,
+    });
+    if (node.id !== active.nodeId) await store.skip(node.id);
+  }
+  await store.markReady(active.nodeId, {
+    evaluated: true,
+    result: true,
+    evaluatedAt: now().toISOString(),
+    reason: "always",
+    conditionDigest: null,
+  });
+  await store.beginAttempt(active.nodeId, { kind: "initial" });
+  let failure: NodeErrorRecord | null = null;
+  try {
+    signal.throwIfAborted();
+    const receipt = await implementation.recover();
+    await store.finalizeSucceeded(active.nodeId, {
+      outputs: [
+        {
+          name: active.outputName,
+          contract: IMPLEMENTATION_PUBLICATION_CONTRACT_ID,
+          canonical: true,
+          value: receipt,
+        },
+      ],
+      signal,
+    });
+    input.collector.recordPublication(active.nodeId, 1, receipt);
+  } catch (error) {
+    const known =
+      error instanceof ImplementationPublicationError ||
+      error instanceof IssueImplementationAuthorizationError ||
+      error instanceof ImplementationGitError;
+    failure = {
+      code: signal.aborted
+        ? "WORKFLOW_CANCELLED"
+        : known
+          ? error.code
+          : "PR_PUBLICATION_FAILED",
+      message: known
+        ? error.message
+        : "The tracked implementation could not be recovered.",
+      phase: "publication",
+      retryable: false,
+      issues: [],
+    };
+    if (signal.aborted) await store.cancel(active.nodeId, { error: failure });
+    else await store.fail(active.nodeId, { error: failure });
+  }
+  const ended = now();
+  return {
+    version: 1,
+    workflowRunId: input.workflowRunId,
+    workflowId: plan.workflowId,
+    workflowVersion: plan.workflowVersion,
+    planDigest: plan.digest,
+    status:
+      failure === null ? "succeeded" : signal.aborted ? "cancelled" : "failed",
+    serial: true,
+    maxParallelNodes: 1,
+    route: input.route,
+    startedAt: startedAt.toISOString(),
+    finishedAt: ended.toISOString(),
+    durationMs: Math.max(0, ended.getTime() - startedAt.getTime()),
+    executedNodeIds: [active.nodeId],
+    unstartedNodeIds: plan.evaluationOrder.filter((id) => id !== active.nodeId),
+    contextManifest: null,
+    nodes: await Promise.all(
+      plan.evaluationOrder.map((id) => store.readMeta(id)),
+    ),
+    failure,
+    warnings: [],
+    cleanupErrors: [],
+  };
+}
 export async function runWorkflowEntrypoint(
   options: RunWorkflowEntrypointOptions,
   dependencies: WorkflowEntrypointDependencies = {},
@@ -1138,16 +1313,70 @@ export async function runWorkflowEntrypoint(
   const now = dependencies.now ?? (() => new Date());
 
   try {
-    const snapshot = await (dependencies.prepareSnapshot ?? prepareSnapshot)({
-      root: runRoot,
-      plan,
-      routed,
-      context: options.context,
-      octokit: options.octokit,
-      githubToken: options.githubToken,
-      cwd: options.cwd,
-      signal: options.signal,
-    });
+    const writeFlow =
+      routed.flowId === "implement" || routed.flowId === "implement-pr"
+        ? routed.flowId
+        : undefined;
+    const configuredAuthorization =
+      options.inputs.AGENT_IMPLEMENTATION_AUTHORIZATION;
+    const frozen =
+      dependencies.implementationAuthorization ??
+      (writeFlow !== undefined && configuredAuthorization
+        ? (JSON.parse(configuredAuthorization) as FrozenIssueAuthorization)
+        : undefined);
+    if (
+      writeFlow !== undefined &&
+      frozen === undefined &&
+      dependencies.implementationRemote === undefined
+    ) {
+      throw new Error(
+        "UNAUTHORIZED_TRIGGER: The authorize job did not provide a frozen grant.",
+      );
+    }
+    const implementation =
+      writeFlow === undefined
+        ? undefined
+        : await prepareImplementationRun({
+            actionRoot: options.root,
+            root: runRoot,
+            runnerTemp: options.tempRoot,
+            flow: writeFlow,
+            context: options.context,
+            octokit: options.octokit,
+            token: options.githubToken,
+            signal: options.signal,
+            inputs: options.inputs,
+            remote: dependencies.implementationRemote,
+            storage: dependencies.implementationStorage,
+            fetchSkill: dependencies.fetchImplementationSkill,
+            frozen,
+          });
+    const snapshot =
+      implementation !== undefined
+        ? ({
+            snapshot: {
+              id: sha256(
+                `${implementation.grant.baseSha}\0${routed.trigger.identity}`,
+              ),
+              headPath: implementation.contextRoot,
+            },
+            snapshotRoot: implementation.contextRoot,
+            repositoryId: implementation.grant.repositoryId,
+            repositoryFullName: implementation.grant.repositoryFullName,
+            headSha: implementation.grant.baseSha,
+            baseSha: implementation.grant.baseSha,
+            diffDigest: EMPTY_DIGEST,
+          } as PreparedWorkflowSnapshot)
+        : await (dependencies.prepareSnapshot ?? prepareSnapshot)({
+            root: runRoot,
+            plan,
+            routed,
+            context: options.context,
+            octokit: options.octokit,
+            githubToken: options.githubToken,
+            cwd: options.cwd,
+            signal: options.signal,
+          });
     const store = new NodeResultStore({
       runRoot,
       workflowRunId: options.context.runId,
@@ -1157,6 +1386,7 @@ export async function runWorkflowEntrypoint(
     const trigger = publicationTrigger(routed);
     const publicationExecutor =
       dependencies.publishExecutor ??
+      implementation?.publishExecutor ??
       (plan.workflowId === "comment"
         ? new GitHubReplyPublisher({
             octokit: options.octokit,
@@ -1215,6 +1445,18 @@ export async function runWorkflowEntrypoint(
               error.retryable,
             );
           }
+          if (
+            error instanceof ImplementationPublicationError ||
+            error instanceof IssueImplementationAuthorizationError ||
+            error instanceof ImplementationGitError
+          ) {
+            throw new WorkflowRuntimeError(
+              error.code,
+              "publication",
+              error.message,
+              false,
+            );
+          }
           throw error;
         }
         collector.recordPublication(
@@ -1239,43 +1481,69 @@ export async function runWorkflowEntrypoint(
       diagnostics: collector,
       contextRoot,
       runtimeRoot,
+      ...(implementation === undefined ? {} : { implementation }),
     });
     const agentExecutor =
       dependencies.agentExecutor ??
       dependencies.wrapAgentExecutor?.(managedAgentExecutor) ??
       managedAgentExecutor;
-    const run = await runDeclarativeWorkflow(plan, {
-      runRoot,
-      workflowRunId: options.context.runId,
-      runtimeRoot,
-      snapshot: snapshot.snapshot,
-      signal: options.signal,
-      route: route.run,
-      store,
-      prepareAgentEnvironment: makeEnvironmentFactory({
-        root: options.root,
-        plan,
-        snapshot,
-        runRoot,
-        runtimeRoot,
-        contextRoot,
-      }),
-      resolveAgentResult: makeResultResolver({ snapshot, store }),
-      agentExecutor,
-      publishExecutor,
-      ...(dependencies.agentTransportFactory === undefined
-        ? {}
-        : { agentTransportFactory: dependencies.agentTransportFactory }),
-      environmentSourceRoots: Object.freeze([snapshot.snapshotRoot]),
-      workflowTimeoutSeconds: settings.timeoutSeconds,
-      maxParallelNodes: settings.maxParallelNodes,
-      diffLineIndex:
-        snapshot.reviewSnapshot === undefined
-          ? undefined
-          : buildReviewDiffContext(snapshot.reviewSnapshot.lineRanges)
-              .diffLineIndex,
-    });
-    const publication = await publicationFromStore(plan, store);
+    const run: WorkflowRunResult =
+      implementation !== undefined && implementation.decision !== "run-agent"
+        ? await recoverImplementationWorkflow({
+            implementation,
+            plan,
+            store,
+            workflowRunId: options.context.runId,
+            route: route.run,
+            now,
+            signal: options.signal,
+            collector,
+          })
+        : await runDeclarativeWorkflow(plan, {
+            runRoot,
+            workflowRunId: options.context.runId,
+            runtimeRoot,
+            snapshot: snapshot.snapshot,
+            signal: options.signal,
+            route: route.run,
+            store,
+            prepareAgentEnvironment: makeEnvironmentFactory({
+              root: options.root,
+              plan,
+              snapshot,
+              runRoot,
+              runtimeRoot,
+              contextRoot,
+              ...(implementation === undefined ? {} : { implementation }),
+            }),
+            resolveAgentResult:
+              implementation?.factory ??
+              makeResultResolver({ snapshot, store }),
+            agentExecutor,
+            publishExecutor,
+            ...(dependencies.agentTransportFactory === undefined
+              ? {}
+              : { agentTransportFactory: dependencies.agentTransportFactory }),
+            environmentSourceRoots: Object.freeze([snapshot.snapshotRoot]),
+            workflowTimeoutSeconds: settings.timeoutSeconds,
+            maxParallelNodes: settings.maxParallelNodes,
+            diffLineIndex:
+              snapshot.reviewSnapshot === undefined
+                ? undefined
+                : buildReviewDiffContext(snapshot.reviewSnapshot.lineRanges)
+                    .diffLineIndex,
+          });
+    if (implementation !== undefined && run.status !== "succeeded") {
+      await implementation.failCapture().catch(() => {});
+    }
+    const implementationReceipt =
+      run.status === "succeeded"
+        ? implementation?.receipt()
+        : await implementation?.failedReceipt().catch(() => undefined);
+    const publicationStatus =
+      implementation === undefined
+        ? (await publicationFromStore(plan, store)).status
+        : (implementationReceipt?.status ?? "failed");
     const diagnostics = await (
       dependencies.writeDiagnostics ?? writeWorkflowDiagnosticsBestEffort
     )({
@@ -1308,8 +1576,11 @@ export async function runWorkflowEntrypoint(
       flowId: plan.workflowId as WorkflowV2Id,
       routed,
       run,
-      publicationStatus: publication.status,
+      publicationStatus,
       diagnostics,
+      ...(implementationReceipt === undefined
+        ? {}
+        : { implementationPublication: implementationReceipt }),
       ...(collector.lastOutcome === undefined
         ? {}
         : { agentOutcome: collector.lastOutcome }),

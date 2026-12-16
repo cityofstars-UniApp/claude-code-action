@@ -54,6 +54,54 @@ test("ordinary Issue comments keep the claude job least-privilege", () => {
     "pull-requests": "write",
   });
 });
+test("Issue implementation workflows isolate the secret-free authorization and draft PR permissions", () => {
+  const readImplementationWorkflow = (name: string) =>
+    YAML.parse(
+      readFileSync(join(root, ".github/workflows", `${name}.yml`), "utf8"),
+    ) as {
+      jobs: {
+        authorize: { permissions: Record<string, string> };
+        implement: {
+          needs: string;
+          "runs-on": string;
+          concurrency: { group: string; "cancel-in-progress": boolean };
+          permissions: Record<string, string>;
+          steps: unknown[];
+        };
+      };
+    };
+  const branch = readImplementationWorkflow("issue-implement");
+  const draft = readImplementationWorkflow("issue-implement-pr");
+  for (const workflow of [branch, draft]) {
+    expect(workflow.jobs.authorize.permissions).toEqual({
+      contents: "read",
+      issues: "read",
+    });
+    expect(JSON.stringify(workflow.jobs.authorize)).not.toContain("secrets.");
+    expect(workflow.jobs.implement.needs).toBe("authorize");
+    expect(workflow.jobs.implement["runs-on"]).toBe("ubuntu-24.04-firewall");
+    expect(workflow.jobs.implement.concurrency["cancel-in-progress"]).toBe(
+      false,
+    );
+    expect(JSON.stringify(workflow.jobs.implement.steps)).toContain(
+      "vars.AGENT_ISSUE_IMPLEMENTATION_POLICY",
+    );
+  }
+  expect(branch.jobs.implement.concurrency.group).toBe(
+    draft.jobs.implement.concurrency.group,
+  );
+  expect(branch.jobs.implement.permissions).toEqual({
+    contents: "write",
+    issues: "write",
+  });
+  expect(draft.jobs.implement.permissions).toEqual({
+    contents: "write",
+    issues: "write",
+    "pull-requests": "write",
+    actions: "read",
+  });
+});
+
 test("workflow hardening checks out pinned Git objects", () => {
   const workflow = YAML.parse(
     readFileSync(

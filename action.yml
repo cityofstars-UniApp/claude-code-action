@@ -52,7 +52,11 @@ inputs:
     required: false
     default: ""
   flow_id:
-    description: "Managed flow: comment or pr-review."
+    description: "Managed flow: comment, pr-review, implement, or implement-pr."
+    required: false
+    default: ""
+  write_policy:
+    description: "Default-off Issue implementation policy. Set issue-branch@1 or issue-draft-pr@1 to enable the corresponding write flows."
     required: false
     default: ""
   publication_concurrency_key:
@@ -137,6 +141,15 @@ outputs:
   branch_name:
     description: "Task branch published by a managed Issue run."
     value: ${{ steps.run.outputs.branch_name }}
+  commit_sha:
+    description: "Sealed commit at the published task branch."
+    value: ${{ steps.run.outputs.commit_sha }}
+  pr_number:
+    description: "Draft pull request number for implement-pr."
+    value: ${{ steps.run.outputs.pr_number }}
+  pr_url:
+    description: "Draft pull request URL for implement-pr."
+    value: ${{ steps.run.outputs.pr_url }}
   session_id:
     description: "Provider session ID when the managed backend reports one."
     value: ${{ steps.run.outputs.session_id }}
@@ -245,6 +258,8 @@ runs:
         TRACK_PROGRESS: ${{ inputs.track_progress }}
         INCLUDE_FIX_LINKS: ${{ inputs.include_fix_links }}
         INPUT_FLOW_ID: ${{ inputs.flow_id }}
+        INPUT_WRITE_POLICY: ${{ inputs.write_policy }}
+        INPUT_BASE_BRANCH: ${{ inputs.base_branch }}
         INPUT_PUBLICATION_CONCURRENCY_KEY: ${{ inputs.publication_concurrency_key }}
         PUBLICATION_CONCURRENCY_MODE: github-actions-workflow-concurrency
         INPUT_AGENT_BACKEND: ${{ inputs.agent_backend }}

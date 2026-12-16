@@ -1,6 +1,6 @@
 # Current flow map
 
-当前只注册两个 public flow：`comment` 和 `pr-review`。GitHub workflow 负责事件、权限和 Action pin；flow graph 由 `config/flows/*.yml` 声明，并由 Host-owned workflow runtime 编译执行。
+GitHub workflow 负责事件、权限和 Action 版本。`config/flows/*.yml` 声明 flow graph，由 Host workflow runtime 编译执行。`comment` 和 `pr-review` 使用只读仓库快照。`implement` 和 `implement-pr` 使用授权后的可写 Git 工作区。
 
 ## Trigger 到 flow
 

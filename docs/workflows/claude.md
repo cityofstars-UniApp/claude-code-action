@@ -35,9 +35,9 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 | Job / step                                     | Action reference                                                                 | Declared condition                                                                                                               |
 | ---------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `claude` / Checkout repository                 | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                                                                                                |
-| `claude` / `claude`<br>Run managed Claude Code | `cityofstars-UniApp/claude-code-action@1b96ed9deab66055c8692fc1d22e04fe83bd39a7` | `github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'claude'`    |
-| `claude` / `codex`<br>Run Codex                | `cityofstars-UniApp/claude-code-action@1b96ed9deab66055c8692fc1d22e04fe83bd39a7` | `github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'codex'`     |
-| `claude` / `codebuddy`<br>Run CodeBuddy        | `cityofstars-UniApp/claude-code-action@1b96ed9deab66055c8692fc1d22e04fe83bd39a7` | `github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'codebuddy'` |
+| `claude` / `claude`<br>Run managed Claude Code | `./`                                                                             | `github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'claude'`    |
+| `claude` / `codex`<br>Run Codex                | `./`                                                                             | `github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'codex'`     |
+| `claude` / `codebuddy`<br>Run CodeBuddy        | `./`                                                                             | `github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'codebuddy'` |
 | `claude` / Upload agent diagnostics            | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}`                                                                           |
 | `pr-mention` / Checkout the default branch     | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                                                                                                |
 | `pr-mention` / `claude`<br>Run Claude Code     | `cityofstars-UniApp/claude-code-action@1b96ed9deab66055c8692fc1d22e04fe83bd39a7` | `steps.select.outputs.is_review_command != 'true' && steps.select.outputs.backend == 'claude'`                                   |
@@ -64,6 +64,8 @@ Workspace `Read` is UTF-8 text-only and exposes only `file_path`, `offset`, `lim
 ## Results
 
 For an Issue, the read-only `comment` flow publishes one host-validated reply to the original Issue. It does not create, commit, or push a task branch. The legacy task-change implementation remains internal compatibility code and is not selected by a current `flow_id` run.
+
+The Issue job loads the local Action from the checked-out workflow commit so its Host reply marker matches the authorizer in the Issue implementation workflows. The fork preflight leaves the two implementation commands to their dedicated workflows.
 
 For a PR conversation mention, the host publishes one validated reply to the original PR conversation. The comment flow reads a read-only head snapshot and cannot write files. Failed, cancelled, invalid, or stale results are not published. The host rechecks PR freshness immediately before its single write; GitHub lacks an atomic compare-and-write operation, so a narrow check-to-write race remains.
 

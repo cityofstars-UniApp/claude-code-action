@@ -1,0 +1,49 @@
+schemaVersion: 2
+workflow: implement-pr
+version: 1
+runtime: linux-bubblewrap
+scope: [worktree]
+settings:
+  totalTimeoutSeconds: 3600
+  execution:
+    mode: serial-topological
+    order: declaration
+  failFast: true
+nodes:
+  - meta:
+      id: implement
+      type: agent
+      outputs:
+        implementation:
+          contract: implementation-result@1
+          canonical: true
+      timeoutSeconds: 1800
+    agent:
+      agentName: implement
+      prompt: implement-issue
+      modelRole: main
+      context:
+        scopes: [worktree]
+      tools: [read, glob, grep, write, shell]
+  - meta:
+      id: publish-branch
+      type: publish
+      outputs:
+        publication:
+          contract: implementation-publication@1
+          canonical: true
+      timeoutSeconds: 120
+    publish:
+      handler: publish-branch
+      input: results.implement.implementation
+  - meta:
+      id: publish-draft-pr
+      type: publish
+      outputs:
+        publication:
+          contract: implementation-publication@1
+          canonical: true
+      timeoutSeconds: 120
+    publish:
+      handler: publish-draft-pr
+      input: results.publish-branch.publication

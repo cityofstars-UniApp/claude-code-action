@@ -3,6 +3,7 @@ import { lstat, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import type { NodeMeta, NodeStatus } from "./node-meta";
+import { IMPLEMENTATION_RESULT_CONTRACT_ID } from "./implementation-result";
 import type { NodeResultStore } from "./node-result-store";
 import type { WorkflowRunResult } from "./workflow-runtime";
 import {
@@ -1274,6 +1275,7 @@ async function writeNodeOutputs(input: {
   const descriptors: NodeOutputDescriptor[] = [];
   let nodeBytes = 0;
   for (const [name, output] of Object.entries(input.meta.outputs)) {
+    if (output.contract === IMPLEMENTATION_RESULT_CONTRACT_ID) continue;
     let serialized: { readonly text: string; readonly bytes: number } | null =
       null;
     let failure:

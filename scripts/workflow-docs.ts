@@ -28,6 +28,16 @@ const workflowGroups: readonly {
     workflows: [
       { slug: "claude", description: "`@agent` on Issues and PRs" },
       {
+        slug: "issue-implement",
+        description:
+          "Owner-authorized Issue implementation and branch publication",
+      },
+      {
+        slug: "issue-implement-pr",
+        description:
+          "Owner-authorized Issue implementation and draft PR publication",
+      },
+      {
         slug: "claude-review",
         description: "Disabled legacy single-stage review workflow",
       },

@@ -1,0 +1,11 @@
+<local-fake-backend version="1">
+node: implement
+steps:
+- kind: shell
+  script: test -z "$(git status --porcelain)"
+- kind: result
+  tool: submit_result
+  arguments:
+    requestId: implementation-1
+    item: {}
+</local-fake-backend>

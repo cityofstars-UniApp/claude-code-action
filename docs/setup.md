@@ -29,7 +29,7 @@ The reusable caller maps values explicitly. See [Reusable workflow inputs](workf
 
 The repository workflows select `flow_id: comment` for ordinary comments and `flow_id: pr-review` for automatic or explicit PR reviews. These are the only public v2 flows. Each checked-in flow configuration declares its node graph, read-only scope, prompts, resources, output contracts, transforms, and publisher. Repository variables continue to select the backend, model roles, deadline, diagnostics, and bounded node parallelism. See [Flow declarations](../config/README.md).
 
-The `comment` flow is head-only and publishes one validated Issue, PR, or review-thread reply. It does not create or push a task branch. A writable Issue path is not part of v1 and requires a separately designed write flow.
+The `comment` flow is head-only and publishes one validated Issue, PR, or review-thread reply. It does not create or push a task branch. Use the separate [Issue implementation workflows](guides/usage.md#repository-workflows) to authorize a writable checkout.
 
 Flow scope comes only from `config/flows/*.yml`. `AGENT_PR_REVIEW_CONTEXT` is obsolete and is not read by active workflows. `managed_pr` and `managed_pr_context` have been removed and now fail explicitly.
 

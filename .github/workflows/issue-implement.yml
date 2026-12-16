@@ -1,0 +1,126 @@
+name: Issue Implementation
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  authorize:
+    if: |
+      github.actor_id == '147187107' &&
+      github.triggering_actor == github.actor &&
+      github.event.issue.pull_request == null &&
+      contains(github.event.comment.body, '@agent')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      run: ${{ steps.authorize.outputs.run }}
+      grant: ${{ steps.authorize.outputs.grant }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - name: Authorize the Issue implementation
+        id: authorize
+        env:
+          DEFAULT_WORKFLOW_TOKEN: ${{ github.token }}
+          INPUT_WRITE_POLICY: ${{ vars.AGENT_ISSUE_IMPLEMENTATION_POLICY }}
+          IMPLEMENTATION_FLOW: implement
+        run: bun src/entrypoints/authorize-issue-implementation.ts
+
+  implement:
+    needs: authorize
+    if: |
+      github.actor_id == '147187107' &&
+      github.triggering_actor == github.actor &&
+      needs.authorize.outputs.run == 'true'
+    concurrency:
+      group: issue-implementation-${{ github.event.repository.id }}-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04-firewall
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Select the Issue backend
+        id: select
+        shell: bash
+        env:
+          AGENT_BACKEND: ${{ vars.AGENT_BACKEND }}
+        run: |
+          set -euo pipefail
+          backend="${AGENT_BACKEND:-codex}"
+          case "$backend" in
+            codex|claude|codebuddy) echo "backend=$backend" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Unsupported AGENT_BACKEND." >&2; exit 1 ;;
+          esac
+
+      - name: Run managed codex
+        if: steps.select.outputs.backend == 'codex'
+        uses: ./
+        env:
+          AGENT_IMPLEMENTATION_AUTHORIZATION: ${{ needs.authorize.outputs.grant }}
+        with:
+          flow_id: implement
+          write_policy: ${{ vars.AGENT_ISSUE_IMPLEMENTATION_POLICY }}
+          agent_backend: codex
+          diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
+          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+          codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
+          codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
+          codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
+          codex_subagent_api_key: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
+
+      - name: Run managed claude
+        if: steps.select.outputs.backend == 'claude'
+        uses: ./
+        env:
+          AGENT_IMPLEMENTATION_AUTHORIZATION: ${{ needs.authorize.outputs.grant }}
+        with:
+          flow_id: implement
+          write_policy: ${{ vars.AGENT_ISSUE_IMPLEMENTATION_POLICY }}
+          agent_backend: claude
+          diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
+          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+          claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
+          claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
+          claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
+          claude_subagent_api_key: ${{ secrets.CLAUDE_SUBAGENT_API_KEY }}
+
+      - name: Run managed codebuddy
+        if: steps.select.outputs.backend == 'codebuddy'
+        uses: ./
+        env:
+          AGENT_IMPLEMENTATION_AUTHORIZATION: ${{ needs.authorize.outputs.grant }}
+        with:
+          flow_id: implement
+          write_policy: ${{ vars.AGENT_ISSUE_IMPLEMENTATION_POLICY }}
+          agent_backend: codebuddy
+          diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
+          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+          model: ${{ vars.CODEBUDDY_MODEL }}
+          codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
+          codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
+
+      - name: Upload agent diagnostics
+        if: ${{ always() && steps.select.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: agent-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/agent-diagnostics
+          if-no-files-found: warn
+          retention-days: 7
