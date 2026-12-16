@@ -6,7 +6,13 @@ export const WORKFLOW_RUNTIME = "linux-bubblewrap" as const;
 export const WORKFLOW_SCOPES = ["head", "base", "diff", "worktree"] as const;
 export type WorkflowScope = (typeof WORKFLOW_SCOPES)[number];
 
-export const WORKFLOW_TOOLS = ["read", "glob", "grep", "write"] as const;
+export const WORKFLOW_TOOLS = [
+  "read",
+  "glob",
+  "grep",
+  "write",
+  "shell",
+] as const;
 export type WorkflowTool = (typeof WORKFLOW_TOOLS)[number];
 
 export const WORKFLOW_EXECUTION_STATUSES = ["succeeded", "skipped"] as const;

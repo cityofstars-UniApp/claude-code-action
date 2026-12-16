@@ -40,15 +40,18 @@ import {
   AGENT_BACKENDS,
   agentBackendSchema,
   flowIdSchema,
+  type FlowId,
   type AgentBackend,
 } from "../flows/schema";
-import {} from "../flows/workflow-production-runtime";
 import {
   runWorkflowEntrypoint,
   type WorkflowEntrypointResult,
 } from "../flows/workflow-production-runtime";
 import { routeReusableWorkflow } from "../flows/trigger-router";
 import { parseRepositorySettings } from "../flows/settings";
+import { IssueImplementationAuthorizationError } from "../flows/issue-implementation-authorization";
+import { ImplementationPublicationError } from "../flows/implementation-publication";
+import { ImplementationGitError } from "../flows/implementation-git";
 import { redactSecrets } from "../github/utils/sanitizer";
 import {
   AgentRunCancelledError,
@@ -140,12 +143,14 @@ function assertRoutableAgentBackend(
 
 export function selectedFlowId(
   inputs: Readonly<Record<string, string | undefined>>,
-): "comment" | "pr-review" | undefined {
+): FlowId | undefined {
   const value = readActionInput(inputs, "flow_id").value?.trim();
   if (value === undefined || value === "") return undefined;
   const parsed = flowIdSchema.safeParse(value);
   if (!parsed.success) {
-    throw new Error("flow_id must be comment or pr-review");
+    throw new Error(
+      "flow_id must be comment, pr-review, implement, or implement-pr",
+    );
   }
   return parsed.data;
 }
@@ -424,6 +429,16 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       result.run.status === "succeeded" ? "valid" : "invalid",
     );
     core.setOutput("publication_status", result.publicationStatus);
+    if (result.flowId === "implement" || result.flowId === "implement-pr") {
+      const receipt = result.implementationPublication;
+      core.setOutput("branch_name", receipt?.branchName ?? "");
+      core.setOutput("commit_sha", receipt?.commitSha ?? "");
+      core.setOutput("pr_number", receipt?.prNumber ?? "");
+      core.setOutput("pr_url", receipt?.prUrl ?? "");
+    }
+    const delivered =
+      result.publicationStatus === "published" ||
+      result.publicationStatus === "no-change";
     core.setOutput(
       "diagnostic_dir",
       result.diagnostics.artifact?.diagnosticDir,
@@ -431,7 +446,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     core.setOutput(
       "run_status",
       result.run.status === "succeeded"
-        ? result.publicationStatus === "published"
+        ? delivered
           ? "success"
           : "skipped"
         : result.run.status,
@@ -439,7 +454,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     core.setOutput(
       "conclusion",
       result.run.status === "succeeded"
-        ? result.publicationStatus === "published"
+        ? delivered
           ? "success"
           : "neutral"
         : "failure",
@@ -458,7 +473,14 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       );
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message =
+      error instanceof IssueImplementationAuthorizationError ||
+      error instanceof ImplementationPublicationError ||
+      error instanceof ImplementationGitError
+        ? `${error.code}: ${error.message}`
+        : error instanceof Error
+          ? error.message
+          : String(error);
     if (agentController.signal.aborted) {
       core.setOutput("run_status", "cancelled");
       core.setOutput("conclusion", "failure");

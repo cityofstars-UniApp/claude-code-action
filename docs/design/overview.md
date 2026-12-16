@@ -19,11 +19,13 @@
 - 所有 Agent 结果先由 Host 校验、持久化，再交给下游；
 - 模型永远不拥有 GitHub 写入权限。
 
-v2 只服务两个 public workflow：
+v2 提供四个 public workflow：
 
 ```text
 comment
 pr-review
+implement
+implement-pr
 ```
 
 Flow-specific details：[flow map](flows/README.md) · [comment](flows/comment.md) · [pr-review](flows/pr-review.md) · [publication](flows/pr-review-publication.md)

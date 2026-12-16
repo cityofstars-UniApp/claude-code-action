@@ -707,7 +707,12 @@ function compilePublishNode(
   node: Extract<WorkflowNode, { publish: unknown }>,
   index: number,
 ): WorkflowPublishNodePlan {
-  if (index !== state.workflow.nodes.length - 1) {
+  const branchBeforeDraft =
+    state.workflow.workflow === "implement-pr" &&
+    node.meta.id === "publish-branch" &&
+    node.publish.handler === "publish-branch" &&
+    index === state.workflow.nodes.length - 2;
+  if (!branchBeforeDraft && index !== state.workflow.nodes.length - 1) {
     fail(
       "WF_PUBLISHER_INVALID",
       ["nodes", index],
@@ -913,15 +918,51 @@ export function compileWorkflow(
       .map((node) => publicationPlan(state, node)),
   );
   const evaluationOrder = topologicalOrder(nodes, state.nodeIndex);
-  for (const publication of publications) {
-    if (evaluationOrder.at(-1) !== publication.nodeId) {
+  const implementation =
+    workflow.workflow === "implement" || workflow.workflow === "implement-pr";
+  if (!implementation && workflow.scope.includes("worktree")) {
+    fail(
+      "WF_UNSUPPORTED_SCOPE",
+      ["scope"],
+      "Only registered Issue implementation flows may use a writable worktree.",
+    );
+  }
+  if (implementation) {
+    const expected =
+      workflow.workflow === "implement"
+        ? ["implement", "publish-branch"]
+        : ["implement", "publish-branch", "publish-draft-pr"];
+    const writer = nodes.find((node) => node.type === "agent");
+    if (
+      evaluationOrder.length !== expected.length ||
+      evaluationOrder.some((id, index) => id !== expected[index]) ||
+      publications.length !== expected.length - 1 ||
+      publications.some(
+        (publication, index) =>
+          publication.handler !== expected[index + 1] ||
+          publication.nodeId !== expected[index + 1],
+      ) ||
+      writer?.agent.sandbox !== "workspace-write"
+    ) {
       fail(
         "WF_PUBLISHER_INVALID",
-        ["nodes", publication.nodeId],
-        "The publish node must be the final executed node",
+        ["nodes"],
+        "An implementation requires one writer followed by its Host publishers.",
       );
     }
-  }
+  } else
+    for (const publication of publications) {
+      if (
+        evaluationOrder.at(-1) !== publication.nodeId ||
+        publication.freshness === "issue-implementation"
+      ) {
+        fail(
+          "WF_PUBLISHER_INVALID",
+          ["nodes", publication.nodeId],
+          "The publish node must be the final executed node",
+        );
+      }
+    }
   return finalizeWorkflowPlan({
     format: "workflow-plan@1",
     schemaVersion: 2,

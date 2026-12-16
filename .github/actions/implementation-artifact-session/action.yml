@@ -1,0 +1,9 @@
+name: Issue implementation artifact session
+description: Makes the runner artifact service available to the Host draft PR step.
+outputs:
+  path:
+    description: Runner-owned file containing the artifact session metadata.
+runs:
+  using: node24
+  main: main.cjs
+  post: cleanup.cjs

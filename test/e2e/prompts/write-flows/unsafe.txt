@@ -1,0 +1,14 @@
+<local-fake-backend version="1">
+node: implement
+steps:
+- kind: shell
+  script: |
+    ln -s example.txt example-link
+    git add example-link
+    git commit -m 'Add a symlink fixture'
+- kind: result
+  tool: submit_result
+  arguments:
+    requestId: implementation-1
+    item: {}
+</local-fake-backend>

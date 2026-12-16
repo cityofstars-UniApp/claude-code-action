@@ -55,7 +55,7 @@ export interface RunBackendSelection {
 }
 
 function routedFlow(trigger: WorkflowTriggerContext): WorkflowV2Id {
-  return trigger.command === "review-pr" ? "pr-review" : "comment";
+  return trigger.command === "review-pr" ? "pr-review" : trigger.command;
 }
 
 function normalizeBackend(

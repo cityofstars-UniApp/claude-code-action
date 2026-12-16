@@ -127,19 +127,29 @@ async function catalogCode(input: {
 }
 
 describe("registered v2 workflows", () => {
-  test("registers exactly comment and pr-review with static config paths", () => {
+  test("registers four public flows with static config paths", () => {
     expect(() => validateWorkflowRegistry()).not.toThrow();
-    expect(WORKFLOW_V2_IDS).toEqual(["comment", "pr-review"]);
-    expect(registeredWorkflowIds()).toEqual(["comment", "pr-review"]);
-    expect(WORKFLOW_REGISTRY.workflows.map(({ id }) => id)).toEqual([
+    expect(WORKFLOW_V2_IDS).toEqual([
       "comment",
       "pr-review",
+      "implement",
+      "implement-pr",
+    ]);
+    expect(registeredWorkflowIds()).toEqual([...WORKFLOW_V2_IDS]);
+    expect(WORKFLOW_REGISTRY.workflows.map(({ id }) => id)).toEqual([
+      ...WORKFLOW_V2_IDS,
     ]);
     expect(registeredWorkflow("comment")?.configPath).toBe(
       "config/flows/comment.yml",
     );
     expect(registeredWorkflow("pr-review")?.configPath).toBe(
       "config/flows/pr-review.yml",
+    );
+    expect(registeredWorkflow("implement")?.configPath).toBe(
+      "config/flows/implement.yml",
+    );
+    expect(registeredWorkflow("implement-pr")?.configPath).toBe(
+      "config/flows/implement-pr.yml",
     );
   });
 

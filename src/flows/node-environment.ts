@@ -74,6 +74,7 @@ export interface PrepareNodeEnvironmentOptions {
   readonly runRoot: string;
   readonly runtimeRoot: string;
   readonly context: NodeContextViewPlan;
+  readonly prepareWorktree?: (path: string) => Promise<void>;
   readonly skillSourceRoot: string;
   readonly safeEnvironment?: Readonly<Record<string, string | undefined>>;
   readonly credentials?: Readonly<Record<string, string | undefined>>;
@@ -564,15 +565,14 @@ export async function prepareNodeEnvironment(
     });
   }
   const node = agentNode(options.plan, options.nodeId);
-  if (node.agent.context.scopes.includes("worktree"))
+  const writable = node.agent.sandbox === "workspace-write";
+  if (
+    writable !== (options.prepareWorktree !== undefined) ||
+    writable !== node.agent.context.scopes.includes("worktree")
+  )
     fail(
       "WF_UNSUPPORTED_SCOPE",
-      "worktree scope is not implemented in this slice",
-    );
-  if (node.agent.sandbox !== "read-only")
-    fail(
-      "WF_UNSUPPORTED_SCOPE",
-      "workspace-write agent environments are not implemented in this slice",
+      "The worktree scope requires Host workspace preparation.",
     );
   if (options.context.mounts.some(({ readOnly }) => !readOnly))
     fail("WF_MOUNT_CONFLICT", "Agent context mounts must be read-only");
@@ -615,6 +615,7 @@ export async function prepareNodeEnvironment(
       hooks.mkdir(worktreeRoot, { mode: 0o700 }),
       hooks.mkdir(diagnosticsDirectory, { mode: 0o700 }),
     ]);
+    await options.prepareWorktree?.(worktreeRoot);
     const skills = await installNodeSkills(
       node,
       options.skillSourceRoot,
@@ -622,11 +623,13 @@ export async function prepareNodeEnvironment(
       options.skillSuffix ?? (() => randomBytes(4).toString("hex")),
       hooks,
     );
-    const directoryTarget =
-      options.context.mounts.find(
-        ({ kind, scope }) => kind === "directory" && scope === "head",
-      )?.target ??
-      options.context.mounts.find(({ kind }) => kind === "directory")?.target;
+    const directoryTarget = writable
+      ? "/agent/workspace"
+      : (options.context.mounts.find(
+          ({ kind, scope }) => kind === "directory" && scope === "head",
+        )?.target ??
+        options.context.mounts.find(({ kind }) => kind === "directory")
+          ?.target);
     if (directoryTarget === undefined)
       fail(
         "WF_ENVIRONMENT_INVALID",

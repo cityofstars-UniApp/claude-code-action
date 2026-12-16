@@ -69,7 +69,7 @@ test("flow documentation preserves complete flow IDs and repaired structure", as
     "Hosted acceptance: Issue #101",
   );
   expect(pages.get("docs/guides/usage.md")).toContain(
-    "a writable Issue path requires a separately designed write flow.",
+    "`@agent implement plan=<comment_id> [<request>]`",
   );
   expect(pages.get("docs/guides/usage.md")).toContain(
     "Ordinary PR comments use `flow_id: comment`. Automatic review waits for successful `CI All` on the same head; explicit `@agent review-pr` runs immediately. Both use `flow_id: pr-review`",

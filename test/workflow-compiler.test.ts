@@ -268,6 +268,8 @@ describe("registry-aware workflow compiler", () => {
     expect(WORKFLOW_REGISTRY.workflows.map(({ id }) => id)).toEqual([
       "comment",
       "pr-review",
+      "implement",
+      "implement-pr",
     ]);
     const value = loadYaml(reviewPath) as {
       readonly nodes: Array<Record<string, any>>;

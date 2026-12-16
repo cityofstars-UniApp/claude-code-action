@@ -3,6 +3,10 @@ import {
   isPullRequestCiSuccessContext,
   isPullRequestEvent,
 } from "../github/context";
+import {
+  implementationVerb,
+  type ImplementationVerb,
+} from "./issue-implementation-authorization";
 import type {
   ParsedGitHubContext,
   PullRequestCiSuccessEvent,
@@ -21,7 +25,10 @@ export type WorkflowTriggerKind =
   | "pull-request-comment"
   | "pull-request-opened"
   | "pull-request-ci-success";
-export type WorkflowTriggerCommand = "comment" | "review-pr";
+export type WorkflowTriggerCommand =
+  | "comment"
+  | "review-pr"
+  | ImplementationVerb;
 export type WorkflowTriggerTargetKind = "issue" | "pull-request";
 
 export interface WorkflowTriggerTarget {
@@ -49,6 +56,16 @@ function commentCommand(
 > | null {
   const normalized = body.trimStart();
   if (!AGENT_TRIGGER.test(normalized)) return null;
+  const implementation = implementationVerb(normalized);
+  if (implementation !== undefined) {
+    return pullRequest
+      ? null
+      : {
+          kind: "issue-comment",
+          command: implementation,
+          prompt: "",
+        };
+  }
   const remainder = normalized.slice(AGENT_TRIGGER_PHRASE.length).trim();
   if (pullRequest && REVIEW_PR.test(remainder)) {
     return Object.freeze({

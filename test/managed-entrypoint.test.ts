@@ -70,12 +70,16 @@ describe("managed v2 entrypoint", () => {
     ).toBe(false);
   });
 
-  test("selects only the two public flow IDs", () => {
+  test("selects only the registered public flow IDs", () => {
     expect(selectedFlowId({})).toBeUndefined();
     expect(selectedFlowId({ INPUT_FLOW_ID: "comment" })).toBe("comment");
     expect(selectedFlowId({ INPUT_FLOW_ID: "pr-review" })).toBe("pr-review");
+    expect(selectedFlowId({ INPUT_FLOW_ID: "implement" })).toBe("implement");
+    expect(selectedFlowId({ INPUT_FLOW_ID: "implement-pr" })).toBe(
+      "implement-pr",
+    );
     expect(() => selectedFlowId({ INPUT_FLOW_ID: "pr-review-multi" })).toThrow(
-      "flow_id must be comment or pr-review",
+      "flow_id must be comment, pr-review, implement, or implement-pr",
     );
   });
 
@@ -191,7 +195,9 @@ describe("managed v2 entrypoint", () => {
           return null;
         }) as typeof import("../src/flows/workflow-production-runtime").runWorkflowEntrypoint,
       }),
-    ).rejects.toThrow("flow_id must be comment or pr-review");
+    ).rejects.toThrow(
+      "flow_id must be comment, pr-review, implement, or implement-pr",
+    );
     expect(workflowCalls).toBe(0);
   });
 

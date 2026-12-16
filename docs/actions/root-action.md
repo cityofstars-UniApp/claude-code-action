@@ -15,7 +15,7 @@ The root Action is the only public Agent Action in this repository. It runs a fi
 | `trigger_phrase`, actor controls                                                                                      | Apply the leading comment trigger and owner-only repository checks.                                                  |
 | Legacy branch controls                                                                                                | Compatibility-only pre-flow inputs; unused by declarative flows.                                                     |
 
-`flow_id` accepts only `comment` or `pr-review`. `agent_backend` defaults to `codex`. GitHub operations use the current job's `github.token`; no GitHub credential is an Action input.
+`flow_id` accepts `comment`, `pr-review`, `implement`, and `implement-pr`. `agent_backend` defaults to `codex`. Host GitHub operations use the current job's built-in token. Write flows require an authorized Issue comment and an enabled `write_policy`.
 
 `max_parallel_nodes` accepts an integer from `1` to `8` and defaults to `1`. Workflows normally map it from repository variable `AGENT_MAX_PARALLEL_NODES`; `1` preserves serial execution.
 
@@ -60,7 +60,7 @@ Workspace `Read` is a UTF-8 text-only subset with `file_path`, `offset`, `limit`
 
 ## Outputs and side effects
 
-The Action exposes normalized `flow_id`, `result_status`, `publication_status`, `conclusion`, `backend`, `run_status`, execution artifacts, and diagnostics. The `branch_name` output and legacy branch inputs remain part of the Action compatibility contract for the pre-flow task path; they are not used by declarative flows. Current declarative flows are read-only and only the host publishes replies or `COMMENT` reviews.
+The Action exposes normalized `flow_id`, `result_status`, `publication_status`, `conclusion`, `backend`, `run_status`, execution artifacts, and diagnostics. The write flows populate `branch_name` and `commit_sha` after branch delivery. `implement-pr` also populates `pr_number` and `pr_url` after draft PR delivery. A successful no-change run sets `publication_status=no-change` and leaves all four delivery fields empty.
 
 ## Rollout
 

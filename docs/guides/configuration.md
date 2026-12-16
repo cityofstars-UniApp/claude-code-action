@@ -49,7 +49,9 @@ Set these in **Settings > Secrets and variables > Actions**. The built-in GitHub
 
 ## Declarative flows
 
-Each trigger selects one of exactly two host-owned `flow_id` values. `comment` materializes a read-only head snapshot and requires one validated reply item. `pr-review` materializes one read-only head/diff snapshot, runs the v2 Router-to-specialists-to-Normalizer-to-Judge-to-compiler graph, and publishes one `COMMENT` review. `AGENT_MAX_PARALLEL_NODES` defaults to `1`; values `2..8` allow dependency-ready nodes to overlap, while downstream joins still wait for every dependency. Flow YAML owns scope, prompts, agents, skills, outputs, transforms, and publisher. The generated [flow declarations](../../config/README.md) are the exact reference.
+Ordinary mentions select `comment`, which materializes a read-only head snapshot and publishes a validated reply. PR review selects `pr-review`, which materializes a read-only head and diff snapshot and publishes one `COMMENT` review. Explicit, authorized Issue commands select `implement` or `implement-pr`. `AGENT_MAX_PARALLEL_NODES` defaults to `1`. Values `2..8` allow dependency-ready nodes to overlap. Flow YAML owns scope, prompts, agents, skills, outputs, transforms, and publication. See the [generated flow declarations](../../config/README.md).
+
+Leave `AGENT_ISSUE_IMPLEMENTATION_POLICY` empty to disable Issue write flows. Use `issue-branch@1` for branch delivery or `issue-draft-pr@1` for branch and draft PR delivery. The Action defaults the base to the repository's default branch when `base_branch` is empty.
 
 The result MCP stays in the host process and shares one in-memory draft across the initial CLI run and at most one resume turn. Scope, tools, mounts, output validation, freshness checks, and publication remain host-fixed.
 

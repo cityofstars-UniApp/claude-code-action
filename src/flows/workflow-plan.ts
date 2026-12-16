@@ -135,7 +135,10 @@ export interface WorkflowPublicationPlan {
   readonly outputContract: string;
   readonly outputName: string;
   readonly requiredScopes: readonly WorkflowScope[];
-  readonly freshness: "pull-request-if-present" | "pull-request-required";
+  readonly freshness:
+    | "pull-request-if-present"
+    | "pull-request-required"
+    | "issue-implementation";
 }
 
 export interface WorkflowPlanLimits {

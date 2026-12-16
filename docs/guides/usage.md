@@ -16,7 +16,9 @@ The repository trigger is `@agent`. `agent_backend` defaults to `codex`. The roo
 
 The checked-in entry points are [the Issue and PR workflow](../workflows/claude.md), [multi-reviewer PR workflow](../workflows/pr-review-multi.md), and [the reusable agent workflow](../workflows/agent-run.md). The copyable caller is [`examples/agent-run.yml`](../../examples/agent-run.yml). Both it and the event-routed acceptance caller pin the final reusable workflow object while retaining the reviewed internal Action runtime pin. Keep each `uses:` reference pinned to a reviewed full commit when calling across repositories.
 
-For a focused Issue or PR question, post a comment such as @agent Explain why the parser regression in #42 happens and suggest the smallest fix. The comment flow reads a head snapshot and responds with a host-validated reply. It does not create or push a task branch. Code-changing flows are not enabled in v1; a writable Issue path requires a separately designed write flow.
+For a focused Issue or PR question, post a comment such as `@agent Explain why the parser regression in #42 happens and suggest the smallest fix`. The comment flow reads a head snapshot and publishes a Host-validated reply.
+
+To request changes, first ask for an implementation plan in an ordinary Issue comment. After reviewing the reply, the owner can post `@agent implement plan=<comment_id> [<request>]` for a branch or `@agent implement-pr plan=<comment_id> [<request>]` for a draft PR. Use the ID of the Host's reply. Configure the write policy before triggering either flow. See the [branch workflow](../workflows/issue-implement.md) and [draft PR workflow](../workflows/issue-implement-pr.md).
 
 Ordinary PR comments use `flow_id: comment`. Automatic review waits for successful `CI All` on the same head; explicit `@agent review-pr` runs immediately. Both use `flow_id: pr-review` with read-only head and diff scopes. Both run the v2 declarative workflow runtime, submit structured items through Result MCP, and cannot access a GitHub credential, arbitrary workflow YAML, or an arbitrary MCP server.
 

@@ -11,7 +11,7 @@ import {
   type FakeIssueComment,
   type FakeOctokit,
 } from "./fake-octokit";
-import { prepareLocalGitFixture } from "./git-fixture";
+import { fixtureGit, prepareLocalGitFixture } from "./git-fixture";
 import { parseGitHubOutput } from "./github-output";
 import type { ScenarioFile } from "./scenario";
 
@@ -27,6 +27,8 @@ export interface WriteScenario {
   readonly writePolicy: WritePolicy;
   readonly files: readonly ScenarioFile[];
   readonly failFirstPullRequest?: boolean;
+  readonly preexistingBranch?: boolean;
+  readonly issueBody?: string;
   readonly attempts: readonly WriteScenarioExpectation[];
 }
 
@@ -101,11 +103,31 @@ export async function exerciseWriteScenario(
   });
   const issueComments = initialComments(scenario);
   const [, trigger] = issueComments;
+  const branch = `agent/issue-${scenario.issueNumber}-c${scenario.triggerCommentId}`;
+  if (scenario.preexistingBranch) {
+    const workspace = join(root, "preexisting-task");
+    await git.checkout(workspace, branch);
+    await fixtureGit(
+      workspace,
+      "commit",
+      "--allow-empty",
+      "-m",
+      "Preexisting task branch",
+    );
+    await fixtureGit(
+      workspace,
+      "push",
+      "--no-force",
+      git.remote,
+      `HEAD:refs/heads/${branch}`,
+    );
+  }
   const github = createFakeOctokit({
     repositoryFullName: repository,
     issueNumber: scenario.issueNumber,
     issueComments,
     defaultBranch: git.baseBranch,
+    body: scenario.issueBody,
     readBranch: git.readBranch,
     ...(scenario.failFirstPullRequest === true
       ? {
@@ -118,7 +140,6 @@ export async function exerciseWriteScenario(
         }
       : {}),
   });
-  const branch = `agent/issue-${scenario.issueNumber}-c${scenario.triggerCommentId}`;
   const inputs = Object.freeze({
     INPUT_AGENT_BACKEND: "fake",
     INPUT_MODEL: "fake/local",

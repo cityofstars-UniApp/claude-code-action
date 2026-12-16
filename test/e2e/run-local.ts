@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { runLocalScenario } from "./scenario-runner";
+import { runWriteFlowScenario } from "./write-flow-runner";
 
 const parsed = parseArgs({
   options: {
@@ -29,13 +30,17 @@ if (
   process.stderr.write("--max-parallel-nodes must be an integer from 1 to 8\n");
   process.exit(2);
 }
-const result = await runLocalScenario({
+const options = {
   root: resolve(import.meta.dir, "../.."),
   flow,
   case: testCase,
   keep: parsed.values.keep === true,
   maxParallelNodes,
-});
+};
+const result =
+  flow === "implement" || flow === "implement-pr"
+    ? await runWriteFlowScenario({ ...options, flow })
+    : await runLocalScenario(options);
 process.stdout.write(
   [
     `scenario: ${flow}/${testCase}`,

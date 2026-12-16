@@ -252,7 +252,7 @@ test("active documentation confines obsolete behavior to explicit legacy context
       }
       if (
         /task branch|task-branch/i.test(line) &&
-        !/not create|do not create|legacy|writable|requires a separately|publication is not/i.test(
+        !/not create|do not create|legacy|writable|requires a separately|publication is not|issue implementation|@agent implement/i.test(
           line,
         )
       ) {

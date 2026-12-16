@@ -1,6 +1,11 @@
 import { z } from "zod";
 
-export const FLOW_IDS = ["comment", "pr-review"] as const;
+export const FLOW_IDS = [
+  "comment",
+  "pr-review",
+  "implement",
+  "implement-pr",
+] as const;
 export type FlowId = (typeof FLOW_IDS)[number];
 
 export const AGENT_BACKENDS = ["codex", "claude", "codebuddy", "fake"] as const;

@@ -1969,6 +1969,12 @@ class RuntimeExecution {
       environmentFailure("The Agent mounts are not canonical JSON.");
     }
     const mountedTargets = new Set<string>();
+    const writable = node.agent.sandbox === "workspace-write";
+    if (environment.sandbox !== node.agent.sandbox) {
+      environmentFailure(
+        "The Agent environment does not match the planned sandbox.",
+      );
+    }
     const resultFileTargets = new Set(
       environment.context.resultFiles.map(({ target }) => target),
     );
@@ -1982,7 +1988,17 @@ class RuntimeExecution {
           mount.scope === "base" ||
           mount.scope === "diff")
           ? WORKFLOW_CONTEXT_TARGETS[mount.scope]
-          : undefined;
+          : writable &&
+              mount.kind === "directory" &&
+              mount.scope === "context" &&
+              samePath(mount.source, join(runRoot, "issue-context"))
+            ? WORKFLOW_CONTEXT_TARGETS.context
+            : undefined;
+      if (writable && mount.scope !== "context") {
+        environmentFailure(
+          "Worktree environments only accept Host issue context mounts.",
+        );
+      }
       const resultFileTarget =
         mount.kind === "file" &&
         mount.scope === "context" &&
@@ -2041,9 +2057,12 @@ class RuntimeExecution {
       const installedPath = join(environment.homeRoot, ...segments);
       await canonicalPathWithin(installedPath, "file", [environment.homeRoot]);
     }
-    const cwdMatchesMount = environment.context.mounts.some(
-      ({ kind, target }) => kind === "directory" && target === environment.cwd,
-    );
+    const cwdMatchesMount =
+      environment.context.mounts.some(
+        ({ kind, target }) =>
+          kind === "directory" && target === environment.cwd,
+      ) ||
+      (writable && environment.cwd === "/agent/workspace");
     if (isWithin(runRoot, environment.cwd)) {
       await canonicalPathWithin(environment.cwd, "directory", [runRoot]);
     } else if (!isAbsolute(environment.cwd) || !cwdMatchesMount) {
