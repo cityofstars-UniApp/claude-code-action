@@ -475,6 +475,7 @@ function mountBindArgs(plan: MountPlan): string[] {
     try {
       const stat = lstatSync(gitPath);
       if (stat.isSymbolicLink()) throw invalidOptions();
+      if (mount.scope === "worktree" && stat.isDirectory()) continue;
       if (stat.isDirectory()) args.push("--tmpfs", targetGitPath);
       else if (stat.isFile())
         args.push("--ro-bind", WORKSPACE_GIT_MASK, targetGitPath);

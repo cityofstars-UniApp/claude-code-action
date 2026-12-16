@@ -24,6 +24,28 @@ export interface FakeComment {
   readonly body: string;
 }
 
+export interface FakeIssueComment extends FakeComment {
+  readonly issueNumber: number;
+  readonly created_at: string;
+  readonly updated_at: string;
+  readonly user: {
+    readonly id: number;
+    readonly login: string;
+    readonly type: string;
+  };
+}
+
+interface FakePullRequest {
+  readonly number: number;
+  readonly state: "open";
+  readonly draft: boolean;
+  readonly title: string;
+  readonly body: string;
+  readonly html_url: string;
+  readonly base: { readonly ref: string; readonly sha: string };
+  readonly head: { readonly ref: string; readonly sha: string };
+}
+
 export interface FakeOctokitOptions {
   readonly repositoryId?: number;
   readonly repositoryFullName?: string;
@@ -32,6 +54,12 @@ export interface FakeOctokitOptions {
   readonly baseSha?: string;
   readonly title?: string;
   readonly body?: string;
+  readonly issueNumber?: number;
+  readonly issueState?: "open" | "closed";
+  readonly issueComments?: readonly FakeIssueComment[];
+  readonly defaultBranch?: string;
+  readonly readBranch?: (branch: string) => Promise<string | undefined>;
+  readonly createPullError?: (attempt: number) => Error | undefined;
   readonly changedFiles?: readonly {
     readonly filename: string;
     readonly status?: string;
@@ -56,6 +84,7 @@ export interface FakeOctokit {
   readonly calls: FakeOctokitCall[];
   readonly reviews: FakeReview[];
   readonly comments: FakeComment[];
+  readonly pullRequests: FakePullRequest[];
   setHeadSha(headSha: string): void;
 }
 
@@ -70,6 +99,12 @@ export function createFakeOctokit(
   let headSha = options.headSha ?? "a".repeat(40);
   const reviews: FakeReview[] = [];
   const comments: FakeComment[] = [];
+  const issueComments = new Map(
+    options.issueComments?.map((comment) => [comment.id, comment]),
+  );
+  let nextCommentId = Math.max(0, ...issueComments.keys()) + 1;
+  const pullRequests: FakePullRequest[] = [];
+  let createPullAttempts = 0;
   const calls: FakeOctokitCall[] = [];
   const changedFiles = options.changedFiles ?? [
     {
@@ -98,10 +133,70 @@ export function createFakeOctokit(
   const repository = () => ({
     id: repositoryId,
     full_name: repositoryFullName,
+    default_branch: options.defaultBranch ?? "codex",
+  });
+  const notFound = () => Object.assign(new Error("Not Found"), { status: 404 });
+  const branchRef = async (branch: string) => {
+    const sha = await options.readBranch?.(branch);
+    if (sha === undefined) throw notFound();
+    return { ref: `refs/heads/${branch}`, object: { sha, type: "commit" } };
+  };
+  const lookupComment = (id: unknown) => {
+    const comment = issueComments.get(Number(id));
+    if (comment === undefined) throw notFound();
+    return comment;
+  };
+  const commentResponse = (comment: FakeIssueComment) => ({
+    ...comment,
+    issue_url: `https://api.github.com/repos/${repositoryFullName}/issues/${comment.issueNumber}`,
+    html_url: `https://github.com/${repositoryFullName}/issues/${comment.issueNumber}#issuecomment-${comment.id}`,
   });
   const pulls = {
+    list: async (input: Record<string, unknown>) => {
+      record("pulls.list", input);
+      return {
+        data: pullRequests.filter(
+          (pr) =>
+            (input.head === undefined ||
+              input.head === `${owner}:${pr.head.ref}`) &&
+            (input.base === undefined || input.base === pr.base.ref) &&
+            (input.state === undefined ||
+              input.state === "all" ||
+              input.state === pr.state),
+        ),
+      };
+    },
+    create: async (input: Record<string, unknown>) => {
+      record("pulls.create", input);
+      const failure = options.createPullError?.(++createPullAttempts);
+      if (failure !== undefined) throw failure;
+      const base = String(input.base);
+      const head = String(input.head).replace(`${owner}:`, "");
+      const [baseRef, headRef] = await Promise.all([
+        branchRef(base),
+        branchRef(head),
+      ]);
+      const number = pullRequestNumber + pullRequests.length;
+      const pr: FakePullRequest = {
+        number,
+        state: "open",
+        draft: input.draft === true,
+        title: String(input.title),
+        body: String(input.body),
+        html_url: `https://github.com/${repositoryFullName}/pull/${number}`,
+        base: { ref: base, sha: baseRef.object.sha },
+        head: { ref: head, sha: headRef.object.sha },
+      };
+      pullRequests.push(pr);
+      return { data: pr };
+    },
     get: async (input: Record<string, unknown>) => {
       record("pulls.get", input);
+      const created = pullRequests.find(
+        (pr) => pr.number === input.pull_number,
+      );
+      if (created !== undefined) return { data: created };
+      if (options.issueNumber !== undefined) throw notFound();
       const currentHeadSha = headSha;
       return {
         data: {
@@ -142,19 +237,85 @@ export function createFakeOctokit(
     },
   };
   const issues = {
+    get: async (input: Record<string, unknown>) => {
+      record("issues.get", input);
+      if (input.issue_number !== options.issueNumber) throw notFound();
+      return {
+        data: {
+          number: options.issueNumber,
+          state: options.issueState ?? "open",
+          title: options.title ?? "Local fake issue",
+          body: options.body ?? "Local fake issue body",
+          labels: [],
+          repository_url: `https://api.github.com/repos/${repositoryFullName}`,
+        },
+      };
+    },
+    getComment: async (input: Record<string, unknown>) => {
+      record("issues.getComment", input);
+      return { data: commentResponse(lookupComment(input.comment_id)) };
+    },
+    listComments: async (input: Record<string, unknown>) => {
+      record("issues.listComments", input);
+      return {
+        data: Array.from(issueComments.values())
+          .filter((comment) => comment.issueNumber === input.issue_number)
+          .map(commentResponse),
+      };
+    },
     createComment: async (input: Record<string, unknown>) => {
       record("issues.createComment", input);
-      const comment = Object.freeze({
-        id: comments.length + 1,
+      const now = new Date().toISOString();
+      const comment: FakeIssueComment = Object.freeze({
+        id: nextCommentId++,
+        issueNumber: Number(input.issue_number),
         body: String(input.body ?? ""),
+        created_at: now,
+        updated_at: now,
+        user: { login: "github-actions[bot]", id: 1, type: "Bot" },
       });
+      issueComments.set(comment.id, comment);
       comments.push(comment);
-      return { data: comment };
+      return { data: commentResponse(comment) };
+    },
+    updateComment: async (input: Record<string, unknown>) => {
+      record("issues.updateComment", input);
+      const previous = lookupComment(input.comment_id);
+      const comment = {
+        ...previous,
+        body: String(input.body ?? ""),
+        updated_at: new Date(
+          Math.max(Date.now(), Date.parse(previous.updated_at) + 1),
+        ).toISOString(),
+      };
+      issueComments.set(comment.id, comment);
+      const index = comments.findIndex((written) => written.id === comment.id);
+      if (index >= 0) comments[index] = comment;
+      return { data: commentResponse(comment) };
     },
   };
   const octokit = {
     pulls,
     issues,
+    repos: {
+      get: async (input: Record<string, unknown>) => {
+        record("repos.get", input);
+        return { data: repository() };
+      },
+      getBranch: async (input: Record<string, unknown>) => {
+        record("repos.getBranch", input);
+        const name = String(input.branch);
+        return { data: { name, commit: (await branchRef(name)).object } };
+      },
+    },
+    git: {
+      getRef: async (input: Record<string, unknown>) => {
+        record("git.getRef", input);
+        const ref = String(input.ref);
+        if (!ref.startsWith("heads/")) throw notFound();
+        return { data: await branchRef(ref.slice("heads/".length)) };
+      },
+    },
     paginate: async (
       method: (input: Record<string, unknown>) => Promise<{ data: unknown }>,
       input: Record<string, unknown>,
@@ -172,6 +333,7 @@ export function createFakeOctokit(
     calls,
     reviews,
     comments,
+    pullRequests,
     setHeadSha(value: string) {
       headSha = value;
     },

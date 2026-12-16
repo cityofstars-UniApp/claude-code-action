@@ -7,6 +7,7 @@ import { runWorkflowEntrypoint } from "../../src/flows/workflow-production-runti
 import { loadTriggeredWorkflow } from "../../src/flows/trigger-router";
 import { parseRepositorySettings } from "../../src/flows/settings";
 import { createFakeOctokit } from "./fake-octokit";
+import { parseGitHubOutput } from "./github-output";
 import {
   createFakeRunManaged,
   validateFakePromptDirectory,
@@ -163,11 +164,13 @@ export async function runLocalScenario(input: {
     diagnosticsRoot,
     "events.jsonl",
   );
+  const githubOutputs = parseGitHubOutput(await readFile(outputFile, "utf8"));
   let assertion = assertLocalScenario({
     scenario,
     result: workflowResult,
     fakeGitHub: fake,
     events: eventRecords,
+    outputs: githubOutputs,
     maxParallelNodes,
   });
   await writeJsonLines(join(runRoot, "github", "calls.jsonl"), fake.calls);
@@ -199,6 +202,7 @@ export async function runLocalScenario(input: {
       maxParallelNodes,
     },
     workflowResult,
+    githubOutputs,
     assertions: assertion,
     fakeGitHub: {
       calls: fake.calls,

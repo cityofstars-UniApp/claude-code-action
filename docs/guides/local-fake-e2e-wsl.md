@@ -118,6 +118,8 @@ test/e2e/prompts/<flow>/<case>/<agent-node-id>.txt
 
 `<agent-node-id>` 是 Flow YAML 中 Agent 节点的 `meta.id`。Reduce 和 publish 节点不需要 Fake prompt。
 
+在 Linux/ext4 上运行 `bun test test/e2e/write-foundation.test.ts` 可单独验证可写工作区的测试基础。该测试使用本地 Git bare remote，在 Bubblewrap 中编辑文件、运行检查和创建 commit，并通过真实 Result MCP 提交结果。它检查 context 和 socket 目录的只读边界，并模拟 draft PR 请求失败后重试。生产 Issue 写入流程的验收需要另外覆盖 Action 路由、授权和发布节点。
+
 ## 6. 运行场景
 
 默认 `--max-parallel-nodes 1`。
@@ -210,7 +212,7 @@ Harness 至少验证：
 `.github/workflows/managed-agent-tests.yml` 在 `ubuntu-24.04-firewall` 运行：
 
 - `contracts`：确定性 workflow、Result MCP、diagnostics 和 Action 契约测试；
-- `fake-e2e`：上述六个串行场景以及 `max=2/3` 并行场景。
+- `fake-e2e`：可写工作区基础测试、上述六个串行场景以及 `max=2/3` 并行场景。
 
 CI 安装 Bubblewrap 和 ripgrep，并把 `.artifacts/local-e2e` 作为七天保留的 artifact 上传。
 

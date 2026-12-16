@@ -2277,6 +2277,13 @@ function createManagedBackend(
               promptFile,
               nodeId: stageId,
               sessionId,
+              ...(profile === "workspace-write" &&
+              flow.shellEnabled &&
+              flow.mounts.some(
+                (mount) => mount.scope === "worktree" && !mount.readOnly,
+              )
+                ? { workspaceWrite: true }
+                : {}),
               workspaceMcp: {
                 command: cliWorkspaceTools.mcpCommand,
                 args: [...cliWorkspaceTools.mcpArgs],
