@@ -120,6 +120,8 @@ test/e2e/prompts/<flow>/<case>/<agent-node-id>.txt
 
 在 Linux/ext4 上运行 `bun test test/e2e/write-foundation.test.ts` 可单独验证可写工作区的测试基础。该测试使用本地 Git bare remote，在 Bubblewrap 中编辑文件、运行检查和创建 commit，并通过真实 Result MCP 提交结果。它检查 context 和 socket 目录的只读边界，并模拟 draft PR 请求失败后重试。生产 Issue 写入流程的验收需要另外覆盖 Action 路由、授权和发布节点。
 
+`bun test test/e2e/write-scenario.test.ts` 验证写入场景的运行器可在不同的 attempt 目录之间共享 Git remote 和 Fake GitHub 状态。运行器为每次调用准备独立的 `GITHUB_OUTPUT` 文件，并检查远端分支、评论、PR 和每次调用的 GitHub 写操作。
+
 ## 6. 运行场景
 
 默认 `--max-parallel-nodes 1`。
