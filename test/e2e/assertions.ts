@@ -12,9 +12,17 @@ export function assertLocalScenario(input: {
   readonly result: WorkflowEntrypointResult | null;
   readonly fakeGitHub: FakeOctokit;
   readonly events?: readonly unknown[];
+  readonly outputs?: Readonly<Record<string, string>>;
   readonly maxParallelNodes?: number;
 }): LocalAssertionResult {
   const failures: string[] = [];
+  for (const [name, expected] of Object.entries(
+    input.scenario.expect.outputs ?? {},
+  )) {
+    if (input.outputs?.[name] !== expected) {
+      failures.push(`GitHub output ${name} did not match the scenario`);
+    }
+  }
   const actualRunStatus = input.result?.run.status ?? "failed";
   if (actualRunStatus !== input.scenario.expect.runStatus) {
     failures.push(

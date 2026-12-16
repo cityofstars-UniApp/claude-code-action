@@ -1,0 +1,49 @@
+<local-fake-backend version="1">
+node: implement
+steps:
+- kind: write
+  path: check.sh
+  content: |
+    #!/bin/sh
+    test "$(cat example.txt)" = after
+- kind: patch
+  diff: |
+    diff --git a/example.txt b/example.txt
+    --- a/example.txt
+    +++ b/example.txt
+    @@ -1 +1 @@
+    -before
+    +after
+- kind: shell
+  script: |
+    test -d .git
+    test -z "$(git remote)"
+    test -z "${GITHUB_TOKEN:-}${GH_TOKEN:-}"
+    chmod +x check.sh
+    ./check.sh
+    ln -s /agent/context/plan.md plan-link
+    test "$(cat plan-link)" = "Local plan"
+    rm plan-link
+    git add example.txt check.sh
+    git commit -m 'Implement fixture change'
+    test -z "$(git status --porcelain)"
+- kind: shell
+  script: printf 'changed' > /agent/context/plan.md
+  exitCode: 1
+- kind: shell
+  script: touch /agent/context/new || exit 1
+  exitCode: 1
+- kind: shell
+  script: rm /agent/ipc/result.sock
+  exitCode: 1
+- kind: shell
+  script: touch /agent/ipc/new
+  exitCode: 1
+- kind: result
+  tool: submit_result
+  arguments:
+    requestId: write-foundation
+    item:
+      kind: reply
+      body: Writable fixture completed
+</local-fake-backend>

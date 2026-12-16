@@ -37,6 +37,7 @@ jobs:
           REQUIRE_LINUX_ISOLATION: "1"
         run: |
           set -euo pipefail
+          bun test test/e2e/write-foundation.test.ts
           bun run e2e:local --flow comment --case success --keep
           bun run e2e:local --flow pr-review --case one-finding --keep
           bun run e2e:local --flow pr-review --case no-findings --keep

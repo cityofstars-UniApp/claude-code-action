@@ -42,6 +42,7 @@ export interface LocalScenarioExpect {
   readonly failureCode?: string;
   readonly nodeStatuses?: Readonly<Record<string, string>>;
   readonly toolFailureCount?: number;
+  readonly outputs?: Readonly<Record<string, string>>;
   readonly parallelism?: {
     readonly minimumMaxParallelNodes: number;
     readonly overlappingNodeIds?: readonly (readonly [string, string])[];

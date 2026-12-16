@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { mockPullRequestOpenedContext } from "../mockContext";
 import { assertLocalScenario } from "./assertions";
 import { createFakeOctokit } from "./fake-octokit";
+import { parseGitHubOutput } from "./github-output";
 import { defineLocalScenario } from "./scenario";
 import { prepareLocalSnapshot } from "./snapshot-fixture";
 import { makeTreeRemovable } from "./tree-cleanup";
@@ -27,6 +28,46 @@ afterEach(async () => {
 });
 
 describe("local scenario foundation", () => {
+  test("parses GitHub Action outputs, including blank and overwritten values", () => {
+    expect(
+      parseGitHubOutput(
+        "publication_status=running\r\npublication_status<<end\r\nno-change\r\nend\r\n" +
+          "commit_sha=\r\nbranch_name=\r\npr_number=\r\npr_url=\r\n",
+      ),
+    ).toEqual({
+      publication_status: "no-change",
+      commit_sha: "",
+      branch_name: "",
+      pr_number: "",
+      pr_url: "",
+    });
+    expect(() => parseGitHubOutput("pr_url<<end\nmissing\n")).toThrow(
+      "Missing GitHub output delimiter",
+    );
+  });
+  test("output assertions distinguish missing fields from empty fields", () => {
+    const scenario = defineLocalScenario({
+      flow: "comment",
+      case: "missing-output",
+      context: mockPullRequestOpenedContext,
+      headFiles: [],
+      expect: { runStatus: "failed", outputs: { branch_name: "" } },
+    });
+    const fakeGitHub = createFakeOctokit();
+    expect(
+      assertLocalScenario({ scenario, result: null, fakeGitHub, outputs: {} })
+        .ok,
+    ).toBe(false);
+    expect(
+      assertLocalScenario({
+        scenario,
+        result: null,
+        fakeGitHub,
+        outputs: { branch_name: "" },
+      }).ok,
+    ).toBe(true);
+  });
+
   test("validates scenario paths and case names", () => {
     expect(
       defineLocalScenario({

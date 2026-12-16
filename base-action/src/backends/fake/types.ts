@@ -97,10 +97,43 @@ const sleepStepSchema = z
   })
   .strict();
 
+const stepText = z
+  .string()
+  .max(16_384)
+  .refine((value) => !value.includes("\0"));
+const writeStepSchema = z
+  .object({
+    kind: z.literal("write"),
+    path: z
+      .string()
+      .max(1_024)
+      .regex(/^[A-Za-z0-9._/-]+$/)
+      .refine((value) =>
+        value
+          .split("/")
+          .every((part) => part && ![".", "..", ".git"].includes(part)),
+      ),
+    content: stepText,
+  })
+  .strict();
+const patchStepSchema = z
+  .object({ kind: z.literal("patch"), diff: stepText })
+  .strict();
+const shellStepSchema = z
+  .object({
+    kind: z.literal("shell"),
+    script: stepText,
+    exitCode: z.number().int().min(0).max(125).optional(),
+  })
+  .strict();
+
 export const fakeStepSchema = z.union([
   workspaceStepSchema,
   resultStepSchema,
   sleepStepSchema,
+  writeStepSchema,
+  patchStepSchema,
+  shellStepSchema,
 ]);
 
 export const fakeDirectiveSchema = z
@@ -151,6 +184,7 @@ export const fakeCliInvocationSchema = z
     workspaceMcp: fakeMcpServerSchema,
     resultMcp: fakeMcpServerSchema,
     resultFile: absolutePath,
+    workspaceWrite: z.literal(true).optional(),
   })
   .strict();
 export type FakeCliInvocation = z.infer<typeof fakeCliInvocationSchema>;

@@ -1,5 +1,7 @@
 #!/usr/bin/env bun
-import { readFile, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, readFile, realpath, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 
 import type { BackendEvent } from "../../contracts";
 import { parseFakeDirective, FakeDirectiveError } from "./directive";
@@ -20,6 +22,7 @@ import {
   type FakeCliInvocation,
   type FakeDirective,
   type FakeResultTool,
+  type FakeStep,
   type FakeWorkspaceTool,
 } from "./types";
 
@@ -43,6 +46,7 @@ export interface ExecuteFakePromptOptions {
   readonly emit: (event: BackendEvent) => Promise<void>;
   readonly signal: AbortSignal;
   readonly sleep?: (durationMs: number, signal: AbortSignal) => Promise<void>;
+  readonly workspaceWrite?: true;
 }
 
 export async function executeFakePrompt(
@@ -67,8 +71,73 @@ async function executeSteps(
       await executeResultStep(step.tool, step.arguments, options);
       continue;
     }
-    await executeSleepStep(step.durationMs, options);
+    if (step.kind === "sleep") {
+      await executeSleepStep(step.durationMs, options);
+      continue;
+    }
+    await executeWriteStep(step, options);
   }
+}
+
+async function executeWriteStep(
+  step: Extract<FakeStep, { kind: "write" | "patch" | "shell" }>,
+  options: ExecuteFakePromptOptions,
+): Promise<void> {
+  if (options.workspaceWrite !== true || process.cwd() !== "/agent/workspace") {
+    throw new FakeDirectiveError(
+      "Fake write steps require the writable sandbox workspace",
+    );
+  }
+  const serverId = "fake-local";
+  await options.emit(fakeToolStarted(step.kind, serverId));
+  try {
+    if (step.kind === "write") {
+      const target = join(process.cwd(), step.path);
+      const parent = dirname(target);
+      if ((await realpath(parent)) !== parent)
+        throw new Error("Symlink parent");
+      const file = await open(
+        target,
+        constants.O_WRONLY |
+          constants.O_CREAT |
+          constants.O_TRUNC |
+          constants.O_NOFOLLOW,
+        0o600,
+      );
+      try {
+        await file.writeFile(step.content, "utf8");
+      } finally {
+        await file.close();
+      }
+    } else {
+      const timeout = AbortSignal.timeout(15_000);
+      const child = Bun.spawn(
+        step.kind === "shell"
+          ? ["/bin/bash", "-euc", step.script]
+          : ["git", "apply", "-"],
+        {
+          stdin: step.kind === "shell" ? "ignore" : new Blob([step.diff]),
+          stdout: "ignore",
+          stderr: "ignore",
+          signal: AbortSignal.any([options.signal, timeout]),
+          killSignal: "SIGKILL",
+        },
+      );
+      const exitCode = await child.exited;
+      const expected = step.kind === "shell" ? (step.exitCode ?? 0) : 0;
+      if (exitCode !== expected || timeout.aborted)
+        throw new Error("Unexpected exit");
+    }
+  } catch {
+    options.signal.throwIfAborted();
+    await options.emit(
+      fakeToolFinished({ tool: step.kind, serverId, status: "failure" }),
+    );
+    throw new FakeDirectiveError(`Fake ${step.kind} step failed`);
+  }
+  await options.emit(
+    fakeToolFinished({ tool: step.kind, serverId, status: "success" }),
+  );
 }
 
 async function executeWorkspaceStep(
@@ -217,6 +286,7 @@ export async function runFakeCliInvocation(
       clients,
       emit,
       signal,
+      ...(invocation.workspaceWrite === true ? { workspaceWrite: true } : {}),
       ...(dependencies.sleep === undefined
         ? {}
         : { sleep: dependencies.sleep }),

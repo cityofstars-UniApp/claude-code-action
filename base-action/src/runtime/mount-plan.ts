@@ -159,7 +159,7 @@ function isScope(value: unknown): value is IsolatedCliMountScope {
  * must be canonical directories strictly below taskRoot. Targets are virtual
  * Linux paths below /agent, and cwdTarget must exactly match one of them. The
  * result IPC mount is restricted to taskRoot/ipc -> /agent/ipc. A worktree may
- * be combined only with the single auxiliary IPC mount.
+ * be combined with read-only context and result IPC mounts.
  */
 export function resolveMountPlan(
   input: ResolveMountPlanInput,
@@ -253,6 +253,8 @@ export function resolveMountPlan(
       (root) => source === root || isWithin(root, source),
     );
     if (!inTaskRoot && !inSharedRoot) invalidMountPlan();
+    if (rawMount.scope === "worktree" && (!inTaskRoot || kind !== "directory"))
+      invalidMountPlan();
     if (isProtectedMountPath(source, protectedPaths)) invalidMountPlan();
     if (sources.some((existing) => overlaps(existing, source)))
       invalidMountPlan();
