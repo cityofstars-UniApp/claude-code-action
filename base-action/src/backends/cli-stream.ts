@@ -48,6 +48,8 @@ export interface AgentFlowCliOptions {
   readonly enableSubagents: boolean;
   readonly enableSkills: boolean;
   readonly shell?: boolean;
+  /** Sandbox path to the Host-mounted writable worktree's Git directory. */
+  readonly codexWritableGitDirectory?: string;
   readonly workspaceMcp?: AgentManagedMcpCliOptions;
   readonly resultMcp?: AgentManagedMcpCliOptions;
   readonly resumeSessionId?: string;
@@ -158,13 +160,8 @@ export function agentCliArguments(
   },
 ): string[] {
   if (backend === "codex") {
-    // Bubblewrap owns the writable flow boundary. Codex's workspace-write
-    // mode would make the mounted worktree's .git read-only.
-    const sandboxMode = readOnly
-      ? "read-only"
-      : flow
-        ? "danger-full-access"
-        : "workspace-write";
+    const sandboxMode = readOnly ? "read-only" : "workspace-write";
+    const gitDirectory = readOnly ? undefined : flow?.codexWritableGitDirectory;
     const execution = flow?.resumeSessionId
       ? ["exec", "resume", flow.resumeSessionId]
       : ["exec"];
@@ -187,6 +184,8 @@ export function agentCliArguments(
     return [
       "--ask-for-approval",
       "never",
+      // --add-dir is global and also applies to exec resume.
+      ...(gitDirectory === undefined ? [] : ["--add-dir", gitDirectory]),
       ...execution,
       "--json",
       ...(flow ? [] : ["--ephemeral"]),
@@ -196,6 +195,9 @@ export function agentCliArguments(
       ...(flow?.resumeSessionId
         ? ["-c", `sandbox_mode="${sandboxMode}"`]
         : ["--sandbox", sandboxMode]),
+      ...(gitDirectory === undefined
+        ? []
+        : ["-c", "sandbox_workspace_write.network_access=false"]),
       ...(model ? ["--model", model] : []),
       ...codexConfigOverrides,
       ...(restrictedFlow ? codexFlowOverrides(restrictedFlow) : []),

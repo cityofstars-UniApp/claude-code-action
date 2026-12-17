@@ -128,7 +128,13 @@ test("seals the exact logical commits and rejects dirty or unsafe candidates", a
     await fixtureGit(workspace, "add", "other.txt");
     await fixtureGit(workspace, "commit", "-m", "Second logical change");
     const second = await fixtureGit(workspace, "rev-parse", "HEAD");
-    const sealed = await git.seal(workspace, join(root, "sealed"));
+    // A malformed agent config would fail any Git command that loaded it.
+    const agentConfig = join(workspace, ".git", "config");
+    const originalConfig = await readFile(agentConfig);
+    await writeFile(agentConfig, "[invalid\n");
+    const sealed = await git
+      .seal(workspace, join(root, "sealed"))
+      .finally(() => writeFile(agentConfig, originalConfig));
     expect(sealed).toMatchObject({
       baseSha: fixture.baseSha,
       headSha: second,

@@ -55,6 +55,7 @@ function workerSource(fixture: {
     | "gateway missing key"
     | "pre-model stale"
     | "codex flow"
+    | "codex writable flow"
     | "codex warm reuse flow"
     | "codex root rg flow"
     | "codex workspace staging flow"
@@ -72,6 +73,7 @@ const fixture = ${JSON.stringify(fixture)};
 const isolatedCalls = [];
 const useGateway = fixture.scenario.startsWith("gateway");
 const isolatedFlow = fixture.scenario.endsWith(" flow");
+const writableFlow = fixture.scenario === "codex writable flow";
 const rootOnlyRipgrep = fixture.scenario === "codex root rg flow";
 const backend = fixture.scenario.startsWith("claude")
   ? "claude"
@@ -89,7 +91,7 @@ const credential = backend === "codebuddy"
     ? "CLAUDE_MAIN_API_KEY"
     : undefined;
 const profile =
-  backend === "codex" && !isolatedFlow ? "workspace-write" : "read-only";
+  backend === "codex" && (!isolatedFlow || writableFlow) ? "workspace-write" : "read-only";
 let terminated = false;
 let gatewayBaseUrl;
 
@@ -119,6 +121,7 @@ mock.module(fixture.isolatedCliModule, () => ({
     isolatedCalls.push({
       args: [...options.args],
       env: { ...options.env },
+      mounts: options.mounts,
       readOnly: options.readOnly,
       command: options.command,
     });
@@ -334,6 +337,7 @@ test("managed worker fixture", async () => {
   mkdirSync(fixture.runtime);
   mkdirSync(join(fixture.root, "ipc"));
   mkdirSync(join(fixture.root, "context"));
+  if (writableFlow) mkdirSync(join(fixture.workspace, ".git"));
   executable(join(fixture.runtime, "npm"), "#!/bin/sh\\nexit 0\\n");
   executable(join(fixture.runtime, "node"), "fake-node");
   executable(join(fixture.runtime, "bun"), "fake-bun");
@@ -344,10 +348,10 @@ test("managed worker fixture", async () => {
         taskRoot: fixture.root,
         mounts: [
           {
-            scope: "head",
+            scope: writableFlow ? "worktree" : "head",
             source: fixture.workspace,
             target: "/agent/workspace",
-            readOnly: true,
+            readOnly: !writableFlow,
           },
           ...(fixture.scenario === "codex warm reuse flow"
             ? [
@@ -371,7 +375,7 @@ test("managed worker fixture", async () => {
         nativeTools: ["mcp__workspace__Read", "mcp__workspace__Glob", "mcp__workspace__Grep"],
         enableSubagents: backend === "codex",
         enableSkills: false,
-        shellEnabled: false,
+        shellEnabled: writableFlow,
         applyPatchEnabled: false,
         workspaceTools:
           backend === "codex"
@@ -384,7 +388,7 @@ test("managed worker fixture", async () => {
         },
       }
     : undefined;
-  const runManaged = (reuseRuntime, retainRuntime) =>
+  const runManaged = (reuseRuntime, retainRuntime, resume) =>
     runManagedAgent({
       backend,
       inputs: {
@@ -426,7 +430,7 @@ test("managed worker fixture", async () => {
       profile,
       ...(baseFlow === undefined
         ? {}
-        : { flow: { ...baseFlow, reuseRuntime, retainRuntime } }),
+        : { flow: { ...baseFlow, reuseRuntime, retainRuntime, resume } }),
       ...(fixture.scenario === "pre-model stale"
         ? {
             beforeModelRequest: async () => {
@@ -437,8 +441,35 @@ test("managed worker fixture", async () => {
     });
   const outcome = await runManaged(
     false,
-    fixture.scenario === "codex warm reuse flow",
+    fixture.scenario === "codex warm reuse flow" || writableFlow,
   );
+  if (writableFlow) {
+    expect(outcome.status).toBe("success");
+    const resumed = await runManaged(true, false, { backend: "codex", id: "thread-1" });
+    expect(resumed.status).toBe("success");
+    const turns = isolatedCalls.filter((call) => call.args.includes("exec"));
+    expect(turns).toHaveLength(2);
+    for (const turn of turns) {
+      expect(turn.mounts).toContainEqual({
+        scope: "worktree",
+        source: fixture.workspace,
+        target: "/agent/workspace",
+        readOnly: false,
+      });
+      expect(turn.args.slice(2, 5)).toEqual(["--add-dir", "/agent/workspace/.git", "exec"]);
+      expect(turn.args).toContain("features.shell_tool=true");
+      expect(turn.args).toContain("features.unified_exec=true");
+      expect(turn.args).toContain("sandbox_workspace_write.network_access=false");
+      expect(turn.args).not.toContain("danger-full-access");
+      expect(turn.env).toEqual({ CODEX_GATEWAY_TOKEN: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    }
+    const [initial, resume] = turns.map(({ args }) => args);
+    expect(initial[initial.indexOf("--sandbox") + 1]).toBe("workspace-write");
+    expect(resume.slice(4, 7)).toEqual(["exec", "resume", "thread-1"]);
+    expect(resume).toContain('sandbox_mode="workspace-write"');
+    expect(resume).not.toContain("--sandbox");
+    return;
+  }
   if (fixture.scenario === "codex warm reuse flow") {
     const stagedScriptRelative = [
       ...new Bun.Glob("**/result-stdio-main.ts").scanSync({ cwd: fixture.root }),
@@ -710,6 +741,7 @@ describe("managed agent", () => {
     "gateway missing key",
     "pre-model stale",
     "codex flow",
+    "codex writable flow",
     "codex warm reuse flow",
     "codex root rg flow",
     "codex workspace staging flow",
@@ -848,6 +880,7 @@ describe("managed agent", () => {
         });
         if (scenario === "codex flow" || scenario === "codex warm reuse flow") {
           expect(executionCall?.args).toContain("read-only");
+          expect(executionCall?.args).not.toContain("--add-dir");
           expect(executionCall?.args).toContain("features.shell_tool=false");
           expect(executionCall?.args).toContain("features.unified_exec=false");
           expect(executionCall?.args).toContain("features.collab=true");

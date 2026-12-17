@@ -2179,11 +2179,23 @@ function createManagedBackend(
           throw installError("result MCP bridge could not be staged");
         }
         const approvedTools = qualifiedResultToolNames(flow.resultMcp.serverId);
+        const codexWorktree =
+          pin.backend === "codex" && profile === "workspace-write"
+            ? flow.mounts.find(
+                (mount) =>
+                  mount.scope === "worktree" &&
+                  !mount.readOnly &&
+                  mount.target === flow.workingDirectory,
+              )
+            : undefined;
         cliFlow = {
           tools: flow.nativeTools,
           enableSubagents: flow.enableSubagents,
           enableSkills: flow.enableSkills,
           shell: flow.shellEnabled,
+          ...(codexWorktree === undefined
+            ? {}
+            : { codexWritableGitDirectory: `${codexWorktree.target}/.git` }),
           ...(cliWorkspaceTools === undefined
             ? {}
             : {
