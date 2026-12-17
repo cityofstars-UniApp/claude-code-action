@@ -329,7 +329,7 @@ isolatedTest("mounts a worktree as the sole writable entry", async () => {
   const worktree = join(taskRoot, "worktree");
   const home = join(taskRoot, "home");
   const runtimeDir = join(taskRoot, "runtime");
-  mkdirSync(worktree, { recursive: true });
+  mkdirSync(join(worktree, ".git"), { recursive: true });
   mkdirSync(home);
   mkdirSync(runtimeDir);
   const command = join(runtimeDir, "worktree-check.sh");
@@ -339,6 +339,7 @@ isolatedTest("mounts a worktree as the sole writable entry", async () => {
 set -eu
 [ "$PWD" = "/agent/worktree" ]
 printf sandbox-write > /agent/worktree/write-ok
+printf git-write > /agent/worktree/.git/index.lock
 [ ! -e /agent/base ]
 [ ! -e /agent/review ]
 printf worktree-ok
@@ -370,6 +371,7 @@ printf worktree-ok
   expect(await stdout).toBe("worktree-ok");
   expect(await stderr).toBe("");
   expect(existsSync(join(worktree, "write-ok"))).toBe(true);
+  expect(existsSync(join(worktree, ".git", "index.lock"))).toBe(true);
 });
 
 isolatedTest(

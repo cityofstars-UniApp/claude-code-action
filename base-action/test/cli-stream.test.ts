@@ -356,6 +356,40 @@ test("answers a CodeBuddy tool request while stdin remains open", async () => {
   expect(outcome.status).toBe("success");
   expect(JSON.stringify(events)).toContain("CODEBUDDY_TOOL_ALLOWED");
 });
+test.each([
+  { readOnly: false, sandboxMode: "danger-full-access" },
+  { readOnly: true, sandboxMode: "read-only" },
+])(
+  "Codex uses $sandboxMode for flow launch and resume",
+  ({ readOnly, sandboxMode }) => {
+    const flow = { tools: [], enableSubagents: false, enableSkills: false };
+    const initial = agentCliArguments("codex", { readOnly, flow });
+    expect(
+      initial.slice(
+        initial.indexOf("--sandbox"),
+        initial.indexOf("--sandbox") + 2,
+      ),
+    ).toEqual(["--sandbox", sandboxMode]);
+
+    const resume = agentCliArguments("codex", {
+      readOnly,
+      flow: { ...flow, resumeSessionId: "session-1" },
+    });
+    expect(resume).not.toContain("--sandbox");
+    expect(resume).toContain(`sandbox_mode="${sandboxMode}"`);
+  },
+);
+
+test.each([
+  { readOnly: false, sandboxMode: "workspace-write" },
+  { readOnly: true, sandboxMode: "read-only" },
+])("Codex uses $sandboxMode for non-flow runs", ({ readOnly, sandboxMode }) => {
+  const args = agentCliArguments("codex", { readOnly });
+  expect(
+    args.slice(args.indexOf("--sandbox"), args.indexOf("--sandbox") + 2),
+  ).toEqual(["--sandbox", sandboxMode]);
+});
+
 test("flow mode enables native tools, result MCP, and explicit resume", () => {
   expect(claudeCliPermissionMode(true, false)).toBe("dontAsk");
   expect(claudeCliPermissionMode(false, false)).toBe("auto");

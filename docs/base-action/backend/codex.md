@@ -6,6 +6,8 @@ The root Action's managed path installs and checks Codex CLI `0.173.0` on Linux 
 
 Codex role models are strict `provider/model` references from [`src/providers/model-catalog.json`](../../../src/providers/model-catalog.json). The Action resolves the pair, selects the native model ID, and passes each argument separately with the prompt on stdin. Current declarative `comment` and `pr-review` flows use `read-only` scopes.
 
+Writable declarative flows run Codex with `--sandbox danger-full-access` on launch and `-c 'sandbox_mode="danger-full-access"'` on resume. The Host launches both turns inside Bubblewrap, which enforces the filesystem and write policy. This lets Codex write to the isolated checkout's `.git` directory to stage and commit changes. Read-only flows use `--sandbox read-only` and the corresponding resume override. Legacy CLI and SDK workspace-write runs retain their Codex sandbox policy.
+
 The host writes a per-run model catalog and passes it through `model_catalog_json`. The temporary home and `--ignore-user-config` keep the invocation independent of the operator's local Codex settings. The generated examples below show the actual launch options for a single catalog model and for the two-provider gateway.
 
 <!-- BEGIN GENERATED: codex-cli-examples -->
