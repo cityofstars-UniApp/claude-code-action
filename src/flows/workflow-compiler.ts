@@ -1,3 +1,4 @@
+import { parse as parseYaml } from "yaml";
 import type { AgentBackend, RepositorySettings } from "./schema";
 import {
   WORKFLOW_REGISTRY,
@@ -11,7 +12,9 @@ import {
   type WorkflowRegistry,
 } from "./registry";
 import {
+  AGENT_RESUME_ERROR_CODES,
   parseWorkflowDsl,
+  type AgentResumeErrorCode,
   WorkflowSchemaError,
   type WorkflowAgentPayload,
   type WorkflowCondition,
@@ -502,6 +505,44 @@ function compileAgentNode(
       );
     }
   }
+  const resume = node.agent.resume;
+  const resumePrompts: Partial<
+    Record<AgentResumeErrorCode, { readonly id: string; readonly path: string }>
+  > = {};
+  if (resume !== undefined) {
+    for (const code of AGENT_RESUME_ERROR_CODES) {
+      const id = resume.prompts[code];
+      if (id === undefined) continue;
+      const location = ["nodes", index, "agent", "resume", "prompts", code];
+      if (
+        code === "UNCOMMITTED_CHANGES" &&
+        (sandbox !== "workspace-write" || !tools.includes("shell"))
+      ) {
+        fail(
+          "WF_ENVIRONMENT_INVALID",
+          location,
+          "UNCOMMITTED_CHANGES requires a worktree with shell",
+        );
+      }
+      const resource = state.prompts.get(id);
+      if (
+        resource === undefined ||
+        !/^config\/prompts\/resume\/[\w-]+\.md$/u.test(resource.path)
+      ) {
+        fail(
+          "WF_UNKNOWN_PROMPT",
+          location,
+          "Resume prompt " +
+            id +
+            " is not registered under config/prompts/resume/",
+        );
+      }
+      resumePrompts[code] = Object.freeze({
+        id: resource.id,
+        path: resource.path,
+      });
+    }
+  }
   const contextResults = (context.results ?? []).map((raw) => {
     const ref = parseResultReference(state, raw, node.meta.id);
     if (ref.path.length > 0) {
@@ -548,6 +589,14 @@ function compileAgentNode(
     agent: Object.freeze({
       agentName: agentRegistration.id,
       prompt: Object.freeze({ id: prompt.id, path: prompt.path }),
+      ...(resume === undefined
+        ? {}
+        : {
+            resume: Object.freeze({
+              maxResumes: resume.maxResumes,
+              prompts: Object.freeze(resumePrompts),
+            }),
+          }),
       modelRole: node.agent.modelRole,
       skills: Object.freeze(skills),
       context: Object.freeze({
@@ -995,7 +1044,7 @@ export function compileWorkflowYaml(
 ): WorkflowPlan {
   let parsed: unknown;
   try {
-    parsed = Bun.YAML.parse(source);
+    parsed = parseYaml(source, { uniqueKeys: true });
   } catch (error) {
     fail(
       "WF_SCHEMA_INVALID",

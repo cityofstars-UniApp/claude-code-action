@@ -99,7 +99,11 @@ const FLOW_CONFIG_FIELDS: readonly SchemaFieldMetadata[] = Object.freeze([
 ]);
 
 export function renderFlowConfigFields(): string {
-  return fieldTable(FLOW_CONFIG_FIELDS);
+  return [
+    fieldTable(FLOW_CONFIG_FIELDS),
+    "",
+    "An agent node can set `agent.resume.prompts` to a nonempty map from `RESULT_MISSING`, `RESULT_INVALID`, or `UNCOMMITTED_CHANGES` to registered prompt IDs under `config/prompts/resume/`. The last code requires a writable worktree with shell. `agent.resume.maxResumes` accepts `0` or `1` and defaults to `1` when the block is present. The whole attempt shares the budget.",
+  ].join("\n");
 }
 
 export function renderRepositorySettings(): string {

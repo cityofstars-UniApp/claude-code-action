@@ -22,6 +22,10 @@ nodes:
     agent:
       agentName: router
       prompt: router
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-result-invalid
       modelRole: main
       context:
         scopes:
@@ -44,6 +48,10 @@ nodes:
     agent:
       agentName: correctness
       prompt: review-correctness
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-result-invalid
       modelRole: main
       context:
         scopes:
@@ -63,6 +71,10 @@ nodes:
     agent:
       agentName: compatibility
       prompt: review-compatibility
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-result-invalid
       modelRole: main
       context:
         scopes: [head, diff]
@@ -80,6 +92,10 @@ nodes:
     agent:
       agentName: tests
       prompt: review-tests
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-result-invalid
       modelRole: main
       context:
         scopes: [head, diff]
@@ -97,6 +113,10 @@ nodes:
     agent:
       agentName: security
       prompt: review-security
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-result-invalid
       modelRole: main
       context:
         scopes: [head, diff]
@@ -114,6 +134,10 @@ nodes:
     agent:
       agentName: performance
       prompt: review-performance
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-result-invalid
       modelRole: main
       context:
         scopes: [head, diff]
@@ -131,6 +155,10 @@ nodes:
     agent:
       agentName: documentation
       prompt: review-documentation
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-result-invalid
       modelRole: main
       context:
         scopes: [head, diff]
@@ -148,6 +176,10 @@ nodes:
     agent:
       agentName: duplication
       prompt: review-duplication
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-result-invalid
       modelRole: main
       context:
         scopes: [head, diff]
@@ -180,6 +212,10 @@ nodes:
     agent:
       agentName: judge
       prompt: judge
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-result-invalid
       modelRole: main
       context:
         scopes: [head, diff]
