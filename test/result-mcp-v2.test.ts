@@ -593,22 +593,52 @@ describe("NodeResultMcpLifecycle trust and resume", () => {
     expect((await store.readMeta("router")).attempts[0]!.resumeCount).toBe(1);
   });
 
-  test("does not resume without a session or for non-resumable errors", async () => {
-    const missingStore = makeStore();
-    await runningAttempt(missingStore);
-    const missing = await makeLifecycle(missingStore);
-    let missingCalls = 0;
-    const missingResult = await missing.lifecycle.execute(async () => {
-      missingCalls += 1;
-      return { status: "success" as const };
-    }, new AbortController().signal);
-    expect(missingCalls).toBe(1);
-    expect(missingResult.status).toBe("failed");
-    if (missingResult.status === "failed") {
-      expect(missingResult.error.code).toBe("RESULT_MISSING");
-      expect(missingResult.resumeCount).toBe(0);
-    }
+  test.each([
+    ["absent", undefined, "RESULT_MISSING", "session-unavailable"],
+    [
+      "blank",
+      { backend: "codex", id: " " },
+      "RESULT_MISSING",
+      "session-unavailable",
+    ],
+    ["excluded", resumeSession(), "RESULT_INVALID", "not-configured"],
+  ] as const)(
+    "skips a resend with %s session or policy",
+    async (_name, session, allowed, decision) => {
+      const store = makeStore();
+      await runningAttempt(store);
+      const { lifecycle } = await makeLifecycle(store);
+      let turns = 0;
+      const result = await lifecycle.execute(
+        async () => {
+          turns++;
+          return {
+            status: "success",
+            ...(session === undefined ? {} : { session }),
+          };
+        },
+        new AbortController().signal,
+        { backend: "codex", maxResumes: 1, errors: new Set([allowed]) },
+      );
+      expect(turns).toBe(1);
+      expect(result).toMatchObject({ status: "failed", resumeCount: 0 });
+      expect(
+        lifecycle
+          .getDiagnostics()
+          .events.filter(({ type }) => type === "resume"),
+      ).toEqual([
+        expect.objectContaining({
+          phase: "skipped",
+          decision,
+          errorCode: "RESULT_MISSING",
+          originalErrorCode: "missing-result",
+          resumeCount: 0,
+        }),
+      ]);
+    },
+  );
 
+  test("does not resume for non-resumable errors", async () => {
     for (const code of ["limit-exceeded", "internal-error"] as const) {
       const store = makeStore();
       await runningAttempt(store);

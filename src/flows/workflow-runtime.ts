@@ -404,8 +404,7 @@ function normalizeError(
   }
   if (error instanceof ResultServiceError) {
     return runtimeError(
-      resultResumeCode(error) ??
-        `RESULT_${error.code.replaceAll("-", "_").toUpperCase()}`,
+      `RESULT_${error.code.replaceAll("-", "_").toUpperCase()}`,
       phase,
       "Result validation or finalization failed.",
     );
@@ -1631,8 +1630,8 @@ class RuntimeExecution {
         outcome.error ??
         runtimeError("NODE_EXECUTION_FAILED", "execution", "The node failed.");
       if (
-        error.code === "RESULT_MISSING" ||
-        error.code === "RESULT_INVALID" ||
+        error.code === "RESULT_MISSING_RESULT" ||
+        error.code === "RESULT_INVALID_ITEM" ||
         error.code === "UNCOMMITTED_CHANGES"
       ) {
         return outcome;

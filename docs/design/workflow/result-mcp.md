@@ -316,6 +316,8 @@ Result MCP 对 Agent 继续使用 lower-case Result error code；node meta 使�
 
 ## 11. Resume
 
+生产 workflow 对外仍使用 `RESULT_MISSING_RESULT` 和 `RESULT_INVALID_ITEM` 作为终止错误码。下文的短错误码用于选择修正提示词和恢复诊断。
+
 Agent node 可在 `agent.resume.prompts` 中通过注册的 prompt ID 配置 `RESULT_MISSING`（`missing-result`）和 `RESULT_INVALID`（`invalid-item`）。带 shell 的可写 implementation node 还可配置 Host seal 错误 `UNCOMMITTED_CHANGES`。配置中的 `maxResumes` 是同一个 attempt 的总预算，省略时默认 1，可设为 0。
 
 CLI 成功退出后，Host 在实现节点先检查并封存工作区，再 finalize。匹配已配置错误、预算剩余、session 有效且 backend 一致、deadline 未过期且未取消时，Host 在同一 attempt 中重开 trusted connection window，追加一个修正 turn。该 turn 使用 Host 错误头、注册的修正提示词和适用的有界脱敏详情，复用 session、draft、socket、worktree 和原 deadline。
