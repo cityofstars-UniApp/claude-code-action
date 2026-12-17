@@ -16,6 +16,7 @@ import { z } from "zod";
 import { reviewCandidatesContract } from "../src/flows/review-stage-contracts";
 import {
   SUBMIT_RESULT_TOOL_NAME,
+  UPDATE_RESULT_TOOL_NAME,
   type JsonRpcRequest,
   type ResultTrustedConnectionLease,
 } from "../src/mcp/result-broker";
@@ -1569,6 +1570,86 @@ describe("declarative workflow runtime", () => {
       expect(result.nodes[0]?.attempts[0]?.resumeCount).toBe(1);
     });
 
+    test("resumes an invalid finalized item and commits its replacement", async () => {
+      const { fixture, contract, plan } = oneAgentFixture(
+        "correctable-result@1",
+      );
+      const validated = {
+        ...contract,
+        async validateResult(
+          items: readonly ValueItem[],
+        ): Promise<ValidationResult<ValueResult>> {
+          if (items[0]?.value === "invalid")
+            return {
+              ok: false,
+              code: "invalid-item",
+              message: "The submitted value was invalid.",
+              issues: [],
+            };
+          return contract.validateResult(items, undefined);
+        },
+      };
+      let turns = 0;
+      const result = await runDeclarativeWorkflow(
+        plan,
+        runtimeOptions({
+          fixture,
+          plan,
+          contracts: { [contract.id]: cloneContract(validated) },
+          agentExecutor: {
+            async execute({ lifecycle, correction, resume }) {
+              turns++;
+              if (resume === undefined) {
+                await submit(lifecycle, "first-item", {
+                  kind: "value",
+                  value: "invalid",
+                });
+              } else {
+                expect(correction).toMatchObject({
+                  code: "RESULT_INVALID",
+                  prompt: {
+                    id: "resume-result-invalid",
+                    path: "config/prompts/resume/result-invalid.md",
+                  },
+                });
+                const response = await lifecycle.handleRequest(
+                  {
+                    jsonrpc: "2.0",
+                    id: 2,
+                    method: "tools/call",
+                    params: {
+                      name: UPDATE_RESULT_TOOL_NAME,
+                      arguments: {
+                        requestId: "correct-item",
+                        resultId: "result-1",
+                        operation: "replace",
+                        item: { kind: "value", value: "corrected" },
+                      },
+                    },
+                  },
+                  lifecycle.currentConnectionLease,
+                );
+                expect(response).toHaveProperty("result.isError", false);
+              }
+              return {
+                status: "success",
+                session: { backend: "codex", id: "same-session" },
+              };
+            },
+          },
+        }),
+      );
+      expect(turns).toBe(2);
+      expect(result.status).toBe("succeeded");
+      expect(result.nodes[0]?.attempts).toHaveLength(1);
+      expect(result.nodes[0]?.attempts[0]?.resumeCount).toBe(1);
+      expect(
+        Object.values(result.nodes[0]?.outputs ?? {}).filter(
+          ({ canonical }) => canonical,
+        ),
+      ).toHaveLength(1);
+    });
+
     test.each(["absent", "disabled", "exhausted"] as const)(
       "stops when resume is %s",
       async (configuration) => {
@@ -1615,7 +1696,8 @@ describe("declarative workflow runtime", () => {
         expect(turns).toBe(1 + expectedResumes);
         expect(result.nodes[0]?.attempts).toHaveLength(1);
         expect(result.nodes[0]?.attempts[0]?.resumeCount).toBe(expectedResumes);
-        expect(result.nodes[0]?.error?.code).toBe("RESULT_MISSING");
+        expect(result.failure?.code).toBe("RESULT_MISSING_RESULT");
+        expect(result.nodes[0]?.error?.code).toBe("RESULT_MISSING_RESULT");
         expect(transports.transports[0]?.closed).toBe(true);
       },
     );

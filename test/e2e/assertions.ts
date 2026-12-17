@@ -1,4 +1,5 @@
 import type { WorkflowEntrypointResult } from "../../src/flows/workflow-production-runtime";
+import type { PromptProvenance } from "./fake-prompt";
 import type { FakeOctokit } from "./fake-octokit";
 import type { LocalScenario } from "./scenario";
 
@@ -12,6 +13,7 @@ export function assertLocalScenario(input: {
   readonly result: WorkflowEntrypointResult | null;
   readonly fakeGitHub: FakeOctokit;
   readonly events?: readonly unknown[];
+  readonly provenance?: readonly PromptProvenance[];
   readonly outputs?: Readonly<Record<string, string>>;
   readonly maxParallelNodes?: number;
 }): LocalAssertionResult {
@@ -56,6 +58,33 @@ export function assertLocalScenario(input: {
     if (actualStatus !== expectedStatus) {
       failures.push(
         `node ${nodeId} status expected ${expectedStatus}, received ${actualStatus}`,
+      );
+    }
+  }
+  const expectedResume = input.scenario.expect.resume;
+  if (expectedResume !== undefined) {
+    const { nodeId, promptId } = expectedResume;
+    const node = input.result?.run.nodes.find(
+      (entry) => entry.nodeId === nodeId,
+    );
+    const turns = input.provenance?.filter((entry) => entry.nodeId === nodeId);
+    if (
+      node?.attempts.length !== 1 ||
+      node.attempts[0]?.resumeCount !== 1 ||
+      turns?.length !== 2 ||
+      turns[0]?.turn !== "initial" ||
+      turns[1]?.turn !== "resume"
+    ) {
+      failures.push(
+        `node ${nodeId} did not run exactly two turns in the same attempt`,
+      );
+    }
+    if (
+      turns?.[1]?.resumePromptId !== promptId ||
+      turns[1].matchesResumeResource !== true
+    ) {
+      failures.push(
+        `node ${nodeId} did not use the registered correction prompt ${promptId}`,
       );
     }
   }

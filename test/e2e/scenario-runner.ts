@@ -10,6 +10,7 @@ import { createFakeOctokit } from "./fake-octokit";
 import { parseGitHubOutput } from "./github-output";
 import {
   createFakeRunManaged,
+  type PromptProvenance,
   validateFakePromptDirectory,
 } from "./fake-prompt";
 import { assertLocalScenario } from "./assertions";
@@ -76,7 +77,10 @@ export async function runLocalScenario(input: {
         : { patch: file.patch }),
     })),
   });
+  const provenance: PromptProvenance[] = [];
   const runManaged = createFakeRunManaged({
+    actionRoot: input.root,
+    provenance,
     scenario,
     plan: routed.plan,
     promptFiles,
@@ -170,6 +174,7 @@ export async function runLocalScenario(input: {
     result: workflowResult,
     fakeGitHub: fake,
     events: eventRecords,
+    provenance,
     outputs: githubOutputs,
     maxParallelNodes,
   });

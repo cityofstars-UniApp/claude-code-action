@@ -501,17 +501,27 @@ export class NodeResultMcpLifecycle<
         if (signal.aborted)
           return await this.#cancel(signal, resumeCount, outcome);
         const code = resultResumeCode(error);
-        if (
-          resumePolicy === undefined ||
-          resumeEligibility({
-            remaining: resumePolicy.maxResumes - resumeCount,
-            configured: code !== undefined && resumePolicy.errors.has(code),
-            session: outcome.session,
-            backend: resumePolicy.backend,
-            expired: false,
-            signal,
-          }) !== "eligible"
-        ) {
+        const decision =
+          resumePolicy === undefined
+            ? "not-configured"
+            : resumeEligibility({
+                remaining: resumePolicy.maxResumes - resumeCount,
+                configured: code !== undefined && resumePolicy.errors.has(code),
+                session: outcome.session,
+                backend: resumePolicy.backend,
+                expired: false,
+                signal,
+              });
+        if (decision !== "eligible") {
+          if (code !== undefined && error instanceof ResultServiceError) {
+            this.recordResumeEvent({
+              phase: "skipped",
+              resumeCount,
+              decision,
+              errorCode: code,
+              originalErrorCode: error.code,
+            });
+          }
           return await this.#failFinalize(error, outcome, resumeCount);
         }
       }

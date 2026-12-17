@@ -40,6 +40,11 @@ export interface LocalScenarioExpect {
   readonly reviewCount?: number;
   readonly commentCount?: number;
   readonly failureCode?: string;
+  readonly resume?: {
+    readonly nodeId: string;
+    readonly code: "RESULT_MISSING" | "RESULT_INVALID";
+    readonly promptId: string;
+  };
   readonly nodeStatuses?: Readonly<Record<string, string>>;
   readonly toolFailureCount?: number;
   readonly outputs?: Readonly<Record<string, string>>;
