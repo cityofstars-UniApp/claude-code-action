@@ -211,6 +211,7 @@ export interface RunManagedAgentOptions {
   /** Final host revalidation immediately before the backend CLI is started. */
   readonly beforeModelRequest?: () => Promise<void>;
   /** Host-only registration of the credential actually handed to the CLI. */
+  readonly nativeMetadataOnly?: boolean;
   readonly onRuntimeCredential?: (credential: string) => void;
   readonly flow?: ManagedFlowOptions;
   /** Host-only barrier signal invoked after shared managed runtime preparation completes. */
@@ -2800,6 +2801,7 @@ export async function runManagedAgent(
       : { agentName: options.agentName }),
     ...(options.stageId === undefined ? {} : { stageId: options.stageId }),
     mode: parsed.diagnosticMode,
+    nativeMetadataOnly: options.nativeMetadataOnly,
   });
   for (const name of [
     "DEFAULT_WORKFLOW_TOKEN",

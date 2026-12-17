@@ -64,6 +64,8 @@ export interface DiagnosticSessionOptions {
   readonly stageId?: string;
   /** Defaults to summary; full additionally writes native JSONL records. */
   readonly mode?: DiagnosticMode;
+  /** Retain only bounded native protocol metadata for implementation turns. */
+  readonly nativeMetadataOnly?: boolean;
   /** Optional host-owned redaction applied after secrets added with addSecret. */
   readonly redact?: (value: string) => string;
 }
@@ -371,6 +373,9 @@ class Session implements DiagnosticSession {
   readonly #delegationPath: string;
   readonly #repositoryContextPath: string;
   readonly #gatewayRecords: GatewayRequestDiagnosticRecord[] = [];
+  readonly #nativeMetadataOnly: boolean;
+  #nativeBytes = 0;
+  #nativeLimitReached = false;
   #gatewayDropped = 0;
   #gatewayBytes = 0;
   #hostProcessFailure?: HostProcessFailureCollector;
@@ -391,6 +396,7 @@ class Session implements DiagnosticSession {
 
     this.#backend = options.backend;
     this.#mode = mode;
+    this.#nativeMetadataOnly = options.nativeMetadataOnly ?? false;
     this.#agentName = diagnosticLabel(options.agentName ?? "main", "agentName");
     this.#stageId = diagnosticLabel(options.stageId ?? "main", "stageId");
     this.#redactCallback = options.redact ?? redactDiagnosticText;
@@ -523,10 +529,26 @@ class Session implements DiagnosticSession {
     this.#assertOpen();
     this.#collector.observeRecord(record);
     this.#delegationCollector.observe(record);
-    if (this.#mode !== "full") return;
+    if (this.#mode !== "full" || this.#nativeLimitReached) return;
 
-    const serialized = serializeNativeRecord(record);
-    appendFileSync(this.#nativePath, this.#redact(serialized) + "\n", "utf8");
+    const native = this.#nativeMetadataOnly
+      ? implementationNativeMetadata(record)
+      : record;
+    const line = this.#redact(serializeNativeRecord(native)) + "\n";
+    if (this.#nativeMetadataOnly) {
+      const bytes = Buffer.byteLength(line, "utf8");
+      const marker = '{"diagnostic":"native capture truncated"}\n';
+      if (
+        this.#nativeBytes + bytes >
+        IMPLEMENTATION_NATIVE_MAX_BYTES - Buffer.byteLength(marker)
+      ) {
+        this.#nativeLimitReached = true;
+        appendFileSync(this.#nativePath, marker, "utf8");
+        return;
+      }
+      this.#nativeBytes += bytes;
+    }
+    appendFileSync(this.#nativePath, line, "utf8");
   }
 
   finish(input: DiagnosticFinishInput): DiagnosticFinishResult {
@@ -995,6 +1017,55 @@ function isTestLikeCommand(command: string): boolean {
   return /(?:^|[\s;&|])(?:test|tests|pytest|vitest|jest|playwright|cypress)(?=$|[\s:;&|])/i.test(
     command,
   );
+}
+
+const IMPLEMENTATION_NATIVE_MAX_BYTES = 5 * 1024 * 1024;
+
+// Keep native protocol metadata for write flows without publishing message,
+// tool, or terminal result bodies from any of the CLI formats.
+const NATIVE_METADATA_FIELDS = [
+  "type",
+  "subtype",
+  "id",
+  "item_type",
+  "item_id",
+  "thread_id",
+  "session_id",
+  "uuid",
+  "tool_use_id",
+  "status",
+  "exit_code",
+  "is_error",
+  "duration_ms",
+  "diagnostic",
+] as const;
+
+export function implementationNativeMetadata(record: unknown): unknown {
+  if (!isRecord(record)) return {};
+  const metadata: Record<string, unknown> = {};
+  for (const key of NATIVE_METADATA_FIELDS) {
+    const value = record[key];
+    if (
+      value === null ||
+      typeof value === "string" ||
+      typeof value === "number" ||
+      typeof value === "boolean"
+    ) {
+      metadata[key] = value;
+    }
+  }
+  if (isRecord(record.item)) {
+    const { item } = record;
+    if (typeof item.type === "string") metadata.item_type = item.type;
+    if (typeof item.id === "string") metadata.item_id = item.id;
+    if (typeof item.exit_code === "number") metadata.exit_code = item.exit_code;
+    if (typeof item.status === "string") metadata.status = item.status;
+  }
+  return metadata;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function serializeNativeRecord(record: unknown): string {

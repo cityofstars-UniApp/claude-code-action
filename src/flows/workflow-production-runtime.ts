@@ -195,15 +195,19 @@ export interface WorkflowEntrypointDependencies {
   readonly implementationAuthorization?: FrozenIssueAuthorization;
 }
 
-interface DiagnosticEntry {
+interface TurnDiagnosticEvidence {
+  readonly commands?: string;
+  readonly native?: string;
+}
+
+interface DiagnosticEntry extends TurnDiagnosticEvidence {
   readonly nodeId: string;
   readonly attempt: number;
   readonly runtime?: WorkflowAttemptDiagnosticSource["runtime"];
   readonly hostLog?: readonly string[];
-  readonly commands?: string;
   readonly events?: readonly unknown[] | string;
   readonly result?: unknown;
-  readonly native?: string;
+  readonly resume?: TurnDiagnosticEvidence;
   readonly publication?: unknown;
 }
 
@@ -230,14 +234,13 @@ class DiagnosticCollector {
     outcome: ManagedAgentOutcome,
     route: WorkflowRunRoute,
     routeKind: "direct" | "gateway",
-    includeAgentDetails = true,
+    implementationTurn?: "initial" | "resume",
   ): Promise<void> {
     this.#lastOutcome = outcome;
     const key = `${nodeId}\0${attempt}`;
     const previous = this.#entries.get(key);
-    const diagnosticDirectory = includeAgentDetails
-      ? outcome.diagnostics?.directory
-      : undefined;
+    const diagnosticDirectory = outcome.diagnostics?.directory || undefined;
+    const includeAgentDetails = implementationTurn === undefined;
     const eventsFile = includeAgentDetails
       ? (outcome.diagnostics?.eventsFile ??
         outcome.artifacts.eventsFile ??
@@ -245,7 +248,7 @@ class DiagnosticCollector {
           ? join(diagnosticDirectory, "events.jsonl")
           : undefined))
       : undefined;
-    const [events, commands, hostLog, resultText] = await Promise.all([
+    const [events, commands, hostLog, resultText, native] = await Promise.all([
       readOptionalText(eventsFile),
       readOptionalText(
         diagnosticDirectory
@@ -253,14 +256,18 @@ class DiagnosticCollector {
           : undefined,
       ),
       readOptionalText(
-        diagnosticDirectory ? join(diagnosticDirectory, "host.log") : undefined,
+        includeAgentDetails && diagnosticDirectory
+          ? join(diagnosticDirectory, "host.log")
+          : undefined,
       ),
       readOptionalText(
-        diagnosticDirectory
+        includeAgentDetails && diagnosticDirectory
           ? join(diagnosticDirectory, "result.json")
           : undefined,
       ),
+      readOptionalText(outcome.diagnostics?.nativeFile),
     ]);
+    const turnEvidence: TurnDiagnosticEvidence = { commands, native };
     let result: unknown;
     if (resultText !== undefined) {
       try {
@@ -282,10 +289,15 @@ class DiagnosticCollector {
       ...(hostLog === undefined
         ? {}
         : { hostLog: Object.freeze(hostLog.split(/\r?\n/).filter(Boolean)) }),
-      ...(commands === undefined ? {} : { commands }),
+      ...(implementationTurn === "resume"
+        ? {
+            commands: previous?.commands,
+            native: previous?.native,
+            resume: turnEvidence,
+          }
+        : { commands, native: native ?? previous?.native }),
       ...(events === undefined ? {} : { events }),
       ...(result === undefined ? {} : { result }),
-      ...(previous?.native === undefined ? {} : { native: previous.native }),
       ...(previous?.publication === undefined
         ? {}
         : { publication: previous.publication }),
@@ -311,20 +323,6 @@ class DiagnosticCollector {
     this.#entries.set(key, { ...previous, publication: value });
   }
 
-  async attachNative(
-    nodeId: string,
-    attempt: number,
-    outcome: ManagedAgentOutcome,
-  ): Promise<void> {
-    const key = `${nodeId}\0${attempt}`;
-    const file = outcome.diagnostics?.nativeFile;
-    if (file === undefined) return;
-    const native = await readFile(file, "utf8").catch(() => undefined);
-    if (native === undefined) return;
-    const previous = this.#entries.get(key);
-    this.#entries.set(key, { ...previous, nodeId, attempt, native });
-  }
-
   sources(): readonly WorkflowAttemptDiagnosticSource[] {
     return Object.freeze(
       [...this.#entries.entries()].map(([key, entry]) => {
@@ -338,6 +336,7 @@ class DiagnosticCollector {
           ...(entry.events === undefined ? {} : { events: entry.events }),
           ...(entry.result === undefined ? {} : { result: entry.result }),
           ...(entry.native === undefined ? {} : { native: entry.native }),
+          ...(entry.resume === undefined ? {} : { resume: entry.resume }),
           ...(lifecycle === undefined
             ? {}
             : { resultMcp: lifecycle.getDiagnostics().events }),
@@ -969,14 +968,9 @@ function makeAgentExecutor(input: {
       await verifyImplementation(request.signal);
       const outcome = await input.runManaged({
         onRuntimeCredential: input.implementation?.registerRuntimeCredential,
+        nativeMetadataOnly: input.implementation !== undefined,
         backend: request.route.backend,
-        inputs:
-          input.implementation === undefined
-            ? input.runOptions.inputs
-            : {
-                ...input.runOptions.inputs,
-                diagnostic_mode: "summary",
-              },
+        inputs: input.runOptions.inputs,
         cwd:
           input.implementation === undefined
             ? input.snapshot.snapshot.headPath
@@ -1043,15 +1037,12 @@ function makeAgentExecutor(input: {
         outcome,
         input.route,
         input.routeKind,
-        input.implementation === undefined,
+        input.implementation === undefined
+          ? undefined
+          : request.resume === undefined
+            ? "initial"
+            : "resume",
       );
-      if (input.implementation === undefined) {
-        await input.diagnostics.attachNative(
-          request.node.id,
-          request.attemptIndex,
-          outcome,
-        );
-      }
       return {
         status: outcome.status,
         ...(outcome.session === undefined ? {} : { session: outcome.session }),
