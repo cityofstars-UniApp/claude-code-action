@@ -1033,6 +1033,7 @@ const NATIVE_METADATA_FIELDS = [
   "session_id",
   "uuid",
   "tool_use_id",
+  "parent_tool_use_id",
   "status",
   "exit_code",
   "is_error",
@@ -1040,10 +1041,21 @@ const NATIVE_METADATA_FIELDS = [
   "diagnostic",
 ] as const;
 
-export function implementationNativeMetadata(record: unknown): unknown {
-  if (!isRecord(record)) return {};
+const NATIVE_TOOL_METADATA_FIELDS = [
+  "type",
+  "id",
+  "tool_use_id",
+  "name",
+  "status",
+  "is_error",
+] as const;
+
+function pickScalarMetadata(
+  record: Record<string, unknown>,
+  fields: readonly string[],
+): Record<string, unknown> {
   const metadata: Record<string, unknown> = {};
-  for (const key of NATIVE_METADATA_FIELDS) {
+  for (const key of fields) {
     const value = record[key];
     if (
       value === null ||
@@ -1054,12 +1066,30 @@ export function implementationNativeMetadata(record: unknown): unknown {
       metadata[key] = value;
     }
   }
+  return metadata;
+}
+
+export function implementationNativeMetadata(record: unknown): unknown {
+  if (!isRecord(record)) return {};
+  const metadata = pickScalarMetadata(record, NATIVE_METADATA_FIELDS);
   if (isRecord(record.item)) {
     const { item } = record;
     if (typeof item.type === "string") metadata.item_type = item.type;
     if (typeof item.id === "string") metadata.item_id = item.id;
     if (typeof item.exit_code === "number") metadata.exit_code = item.exit_code;
     if (typeof item.status === "string") metadata.status = item.status;
+  }
+  const content = isRecord(record.message) ? record.message.content : undefined;
+  // The artifact writer projects the persisted records again before redaction.
+  const blocks = Array.isArray(content) ? content : record.tool_events;
+  if (Array.isArray(blocks)) {
+    const toolEvents = blocks.flatMap((block: unknown) =>
+      isRecord(block) &&
+      (block.type === "tool_use" || block.type === "tool_result")
+        ? [pickScalarMetadata(block, NATIVE_TOOL_METADATA_FIELDS)]
+        : [],
+    );
+    if (toolEvents.length > 0) metadata.tool_events = toolEvents;
   }
   return metadata;
 }

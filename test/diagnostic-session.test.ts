@@ -345,6 +345,67 @@ test("bounds implementation native metadata without losing command collection", 
   ).toContain("git status --short");
 });
 
+test.each(["claude", "codebuddy"] as const)(
+  "preserves correlated %s tool metadata without persisting message bodies",
+  (backend) => {
+    const session = createDiagnosticSession({
+      runnerTempRoot: tempRoot(),
+      backend,
+      mode: "full",
+      nativeMetadataOnly: true,
+    });
+    const id = "tool-42";
+    session.observeNativeRecord({
+      type: "assistant",
+      session_id: "session-1",
+      message: {
+        content: [
+          { type: "text", text: "raw-assistant-message" },
+          {
+            type: "tool_use",
+            id,
+            name: "Bash",
+            input: { command: "git status" },
+          },
+        ],
+      },
+    });
+    session.observeNativeRecord({
+      type: "user",
+      session_id: "session-1",
+      message: {
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: id,
+            is_error: true,
+            content: [{ type: "text", text: "raw-tool-result" }],
+          },
+        ],
+      },
+    });
+    const result = session.finish({ backend, status: "failure" });
+    const native = readFileSync(result.nativePath!, "utf8");
+    expect(
+      native
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+    ).toEqual([
+      {
+        type: "assistant",
+        session_id: "session-1",
+        tool_events: [{ type: "tool_use", id, name: "Bash" }],
+      },
+      {
+        type: "user",
+        session_id: "session-1",
+        tool_events: [{ type: "tool_result", tool_use_id: id, is_error: true }],
+      },
+    ]);
+  },
+);
+
 test("redacts persisted files and copies safe absolute events/result files", () => {
   const root = tempRoot();
   const eventsSource = join(root, "events-source.jsonl");

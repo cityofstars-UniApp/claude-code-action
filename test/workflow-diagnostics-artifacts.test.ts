@@ -635,6 +635,17 @@ describe("workflow diagnostics artifacts", () => {
                 result: "raw-result-fixture",
                 response_body: "raw-http-fixture",
               },
+              {
+                type: "user",
+                tool_events: [
+                  {
+                    type: "tool_result",
+                    tool_use_id: "tool-42",
+                    is_error: true,
+                    content: "raw-tool-result",
+                  },
+                ],
+              },
             ],
           },
         ],
@@ -647,11 +658,69 @@ describe("workflow diagnostics artifacts", () => {
       ),
       "utf8",
     );
-    expect(JSON.parse(native)).toEqual({
-      type: "result",
-      subtype: "success",
-      session_id: "[REDACTED]",
-    });
+    expect(
+      native
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+    ).toEqual([
+      { type: "result", subtype: "success", session_id: "[REDACTED]" },
+      {
+        type: "user",
+        tool_events: [
+          { type: "tool_result", tool_use_id: "tool-42", is_error: true },
+        ],
+      },
+    ]);
+  });
+
+  test("includes correction commands after initial commands in the recent test summary", async () => {
+    const f = await fixture();
+    const artifact = await writeWorkflowDiagnosticsArtifact(
+      buildInput(f, {
+        sources: [
+          {
+            nodeId: "router",
+            attempt: 1,
+            commands: [1, 2, 3, 4].map((index) => ({
+              command: `bun test initial-${index}.test.ts`,
+              status: "success",
+              exitCode: 0,
+            })),
+            resume: {
+              commands: [
+                {
+                  command: "git status --short",
+                  status: "success",
+                  exitCode: 0,
+                },
+                {
+                  command: "bun test correction-1.test.ts",
+                  status: "failure",
+                  exitCode: 1,
+                  stderrTail: "assertion failed",
+                },
+                {
+                  command: "bun test correction-2.test.ts",
+                  status: "success",
+                  exitCode: 0,
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    );
+    const summary = readFileSync(artifact.summaryPath, "utf8");
+    expect(
+      summary.split("\n").filter((line) => line.startsWith("- bun test ")),
+    ).toEqual([
+      "- bun test initial-2.test.ts | status=success | exit=0",
+      "- bun test initial-3.test.ts | status=success | exit=0",
+      "- bun test initial-4.test.ts | status=success | exit=0",
+      "- bun test correction-1.test.ts | status=failure | exit=1 | tail=assertion failed",
+      "- bun test correction-2.test.ts | status=success | exit=0",
+    ]);
   });
 
   test("reports incomplete, cancelled, and workflow-timeout stage status truthfully", async () => {

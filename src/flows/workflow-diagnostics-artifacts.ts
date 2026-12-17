@@ -1009,7 +1009,10 @@ function recentTestCommands(
     readonly tail: string;
   }> = [];
   for (const source of sources) {
-    for (const raw of sourceRecords(source.commands)) {
+    for (const raw of [
+      ...sourceRecords(source.commands),
+      ...sourceRecords(source.resume?.commands),
+    ]) {
       if (!isRecord(raw)) continue;
       const command = safeString(raw.command, 240);
       if (command === null) continue;
