@@ -78,7 +78,6 @@ function planFixture(
           },
         },
         dependencies: [],
-        timeoutSeconds: 1800,
         agent: {
           agentName: "source-agent",
           prompt: { id: "source", path: "config/prompts/source.md" },
@@ -102,7 +101,6 @@ function planFixture(
           },
         },
         dependencies: [],
-        timeoutSeconds: 1800,
         agent: {
           agentName: "other-agent",
           prompt: { id: "other", path: "config/prompts/other.md" },
@@ -126,7 +124,6 @@ function planFixture(
           },
         },
         dependencies: ["source", "other"],
-        timeoutSeconds: 1800,
         agent: {
           agentName: "consumer-agent",
           prompt: { id: "consumer", path: "config/prompts/consumer.md" },
@@ -166,9 +163,6 @@ function planFixture(
       maxOutputsPerNode: 16,
       maxContextBytes: WORKFLOW_CONTEXT_MAX_BYTES,
       workflowTimeoutSeconds: 7200,
-      agentTimeoutSeconds: 1800,
-      reduceTimeoutSeconds: 120,
-      publishTimeoutSeconds: 120,
     },
   });
 }

@@ -80,9 +80,15 @@ describe("workflow DSL shape", () => {
     expect(schema.$schema).toBe("https://json-schema.org/draft/2020-12/schema");
     expect(schema.$ref).toBe("#/$defs/DeclarativeAgentWorkflow");
     expect(schema.$defs).toBeObject();
-    expect(() =>
-      new Ajv2020({ strict: true, strictRequired: false }).compile(schema),
-    ).not.toThrow();
+    const validate = new Ajv2020({
+      strict: true,
+      strictRequired: false,
+    }).compile(schema);
+    const fixture = loadFixture("comment");
+    expect(validate(fixture)).toBe(true);
+    Object.assign(fixture.nodes[0]!.meta, { timeoutSeconds: 1 });
+    expect(validate(fixture)).toBe(false);
+    expect(WorkflowDslSchema.safeParse(fixture).success).toBe(false);
   });
 
   test("rejects unknown fields and malformed payloads", () => {

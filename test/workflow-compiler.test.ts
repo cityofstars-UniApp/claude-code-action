@@ -92,7 +92,12 @@ describe("registry-aware workflow compiler", () => {
   test("compiles the final review graph with stable declaration-order topology", () => {
     const plan = compileWorkflow(loadYaml(reviewPath), codexOptions());
     expect(plan.limits.workflowTimeoutSeconds).toBe(7_200);
-    expect(plan.limits.agentTimeoutSeconds).toBe(1_800);
+    expect(plan.limits).not.toHaveProperty("agentTimeoutSeconds");
+    expect(plan.limits).not.toHaveProperty("reduceTimeoutSeconds");
+    expect(plan.limits).not.toHaveProperty("publishTimeoutSeconds");
+    for (const node of plan.nodes)
+      expect(node).not.toHaveProperty("timeoutSeconds");
+
     expect(plan.evaluationOrder).toEqual([
       "router",
       "review-correctness",
@@ -471,7 +476,7 @@ describe("registry-aware workflow compiler", () => {
     expect(errorCode(value, codexOptions(registry))).toBe("WF_LIMIT_EXCEEDED");
   });
 
-  test("enforces workflow and node timeout ceilings", () => {
+  test("enforces the workflow ceiling and rejects removed node timeout fields", () => {
     const workflow = loadYaml(commentPath) as Record<string, any>;
     workflow.settings.totalTimeoutSeconds = 7_201;
     expect(errorCode(workflow)).toBe("WF_LIMIT_EXCEEDED");
@@ -479,22 +484,22 @@ describe("registry-aware workflow compiler", () => {
     const agent = loadYaml(commentPath) as {
       readonly nodes: Array<Record<string, any>>;
     };
-    agent.nodes[0]!.meta.timeoutSeconds = 1_801;
-    expect(errorCode(agent)).toBe("WF_LIMIT_EXCEEDED");
+    agent.nodes[0]!.meta.timeoutSeconds = 1;
+    expect(errorCode(agent)).toBe("WF_SCHEMA_INVALID");
 
     const reduce = loadYaml(reviewPath) as {
       readonly nodes: Array<Record<string, any>>;
     };
     reduce.nodes.find(
       (node) => node.meta.id === "normalize-candidates",
-    )!.meta.timeoutSeconds = 121;
-    expect(errorCode(reduce)).toBe("WF_LIMIT_EXCEEDED");
+    )!.meta.timeoutSeconds = 1;
+    expect(errorCode(reduce)).toBe("WF_SCHEMA_INVALID");
 
     const publish = loadYaml(commentPath) as {
       readonly nodes: Array<Record<string, any>>;
     };
-    publish.nodes[1]!.meta.timeoutSeconds = 121;
-    expect(errorCode(publish)).toBe("WF_LIMIT_EXCEEDED");
+    publish.nodes[1]!.meta.timeoutSeconds = 1;
+    expect(errorCode(publish)).toBe("WF_SCHEMA_INVALID");
   });
 
   test("canonical digest preserves __proto__ as an own JSON key", () => {

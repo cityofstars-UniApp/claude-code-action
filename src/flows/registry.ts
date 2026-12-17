@@ -120,9 +120,6 @@ export interface WorkflowLimitsRegistration {
 
 export interface WorkflowTimeoutLimitsRegistration {
   readonly workflowSeconds: number;
-  readonly agentSeconds: number;
-  readonly reduceSeconds: number;
-  readonly publishSeconds: number;
 }
 
 export interface WorkflowRegistry {
@@ -167,9 +164,6 @@ const WORKFLOW_LIMITS: WorkflowLimitsRegistration = Object.freeze({
 export const WORKFLOW_TIMEOUT_LIMITS: WorkflowTimeoutLimitsRegistration =
   Object.freeze({
     workflowSeconds: 7_200,
-    agentSeconds: 1_800,
-    reduceSeconds: 120,
-    publishSeconds: 120,
   });
 
 export const WORKFLOW_REGISTRY: WorkflowRegistry = Object.freeze({

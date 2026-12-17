@@ -155,7 +155,7 @@ bun run e2e:local --flow pr-review --case one-finding --max-parallel-nodes 3 --k
 | `pr-review/resume`         | 一次自动 resume 后以 `RESULT_MISSING_RESULT` 失败，无 review                              |
 | `pr-review/stale-head`     | publication 前检测 head 变化，返回 `skipped-stale`，零 review                             |
 
-负向 case 由 assertions 判定为 PASS；终端仍会显示预期 workflow failure code。
+负向 case 由 assertions 判定为 PASS；终端仍会显示预期 workflow failure code。终端会为每个执行节点显示一行 `event=started` 和一行终态，跳过的节点只显示 `event=skipped reason=when`（其中 `attempt=0`）。并行节点的日志按实际执行交错输出；resume 不会重复输出节点启动行。
 
 ## 8. 产物
 

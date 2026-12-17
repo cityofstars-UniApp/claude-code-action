@@ -41,28 +41,9 @@ AGENT_TIMEOUT_SECONDS
   -> RepositorySettings.timeoutSeconds
 ```
 
-Workflow deadline 在调度开始时冻结：
+Workflow deadline 在调度开始时冻结。Flow 的 `settings.totalTimeoutSeconds` 定义运行时限，Action 的 `timeout_seconds` 可覆盖该值，注册表上限为 `7200` 秒。
 
-```text
-workflowDeadline = schedulerStart + settings.timeoutSeconds
-```
-
-`pr-review` 当前仓库上限为 `7200` 秒。每个 attempt 使用：
-
-```text
-attemptDeadline =
-  min(attemptStart + node.timeoutSeconds, workflowDeadline)
-```
-
-默认节点上限：
-
-```text
-Agent node: min(1800 seconds, workflowDeadline)
-Reduce node: min(120 seconds, workflowDeadline)
-Publish node: min(120 seconds, workflowDeadline)
-```
-
-Resume 不重新计时；retry 创建新 attempt，但仍受 workflow deadline 限制。Workflow deadline 到期后不再启动新节点，active attempts 由各自 deadline/parent abort 收敛。
+每个节点使用同一个 workflow deadline。Resume 复用当前 attempt，retry 创建新 attempt，两者都只使用 workflow 剩余时间。Deadline 到期时，scheduler 停止启动新节点并同时取消所有 active attempts。
 
 ## 3. Ready queue 与 join
 
@@ -91,7 +72,7 @@ concurrent Agent callers
   -> execute with reuseRuntime=true
 ```
 
-每个节点仍拥有独立的 stage root、HOME、TMPDIR、Result MCP socket、draft、diagnostics、进程、attempt deadline 和 cleanup。共享 runtime 只消除并发安装冲突，不共享 Agent session 或业务临时目录。
+每个节点仍拥有独立的 stage root、HOME、TMPDIR、Result MCP socket、draft、diagnostics、进程 和 cleanup。共享 runtime 只消除并发安装冲突，不共享 Agent session 或业务临时目录。
 
 ## 5. Fail-fast
 
@@ -109,15 +90,7 @@ first active failure
 
 未启动节点保持 `pending`。Workflow conclusion 为 failed，不因 sibling 被 abort 而改写为 cancelled。
 
-## 6. Node timeout、workflow timeout 与 cancellation
-
-### Node timeout
-
-```text
-attempt deadline reached
-  -> NODE_TIMEOUT
-  -> fail-fast
-```
+## 6. Workflow timeout 与 cancellation
 
 ### Workflow timeout
 
@@ -125,7 +98,8 @@ attempt deadline reached
 workflow deadline reached
   -> WORKFLOW_TIMEOUT
   -> no new nodes
-  -> active attempts converge through timeout/abort
+  -> active attempts cancelled with WORKFLOW_TIMEOUT
+  -> await attempt cleanup
 ```
 
 ### Explicit cancellation

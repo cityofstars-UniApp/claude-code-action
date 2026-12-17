@@ -1642,7 +1642,14 @@ cat >/dev/null
     );
 
     expect(result?.run.status).toBe("failed");
-    expect(result?.run.failure?.code).toBe("NODE_TIMEOUT");
+    expect(result?.run.failure?.code).toBe("WORKFLOW_TIMEOUT");
+    const stages = JSON.parse(
+      await readFile(
+        join(result!.diagnostics.artifact!.diagnosticDir, "stages.json"),
+        "utf8",
+      ),
+    );
+    expect(stages.status).toBe("timed_out");
     expect(result?.publicationStatus).toBe("skipped");
     expect(github.reviews).toHaveLength(0);
     const diagnostic = await readFile(

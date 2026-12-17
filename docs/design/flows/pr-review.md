@@ -59,16 +59,14 @@ duplication
 
 ## Limits 与 deadlines
 
-| 项目                        | 限制                                  |
-| --------------------------- | ------------------------------------- |
-| Workflow deadline           | 7200s                                 |
-| Agent node attempt          | 1800s，且不超过剩余 workflow deadline |
-| Reduce / publish attempt    | 120s，且不超过剩余 workflow deadline  |
-| Findings per specialist     | 20                                    |
-| Global candidates           | 140                                   |
-| Native subagent graph nodes | disabled                              |
-| Automatic node retry        | 0                                     |
-| Result MCP resume           | 最多 1 次                             |
+| 项目                          | 限制      |
+| ----------------------------- | --------- |
+| Flow 声明的 workflow deadline | 7200s     |
+| Findings per specialist       | 20        |
+| Global candidates             | 140       |
+| Native subagent graph nodes   | disabled  |
+| Automatic node retry          | 0         |
+| Result MCP resume             | 最多 1 次 |
 
 ## Result 与失败
 

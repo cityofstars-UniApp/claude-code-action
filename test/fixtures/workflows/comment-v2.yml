@@ -18,7 +18,6 @@ nodes:
         reply:
           contract: comment-reply@1
           canonical: true
-      timeoutSeconds: 1800
     agent:
       agentName: comment
       prompt: comment-agent
@@ -37,7 +36,6 @@ nodes:
         publication:
           contract: publication-result@1
           canonical: true
-      timeoutSeconds: 120
     publish:
       handler: github-reply
       input: results.comment-agent.reply

@@ -88,7 +88,6 @@ interface WorkflowNodePlanBase {
   readonly type: WorkflowNodeType;
   readonly outputs: Readonly<Record<string, WorkflowOutputPlan>>;
   readonly dependencies: readonly string[];
-  readonly timeoutSeconds: number;
   readonly when?: CompiledCondition;
 }
 
@@ -145,9 +144,6 @@ export interface WorkflowPlanLimits {
   readonly maxOutputsPerNode: number;
   readonly maxContextBytes: number;
   readonly workflowTimeoutSeconds: number;
-  readonly agentTimeoutSeconds: number;
-  readonly reduceTimeoutSeconds: number;
-  readonly publishTimeoutSeconds: number;
 }
 
 export interface WorkflowPlan {

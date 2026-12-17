@@ -29,11 +29,7 @@ Agent 使用 `main` model role 和 `read`、`glob`、`grep` 工具。`head` 是�
 
 ## Timeouts 与失败
 
-| 阶段            | Deadline |
-| --------------- | -------- |
-| Workflow        | 3600s    |
-| `comment-agent` | 1800s    |
-| `publish-reply` | 120s     |
+Flow 声明的 workflow deadline 为 3600s。参见 [Scheduler](../workflow/scheduler.md#2-timeout-来源)。
 
 Flow 使用 `failFast=true`。Agent 失败、contract 校验失败或发布失败都会终止 run；不会产生部分回复。
 

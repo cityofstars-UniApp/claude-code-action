@@ -437,22 +437,6 @@ function dependenciesInDeclarationOrder(
   );
 }
 
-function nodeTimeoutSeconds(
-  node: WorkflowNode,
-  fallback: number,
-  maximum: number,
-  label: string,
-): number {
-  const timeout = node.meta.timeoutSeconds ?? fallback;
-  if (timeout > maximum) {
-    fail(
-      "WF_LIMIT_EXCEEDED",
-      ["nodes", node.meta.id, "meta", "timeoutSeconds"],
-      `${label} timeout ${timeout} exceeds the approved ${maximum}-second limit`,
-    );
-  }
-  return timeout;
-}
 function compileAgentNode(
   state: CompileState,
   node: Extract<WorkflowNode, { agent: WorkflowAgentPayload }>,
@@ -551,12 +535,6 @@ function compileAgentNode(
     type: "agent" as const,
     outputs: compileOutputs(state, node),
     dependencies: dependenciesInDeclarationOrder(state, dependencies),
-    timeoutSeconds: nodeTimeoutSeconds(
-      node,
-      state.registry.timeouts.agentSeconds,
-      state.registry.timeouts.agentSeconds,
-      "Agent",
-    ),
     ...(node.meta.when === undefined
       ? {}
       : {
@@ -707,12 +685,6 @@ function compileReduceNode(
     type: "reduce" as const,
     outputs: compileOutputs(state, node),
     dependencies: dependenciesInDeclarationOrder(state, dependencies),
-    timeoutSeconds: nodeTimeoutSeconds(
-      node,
-      state.registry.timeouts.reduceSeconds,
-      state.registry.timeouts.reduceSeconds,
-      "Reduce",
-    ),
     ...(node.meta.when === undefined
       ? {}
       : {
@@ -792,12 +764,6 @@ function compilePublishNode(
     type: "publish" as const,
     outputs: compileOutputs(state, node),
     dependencies: dependenciesInDeclarationOrder(state, dependencies),
-    timeoutSeconds: nodeTimeoutSeconds(
-      node,
-      state.registry.timeouts.publishSeconds,
-      state.registry.timeouts.publishSeconds,
-      "Publish",
-    ),
     ...(node.meta.when === undefined
       ? {}
       : {
@@ -977,10 +943,7 @@ export function compileWorkflow(
       maxEdges: state.registry.limits.maxEdges,
       maxOutputsPerNode: state.registry.limits.maxOutputsPerNode,
       maxContextBytes: state.registry.limits.maxContextBytes,
-      workflowTimeoutSeconds: state.registry.timeouts.workflowSeconds,
-      agentTimeoutSeconds: state.registry.timeouts.agentSeconds,
-      reduceTimeoutSeconds: state.registry.timeouts.reduceSeconds,
-      publishTimeoutSeconds: state.registry.timeouts.publishSeconds,
+      workflowTimeoutSeconds: workflow.settings.totalTimeoutSeconds,
     }),
   });
 }

@@ -80,7 +80,6 @@ function planNode(
       }),
     }),
     dependencies: Object.freeze([]),
-    timeoutSeconds: type === "agent" ? 1_800 : 120,
   }) as unknown as WorkflowNodePlan;
 }
 
@@ -114,9 +113,6 @@ function buildPlan(ids: readonly string[]): WorkflowPlan {
       maxOutputsPerNode: 16,
       maxContextBytes: 2 * 1024 * 1024,
       workflowTimeoutSeconds: 7_200,
-      agentTimeoutSeconds: 1_800,
-      reduceTimeoutSeconds: 120,
-      publishTimeoutSeconds: 120,
     },
     digest: `sha256:${"1".repeat(64)}`,
   } as unknown as WorkflowPlan;

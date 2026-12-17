@@ -46,6 +46,7 @@ import {
   TRANSFORM_REGISTRY,
   type TransformRegistry,
 } from "./transform-registry";
+import { WORKFLOW_TIMEOUT_LIMITS } from "./registry";
 import {
   canonicalWorkflowPlanJson,
   conditionNodeStatuses,
@@ -61,12 +62,7 @@ import {
   type WorkflowReduceNodePlan,
 } from "./workflow-plan";
 
-export const WORKFLOW_RUNTIME_MAX_SECONDS = Object.freeze({
-  workflow: 7_200,
-  agent: 1_800,
-  reduce: 120,
-  publish: 120,
-});
+const WORKFLOW_DEADLINE_EXPIRED = Symbol("workflow deadline expired");
 
 export type WorkflowRunStatus = "succeeded" | "failed" | "cancelled";
 
@@ -94,9 +90,7 @@ export interface WorkflowRuntimeClock {
 
 export interface WorkflowRuntimeDeadline {
   readonly workflowDeadlineAt: number;
-  readonly attemptDeadlineAt: number;
   readonly timeoutMs: number;
-  readonly clampedByWorkflow: boolean;
 }
 
 export interface WorkflowAgentEnvironmentRequest {
@@ -428,45 +422,22 @@ export function computeWorkflowDeadline(
     );
   }
   const seconds = Math.min(
-    plan.limits.workflowTimeoutSeconds,
-    WORKFLOW_RUNTIME_MAX_SECONDS.workflow,
+    WORKFLOW_TIMEOUT_LIMITS.workflowSeconds,
     overrideSeconds ?? plan.limits.workflowTimeoutSeconds,
   );
   return startedAt + seconds * 1_000;
 }
 
 export function computeAttemptDeadline(
-  plan: WorkflowPlan,
-  node: WorkflowNodePlan,
   attemptStartedAt: number,
   workflowDeadlineAt: number,
 ): WorkflowRuntimeDeadline {
-  const typeLimit =
-    node.type === "agent"
-      ? Math.min(
-          WORKFLOW_RUNTIME_MAX_SECONDS.agent,
-          plan.limits.agentTimeoutSeconds,
-        )
-      : node.type === "reduce"
-        ? Math.min(
-            WORKFLOW_RUNTIME_MAX_SECONDS.reduce,
-            plan.limits.reduceTimeoutSeconds,
-          )
-        : Math.min(
-            WORKFLOW_RUNTIME_MAX_SECONDS.publish,
-            plan.limits.publishTimeoutSeconds,
-          );
-  const configured = node.timeoutSeconds * 1_000;
-  const nodeLimit = Math.min(configured, typeLimit * 1_000);
-  const remaining = Math.max(0, workflowDeadlineAt - attemptStartedAt);
-  const timeoutMs = Math.max(0, Math.min(nodeLimit, remaining));
   return Object.freeze({
     workflowDeadlineAt,
-    attemptDeadlineAt: attemptStartedAt + timeoutMs,
-    timeoutMs,
-    clampedByWorkflow: nodeLimit > remaining,
+    timeoutMs: Math.max(0, workflowDeadlineAt - attemptStartedAt),
   });
 }
+
 interface ReferenceResolution {
   readonly exists: boolean;
   readonly value: unknown;
@@ -645,119 +616,42 @@ class RuntimeResultReader {
   }
 }
 
-interface TimedSuccess<T> {
-  readonly status: "succeeded";
-  readonly value: T;
-}
-
-interface TimedCancellation {
-  readonly status: "cancelled";
-}
-
-interface TimedTimeout {
-  readonly status: "timeout";
-  readonly error: NodeErrorRecord;
-}
-
-type TimedResult<T> = TimedSuccess<T> | TimedCancellation | TimedTimeout;
-
-function timeoutRecord(deadline: WorkflowRuntimeDeadline): NodeErrorRecord {
-  const workflowLimited =
-    deadline.clampedByWorkflow ||
-    deadline.attemptDeadlineAt >= deadline.workflowDeadlineAt;
+function timeoutRecord(): NodeErrorRecord {
   return runtimeError(
-    workflowLimited ? "WORKFLOW_TIMEOUT" : "NODE_TIMEOUT",
+    "WORKFLOW_TIMEOUT",
     "execution",
-    workflowLimited
-      ? "The workflow deadline was exhausted."
-      : "The node attempt timed out.",
-    !workflowLimited,
+    "The workflow deadline was exhausted.",
   );
 }
 
-async function runTimed<T>(input: {
+async function runAbortable(input: {
   readonly parent: AbortSignal;
-  readonly deadline: WorkflowRuntimeDeadline;
-  readonly clock: WorkflowRuntimeClock;
   readonly afterCancellationListenerAttached?: (parent: AbortSignal) => void;
-  readonly operation: (signal: AbortSignal) => Promise<T>;
-}): Promise<TimedResult<T>> {
-  if (input.parent.aborted)
-    return Object.freeze({ status: "cancelled" as const });
-  if (input.deadline.timeoutMs <= 0)
-    return Object.freeze({
-      status: "timeout" as const,
-      error: timeoutRecord(input.deadline),
-    });
+  readonly operation: (signal: AbortSignal) => Promise<void>;
+}): Promise<boolean> {
+  if (input.parent.aborted) return false;
 
-  const controller = new AbortController();
-  let parentAborted = false;
-  let timedOut = false;
-  const onParentAbort = () => {
-    parentAborted = true;
-    controller.abort(input.parent.reason);
-  };
-  input.parent.addEventListener("abort", onParentAbort, { once: true });
+  let onAbort: () => void = () => {};
+  const aborted = new Promise<false>((resolveAbort) => {
+    onAbort = () => resolveAbort(false);
+    input.parent.addEventListener("abort", onAbort, { once: true });
+  });
   try {
     input.afterCancellationListenerAttached?.(input.parent);
-  } catch (error) {
-    input.parent.removeEventListener("abort", onParentAbort);
-    throw error;
-  }
-  if (input.parent.aborted) onParentAbort();
-  if (parentAborted) {
-    input.parent.removeEventListener("abort", onParentAbort);
-    return Object.freeze({ status: "cancelled" as const });
-  }
-  const timer = input.clock.schedule(() => {
-    timedOut = true;
-    controller.abort("deadline");
-  }, input.deadline.timeoutMs);
-  let operation: Promise<T> | undefined;
-  try {
-    operation = input.operation(controller.signal);
-    const result = await Promise.race([
-      operation.then((value) => ({ kind: "value" as const, value })),
-      new Promise<{ readonly kind: "abort" }>((resolveAbort) => {
-        if (controller.signal.aborted) resolveAbort({ kind: "abort" as const });
-        else
-          controller.signal.addEventListener(
-            "abort",
-            () => resolveAbort({ kind: "abort" as const }),
-            { once: true },
-          );
-      }),
+    if (input.parent.aborted) return false;
+    return await Promise.race([
+      aborted,
+      input.operation(input.parent).then(() => true),
     ]);
-    if (result.kind === "value")
-      return Object.freeze({
-        status: "succeeded" as const,
-        value: result.value,
-      });
-    void operation.catch(() => undefined);
-    if (parentAborted || input.parent.aborted)
-      return Object.freeze({ status: "cancelled" as const });
-    if (timedOut)
-      return Object.freeze({
-        status: "timeout" as const,
-        error: timeoutRecord(input.deadline),
-      });
-    return Object.freeze({ status: "cancelled" as const });
   } catch (error) {
-    void operation?.catch(() => undefined);
     if (error instanceof PostCommitIntegrityFailure) throw error;
-    if (parentAborted || input.parent.aborted)
-      return Object.freeze({ status: "cancelled" as const });
-    if (timedOut)
-      return Object.freeze({
-        status: "timeout" as const,
-        error: timeoutRecord(input.deadline),
-      });
+    if (input.parent.aborted) return false;
     throw error;
   } finally {
-    input.parent.removeEventListener("abort", onParentAbort);
-    timer.cancel();
+    input.parent.removeEventListener("abort", onAbort);
   }
 }
+
 export class WorkflowRuntimeError extends Error {
   readonly code: string;
   readonly phase: NodeErrorRecord["phase"];
@@ -1032,6 +926,7 @@ class RuntimeExecution {
   readonly #seenResultSockets = new Set<string>();
   readonly #maxParallelNodes: number;
   readonly #failFastController = new AbortController();
+  readonly #deadlineController = new AbortController();
   readonly #signal: AbortSignal;
   #contextManifest: WorkflowContextManifestReference | null = null;
   #workflowDeadlineAt = 0;
@@ -1045,6 +940,7 @@ class RuntimeExecution {
     this.#signal = AbortSignal.any([
       options.signal,
       this.#failFastController.signal,
+      this.#deadlineController.signal,
     ]);
     this.#store =
       options.store ??
@@ -1096,71 +992,84 @@ class RuntimeExecution {
     let failure: NodeErrorRecord | null = null;
     let cancelled = false;
 
+    const timer = this.#clock.schedule(
+      () => this.#deadlineController.abort(WORKFLOW_DEADLINE_EXPIRED),
+      Math.max(0, this.#workflowDeadlineAt - this.#clock.now()),
+    );
     const pending = new Set(plan.evaluationOrder);
     const active = new Map<string, Promise<NodeTaskCompletion>>();
-    while (pending.size > 0 || active.size > 0) {
-      if (this.#options.signal.aborted) {
-        cancelled = true;
-        failure ??= cancelledError();
-        this.#failFastController.abort();
-      }
-
-      if (
-        !cancelled &&
-        failure === null &&
-        active.size < this.#maxParallelNodes
-      ) {
-        if (this.#clock.now() >= this.#workflowDeadlineAt) {
-          failure = runtimeError(
-            "WORKFLOW_TIMEOUT",
-            "host",
-            "The workflow deadline was exhausted before the next node started.",
-          );
+    try {
+      while (pending.size > 0 || active.size > 0) {
+        if (this.#options.signal.aborted) {
+          cancelled = true;
+          failure ??= cancelledError();
           this.#failFastController.abort();
-        } else {
-          const next = await this.nextReadyNode(pending);
-          if (next.failure !== null) {
-            failure ??= next.failure;
-            this.#failFastController.abort();
-          } else if (next.node !== null && next.activation !== null) {
-            const node = next.node;
-            try {
-              await this.#store.markReady(node.id, next.activation);
-              this.#executedNodeIds.add(node.id);
-              this.#options.runtimeHooks?.afterNodeReady?.(node.id);
-              pending.delete(node.id);
-              active.set(node.id, this.runNodeTask(node));
-              continue;
-            } catch (error) {
-              pending.delete(node.id);
-              failure ??= await this.failNodeError(node.id, error);
+        }
+
+        if (
+          !cancelled &&
+          failure === null &&
+          active.size < this.#maxParallelNodes
+        ) {
+          if (
+            this.#deadlineController.signal.aborted ||
+            this.#clock.now() >= this.#workflowDeadlineAt
+          ) {
+            failure = timeoutRecord();
+            this.#deadlineController.abort(WORKFLOW_DEADLINE_EXPIRED);
+          } else {
+            const next = await this.nextReadyNode(pending);
+            if (this.#signal.aborted) continue;
+            if (next.failure !== null) {
+              failure ??= next.failure;
               this.#failFastController.abort();
+            } else if (next.node !== null && next.activation !== null) {
+              const node = next.node;
+              try {
+                await this.#store.markReady(node.id, next.activation);
+                this.#executedNodeIds.add(node.id);
+                this.#options.runtimeHooks?.afterNodeReady?.(node.id);
+                pending.delete(node.id);
+                active.set(node.id, this.runNodeTask(node));
+                continue;
+              } catch (error) {
+                pending.delete(node.id);
+                const record = await this.failNodeError(node.id, error);
+                this.logTerminal(await this.readMetaOrThrow(node.id));
+                failure ??= record;
+                this.#failFastController.abort();
+              }
             }
           }
         }
-      }
 
-      if (active.size === 0) {
-        if (failure === null && !cancelled && pending.size > 0) {
-          failure = runtimeError(
-            "DEPENDENCY_DEADLOCK",
-            "host",
-            "No pending node became ready in the compiled workflow.",
-          );
+        if (active.size === 0) {
+          if (failure === null && !cancelled && pending.size > 0) {
+            failure = runtimeError(
+              "DEPENDENCY_DEADLOCK",
+              "host",
+              "No pending node became ready in the compiled workflow.",
+            );
+          }
+          break;
         }
-        break;
-      }
 
-      const completion = await Promise.race(active.values());
-      active.delete(completion.nodeId);
-      if (completion.failure !== null) {
-        failure ??= completion.failure;
-        this.#failFastController.abort();
+        const completion = await Promise.race(active.values());
+        active.delete(completion.nodeId);
+        if (completion.failure !== null) {
+          failure ??=
+            this.#signal.reason === WORKFLOW_DEADLINE_EXPIRED
+              ? timeoutRecord()
+              : completion.failure;
+          this.#failFastController.abort();
+        }
+        if (completion.cancelled && this.#options.signal.aborted) {
+          cancelled = true;
+          failure ??= completion.failure ?? cancelledError();
+        }
       }
-      if (completion.cancelled && this.#options.signal.aborted) {
-        cancelled = true;
-        failure ??= completion.failure ?? cancelledError();
-      }
+    } finally {
+      timer.cancel();
     }
     if (this.#contextManifest !== null) {
       try {
@@ -1319,18 +1228,12 @@ class RuntimeExecution {
     }
     if (
       !Number.isSafeInteger(plan.limits.workflowTimeoutSeconds) ||
-      plan.limits.workflowTimeoutSeconds <= 0 ||
-      !Number.isSafeInteger(plan.limits.agentTimeoutSeconds) ||
-      plan.limits.agentTimeoutSeconds <= 0 ||
-      !Number.isSafeInteger(plan.limits.reduceTimeoutSeconds) ||
-      plan.limits.reduceTimeoutSeconds <= 0 ||
-      !Number.isSafeInteger(plan.limits.publishTimeoutSeconds) ||
-      plan.limits.publishTimeoutSeconds <= 0
+      plan.limits.workflowTimeoutSeconds <= 0
     ) {
       throw new WorkflowRuntimeError(
         "RUNTIME_PLAN_INVALID",
         "host",
-        "The workflow or node timeout limit is invalid.",
+        "The workflow timeout limit is invalid.",
       );
     }
     if (
@@ -1393,6 +1296,7 @@ class RuntimeExecution {
     readonly failure: NodeErrorRecord | null;
   }> {
     for (const nodeId of pending) {
+      if (this.#signal.aborted) break;
       const node = this.#nodes.get(nodeId)!;
       try {
         const dependencies = await Promise.all(
@@ -1424,12 +1328,18 @@ class RuntimeExecution {
             "A node dependency did not succeed.",
           );
           await this.failNode(node.id, record);
+          this.logTerminal(await this.readMetaOrThrow(node.id));
           pending.delete(node.id);
           return { node: null, activation: null, failure: record };
         }
         const activation = await this.evaluateActivation(node);
+        if (this.#signal.aborted) break;
         if (!activation.result) {
-          await this.#store.skip(node.id, activation.activation);
+          const skipped = await this.#store.skip(
+            node.id,
+            activation.activation,
+          );
+          this.logTerminal(skipped);
           pending.delete(node.id);
           continue;
         }
@@ -1440,6 +1350,7 @@ class RuntimeExecution {
         };
       } catch (error) {
         const record = await this.failNodeError(node.id, error);
+        this.logTerminal(await this.readMetaOrThrow(node.id));
         pending.delete(node.id);
         return { node: null, activation: null, failure: record };
       }
@@ -1494,7 +1405,31 @@ class RuntimeExecution {
         failure: await this.failNodeError(node.id, error),
         cancelled: false,
       };
+    } finally {
+      this.logTerminal(await this.readMetaOrThrow(node.id));
     }
+  }
+
+  private logTerminal(meta: NodeMeta): void {
+    if (!isTerminalStatus(meta.status)) return;
+    const duration =
+      meta.timing.executionMs !== null
+        ? ` duration_ms=${meta.timing.executionMs}`
+        : "";
+    const error =
+      meta.error === null
+        ? ""
+        : ` error=${/^[A-Z][A-Z0-9_]{0,79}$/.test(meta.error.code) ? meta.error.code : "UNKNOWN"} phase=${meta.error.phase}`;
+    const reason = meta.status === "skipped" ? " reason=when" : "";
+    console.log(
+      `[workflow] node=${meta.nodeId} type=${meta.nodeType} event=${meta.status} attempt=${meta.currentAttempt}${duration}${error}${reason}`,
+    );
+  }
+
+  private cancellationRecord(): NodeErrorRecord {
+    return this.#signal.reason === WORKFLOW_DEADLINE_EXPIRED
+      ? timeoutRecord()
+      : cancelledError();
   }
 
   private async failNodeError(
@@ -1589,19 +1524,16 @@ class RuntimeExecution {
     let attemptKind: NodeAttemptKind = "initial";
     while (true) {
       if (this.#signal.aborted) {
-        return await this.cancelNode(node.id, cancelledError());
+        return await this.cancelNode(node.id, this.cancellationRecord());
       }
       const started = this.#clock.now();
       const deadline = computeAttemptDeadline(
-        this.#currentPlan!,
-        node,
         started,
         this.#workflowDeadlineAt,
       );
       if (deadline.timeoutMs <= 0) {
-        const error = timeoutRecord(deadline);
-        await this.failNode(node.id, error);
-        return Object.freeze({ status: "failed", error });
+        this.#deadlineController.abort(WORKFLOW_DEADLINE_EXPIRED);
+        return await this.cancelNode(node.id, this.cancellationRecord());
       }
       let attemptIndex: number;
       try {
@@ -1610,6 +1542,11 @@ class RuntimeExecution {
           backend: node.type === "agent" ? this.#route.backend : null,
         });
         attemptIndex = meta.currentAttempt;
+        if (attemptKind === "initial") {
+          console.log(
+            `[workflow] node=${node.id} type=${node.type} event=started attempt=${attemptIndex}`,
+          );
+        }
       } catch (error) {
         const record = normalizeError(error, "execution");
         await this.failNode(node.id, record);
@@ -1658,12 +1595,13 @@ class RuntimeExecution {
                 )
               : normalizeError(error, "execution");
         if (this.#signal.aborted) {
-          return await this.cancelNode(node.id, cancelledError());
+          return await this.cancelNode(node.id, this.cancellationRecord());
         }
         outcome = await this.failNode(node.id, record);
       }
       if (
         outcome.status !== "failed" ||
+        this.#signal.aborted ||
         this.#options.maxAttempts === undefined
       ) {
         return outcome;
@@ -1674,23 +1612,22 @@ class RuntimeExecution {
       ) {
         return outcome;
       }
+      const { retryPolicy } = this.#options;
+      const error =
+        outcome.error ??
+        runtimeError("NODE_EXECUTION_FAILED", "execution", "The node failed.");
       let retry = false;
       try {
-        retry = await this.#options.retryPolicy({
-          node,
-          attemptIndex,
-          error:
-            outcome.error ??
-            runtimeError(
-              "NODE_EXECUTION_FAILED",
-              "execution",
-              "The node failed.",
-            ),
+        const decided = await runAbortable({
+          parent: this.#signal,
+          operation: async () => {
+            retry = await retryPolicy({ node, attemptIndex, error });
+          },
         });
+        if (!decided || !retry) return outcome;
       } catch {
-        retry = false;
+        return outcome;
       }
-      if (!retry) return outcome;
       attemptKind = "retry";
     }
   }
@@ -1717,33 +1654,16 @@ class RuntimeExecution {
         ),
       );
     }
-    const resultBinding = await resolver({
-      plan: this.#currentPlan!,
-      node,
-      outputName: canonical.name,
-      contractId: canonical.output.contractId,
-    });
-    if (resultBinding.contract.id !== canonical.output.contractId) {
-      throw new NodeExecutionFailure(
-        runtimeError(
-          "NODE_OUTPUT_CONTRACT_MISMATCH",
-          "host",
-          "The agent result contract does not match the compiled output.",
-        ),
-      );
-    }
-
     let environment: NodeExecutionContextPlan | undefined;
     let lifecycle:
       | NodeResultMcpLifecycle<unknown, unknown, unknown, unknown>
       | undefined;
     let cleanupError: NodeErrorRecord | undefined;
-    let timed: TimedResult<unknown>;
+    let resourceSetup: Promise<unknown> | undefined;
+    let completed: boolean;
     try {
-      timed = await runTimed({
+      completed = await runAbortable({
         parent: this.#signal,
-        deadline,
-        clock: this.#clock,
         ...(this.#options.runtimeHooks?.afterCancellationListenerAttached ===
         undefined
           ? {}
@@ -1752,58 +1672,87 @@ class RuntimeExecution {
                 this.#options.runtimeHooks.afterCancellationListenerAttached,
             }),
         operation: async (signal) => {
-          const preparation = await environmentFactory({
+          const resultBinding = await resolver({
             plan: this.#currentPlan!,
             node,
-            attemptIndex,
-            attemptKind,
-            backend: this.#route.backend,
-            runRoot: this.#options.runRoot,
-            runtimeRoot: this.#options.runtimeRoot,
-            snapshot: this.#snapshot,
-            resolvedOutputs: this.orderedResolvedOutputs(),
-            deadline,
-            signal,
-          });
-          environment = preparation.environment;
-          await this.validateEnvironment(environment, node, attemptIndex);
-          this.acceptContextManifest(preparation.contextManifest);
-          lifecycle = new NodeResultMcpLifecycle<
-            unknown,
-            unknown,
-            unknown,
-            unknown
-          >({
-            store: this.#store,
-            nodeId: node.id,
-            attemptIndex,
-            socketPath: environment.resultSocket,
             outputName: canonical.name,
-            contract: resultBinding.contract,
-            binding: resultBinding.binding,
-            ...(resultBinding.limits === undefined
-              ? {}
-              : { limits: resultBinding.limits }),
-            ...(this.#options.agentTransportFactory === undefined
-              ? {}
-              : { transportFactory: this.#options.agentTransportFactory }),
-            ...(this.#options.agentIdleTimeoutMs === undefined
-              ? {}
-              : { idleTimeoutMs: this.#options.agentIdleTimeoutMs }),
-            now: () => this.#clock.nowIso(),
+            contractId: canonical.output.contractId,
           });
-          await lifecycle.start();
-          await lifecycle.openTrustedTurn("initial");
+          if (resultBinding.contract.id !== canonical.output.contractId) {
+            throw new NodeExecutionFailure(
+              runtimeError(
+                "NODE_OUTPUT_CONTRACT_MISMATCH",
+                "host",
+                "The agent result contract does not match the compiled output.",
+              ),
+            );
+          }
+
+          signal.throwIfAborted();
+          const setup = (async () => {
+            const preparation = await environmentFactory({
+              plan: this.#currentPlan!,
+              node,
+              attemptIndex,
+              attemptKind,
+              backend: this.#route.backend,
+              runRoot: this.#options.runRoot,
+              runtimeRoot: this.#options.runtimeRoot,
+              snapshot: this.#snapshot,
+              resolvedOutputs: this.orderedResolvedOutputs(),
+              deadline,
+              signal,
+            });
+            environment = preparation.environment;
+            await this.validateEnvironment(environment, node, attemptIndex);
+            this.acceptContextManifest(preparation.contextManifest);
+            signal.throwIfAborted();
+            lifecycle = new NodeResultMcpLifecycle<
+              unknown,
+              unknown,
+              unknown,
+              unknown
+            >({
+              store: this.#store,
+              nodeId: node.id,
+              attemptIndex,
+              socketPath: environment.resultSocket,
+              outputName: canonical.name,
+              contract: resultBinding.contract,
+              binding: resultBinding.binding,
+              ...(resultBinding.limits === undefined
+                ? {}
+                : { limits: resultBinding.limits }),
+              ...(this.#options.agentTransportFactory === undefined
+                ? {}
+                : { transportFactory: this.#options.agentTransportFactory }),
+              ...(this.#options.agentIdleTimeoutMs === undefined
+                ? {}
+                : { idleTimeoutMs: this.#options.agentIdleTimeoutMs }),
+              now: () => this.#clock.nowIso(),
+            });
+            await lifecycle.start();
+            signal.throwIfAborted();
+            await lifecycle.openTrustedTurn("initial");
+            return { environment, lifecycle };
+          })();
+          resourceSetup = setup;
+          const prepared = await setup;
+          signal.throwIfAborted();
+          const {
+            environment: executionEnvironment,
+            lifecycle: resultLifecycle,
+          } = prepared;
           let turn = await executor.execute({
             plan: this.#currentPlan!,
             node,
             route: this.#route,
             attemptIndex,
             attemptKind,
-            environment,
+            environment: executionEnvironment,
             contextManifest: this.#contextManifest,
             resolvedOutputs: this.orderedResolvedOutputs(),
-            lifecycle,
+            lifecycle: resultLifecycle,
             store: this.#store,
             resume: undefined,
             signal,
@@ -1811,23 +1760,24 @@ class RuntimeExecution {
           });
           this.assertTurnOutcome(turn);
           try {
-            await lifecycle.finalize(signal);
+            await resultLifecycle.finalize(signal);
           } catch (error) {
             if (!this.canResumeFinalize(error, turn, signal)) {
               await this.throwFinalizeFailure(node.id, attemptIndex, error);
             }
             await this.#store.recordResume(node.id);
-            await lifecycle.openTrustedTurn("resume");
+            await resultLifecycle.openTrustedTurn("resume");
+            signal.throwIfAborted();
             turn = await executor.execute({
               plan: this.#currentPlan!,
               node,
               route: this.#route,
               attemptIndex,
               attemptKind,
-              environment,
+              environment: executionEnvironment,
               contextManifest: this.#contextManifest,
               resolvedOutputs: this.orderedResolvedOutputs(),
-              lifecycle,
+              lifecycle: resultLifecycle,
               store: this.#store,
               resume: turn.session,
               signal,
@@ -1836,7 +1786,7 @@ class RuntimeExecution {
             signal.throwIfAborted();
             this.assertTurnOutcome(turn);
             try {
-              await lifecycle.finalize(signal);
+              await resultLifecycle.finalize(signal);
             } catch (resumeError) {
               await this.throwFinalizeFailure(
                 node.id,
@@ -1849,6 +1799,7 @@ class RuntimeExecution {
         },
       });
     } finally {
+      await resourceSetup?.catch(() => undefined);
       if (lifecycle !== undefined) await lifecycle.close().catch(() => {});
       if (environment !== undefined) {
         try {
@@ -1866,10 +1817,10 @@ class RuntimeExecution {
         }
       }
     }
-    const outcome = await this.completeTimedAttempt(
+    const outcome = await this.completeAttempt(
       node.id,
       attemptIndex,
-      timed,
+      completed,
     );
     return cleanupError === undefined
       ? outcome
@@ -1897,14 +1848,7 @@ class RuntimeExecution {
   private assertTurnOutcome(turn: NodeResultMcpTurnOutcome): void {
     if (turn.status === "cancelled") throw new AttemptCancelled();
     if (turn.status === "timed_out") {
-      throw new NodeExecutionFailure(
-        runtimeError(
-          "NODE_TIMEOUT",
-          "execution",
-          "The agent turn timed out.",
-          true,
-        ),
-      );
+      throw new NodeExecutionFailure(timeoutRecord());
     }
     if (turn.status !== "success") {
       throw new NodeExecutionFailure(
@@ -1942,7 +1886,6 @@ class RuntimeExecution {
       environment.nodeId !== node.id ||
       environment.attempt !== attemptIndex ||
       environment.backend !== this.#route.backend ||
-      environment.timeoutMs !== node.timeoutSeconds * 1_000 ||
       typeof environment.cleanup !== "function"
     ) {
       environmentFailure("The attempt environment identity is invalid.");
@@ -2158,10 +2101,8 @@ class RuntimeExecution {
       execute: async (input: WorkflowReduceExecutionRequest) =>
         this.defaultReduce(input),
     };
-    const timed = await runTimed({
+    const completed = await runAbortable({
       parent: this.#signal,
-      deadline,
-      clock: this.#clock,
       ...(this.#options.runtimeHooks?.afterCancellationListenerAttached ===
       undefined
         ? {}
@@ -2171,6 +2112,7 @@ class RuntimeExecution {
           }),
       operation: async (signal) => {
         const inputs = await this.resolveReduceInputs(node);
+        signal.throwIfAborted();
         const values = await executor.execute({
           plan: this.#currentPlan!,
           node,
@@ -2190,7 +2132,7 @@ class RuntimeExecution {
         });
       },
     });
-    return await this.completeTimedAttempt(node.id, attemptIndex, timed);
+    return await this.completeAttempt(node.id, attemptIndex, completed);
   }
 
   private async runPublishAttempt(
@@ -2209,10 +2151,8 @@ class RuntimeExecution {
         ),
       );
     }
-    const timed = await runTimed({
+    const completed = await runAbortable({
       parent: this.#signal,
-      deadline,
-      clock: this.#clock,
       ...(this.#options.runtimeHooks?.afterCancellationListenerAttached ===
       undefined
         ? {}
@@ -2231,6 +2171,7 @@ class RuntimeExecution {
           );
         }
         const input = await this.verifyPublishInput(node.publish.input);
+        signal.throwIfAborted();
         const values = await executor.execute({
           plan: this.#currentPlan!,
           node,
@@ -2250,7 +2191,7 @@ class RuntimeExecution {
         });
       },
     });
-    return await this.completeTimedAttempt(node.id, attemptIndex, timed);
+    return await this.completeAttempt(node.id, attemptIndex, completed);
   }
 
   private async verifyPublishInput(
@@ -2466,20 +2407,17 @@ class RuntimeExecution {
       }),
     ]);
   }
-  private async completeTimedAttempt(
+  private async completeAttempt(
     nodeId: string,
     attemptIndex: number,
-    timed: TimedResult<unknown>,
+    completed: boolean,
   ): Promise<NodeAttemptOutcome> {
     const meta = await this.readMetaOrThrow(nodeId);
     if (meta.status === "succeeded" && meta.currentAttempt === attemptIndex) {
       return Object.freeze({ status: "succeeded", error: null });
     }
-    if (timed.status === "cancelled") {
-      return await this.cancelNode(nodeId, cancelledError());
-    }
-    if (timed.status === "timeout") {
-      return await this.failNode(nodeId, timed.error);
+    if (!completed) {
+      return await this.cancelNode(nodeId, this.cancellationRecord());
     }
     const error = runtimeError(
       "ATTEMPT_FINALIZE_INVARIANT",
@@ -2636,7 +2574,7 @@ class RuntimeExecution {
   }
 }
 
-/** Internal, unwired serial workflow runtime for the v2 declarative plan. */
+/** Execute a compiled v2 declarative workflow. */
 export async function runDeclarativeWorkflow(
   plan: WorkflowPlan,
   options: WorkflowRuntimeOptions,
