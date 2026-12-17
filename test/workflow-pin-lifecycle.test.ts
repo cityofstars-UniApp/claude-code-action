@@ -7,7 +7,7 @@ import { YAML } from "bun";
 const root = join(import.meta.dir, "..");
 const configuredBaseRef = process.env.PIN_LIFECYCLE_BASE_REF?.trim();
 const githubBaseRef = process.env.GITHUB_BASE_REF?.trim();
-const finalRuntimePin: string = "4326c24d1e83c4dc724e5afff9c28409a48907e0";
+const finalRuntimePin: string = "1b96ed9deab66055c8692fc1d22e04fe83bd39a7";
 const finalCallerPin: string = "e6fefdc5e25c6e61cfe498387931612515946676";
 const runtimePinWithoutJudgeWrapper =
   "2446890604425b151fe1c112f77602dd54af2735";
