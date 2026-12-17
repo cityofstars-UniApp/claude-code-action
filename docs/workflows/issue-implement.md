@@ -42,3 +42,5 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 <!-- END GENERATED: workflow-jobs -->
 
 The read-only authorization job freezes the approved plan, trigger, and base commit. The write job checks them again, runs the selected backend in a writable isolated Git checkout, and publishes the sealed commits. The Host creates a task branch and updates one tracking comment. A clean checkout at the frozen base produces `publication_status=no-change`.
+
+The implementation node may run one configured correction turn in its existing session and worktree. The Host seals and checks the checkout before finalizing the structured result, and checks it again after a correction. Pending changes must be committed or removed by the agent before publication.

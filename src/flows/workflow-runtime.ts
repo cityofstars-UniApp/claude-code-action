@@ -10,6 +10,7 @@ import {
 import type { ResultDraftLimits } from "../mcp/result-draft";
 import type { LineRange, LineRangeIndex } from "../shared/line-ranges";
 import type { AgentBackend } from "./schema";
+import type { AgentResumeErrorCode } from "./workflow-schema";
 import {
   NODE_TERMINAL_STATUSES,
   type NodeActivation,
@@ -20,6 +21,9 @@ import {
 } from "./node-meta";
 import {
   NodeResultMcpLifecycle,
+  resultResumeCode,
+  resumeEligibility,
+  type NodeResultMcpDiagnosticEvent,
   type NodeResultMcpTransportFactory,
   type NodeResultMcpTurnOutcome,
   type NodeResultMcpValidationBinding,
@@ -151,6 +155,11 @@ export interface WorkflowAgentExecutionRequest {
   >;
   readonly store: NodeResultStore;
   readonly resume: ResumeHandle | undefined;
+  readonly correction?: {
+    readonly code: AgentResumeErrorCode;
+    readonly prompt: { readonly id: string; readonly path: string };
+    readonly details?: string;
+  };
   readonly signal: AbortSignal;
   readonly deadline: WorkflowRuntimeDeadline;
 }
@@ -160,6 +169,7 @@ export interface WorkflowAgentExecutor {
   execute(
     input: WorkflowAgentExecutionRequest,
   ): Promise<NodeResultMcpTurnOutcome>;
+  validateTurn?(input: WorkflowAgentExecutionRequest): Promise<void>;
 }
 
 export interface WorkflowReduceExecutionRequest {
@@ -394,7 +404,8 @@ function normalizeError(
   }
   if (error instanceof ResultServiceError) {
     return runtimeError(
-      `RESULT_${error.code.replaceAll("-", "_").toUpperCase()}`,
+      resultResumeCode(error) ??
+        `RESULT_${error.code.replaceAll("-", "_").toUpperCase()}`,
       phase,
       "Result validation or finalization failed.",
     );
@@ -656,14 +667,17 @@ export class WorkflowRuntimeError extends Error {
   readonly code: string;
   readonly phase: NodeErrorRecord["phase"];
   readonly retryable: boolean;
+  readonly dirtyPaths?: readonly string[];
 
   constructor(
     code: string,
     phase: NodeErrorRecord["phase"],
     message: string,
     retryable = false,
+    dirtyPaths?: readonly string[],
   ) {
     super(message);
+    if (dirtyPaths !== undefined) this.dirtyPaths = dirtyPaths;
     this.name = "WorkflowRuntimeError";
     this.code = code;
     this.phase = phase;
@@ -1616,6 +1630,13 @@ class RuntimeExecution {
       const error =
         outcome.error ??
         runtimeError("NODE_EXECUTION_FAILED", "execution", "The node failed.");
+      if (
+        error.code === "RESULT_MISSING" ||
+        error.code === "RESULT_INVALID" ||
+        error.code === "UNCOMMITTED_CHANGES"
+      ) {
+        return outcome;
+      }
       let retry = false;
       try {
         const decided = await runAbortable({
@@ -1743,7 +1764,7 @@ class RuntimeExecution {
             environment: executionEnvironment,
             lifecycle: resultLifecycle,
           } = prepared;
-          let turn = await executor.execute({
+          const request: WorkflowAgentExecutionRequest = {
             plan: this.#currentPlan!,
             node,
             route: this.#route,
@@ -1757,42 +1778,131 @@ class RuntimeExecution {
             resume: undefined,
             signal,
             deadline,
-          });
-          this.assertTurnOutcome(turn);
-          try {
-            await resultLifecycle.finalize(signal);
-          } catch (error) {
-            if (!this.canResumeFinalize(error, turn, signal)) {
-              await this.throwFinalizeFailure(node.id, attemptIndex, error);
-            }
-            await this.#store.recordResume(node.id);
-            await resultLifecycle.openTrustedTurn("resume");
+          };
+          const validateAndFinalize = async (
+            turnRequest: WorkflowAgentExecutionRequest,
+          ): Promise<void> => {
             signal.throwIfAborted();
-            turn = await executor.execute({
-              plan: this.#currentPlan!,
-              node,
-              route: this.#route,
-              attemptIndex,
-              attemptKind,
-              environment: executionEnvironment,
-              contextManifest: this.#contextManifest,
-              resolvedOutputs: this.orderedResolvedOutputs(),
-              lifecycle: resultLifecycle,
-              store: this.#store,
-              resume: turn.session,
-              signal,
-              deadline,
-            });
-            signal.throwIfAborted();
-            this.assertTurnOutcome(turn);
+            await executor.validateTurn?.(turnRequest);
             try {
               await resultLifecycle.finalize(signal);
-            } catch (resumeError) {
-              await this.throwFinalizeFailure(
+            } catch (error) {
+              if (resultResumeCode(error) !== undefined) throw error;
+              await this.throwFinalizeFailure(node.id, attemptIndex, error);
+            }
+          };
+          const turn = await executor.execute(request);
+          this.assertTurnOutcome(turn);
+          try {
+            await validateAndFinalize(request);
+          } catch (error) {
+            const dirty =
+              error instanceof WorkflowRuntimeError &&
+              error.code === "UNCOMMITTED_CHANGES";
+            const code: AgentResumeErrorCode | undefined = dirty
+              ? "UNCOMMITTED_CHANGES"
+              : resultResumeCode(error);
+            if (code === undefined) throw error;
+            const prompt = node.agent.resume?.prompts[code];
+            const decision = resumeEligibility({
+              remaining: node.agent.resume?.maxResumes ?? 0,
+              configured: prompt !== undefined,
+              session: turn.session,
+              backend: request.route.backend,
+              expired: this.#clock.now() >= deadline.workflowDeadlineAt,
+              signal,
+            });
+            const event: Omit<
+              NodeResultMcpDiagnosticEvent,
+              "type" | "at" | "phase" | "resumeCount"
+            > = {
+              errorCode: code,
+              originalErrorCode: dirty
+                ? code
+                : (error as ResultServiceError).code,
+              ...(prompt === undefined ? {} : { promptId: prompt.id }),
+              ...(dirty && error.dirtyPaths !== undefined
+                ? { dirtyPaths: error.dirtyPaths }
+                : {}),
+            };
+            if (
+              decision !== "eligible" ||
+              prompt === undefined ||
+              turn.session === undefined
+            ) {
+              resultLifecycle.recordResumeEvent({
+                ...event,
+                decision,
+                phase: "skipped",
+                resumeCount: 0,
+              });
+              if (dirty) throw error;
+              return await this.throwFinalizeFailure(
                 node.id,
                 attemptIndex,
-                resumeError,
+                error,
               );
+            }
+            const correction = {
+              code,
+              prompt,
+              ...(error instanceof ResultServiceError && error.issues.length > 0
+                ? {
+                    details:
+                      "The Host reported validation issues in the submitted item.",
+                  }
+                : {}),
+            };
+            const resumeRequest: WorkflowAgentExecutionRequest = {
+              ...request,
+              resume: turn.session,
+              correction,
+            };
+            await this.#store.recordResume(node.id);
+            resultLifecycle.recordResumeEvent({
+              ...event,
+              phase: "started",
+              resumeCount: 1,
+            });
+            try {
+              await resultLifecycle.openTrustedTurn("resume");
+              signal.throwIfAborted();
+              this.assertTurnOutcome(await executor.execute(resumeRequest));
+              await validateAndFinalize(resumeRequest);
+              resultLifecycle.recordResumeEvent({
+                ...event,
+                phase: "succeeded",
+                resumeCount: 1,
+              });
+            } catch (resumeError) {
+              const secondCode = resultResumeCode(resumeError);
+              const secondDirty =
+                resumeError instanceof WorkflowRuntimeError &&
+                resumeError.code === "UNCOMMITTED_CHANGES";
+              resultLifecycle.recordResumeEvent({
+                ...event,
+                phase: "failed",
+                resumeCount: 1,
+                ...(secondCode === undefined && !secondDirty
+                  ? {}
+                  : {
+                      decision: "budget-exhausted",
+                      errorCode: secondDirty ? resumeError.code : secondCode!,
+                      originalErrorCode: (
+                        resumeError as ResultServiceError | WorkflowRuntimeError
+                      ).code,
+                    }),
+                ...(secondDirty && resumeError.dirtyPaths !== undefined
+                  ? { dirtyPaths: resumeError.dirtyPaths }
+                  : {}),
+              });
+              if (secondCode !== undefined)
+                await this.throwFinalizeFailure(
+                  node.id,
+                  attemptIndex,
+                  resumeError,
+                );
+              throw resumeError;
             }
           }
           return undefined;
@@ -1860,20 +1970,6 @@ class RuntimeExecution {
         ),
       );
     }
-  }
-
-  private canResumeFinalize(
-    error: unknown,
-    turn: NodeResultMcpTurnOutcome,
-    signal: AbortSignal,
-  ): boolean {
-    return (
-      !signal.aborted &&
-      turn.session !== undefined &&
-      turn.session.backend === this.#route.backend &&
-      error instanceof ResultServiceError &&
-      (error.code === "missing-result" || error.code === "invalid-item")
-    );
   }
 
   private async validateEnvironment(

@@ -56,14 +56,9 @@ Agent submit/update
   -> terminal meta commit
 ```
 
-无效 submit 不进入 draft。finalize 失败时最多自动 resume 一次，只处理：
+无效 submit 不进入 draft。Agent node 通过 `agent.resume.prompts` 为 `RESULT_MISSING`、`RESULT_INVALID` 选择注册的修正提示词。带 shell 的可写 implementation node 也可为 `UNCOMMITTED_CHANGES` 配置提示词。所有错误共享 `maxResumes` 预算，默认最多一次。未配置的错误直接结束该 attempt。
 
-```text
-missing-result
-invalid-item
-```
-
-Resume 复用同一 attempt/session/draft/socket。
+Resume 复用同一 attempt、session、draft、socket、worktree 和 deadline。可写 implementation 每轮先完成 Host seal 和清洁检查，再 finalize。恢复 turn 重新验证授权和 base，重新 seal 后才能提交 canonical output。
 
 ## 3. Context projection
 

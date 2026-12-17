@@ -221,9 +221,13 @@ export async function prepareImplementationRun(input: {
       workspace = path;
       candidate = undefined;
     },
+    invalidateCandidate() {
+      candidate = undefined;
+    },
     async sealAfterAgent(signal: AbortSignal) {
       if (workspace === undefined)
         throw new Error("The Host worktree is unavailable");
+      candidate = undefined;
       try {
         candidate = await git.seal(
           workspace,
@@ -237,6 +241,7 @@ export async function prepareImplementationRun(input: {
           "finalize",
           error.message,
           false,
+          error.dirtyPaths,
         );
       }
     },

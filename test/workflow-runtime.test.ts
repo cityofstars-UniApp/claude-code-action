@@ -1462,7 +1462,26 @@ describe("declarative workflow runtime", () => {
   function oneAgentFixture(contractId = "single-agent@1") {
     const fixture = runtimeFixture();
     const contract = valueContract(contractId);
-    const node = agentNode({ id: "agent", contract: contractId });
+    const base = agentNode({ id: "agent", contract: contractId });
+    const node: WorkflowAgentNodePlan = {
+      ...base,
+      agent: {
+        ...base.agent,
+        resume: {
+          maxResumes: 1,
+          prompts: {
+            RESULT_MISSING: {
+              id: "resume-result-missing",
+              path: "config/prompts/resume/result-missing.md",
+            },
+            RESULT_INVALID: {
+              id: "resume-result-invalid",
+              path: "config/prompts/resume/result-invalid.md",
+            },
+          },
+        },
+      },
+    };
     return { fixture, contract, node, plan: planFixture([node]) };
   }
 
@@ -1526,6 +1545,10 @@ describe("declarative workflow runtime", () => {
                   status: "success",
                   session: { backend: "codex", id: "resume-session" },
                 };
+              expect(input.correction).toMatchObject({
+                code: "RESULT_MISSING",
+                prompt: { id: "resume-result-missing" },
+              });
               await submit(input.lifecycle, "resume-submit", {
                 kind: "value",
                 value: { resumed: true },
@@ -1545,6 +1568,57 @@ describe("declarative workflow runtime", () => {
       expect(result.nodes[0]?.attempts).toHaveLength(1);
       expect(result.nodes[0]?.attempts[0]?.resumeCount).toBe(1);
     });
+
+    test.each(["absent", "disabled", "exhausted"] as const)(
+      "stops when resume is %s",
+      async (configuration) => {
+        const { fixture, contract, node } = oneAgentFixture();
+        const { resume, ...agent } = node.agent;
+        const plan = planFixture([
+          {
+            ...node,
+            agent: {
+              ...agent,
+              ...(configuration === "absent"
+                ? {}
+                : {
+                    resume: {
+                      ...resume!,
+                      maxResumes: configuration === "disabled" ? 0 : 1,
+                    },
+                  }),
+            },
+          },
+        ]);
+        let turns = 0;
+        const transports = memoryTransports();
+        const result = await runDeclarativeWorkflow(
+          plan,
+          runtimeOptions({
+            fixture,
+            plan,
+            contracts: { [contract.id]: cloneContract(contract) },
+            transports,
+            agentExecutor: {
+              async execute({ store, node }) {
+                expect((await store.readMeta(node.id)).status).toBe("running");
+                turns++;
+                return {
+                  status: "success",
+                  session: { backend: "codex", id: "session" },
+                };
+              },
+            },
+          }),
+        );
+        const expectedResumes = configuration === "exhausted" ? 1 : 0;
+        expect(turns).toBe(1 + expectedResumes);
+        expect(result.nodes[0]?.attempts).toHaveLength(1);
+        expect(result.nodes[0]?.attempts[0]?.resumeCount).toBe(expectedResumes);
+        expect(result.nodes[0]?.error?.code).toBe("RESULT_MISSING");
+        expect(transports.transports[0]?.closed).toBe(true);
+      },
+    );
 
     test("resume preserves the original attempt and workflow deadlines", async () => {
       const { fixture, contract, plan } = oneAgentFixture("resume-deadline@1");

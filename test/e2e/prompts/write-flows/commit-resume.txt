@@ -1,0 +1,12 @@
+<local-fake-backend version="1">
+node: implement
+steps:
+- kind: shell
+  script: |
+    test "$(cat example.txt)" = changed
+    test -n "$(git status --porcelain)"
+    rm ghp_gggggggggggggggggggggggggggggggggggg
+    git add example.txt
+    git commit -m 'Implement fixture plan'
+    test -z "$(git status --porcelain)"
+</local-fake-backend>
