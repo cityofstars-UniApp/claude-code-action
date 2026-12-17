@@ -153,10 +153,18 @@ export function agentCliArguments(
     readOnly: boolean;
     codexConfigOverrides?: readonly string[];
     workspaceTools?: AgentWorkspaceToolsCliOptions;
+    /** Managed declarative flow launched inside the Host's Bubblewrap sandbox. */
     flow?: AgentFlowCliOptions;
   },
 ): string[] {
   if (backend === "codex") {
+    // Bubblewrap owns the writable flow boundary. Codex's workspace-write
+    // mode would make the mounted worktree's .git read-only.
+    const sandboxMode = readOnly
+      ? "read-only"
+      : flow
+        ? "danger-full-access"
+        : "workspace-write";
     const execution = flow?.resumeSessionId
       ? ["exec", "resume", flow.resumeSessionId]
       : ["exec"];
@@ -186,11 +194,8 @@ export function agentCliArguments(
       "--ignore-rules",
       "--skip-git-repo-check",
       ...(flow?.resumeSessionId
-        ? [
-            "-c",
-            `sandbox_mode=${readOnly ? '"read-only"' : '"workspace-write"'}`,
-          ]
-        : ["--sandbox", readOnly ? "read-only" : "workspace-write"]),
+        ? ["-c", `sandbox_mode="${sandboxMode}"`]
+        : ["--sandbox", sandboxMode]),
       ...(model ? ["--model", model] : []),
       ...codexConfigOverrides,
       ...(restrictedFlow ? codexFlowOverrides(restrictedFlow) : []),
