@@ -305,6 +305,18 @@ test("bounds implementation native metadata without losing command collection", 
     prompt: "raw-prompt-fixture",
     response: { body: "raw-http-fixture" },
   });
+  session.observeNativeRecord({
+    type: "item.completed",
+    item: {
+      type: "command_execution",
+      id: "command-1",
+      exit_code: 128,
+      status: "failed",
+      command: "git commit",
+      aggregated_output: "raw-output-fixture",
+      response_body: "raw-body-fixture",
+    },
+  });
   for (let index = 0; index < 6; index++) {
     session.observeNativeRecord({
       type: "system",
@@ -320,6 +332,13 @@ test("bounds implementation native metadata without losing command collection", 
     .split("\n")
     .map((line) => JSON.parse(line));
   expect(records[0]).toEqual({ type: "result", session_id: "[REDACTED]" });
+  expect(records[1]).toEqual({
+    type: "item.completed",
+    item_type: "command_execution",
+    item_id: "command-1",
+    exit_code: 128,
+    status: "failed",
+  });
   expect(records.at(-1)).toEqual({ diagnostic: "native capture truncated" });
   expect(
     readFileSync(join(result.diagnosticDir, "commands.jsonl"), "utf8"),
