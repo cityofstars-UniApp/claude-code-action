@@ -459,14 +459,18 @@ test("managed worker fixture", async () => {
       expect(turn.args.slice(2, 5)).toEqual(["--add-dir", "/agent/workspace/.git", "exec"]);
       expect(turn.args).toContain("features.shell_tool=true");
       expect(turn.args).toContain("features.unified_exec=true");
-      expect(turn.args).toContain("sandbox_workspace_write.network_access=false");
+      expect(turn.args.some((value, index) =>
+        value === "-c" && turn.args[index + 1] === "sandbox_workspace_write.network_access=false"
+      )).toBe(true);
       expect(turn.args).not.toContain("danger-full-access");
       expect(turn.env).toEqual({ CODEX_GATEWAY_TOKEN: expect.stringMatching(/^[a-f0-9]{64}$/) });
     }
     const [initial, resume] = turns.map(({ args }) => args);
     expect(initial[initial.indexOf("--sandbox") + 1]).toBe("workspace-write");
     expect(resume.slice(4, 7)).toEqual(["exec", "resume", "thread-1"]);
-    expect(resume).toContain('sandbox_mode="workspace-write"');
+    expect(resume.some((value, index) =>
+      value === "-c" && resume[index + 1] === 'sandbox_mode="workspace-write"'
+    )).toBe(true);
     expect(resume).not.toContain("--sandbox");
     return;
   }
