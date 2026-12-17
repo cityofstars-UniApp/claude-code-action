@@ -54,6 +54,17 @@ test("ordinary Issue comments keep the claude job least-privilege", () => {
     "pull-requests": "write",
   });
 });
+
+test("the comment workflow reserves implementation verbs only on Issues", () => {
+  const workflow = readFileSync(
+    join(root, ".github/workflows/claude.yml"),
+    "utf8",
+  );
+  expect(workflow).toContain(
+    'if [[ -z "$PR_NUMBER" && "$ISSUE_COMMENT_BODY" =~',
+  );
+  expect(workflow).toContain("(implement-pr|implement)([[:space:]]|$)");
+});
 test("Issue implementation workflows isolate the secret-free authorization and draft PR permissions", () => {
   const readImplementationWorkflow = (name: string) =>
     YAML.parse(

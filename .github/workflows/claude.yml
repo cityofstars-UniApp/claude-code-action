@@ -29,7 +29,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number || (github.event.issue.pull_request && github.event.issue.number) }}
           ISSUE_COMMENT_BODY: ${{ github.event.comment.body }}
         run: |
-          if [[ "$ISSUE_COMMENT_BODY" =~ ^[[:space:]]*@agent[[:space:]]+(implement-pr|implement)([[:space:]]|$) ]]; then
+          if [[ -z "$PR_NUMBER" && "$ISSUE_COMMENT_BODY" =~ ^[[:space:]]*@agent[[:space:]]+(implement-pr|implement)([[:space:]]|$) ]]; then
             echo "run-claude=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi

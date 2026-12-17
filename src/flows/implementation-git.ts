@@ -32,7 +32,8 @@ export class ImplementationGitError extends Error {
       | "INVALID_COMMIT_HISTORY"
       | "UNCOMMITTED_CHANGES"
       | "PUBLICATION_POLICY_VIOLATION"
-      | "TASK_CONFLICT",
+      | "TASK_CONFLICT"
+      | "BRANCH_PUSH_FAILED",
     message: string,
   ) {
     super(message);
@@ -240,6 +241,7 @@ async function validateCommitChain(input: {
   readonly head: string;
   readonly env: NodeJS.ProcessEnv;
   readonly signal: AbortSignal;
+  readonly credentials: readonly string[];
 }) {
   const { cwd, base, head, env, signal } = input;
   const git = (args: readonly string[], limit?: number) =>
@@ -275,7 +277,8 @@ async function validateCommitChain(input: {
       !message ||
       Buffer.byteLength(message) > 16_384 ||
       /[\x00-\x08\x0b-\x1f\x7f\ufffd]/u.test(message) ||
-      redactSecrets(rawMessage) !== rawMessage
+      redactSecrets(rawMessage) !== rawMessage ||
+      input.credentials.some((key) => key && rawMessage.includes(key))
     )
       policyViolation(
         "A commit message or header violates publication policy.",
@@ -296,6 +299,8 @@ async function validateCommitChain(input: {
     for (let index = 0; index + 1 < changes.length; index += 2) {
       const path = changes[index + 1]!;
       checkPath(path);
+      if (input.credentials.some((key) => key && path.includes(key)))
+        policyViolation("A changed path contains a runtime credential.");
       changedPaths.add(path);
       if (changedPaths.size > MAX_FILES)
         policyViolation("The changed file count exceeds 200.");
@@ -322,7 +327,10 @@ async function validateCommitChain(input: {
       }
       if (newMode !== "000000") {
         const content = await git(["cat-file", "blob", newObject!]);
-        if (redactSecrets(content) !== content)
+        if (
+          redactSecrets(content) !== content ||
+          input.credentials.some((key) => key && content.includes(key))
+        )
           policyViolation("A changed file contains a secret pattern.");
       }
       if (
@@ -473,6 +481,7 @@ export async function prepareImplementationGit(input: {
   readonly baseSha: string;
   readonly taskBranch: string;
   readonly signal: AbortSignal;
+  readonly credentials?: readonly string[];
 }) {
   if (!SHA.test(input.baseSha))
     throw new ImplementationGitError(
@@ -589,6 +598,7 @@ export async function prepareImplementationGit(input: {
           env,
         );
         const evidence = await validateCommitChain({
+          credentials: input.credentials ?? [],
           cwd: objectStore,
           base: input.baseSha,
           head: headSha,
@@ -651,11 +661,42 @@ export async function prepareImplementationGit(input: {
             GIT_ALTERNATE_OBJECT_DIRECTORIES: join(objectStore, "objects"),
           },
         );
-      } catch {
+      } catch (error) {
         signal.throwIfAborted();
+        const output =
+          typeof error === "object" && error !== null && "stdout" in error
+            ? String(error.stdout)
+            : "";
+        const rejectedRef = output.split(/\r?\n/).some((line) => {
+          const [flag, ref, reason] = line.split("\t");
+          return (
+            flag === "!" &&
+            ref?.endsWith(`:${taskRef}`) &&
+            /^\[rejected\] \((?:stale info|already exists|non-fast-forward|fetch first)\)$/.test(
+              reason ?? "",
+            )
+          );
+        });
+        const stderr =
+          typeof error === "object" && error !== null && "stderr" in error
+            ? String(error.stderr)
+            : "";
+        const reason = /authenticat|permission denied|\b(?:401|403)\b/i.test(
+          stderr,
+        )
+          ? "Git authentication or authorization failed."
+          : /could not resolve|failed to connect|timed out|connection reset/i.test(
+                stderr,
+              )
+            ? "The Git remote could not be reached."
+            : output.includes("[remote rejected]")
+              ? "The Git server rejected publication."
+              : "Git could not publish the task branch.";
         throw new ImplementationGitError(
-          "TASK_CONFLICT",
-          "The task branch could not be created without replacing a remote ref.",
+          rejectedRef ? "TASK_CONFLICT" : "BRANCH_PUSH_FAILED",
+          rejectedRef
+            ? "The remote task ref no longer satisfies the creation lease."
+            : reason,
         );
       }
     },

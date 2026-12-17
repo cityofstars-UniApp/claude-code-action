@@ -53,6 +53,8 @@ jobs:
           bun run e2e:local --flow implement --case base-advanced
           bun run e2e:local --flow implement --case unsafe
           bun run e2e:local --flow implement --case stale-plan
+          bun run e2e:local --flow implement --case stale-plan-before-agent
+          bun run e2e:local --flow implement --case missing-base-before-agent
           bun run e2e:local --flow implement-pr --case duplicate
           bun run e2e:local --flow implement --case policy-disabled
           bun run e2e:local --flow implement --case unauthorized

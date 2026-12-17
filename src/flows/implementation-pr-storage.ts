@@ -71,11 +71,19 @@ export function createActionsPrDescriptionStorage(input: {
   readonly runId: string;
   readonly runnerTemp: string;
   readonly sessionPath?: string;
+  readonly openClient?: () => Promise<
+    Pick<
+      import("@actions/artifact").DefaultArtifactClient,
+      "uploadArtifact" | "downloadArtifact"
+    >
+  >;
 }): PrDescriptionStorage {
-  const openClient = async () => {
-    const { DefaultArtifactClient } = await import("@actions/artifact");
-    return new DefaultArtifactClient();
-  };
+  const openClient =
+    input.openClient ??
+    (async () => {
+      const { DefaultArtifactClient } = await import("@actions/artifact");
+      return new DefaultArtifactClient();
+    });
   const runId = Number(input.runId);
   return {
     async save(description) {
@@ -83,7 +91,7 @@ export function createActionsPrDescriptionStorage(input: {
         throw new Error("Invalid workflow run ID");
       const dir = await mkdtemp(join(input.root, "pr-artifact-"));
       try {
-        const content = JSON.stringify(description);
+        const content = JSON.stringify({ runId, ...description });
         if (Buffer.byteLength(content) > MAX_PAYLOAD_BYTES)
           throw new Error("PR description payload exceeds its limit");
         const path = join(dir, PAYLOAD_FILE);
@@ -126,8 +134,11 @@ export function createActionsPrDescriptionStorage(input: {
             "Stored PR description did not match the tracked digest",
           );
         }
-        const result = JSON.parse(content) as Partial<PrDescription>;
+        const result = JSON.parse(content) as Partial<PrDescription> & {
+          runId?: number;
+        };
         if (
+          result.runId !== reference.runId ||
           typeof result.prTitle !== "string" ||
           typeof result.prBody !== "string"
         )
