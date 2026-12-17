@@ -12,6 +12,7 @@ import {
   type WorkflowPlan,
 } from "./workflow-plan";
 import {
+  implementationNativeMetadata,
   redactDiagnosticText,
   type DiagnosticMode,
 } from "../diagnostics/session";
@@ -102,6 +103,10 @@ export interface WorkflowAttemptDiagnosticSource {
   readonly delegation?: DelegationEvidence | unknown;
   readonly resultMcp?: readonly unknown[] | string;
   readonly native?: readonly unknown[] | string;
+  readonly resume?: Pick<
+    WorkflowAttemptDiagnosticSource,
+    "commands" | "native"
+  >;
   readonly publication?: unknown;
 }
 
@@ -459,6 +464,7 @@ function parseJsonLines(
     readonly secrets: readonly string[];
     readonly limitBytes: number;
     readonly commandTailBytes?: number;
+    readonly nativeMetadataOnly?: boolean;
   },
 ): {
   readonly text: string;
@@ -495,7 +501,9 @@ function parseJsonLines(
       : [];
   for (const record of records) {
     const normalized = normalizeCommandRecord(
-      record,
+      options.nativeMetadataOnly
+        ? implementationNativeMetadata(record)
+        : record,
       options.commandTailBytes,
       options.secrets,
     );
@@ -736,11 +744,13 @@ class ArtifactWriter {
     options: {
       readonly limitBytes?: number;
       readonly commandTailBytes?: number;
+      readonly nativeMetadataOnly?: boolean;
     } = {},
   ): Promise<{ readonly written: boolean; readonly malformedLines: number }> {
     if (input === undefined) return { written: false, malformedLines: 0 };
     const parsed = parseJsonLines(input, {
       secrets: this.#secrets,
+      nativeMetadataOnly: options.nativeMetadataOnly,
       limitBytes:
         options.limitBytes ??
         Math.min(this.#limits.maxNativeBytes, this.#limits.maxFileBytes),
@@ -1193,14 +1203,23 @@ async function writeAttemptArtifacts(input: {
       input.limits.maxFileBytes,
     );
   }
-  if (source?.commands !== undefined) {
-    await input.writer.writeJsonLines(
-      `${path}/commands.jsonl`,
-      source.commands,
-      {
-        commandTailBytes: input.limits.commandTailBytes,
-      },
-    );
+  const implementation =
+    input.run.workflowId === "implement" ||
+    input.run.workflowId === "implement-pr";
+  const turns = [
+    [path, source],
+    [`${path}/resume`, source?.resume],
+  ] as const;
+  for (const [turnPath, turn] of turns) {
+    if (turn?.commands !== undefined) {
+      await input.writer.writeJsonLines(
+        `${turnPath}/commands.jsonl`,
+        turn.commands,
+        {
+          commandTailBytes: input.limits.commandTailBytes,
+        },
+      );
+    }
   }
   if (source?.events !== undefined) {
     await input.writer.writeJsonLines(`${path}/events.jsonl`, source.events);
@@ -1226,10 +1245,17 @@ async function writeAttemptArtifacts(input: {
       source.publication,
     );
   }
-  if (input.mode === "full" && source?.native !== undefined) {
-    await input.writer.writeJsonLines(`${path}/native.jsonl`, source.native, {
-      limitBytes: input.limits.maxNativeBytes,
-    });
+  for (const [turnPath, turn] of turns) {
+    if (input.mode === "full" && turn?.native !== undefined) {
+      await input.writer.writeJsonLines(
+        `${turnPath}/native.jsonl`,
+        turn.native,
+        {
+          limitBytes: input.limits.maxNativeBytes,
+          nativeMetadataOnly: implementation,
+        },
+      );
+    }
   }
   const attemptSummary = [
     "# Attempt diagnostics",

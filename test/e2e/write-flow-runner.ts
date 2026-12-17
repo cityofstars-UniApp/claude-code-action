@@ -1,4 +1,5 @@
 import {
+  appendFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -33,6 +34,7 @@ const ERRORS: Readonly<Record<string, string>> = Object.freeze({
   "stale-plan": "PLAN_STALE",
   "stale-plan-before-agent": "PLAN_STALE",
   "missing-base-before-agent": "BASE_NOT_FOUND",
+  "resume-dirty": "UNCOMMITTED_CHANGES",
   "resume-stale-plan": "PLAN_STALE",
   "resume-missing-base": "BASE_NOT_FOUND",
   "policy-disabled": "WRITE_POLICY_DISABLED",
@@ -114,6 +116,7 @@ function expectations(
       ];
     case "unsafe":
     case "stale-plan":
+    case "resume-dirty":
     case "resume-stale-plan":
     case "resume-missing-base":
     case "stale-plan-before-agent":
@@ -142,7 +145,11 @@ export async function runWriteFlowScenario(input: {
   const name = input.case;
   const resumeMutation =
     name === "resume-stale-plan" || name === "resume-missing-base";
-  const resumesUncommitted = name === "resume-uncommitted" || resumeMutation;
+  const remainsDirty = name === "resume-dirty";
+  const resumesUncommitted =
+    name === "resume-uncommitted" || resumeMutation || remainsDirty;
+  const mode = input.flow === "implement" ? "summary" : "full";
+  const checkEvidence = name === "success" || resumesUncommitted;
   const expected = expectations(input.flow, name);
   const root = await mkdtemp(join(await realpath(tmpdir()), "write-e2e-"));
   const reports = join(
@@ -247,7 +254,7 @@ export async function runWriteFlowScenario(input: {
               inputs: {
                 ...attempt.inputs,
                 RUNNER_TEMP: attempt.root,
-                INPUT_DIAGNOSTIC_MODE: "full",
+                INPUT_DIAGNOSTIC_MODE: mode,
                 ...(name === "timeout" ? { INPUT_TIMEOUT_SECONDS: "3" } : {}),
               },
               registerCancellation: ({ controller }) => {
@@ -355,6 +362,17 @@ export async function runWriteFlowScenario(input: {
                           "utf8",
                         );
                       }
+                      if (remainsDirty && modelTurns === 2) {
+                        fakePrompt = fakePrompt
+                          .replace(
+                            "git commit -m 'Implement fixture plan'",
+                            "git commit --invalid-option 2>/dev/null || true",
+                          )
+                          .replace(
+                            'test -z "$(git status --porcelain)"',
+                            'test -n "$(git status --porcelain)"',
+                          );
+                      }
                       if (agent.flow?.resume !== undefined) {
                         if (name === "resume-stale-plan") {
                           await attempt.github.octokit.issues.updateComment({
@@ -379,6 +397,50 @@ export async function runWriteFlowScenario(input: {
                         if (cancellationTimer !== undefined)
                           clearTimeout(cancellationTimer);
                       });
+                      if (checkEvidence && outcome.diagnostics) {
+                        // The Fake CLI emits normalized tool events. Supply the Host
+                        // with representative captured CLI diagnostics at that boundary.
+                        const resume = agent.flow?.resume !== undefined;
+                        const command = resume
+                          ? "git add example.txt && git commit"
+                          : "git status --short";
+                        await appendFile(
+                          join(outcome.diagnostics.directory, "commands.jsonl"),
+                          JSON.stringify({
+                            command,
+                            cwd: "/agent/worktree",
+                            exitCode: resume && remainsDirty ? 129 : 0,
+                            status:
+                              resume && remainsDirty ? "failure" : "success",
+                            stdoutTail:
+                              "x".repeat(70 * 1024) +
+                              SECRET_SENTINEL +
+                              " local-fake-token command-tail",
+                            stderrTail:
+                              resume && remainsDirty
+                                ? "error: unknown option"
+                                : "",
+                          }) + "\n",
+                        );
+                        const native = outcome.diagnostics.nativeFile;
+                        if (native !== undefined) {
+                          await appendFile(
+                            native,
+                            JSON.stringify({
+                              type: "result",
+                              subtype: resume ? "correction" : "initial",
+                              session_id: SECRET_SENTINEL + " local-fake-token",
+                              prompt: "raw-prompt-fixture",
+                              result: "full-result-fixture",
+                              request_body: "raw-http-fixture",
+                            }) + "\n",
+                          );
+                        }
+                        if ((native !== undefined) !== (mode === "full"))
+                          turnFailures.push(
+                            "Managed runner used the wrong capture mode",
+                          );
+                      }
                       if (resumesUncommitted && modelTurns === 1) {
                         firstTurn = {
                           ...(agent.cwd === undefined
@@ -475,7 +537,8 @@ export async function runWriteFlowScenario(input: {
         ({ nodeId }) => nodeId === "implement",
       );
       if (
-        implementation?.status !== (resumeMutation ? "failed" : "succeeded") ||
+        implementation?.status !==
+          (resumeMutation || remainsDirty ? "failed" : "succeeded") ||
         implementation.attempts.length !== 1 ||
         implementation.attempts[0]?.resumeCount !== 1
       )
@@ -528,6 +591,82 @@ export async function runWriteFlowScenario(input: {
         failures.push(
           "Resume diagnostics did not report bounded, redacted dirty-path evidence",
         );
+    }
+    if (checkEvidence) {
+      const artifact = workflowResult?.diagnostics.artifact?.diagnosticDir;
+      if (artifact === undefined) {
+        failures.push("Implementation diagnostics artifact is missing");
+      } else {
+        const directory = join(
+          artifact,
+          "nodes",
+          "implement",
+          "diagnostics",
+          "attempt-1",
+        );
+        for (const turn of resumesUncommitted
+          ? ["initial", "resume"]
+          : ["initial"]) {
+          const path =
+            turn === "initial" ? directory : join(directory, "resume");
+          const names = await readdir(path).catch((): string[] => []);
+          const commands = await readFile(
+            join(path, "commands.jsonl"),
+            "utf8",
+          ).catch(() => "");
+          const record =
+            commands.trim() === "" ? undefined : JSON.parse(commands.trim());
+          const failed = turn === "resume" && remainsDirty;
+          if (
+            record?.command !==
+              (turn === "resume"
+                ? "git add example.txt && git commit"
+                : "git status --short") ||
+            record.cwd !== "/agent/worktree" ||
+            record.exitCode !== (failed ? 129 : 0) ||
+            record.status !== (failed ? "failure" : "success") ||
+            record.stderrTail !== (failed ? "error: unknown option" : "") ||
+            !record.stdoutTail.endsWith(" command-tail") ||
+            Buffer.byteLength(record.stdoutTail) >
+              (mode === "full" ? 64 : 16) * 1024 ||
+            commands.includes(SECRET_SENTINEL) ||
+            commands.includes("local-fake-token")
+          )
+            failures.push(
+              `${turn} command evidence is missing, unbounded, or incorrect`,
+            );
+          if (names.includes("native.jsonl") !== (mode === "full"))
+            failures.push(
+              `${turn} native evidence does not match ${mode} mode`,
+            );
+          if (names.includes("native.jsonl")) {
+            const native = await readFile(join(path, "native.jsonl"), "utf8");
+            const record = JSON.parse(native.trim());
+            if (
+              record.type !== "result" ||
+              record.subtype !==
+                (turn === "resume" ? "correction" : "initial") ||
+              [
+                SECRET_SENTINEL,
+                "local-fake-token",
+                "raw-prompt-fixture",
+                "full-result-fixture",
+                "raw-http-fixture",
+              ].some((value) => native.includes(value))
+            )
+              failures.push(`${turn} native evidence contains unexpected data`);
+          }
+          if (
+            [
+              "host.log",
+              "events.jsonl",
+              "result.json",
+              "fake-events.jsonl",
+            ].some((file) => names.includes(file))
+          )
+            failures.push(`${turn} diagnostics retained unrelated run files`);
+        }
+      }
     }
     if (name === "cancelled" && workflowResult?.run.status !== "cancelled")
       failures.push("The workflow did not report cancellation");

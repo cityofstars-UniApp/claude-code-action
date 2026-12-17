@@ -432,6 +432,8 @@ GitHub Step Summary 使用同一内容的有界版本，不单独维护另一套
 - Model output 中需要展示的正文只通过 node output 或 summary 进入 artifact；
 - Host process stderr 文本默认不持久化，只保存 bytes、overflow 和 exit metadata。
 
+For `implement` and `implement-pr`, `diagnostics/attempt-N/commands.jsonl` holds the initial turn. Host correction uses `resume/commands.jsonl` under the same attempt. Each turn can also have a `native.jsonl` file in `full` mode containing redacted protocol metadata. Result MCP records stay at the attempt root.
+
 ## 11. Summary 与 Full
 
 | 内容                      | `summary`      | `full`                    |

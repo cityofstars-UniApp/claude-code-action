@@ -16,6 +16,10 @@ Current declarative runs keep five different kinds of state separate. A path app
 
 The artifact names, current seven-day workflow retention, and publication behavior are unchanged. In particular, archived diagnostics do not prove that full `context/stage-results` or `context/candidates` were uploaded.
 
+For `implement` and `implement-pr`, look in `nodes/implement/diagnostics/attempt-N/` for the initial turn's `commands.jsonl`. If Host correction runs, look in the same attempt's `resume/` directory for its `commands.jsonl`. Both files retain the normalized command, working directory when reported by the backend, exit code, status, and bounded stdout/stderr tails. They are available in either diagnostic mode, including when finalization fails.
+
+In `full` mode each executed turn also has a `native.jsonl` file when the runner provides one. Implementation native records retain protocol metadata such as event types, IDs, status, and exit codes. The workflow artifact omits native message and result bodies, raw HTTP data, and unrelated managed run files.
+
 ## Modes
 
 `diagnostic_mode` selects the capture depth. The default is `summary`; `full` adds backend-native records for protocol-level troubleshooting.

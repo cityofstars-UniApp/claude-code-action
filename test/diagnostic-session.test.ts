@@ -290,6 +290,42 @@ test("writes redacted native records in full mode", () => {
   expect(native).not.toContain("CALLBACK_SECRET");
 });
 
+test("bounds implementation native metadata without losing command collection", () => {
+  const session = createDiagnosticSession({
+    runnerTempRoot: tempRoot(),
+    backend: "codex",
+    mode: "full",
+    nativeMetadataOnly: true,
+  });
+  session.addSecret("exact-fixture-secret");
+  session.observeNativeRecord({
+    type: "result",
+    session_id: "exact-fixture-secret",
+    result: "raw-result-fixture",
+    prompt: "raw-prompt-fixture",
+    response: { body: "raw-http-fixture" },
+  });
+  for (let index = 0; index < 6; index++) {
+    session.observeNativeRecord({
+      type: "system",
+      id: "x".repeat(1024 * 1024 - 128),
+    });
+  }
+  session.observeNativeRecord(codexCommand("git status --short"));
+  const result = session.finish({ backend: "codex", status: "failure" });
+  const native = readFileSync(result.nativePath!, "utf8");
+  expect(Buffer.byteLength(native)).toBeLessThanOrEqual(5 * 1024 * 1024);
+  const records = native
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(records[0]).toEqual({ type: "result", session_id: "[REDACTED]" });
+  expect(records.at(-1)).toEqual({ diagnostic: "native capture truncated" });
+  expect(
+    readFileSync(join(result.diagnosticDir, "commands.jsonl"), "utf8"),
+  ).toContain("git status --short");
+});
+
 test("redacts persisted files and copies safe absolute events/result files", () => {
   const root = tempRoot();
   const eventsSource = join(root, "events-source.jsonl");

@@ -130,6 +130,7 @@ bun run e2e:local --flow implement-pr --case success
 bun run e2e:local --flow implement-pr --case no-change
 bun run e2e:local --flow implement-pr --case retry-pr
 bun run e2e:local --flow implement-pr --case resume-uncommitted --keep
+bun run e2e:local --flow implement-pr --case resume-dirty --keep
 bun run e2e:local --flow implement-pr --case resume-stale-plan --keep
 bun run e2e:local --flow implement-pr --case resume-missing-base --keep
 ```
