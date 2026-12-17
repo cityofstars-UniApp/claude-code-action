@@ -17,6 +17,7 @@ concurrency:
 
 permissions:
   contents: read
+  issues: write
   pull-requests: write
 
 jobs:
@@ -27,6 +28,7 @@ jobs:
       startsWith(github.head_ref, 'accept-reusable/')
     permissions:
       contents: read
+      issues: write
       pull-requests: write
     uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@e6fefdc5e25c6e61cfe498387931612515946676
     with:
