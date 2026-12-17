@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 
 import {
   compileWorkflow,
+  compileWorkflowYaml,
   WorkflowCompilationError,
   type WorkflowCompileOptions,
 } from "../src/flows/workflow-compiler";
@@ -55,6 +56,72 @@ function errorCode(value: unknown, options = codexOptions()): string {
 }
 
 describe("registry-aware workflow compiler", () => {
+  test("resolves registered resume prompts and defaults the shared budget", () => {
+    const config = loadYaml(
+      resolve(repositoryRoot, "config/flows/implement-pr.yml"),
+    );
+    const node = compileWorkflow(config, codexOptions()).nodes[0];
+    expect(node?.type).toBe("agent");
+    if (node?.type !== "agent") throw new Error("Expected an agent");
+    expect(node.agent.resume).toEqual({
+      maxResumes: 1,
+      prompts: {
+        RESULT_MISSING: {
+          id: "resume-result-missing",
+          path: "config/prompts/resume/result-missing.md",
+        },
+        RESULT_INVALID: {
+          id: "resume-implement-pr-result-invalid",
+          path: "config/prompts/resume/implement-pr-result-invalid.md",
+        },
+        UNCOMMITTED_CHANGES: {
+          id: "resume-uncommitted-changes",
+          path: "config/prompts/resume/uncommitted-changes.md",
+        },
+      },
+    });
+    expect(Object.isFrozen(node.agent.resume?.prompts.RESULT_INVALID)).toBe(
+      true,
+    );
+  });
+
+  test.each([
+    [{ prompts: {} }, "WF_SCHEMA_INVALID"],
+    [
+      { prompts: { BASE_REWRITTEN: "resume-result-missing" } },
+      "WF_SCHEMA_INVALID",
+    ],
+    [{ prompts: { RESULT_MISSING: "missing-prompt" } }, "WF_UNKNOWN_PROMPT"],
+    [{ prompts: { RESULT_MISSING: "comment-agent" } }, "WF_UNKNOWN_PROMPT"],
+    [
+      { prompts: { UNCOMMITTED_CHANGES: "resume-uncommitted-changes" } },
+      "WF_ENVIRONMENT_INVALID",
+    ],
+    [
+      { maxResumes: 2, prompts: { RESULT_MISSING: "resume-result-missing" } },
+      "WF_SCHEMA_INVALID",
+    ],
+  ] as const)("rejects an invalid resume block %#", (resume, code) => {
+    const config = loadYaml(commentPath) as {
+      nodes: { agent: { resume?: unknown } }[];
+    };
+    config.nodes[0]!.agent.resume = resume;
+    expect(errorCode(config)).toBe(code);
+  });
+
+  test("rejects duplicate YAML resume mappings", () => {
+    const yaml = readFileSync(commentPath, "utf8").replace(
+      "      prompt: comment-agent",
+      [
+        "      prompt: comment-agent",
+        "      resume:",
+        "        prompts:",
+        "          RESULT_MISSING: resume-result-missing",
+        "          RESULT_MISSING: resume-result-invalid",
+      ].join("\n"),
+    );
+    expect(() => compileWorkflowYaml(yaml, codexOptions())).toThrow();
+  });
   test("compiles comment into a frozen, serializable plan", () => {
     const plan = compileWorkflow(loadYaml(commentPath), codexOptions());
     expect(plan).toMatchObject({

@@ -21,6 +21,10 @@ nodes:
     agent:
       agentName: comment
       prompt: comment-agent
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-result-invalid
       modelRole: main
       context:
         scopes:

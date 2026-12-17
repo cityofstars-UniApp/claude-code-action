@@ -35,6 +35,8 @@ The tables and examples below are generated from the runtime Zod schemas, field 
 | `settings`      | object           | Yes      | —                                  | Frozen timeout and serial fail-fast execution settings. |
 | `nodes`         | array<node>      | Yes      | —                                  | Agent, reduce, and publish nodes in declaration order.  |
 
+An agent node can set `agent.resume.prompts` to a nonempty map from `RESULT_MISSING`, `RESULT_INVALID`, or `UNCOMMITTED_CHANGES` to registered prompt IDs under `config/prompts/resume/`. The last code requires a writable worktree with shell. `agent.resume.maxResumes` accepts `0` or `1` and defaults to `1` when the block is present. The whole attempt shares the budget.
+
 <!-- END GENERATED: flow-config-fields -->
 
 ## Repository settings
@@ -84,6 +86,10 @@ nodes:
     agent:
       agentName: comment
       prompt: comment-agent
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-result-invalid
       modelRole: main
       context:
         scopes:
@@ -133,6 +139,10 @@ nodes:
     agent:
       agentName: router
       prompt: router
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-result-invalid
       modelRole: main
       context:
         scopes:
@@ -155,6 +165,10 @@ nodes:
     agent:
       agentName: correctness
       prompt: review-correctness
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-result-invalid
       modelRole: main
       context:
         scopes:
@@ -174,6 +188,10 @@ nodes:
     agent:
       agentName: compatibility
       prompt: review-compatibility
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-result-invalid
       modelRole: main
       context:
         scopes: [head, diff]
@@ -191,6 +209,10 @@ nodes:
     agent:
       agentName: tests
       prompt: review-tests
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-result-invalid
       modelRole: main
       context:
         scopes: [head, diff]
@@ -208,6 +230,10 @@ nodes:
     agent:
       agentName: security
       prompt: review-security
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-result-invalid
       modelRole: main
       context:
         scopes: [head, diff]
@@ -225,6 +251,10 @@ nodes:
     agent:
       agentName: performance
       prompt: review-performance
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-result-invalid
       modelRole: main
       context:
         scopes: [head, diff]
@@ -242,6 +272,10 @@ nodes:
     agent:
       agentName: documentation
       prompt: review-documentation
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-result-invalid
       modelRole: main
       context:
         scopes: [head, diff]
@@ -259,6 +293,10 @@ nodes:
     agent:
       agentName: duplication
       prompt: review-duplication
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-result-invalid
       modelRole: main
       context:
         scopes: [head, diff]
@@ -291,6 +329,10 @@ nodes:
     agent:
       agentName: judge
       prompt: judge
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-result-invalid
       modelRole: main
       context:
         scopes: [head, diff]
@@ -349,6 +391,11 @@ nodes:
     agent:
       agentName: implement
       prompt: implement-issue
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-result-invalid
+          UNCOMMITTED_CHANGES: resume-uncommitted-changes
       modelRole: main
       context:
         scopes: [worktree]
@@ -392,6 +439,11 @@ nodes:
     agent:
       agentName: implement
       prompt: implement-issue
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-implement-pr-result-invalid
+          UNCOMMITTED_CHANGES: resume-uncommitted-changes
       modelRole: main
       context:
         scopes: [worktree]
@@ -426,20 +478,24 @@ Resource existence is checked before a backend can be prepared.
 
 <!-- BEGIN GENERATED: flow-resources -->
 
-| Kind     | ID                     | Source                                             | Description                       |
-| -------- | ---------------------- | -------------------------------------------------- | --------------------------------- |
-| `prompt` | `implement-issue`      | `config/prompts/implementation/implement.md`       | Issue implementation prompt.      |
-| `prompt` | `comment-agent`        | `config/prompts/comment/comment-agent.md`          | Declarative comment reply prompt. |
-| `prompt` | `router`               | `config/prompts/pr-review/router.md`               | Review Router prompt.             |
-| `prompt` | `review-correctness`   | `config/prompts/pr-review/review-correctness.md`   | Correctness specialist prompt.    |
-| `prompt` | `review-compatibility` | `config/prompts/pr-review/review-compatibility.md` | Compatibility specialist prompt.  |
-| `prompt` | `review-tests`         | `config/prompts/pr-review/review-tests.md`         | Tests specialist prompt.          |
-| `prompt` | `review-security`      | `config/prompts/pr-review/review-security.md`      | Security specialist prompt.       |
-| `prompt` | `review-performance`   | `config/prompts/pr-review/review-performance.md`   | Performance specialist prompt.    |
-| `prompt` | `review-documentation` | `config/prompts/pr-review/review-documentation.md` | Documentation specialist prompt.  |
-| `prompt` | `review-duplication`   | `config/prompts/pr-review/review-duplication.md`   | Duplication specialist prompt.    |
-| `prompt` | `judge`                | `config/prompts/pr-review/judge.md`                | Review Judge prompt.              |
-| `skill`  | `pr-review-checklist`  | `config/skills/pr-review-checklist/SKILL.md`       | Repository review checklist.      |
+| Kind     | ID                                   | Source                                                 | Description                                                       |
+| -------- | ------------------------------------ | ------------------------------------------------------ | ----------------------------------------------------------------- |
+| `prompt` | `resume-result-missing`              | `config/prompts/resume/result-missing.md`              | Recover a missing Result MCP item.                                |
+| `prompt` | `resume-result-invalid`              | `config/prompts/resume/result-invalid.md`              | Correct an invalid Result MCP item.                               |
+| `prompt` | `resume-implement-pr-result-invalid` | `config/prompts/resume/implement-pr-result-invalid.md` | Correct an invalid implementation result or draft PR description. |
+| `prompt` | `resume-uncommitted-changes`         | `config/prompts/resume/uncommitted-changes.md`         | Finish and commit intended changes in the existing worktree.      |
+| `prompt` | `implement-issue`                    | `config/prompts/implementation/implement.md`           | Issue implementation prompt.                                      |
+| `prompt` | `comment-agent`                      | `config/prompts/comment/comment-agent.md`              | Declarative comment reply prompt.                                 |
+| `prompt` | `router`                             | `config/prompts/pr-review/router.md`                   | Review Router prompt.                                             |
+| `prompt` | `review-correctness`                 | `config/prompts/pr-review/review-correctness.md`       | Correctness specialist prompt.                                    |
+| `prompt` | `review-compatibility`               | `config/prompts/pr-review/review-compatibility.md`     | Compatibility specialist prompt.                                  |
+| `prompt` | `review-tests`                       | `config/prompts/pr-review/review-tests.md`             | Tests specialist prompt.                                          |
+| `prompt` | `review-security`                    | `config/prompts/pr-review/review-security.md`          | Security specialist prompt.                                       |
+| `prompt` | `review-performance`                 | `config/prompts/pr-review/review-performance.md`       | Performance specialist prompt.                                    |
+| `prompt` | `review-documentation`               | `config/prompts/pr-review/review-documentation.md`     | Documentation specialist prompt.                                  |
+| `prompt` | `review-duplication`                 | `config/prompts/pr-review/review-duplication.md`       | Duplication specialist prompt.                                    |
+| `prompt` | `judge`                              | `config/prompts/pr-review/judge.md`                    | Review Judge prompt.                                              |
+| `skill`  | `pr-review-checklist`                | `config/skills/pr-review-checklist/SKILL.md`           | Repository review checklist.                                      |
 
 <!-- END GENERATED: flow-resources -->
 

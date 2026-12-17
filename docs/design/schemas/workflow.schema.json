@@ -243,6 +243,31 @@
                       "prompt": {
                         "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/agent/properties/agentName"
                       },
+                      "resume": {
+                        "type": "object",
+                        "properties": {
+                          "maxResumes": {
+                            "type": "number",
+                            "enum": [0, 1],
+                            "default": 1
+                          },
+                          "prompts": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "$ref": "#/$defs/DeclarativeAgentWorkflow/properties/nodes/items/anyOf/0/properties/agent/properties/agentName"
+                            },
+                            "propertyNames": {
+                              "enum": [
+                                "RESULT_MISSING",
+                                "RESULT_INVALID",
+                                "UNCOMMITTED_CHANGES"
+                              ]
+                            }
+                          }
+                        },
+                        "required": ["prompts"],
+                        "additionalProperties": false
+                      },
                       "modelRole": {
                         "type": "string",
                         "enum": ["main", "subagent"]

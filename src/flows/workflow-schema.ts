@@ -238,10 +238,29 @@ export const agentContextSchema = z
   .strict();
 export type WorkflowAgentContext = z.infer<typeof agentContextSchema>;
 
+export const AGENT_RESUME_ERROR_CODES = [
+  "RESULT_MISSING",
+  "RESULT_INVALID",
+  "UNCOMMITTED_CHANGES",
+] as const;
+export type AgentResumeErrorCode = (typeof AGENT_RESUME_ERROR_CODES)[number];
+
+const agentResumeSchema = z
+  .object({
+    maxResumes: z.union([z.literal(0), z.literal(1)]).default(1),
+    prompts: z
+      .record(z.enum(AGENT_RESUME_ERROR_CODES), resourceIdSchema)
+      .refine((prompts) => Object.keys(prompts).length > 0, {
+        message: "At least one resume prompt is required",
+      }),
+  })
+  .strict();
+
 export const agentPayloadSchema = z
   .object({
     agentName: resourceIdSchema,
     prompt: resourceIdSchema,
+    resume: agentResumeSchema.optional(),
     modelRole: z.enum(["main", "subagent"]),
     skills: z.array(resourceIdSchema).optional(),
     context: agentContextSchema.optional(),

@@ -52,7 +52,7 @@ Compiler 是纯、确定性阶段：
 校验分为三层：
 
 ```text
-Bun.YAML.parse
+YAML parse with unique keys
   -> unknown YAML value
 
 WorkflowDslShape / Zod
@@ -78,7 +78,7 @@ compileWorkflow(document, registry)
 - Checked-in `workflow.schema.json` 只从 `WorkflowDslShape` 生成，不尝试导出 `superRefine` 语义。
 - `zod-to-json-schema` 必须作为直接开发依赖锁定版本，不能依赖传递依赖。
 - 必须提供 drift test：确定性生成 shape schema，格式化后与 checked-in JSON Schema 逐字节比较。
-- YAML 只通过 `Bun.YAML.parse` 读取；解析结果再由 `WorkflowDslSchema.safeParse` 校验。
+- YAML 解析拒绝重复映射键；解析结果再由 `WorkflowDslSchema.safeParse` 校验。
 - Zod issues 必须映射为稳定的结构化 `WF_*` error code/path，而不是只拼接 message。
 - Registry-aware 和 DAG 语义仍由 Compiler 执行，不能塞入只处理单文档 shape 的 Zod schema。
 
@@ -312,6 +312,7 @@ Judge：需要实际读取 Normalizer 的 canonical output，因此通过 `conte
 Compiler 必须验证：
 
 - `agentName`、`prompt`、`skills` 在 registry 中存在；
+- 可选 `agent.resume` 把允许的错误码解析为注册提示词和共享预算；`UNCOMMITTED_CHANGES` 要求可写 worktree 和 shell。
 - model role 被当前 backend 支持；
 - agent contract 与 canonical output contract 相同；
 - `context.scopes` 非空、无重复，且必须是 workflow `scope` 的子集；

@@ -1,0 +1,1 @@
+Run git status --porcelain and review the pending changes. Commit the changes that belong in the implementation and remove unintended untracked files. Rerun necessary tests and confirm that git status --porcelain is empty. Submit or update the Result MCP item as needed. Do not push or create a pull request.

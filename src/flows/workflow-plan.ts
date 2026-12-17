@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import type {
+  AgentResumeErrorCode,
   WorkflowCondition,
   WorkflowExecutionStatus,
   WorkflowNodeType,
@@ -96,6 +97,17 @@ export interface WorkflowAgentNodePlan extends WorkflowNodePlanBase {
   readonly agent: {
     readonly agentName: string;
     readonly prompt: { readonly id: string; readonly path: string };
+    readonly resume?: {
+      readonly maxResumes: 0 | 1;
+      readonly prompts: Readonly<
+        Partial<
+          Record<
+            AgentResumeErrorCode,
+            { readonly id: string; readonly path: string }
+          >
+        >
+      >;
+    };
     readonly modelRole: "main" | "subagent";
     readonly skills: readonly { readonly id: string; readonly path: string }[];
     readonly context: {

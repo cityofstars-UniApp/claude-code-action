@@ -20,6 +20,11 @@ nodes:
     agent:
       agentName: implement
       prompt: implement-issue
+      resume:
+        prompts:
+          RESULT_MISSING: resume-result-missing
+          RESULT_INVALID: resume-implement-pr-result-invalid
+          UNCOMMITTED_CHANGES: resume-uncommitted-changes
       modelRole: main
       context:
         scopes: [worktree]

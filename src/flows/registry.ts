@@ -201,6 +201,28 @@ export const WORKFLOW_REGISTRY: WorkflowRegistry = Object.freeze({
   ]),
   prompts: workflowEntries<WorkflowPromptRegistration>([
     {
+      id: "resume-result-missing",
+      path: "config/prompts/resume/result-missing.md",
+      description: "Recover a missing Result MCP item.",
+    },
+    {
+      id: "resume-result-invalid",
+      path: "config/prompts/resume/result-invalid.md",
+      description: "Correct an invalid Result MCP item.",
+    },
+    {
+      id: "resume-implement-pr-result-invalid",
+      path: "config/prompts/resume/implement-pr-result-invalid.md",
+      description:
+        "Correct an invalid implementation result or draft PR description.",
+    },
+    {
+      id: "resume-uncommitted-changes",
+      path: "config/prompts/resume/uncommitted-changes.md",
+      description:
+        "Finish and commit intended changes in the existing worktree.",
+    },
+    {
       id: "implement-issue",
       path: "config/prompts/implementation/implement.md",
       description: "Issue implementation prompt.",
