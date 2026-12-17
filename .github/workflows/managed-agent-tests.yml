@@ -51,6 +51,8 @@ jobs:
           bun run e2e:local --flow implement-pr --case no-change
           bun run e2e:local --flow implement-pr --case retry-pr
           bun run e2e:local --flow implement-pr --case resume-uncommitted --keep
+          bun run e2e:local --flow implement-pr --case resume-stale-plan --keep
+          bun run e2e:local --flow implement-pr --case resume-missing-base --keep
           bun run e2e:local --flow implement --case base-advanced
           bun run e2e:local --flow implement --case unsafe
           bun run e2e:local --flow implement --case stale-plan
