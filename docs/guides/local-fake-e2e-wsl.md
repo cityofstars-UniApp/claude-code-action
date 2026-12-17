@@ -129,6 +129,7 @@ bun run e2e:local --flow implement --case success
 bun run e2e:local --flow implement-pr --case success
 bun run e2e:local --flow implement-pr --case no-change
 bun run e2e:local --flow implement-pr --case retry-pr
+bun run e2e:local --flow implement-pr --case resume-uncommitted --keep
 ```
 
 CI 还运行 base 线性前进、symlink 拒绝、plan 过期、重复事件和默认关闭场景。本地流程使用真实 Git、Bubblewrap 和 Result MCP。PR 创建和描述存储使用本地 fixture。

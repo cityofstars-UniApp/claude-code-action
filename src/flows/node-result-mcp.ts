@@ -90,10 +90,33 @@ export interface NodeResultMcpConnectionLease
   readonly purpose: "initial" | "resume";
 }
 
+export function resultResumeCode(error: unknown) {
+  if (!(error instanceof ResultServiceError)) return undefined;
+  if (error.code === "missing-result") return "RESULT_MISSING" as const;
+  if (error.code === "invalid-item") return "RESULT_INVALID" as const;
+  return undefined;
+}
+
+export function resumeEligibility(input: {
+  readonly remaining: number;
+  readonly configured: boolean;
+  readonly session?: ResumeHandle | undefined;
+  readonly backend: ResumeHandle["backend"];
+  readonly expired: boolean;
+  readonly signal: AbortSignal;
+}) {
+  if (input.signal.aborted || input.expired) return "deadline-or-cancelled";
+  if (!input.configured) return "not-configured";
+  if (input.remaining <= 0) return "budget-exhausted";
+  if (!input.session?.id.trim() || input.session.backend !== input.backend)
+    return "session-unavailable";
+  return "eligible";
+}
+
 export interface NodeResultMcpDiagnosticEvent {
   readonly type: "connection" | "tool" | "finalize" | "resume";
   readonly at: string;
-  readonly phase?: "opened" | "started" | "succeeded" | "failed";
+  readonly phase?: "opened" | "started" | "succeeded" | "failed" | "skipped";
   readonly turnId?: string;
   readonly epoch?: number;
   readonly toolName?: string;
@@ -105,6 +128,10 @@ export interface NodeResultMcpDiagnosticEvent {
   readonly errorCode?: string;
   readonly issueCount?: number;
   readonly resumeCount?: number;
+  readonly originalErrorCode?: string;
+  readonly promptId?: string;
+  readonly decision?: string;
+  readonly dirtyPaths?: readonly string[];
 }
 
 export interface NodeResultMcpDiagnosticsSnapshot {
@@ -430,9 +457,22 @@ export class NodeResultMcpLifecycle<
     }
   }
 
+  recordResumeEvent(
+    event: Omit<NodeResultMcpDiagnosticEvent, "type" | "at">,
+  ): void {
+    this.#record({ ...event, type: "resume", at: this.#now() });
+  }
+
   async execute<TOutcome extends NodeResultMcpTurnOutcome>(
     runTurn: (resume: ResumeHandle | undefined) => Promise<TOutcome>,
     signal: AbortSignal,
+    resumePolicy?: {
+      readonly backend: ResumeHandle["backend"];
+      readonly maxResumes: 0 | 1;
+      readonly errors: ReadonlySet<
+        NonNullable<ReturnType<typeof resultResumeCode>>
+      >;
+    },
   ): Promise<NodeResultMcpExecutionResult<TItem, TResult, TOutcome>> {
     await this.start();
     let resumeCount: 0 | 1 = 0;
@@ -460,8 +500,17 @@ export class NodeResultMcpLifecycle<
       } catch (error) {
         if (signal.aborted)
           return await this.#cancel(signal, resumeCount, outcome);
+        const code = resultResumeCode(error);
         if (
-          !canAutomaticallyResume(error, outcome.session, signal, resumeCount)
+          resumePolicy === undefined ||
+          resumeEligibility({
+            remaining: resumePolicy.maxResumes - resumeCount,
+            configured: code !== undefined && resumePolicy.errors.has(code),
+            session: outcome.session,
+            backend: resumePolicy.backend,
+            expired: false,
+            signal,
+          }) !== "eligible"
         ) {
           return await this.#failFinalize(error, outcome, resumeCount);
         }
@@ -743,21 +792,6 @@ export class NodeResultMcpLifecycle<
       this.#droppedDiagnosticEvents += 1;
     }
   }
-}
-
-function canAutomaticallyResume(
-  error: unknown,
-  session: ResumeHandle | undefined,
-  signal: AbortSignal,
-  resumeCount: 0 | 1,
-): boolean {
-  return (
-    !signal.aborted &&
-    resumeCount === 0 &&
-    session !== undefined &&
-    error instanceof ResultServiceError &&
-    (error.code === "missing-result" || error.code === "invalid-item")
-  );
 }
 
 function resultErrorToNodeError(error: unknown): NodeErrorRecord {

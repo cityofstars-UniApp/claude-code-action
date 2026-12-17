@@ -58,7 +58,7 @@
 - [x] Host 在 CLI 正常退出后 finalize。
 - [x] submit 时立即校验，无效 item 不进入 draft。
 - [x] Automatic resume 最多一次。
-- [x] Resume 只处理 `missing-result` / `invalid-item`。
+- [x] Issue #155 扩展此决策。Agent node 显式配置 `RESULT_MISSING` / `RESULT_INVALID` 的注册提示词，可写且带 shell 的 implementation node 也可配置 `UNCOMMITTED_CHANGES`。
 - [x] Resume 复用 same attempt/session/draft/socket。
 - [x] Disconnect 不自动 finalize。
 - [x] Diagnostics 不记录 item/prompt/response/headers/credentials。

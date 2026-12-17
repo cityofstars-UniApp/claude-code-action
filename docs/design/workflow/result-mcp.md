@@ -316,34 +316,11 @@ Result MCP 对 Agent 继续使用 lower-case Result error code；node meta 使�
 
 ## 11. Resume
 
-允许一次自动 resume 的条件：
+Agent node 可在 `agent.resume.prompts` 中通过注册的 prompt ID 配置 `RESULT_MISSING`（`missing-result`）和 `RESULT_INVALID`（`invalid-item`）。带 shell 的可写 implementation node 还可配置 Host seal 错误 `UNCOMMITTED_CHANGES`。配置中的 `maxResumes` 是同一个 attempt 的总预算，省略时默认 1，可设为 0。
 
-```text
-first CLI outcome = success
-AND finalize error is missing-result or invalid-item
-AND backend returned resumable session
-AND workflow not cancelled
-```
+CLI 成功退出后，Host 在实现节点先检查并封存工作区，再 finalize。匹配已配置错误、预算剩余、session 有效且 backend 一致、deadline 未过期且未取消时，Host 在同一 attempt 中重开 trusted connection window，追加一个修正 turn。该 turn 使用 Host 错误头、注册的修正提示词和适用的有界脱敏详情，复用 session、draft、socket、worktree 和原 deadline。
 
-Resume 规则：
-
-- 最多一次；
-- 复用同一 attempt；
-- 复用同一 ResultDraft；
-- 复用同一 Result MCP socket；
-- 复用同一 backend session；
-- Host 重开新的 trusted connection window；
-- Agent 修正后 CLI 再次正常退出；
-- Host 再次 finalize；
-- `resumeCount` 增加。
-
-以下情况不 resume：
-
-- CLI 非成功退出；
-- timeout/cancel；
-- session 不可用；
-- internal/limit/forbidden/locked error；
-- 已经 resume 过一次。
+恢复后重新验证实现授权和 base，并重新 seal 后 finalize。再次失败或遇到未配置、不可恢复的错误时，Host 结束 attempt 并释放资源。控制面诊断记录原始和规范化错误码、prompt ID、`resumeCount`、恢复结果和有界脱敏的 dirty path。
 
 ## 12. Session、Socket 与 Cancellation
 
@@ -414,7 +391,7 @@ ResultDraft command + item contract
 ## 16. 已确认关键点
 
 - [x] 保留 write-only 双工具 `submit_result/update_result`，不开放 finalize/read/validate_result。
-- [x] 自动 resume 最多一次，且只处理 `missing-result` / `invalid-item`，复用同一 attempt/draft/socket/session。
+- [x] 配置后的自动 resume 最多一次，复用同一 attempt/draft/socket/session/worktree。
 - [x] 保留现有 1,000 requests、256 items、64 KiB/item、512 KiB/draft、2 MiB/frame 限额。
 - [x] `update_result` 只支持完整 replace 和 withdraw，不支持 partial patch。
 - [x] trusted main connection 才能调用 tools；默认 deny，disconnect 不自动 finalize。

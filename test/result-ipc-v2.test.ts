@@ -214,34 +214,42 @@ test.skipIf(process.platform === "win32")(
     const epochs: number[] = [];
     const socketPaths: string[] = [];
 
-    const result = await lifecycle.execute(async (resume) => {
-      sessions.push(resume?.id);
-      epochs.push(lifecycle.currentConnectionLease!.epoch);
-      socketPaths.push(lifecycle.socketPath);
-      const bridge = await connectBridge(lifecycle.socketPath);
-      if (resume !== undefined) {
-        const response = structured(
-          await bridge.send({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-            params: {
-              name: SUBMIT_RESULT_TOOL_NAME,
-              arguments: {
-                requestId: "resume-submit",
-                item: { kind: "reply", body: "Recovered over socket" },
+    const result = await lifecycle.execute(
+      async (resume) => {
+        sessions.push(resume?.id);
+        epochs.push(lifecycle.currentConnectionLease!.epoch);
+        socketPaths.push(lifecycle.socketPath);
+        const bridge = await connectBridge(lifecycle.socketPath);
+        if (resume !== undefined) {
+          const response = structured(
+            await bridge.send({
+              jsonrpc: "2.0",
+              id: 1,
+              method: "tools/call",
+              params: {
+                name: SUBMIT_RESULT_TOOL_NAME,
+                arguments: {
+                  requestId: "resume-submit",
+                  item: { kind: "reply", body: "Recovered over socket" },
+                },
               },
-            },
-          }),
-        );
-        expect(response.isError).toBe(false);
-      }
-      bridge.disconnect();
-      return {
-        status: "success" as const,
-        session: { backend: "codex" as const, id: "resume-session" },
-      };
-    }, new AbortController().signal);
+            }),
+          );
+          expect(response.isError).toBe(false);
+        }
+        bridge.disconnect();
+        return {
+          status: "success" as const,
+          session: { backend: "codex" as const, id: "resume-session" },
+        };
+      },
+      new AbortController().signal,
+      {
+        backend: "codex",
+        maxResumes: 1,
+        errors: new Set(["RESULT_MISSING", "RESULT_INVALID"]),
+      },
+    );
 
     expect(result.status).toBe("succeeded");
     if (result.status === "succeeded") {

@@ -685,13 +685,6 @@ function nodePrompt(input: {
   return lines.join("\n");
 }
 
-const RESUME_PROMPT = [
-  "Continue the same node attempt.",
-  "The Host rejected the previous Result MCP draft because it was missing or invalid.",
-  "Submit or update only the required structured result items. Do not repeat repository exploration unless necessary.",
-  "Do not finalize the result; only the Host finalizes it.",
-].join("\n");
-
 function specialistRole(node: WorkflowAgentNodePlan) {
   return REVIEW_SPECIALIST_ROLES.find((role) => role === node.agent.agentName);
 }
@@ -916,50 +909,64 @@ function makeAgentExecutor(input: {
   readonly runtimeRoot: string;
   readonly implementation?: PreparedImplementationRun;
 }): WorkflowAgentExecutor {
+  async function verifyImplementation(signal: AbortSignal): Promise<void> {
+    try {
+      await input.implementation?.beforeAgent(signal);
+    } catch (error) {
+      if (
+        error instanceof IssueImplementationAuthorizationError ||
+        error instanceof ImplementationGitError
+      ) {
+        throw new WorkflowRuntimeError(error.code, "context", error.message);
+      }
+      throw error;
+    }
+  }
+
   return Object.freeze({
+    async validateTurn(request: WorkflowAgentExecutionRequest) {
+      if (request.resume !== undefined)
+        await verifyImplementation(request.signal);
+      await input.implementation?.sealAfterAgent(request.signal);
+    },
     async execute(request: WorkflowAgentExecutionRequest) {
-      const promptFile = await readFile(
-        actionPath(input.root, request.node.agent.prompt.path),
-        "utf8",
-      );
       input.diagnostics.recordLifecycle(
         request.node.id,
         request.attemptIndex,
         request.lifecycle,
       );
-      let prompt =
-        input.implementation === undefined
-          ? nodePrompt({
-              base: promptFile,
-              routed: input.routed,
-              node: request.node,
-              ...(input.snapshot.reviewSnapshot === undefined
-                ? {}
-                : { reviewSnapshot: input.snapshot.reviewSnapshot }),
-              ...(input.snapshot.sourceSnapshot === undefined
-                ? {}
-                : { sourceSnapshot: input.snapshot.sourceSnapshot }),
-            })
-          : promptFile;
-      if (request.resume !== undefined) {
-        prompt = `${prompt}\n\n---\n\n${RESUME_PROMPT}`;
-      }
-      try {
-        await input.implementation?.beforeAgent(request.signal);
-      } catch (error) {
-        if (
-          error instanceof IssueImplementationAuthorizationError ||
-          error instanceof ImplementationGitError
-        ) {
-          throw new WorkflowRuntimeError(
-            error.code,
-            "context",
-            error.message,
-            false,
-          );
-        }
-        throw error;
-      }
+      const correction = request.correction;
+      const promptFile = await readFile(
+        actionPath(
+          input.root,
+          correction?.prompt.path ?? request.node.agent.prompt.path,
+        ),
+        "utf8",
+      );
+      const prompt =
+        correction !== undefined
+          ? [
+              "Host correction for the current attempt: " + correction.code,
+              promptFile.trim(),
+              correction.details,
+            ]
+              .filter(Boolean)
+              .join("\n\n")
+          : input.implementation === undefined
+            ? nodePrompt({
+                base: promptFile,
+                routed: input.routed,
+                node: request.node,
+                ...(input.snapshot.reviewSnapshot === undefined
+                  ? {}
+                  : { reviewSnapshot: input.snapshot.reviewSnapshot }),
+                ...(input.snapshot.sourceSnapshot === undefined
+                  ? {}
+                  : { sourceSnapshot: input.snapshot.sourceSnapshot }),
+              })
+            : promptFile;
+      if (correction !== undefined) input.implementation?.invalidateCandidate();
+      await verifyImplementation(request.signal);
       const outcome = await input.runManaged({
         onRuntimeCredential: input.implementation?.registerRuntimeCredential,
         backend: request.route.backend,
@@ -1044,9 +1051,6 @@ function makeAgentExecutor(input: {
           request.attemptIndex,
           outcome,
         );
-      }
-      if (outcome.status === "success") {
-        await input.implementation?.sealAfterAgent(request.signal);
       }
       return {
         status: outcome.status,
@@ -1505,10 +1509,18 @@ export async function runWorkflowEntrypoint(
       runtimeRoot,
       ...(implementation === undefined ? {} : { implementation }),
     });
-    const agentExecutor =
+    const turnExecutor =
       dependencies.agentExecutor ??
       dependencies.wrapAgentExecutor?.(managedAgentExecutor) ??
       managedAgentExecutor;
+    const agentExecutor: WorkflowAgentExecutor = {
+      execute: (request) => turnExecutor.execute(request),
+      async validateTurn(request) {
+        if (turnExecutor !== managedAgentExecutor)
+          await turnExecutor.validateTurn?.(request);
+        await managedAgentExecutor.validateTurn?.(request);
+      },
+    };
     const run: WorkflowRunResult =
       implementation !== undefined && implementation.decision !== "run-agent"
         ? await recoverImplementationWorkflow({

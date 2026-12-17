@@ -1,7 +1,7 @@
 # Configurable agent resume prompts
 
-> 状态：**confirmed**（Issue #155：<https://github.com/cityofstars-UniApp/claude-code-action/issues/155>）。
-> 本文是已确认的目标契约，尚未实现。实现落地前，当前运行时行为仍以 [Result store and Context](result-store-and-context.md) 和 [Node state](node-state.md) 为准；实现 PR 必须同步更新这些 current-contract 文档及生成文档。
+> 状态：**implemented**（Issue #155：<https://github.com/cityofstars-UniApp/claude-code-action/issues/155>）。
+> 当前行为另见 [Result store and Context](result-store-and-context.md) 和 [Node state](node-state.md)。下文的基线记录实现前的行为。
 
 ## 1. 目标
 
@@ -127,7 +127,7 @@ Agent turn 完成
 resume 决策流程：
 
 ```text
-贷款剩余预算 > 0
+剩余预算 > 0
   -> 归一化当前错误为 node error code
   -> 查找 node.agent.resume.prompts[code]
   -> 未配置 / 非可恢复错误 / 无有效 session / backend 不匹配 /

@@ -501,18 +501,26 @@ describe("NodeResultMcpLifecycle trust and resume", () => {
     const { lifecycle } = await makeLifecycle(store);
     const resumes: Array<{ backend: string; id: string } | undefined> = [];
     const leases: NodeResultMcpConnectionLease[] = [];
-    const result = await lifecycle.execute(async (resume) => {
-      resumes.push(resume === undefined ? undefined : { ...resume });
-      leases.push(lifecycle.currentConnectionLease!);
-      if (resume !== undefined) {
-        await call(
-          lifecycle,
-          lifecycle.currentConnectionLease,
-          submitRequest(1, "resume-submit", "Recovered reply"),
-        );
-      }
-      return { status: "success" as const, session: resumeSession() };
-    }, new AbortController().signal);
+    const result = await lifecycle.execute(
+      async (resume) => {
+        resumes.push(resume === undefined ? undefined : { ...resume });
+        leases.push(lifecycle.currentConnectionLease!);
+        if (resume !== undefined) {
+          await call(
+            lifecycle,
+            lifecycle.currentConnectionLease,
+            submitRequest(1, "resume-submit", "Recovered reply"),
+          );
+        }
+        return { status: "success" as const, session: resumeSession() };
+      },
+      new AbortController().signal,
+      {
+        backend: "codex",
+        maxResumes: 1,
+        errors: new Set(["RESULT_MISSING", "RESULT_INVALID"]),
+      },
+    );
     expect(result.status).toBe("succeeded");
     if (result.status === "succeeded") {
       expect(result.resumeCount).toBe(1);
@@ -527,25 +535,33 @@ describe("NodeResultMcpLifecycle trust and resume", () => {
     await runningAttempt(store);
     const { lifecycle } = await makeLifecycle(store);
     const sessions: Array<string | undefined> = [];
-    const result = await lifecycle.execute(async (resume) => {
-      sessions.push(resume?.id);
-      const lease = lifecycle.currentConnectionLease;
-      if (resume === undefined) {
-        await call(lifecycle, lease, submitRequest(1, "summary", "First"));
-        await call(lifecycle, lease, submitRequest(2, "extra", "Second"));
-      } else {
-        await call(
-          lifecycle,
-          lease,
-          toolRequest(3, UPDATE_RESULT_TOOL_NAME, {
-            requestId: "withdraw-extra",
-            resultId: "result-2",
-            operation: "withdraw",
-          }),
-        );
-      }
-      return { status: "success" as const, session: resumeSession() };
-    }, new AbortController().signal);
+    const result = await lifecycle.execute(
+      async (resume) => {
+        sessions.push(resume?.id);
+        const lease = lifecycle.currentConnectionLease;
+        if (resume === undefined) {
+          await call(lifecycle, lease, submitRequest(1, "summary", "First"));
+          await call(lifecycle, lease, submitRequest(2, "extra", "Second"));
+        } else {
+          await call(
+            lifecycle,
+            lease,
+            toolRequest(3, UPDATE_RESULT_TOOL_NAME, {
+              requestId: "withdraw-extra",
+              resultId: "result-2",
+              operation: "withdraw",
+            }),
+          );
+        }
+        return { status: "success" as const, session: resumeSession() };
+      },
+      new AbortController().signal,
+      {
+        backend: "codex",
+        maxResumes: 1,
+        errors: new Set(["RESULT_MISSING", "RESULT_INVALID"]),
+      },
+    );
     expect(result.status).toBe("succeeded");
     if (result.status === "succeeded") expect(result.resumeCount).toBe(1);
     expect(sessions).toEqual([undefined, "session-codex"]);
@@ -556,10 +572,18 @@ describe("NodeResultMcpLifecycle trust and resume", () => {
     await runningAttempt(store);
     const { lifecycle } = await makeLifecycle(store);
     let calls = 0;
-    const result = await lifecycle.execute(async () => {
-      calls += 1;
-      return { status: "success" as const, session: resumeSession() };
-    }, new AbortController().signal);
+    const result = await lifecycle.execute(
+      async () => {
+        calls += 1;
+        return { status: "success" as const, session: resumeSession() };
+      },
+      new AbortController().signal,
+      {
+        backend: "codex",
+        maxResumes: 1,
+        errors: new Set(["RESULT_MISSING", "RESULT_INVALID"]),
+      },
+    );
     expect(calls).toBe(2);
     expect(result.status).toBe("failed");
     if (result.status === "failed") {
@@ -999,16 +1023,24 @@ describe("NodeResultMcpLifecycle review regressions", () => {
       "abort-resume@1",
       true,
     );
-    const result = await lifecycle.execute(async (resume) => {
-      if (resume !== undefined) {
-        await call(
-          lifecycle,
-          lifecycle.currentConnectionLease,
-          submitRequest(1, "abort-resume", "Valid but aborted"),
-        );
-      }
-      return { status: "success" as const, session: resumeSession() };
-    }, controller.signal);
+    const result = await lifecycle.execute(
+      async (resume) => {
+        if (resume !== undefined) {
+          await call(
+            lifecycle,
+            lifecycle.currentConnectionLease,
+            submitRequest(1, "abort-resume", "Valid but aborted"),
+          );
+        }
+        return { status: "success" as const, session: resumeSession() };
+      },
+      controller.signal,
+      {
+        backend: "codex",
+        maxResumes: 1,
+        errors: new Set(["RESULT_MISSING", "RESULT_INVALID"]),
+      },
+    );
     expect(result.status).toBe("failed");
     if (result.status === "failed") {
       expect(result.error.code).toBe("NODE_CANCELLED");

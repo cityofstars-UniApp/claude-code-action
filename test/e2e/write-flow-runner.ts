@@ -63,6 +63,7 @@ function expectations(
     pullRequestCount: isPr ? 1 : 0,
   };
   switch (name) {
+    case "resume-uncommitted":
     case "success":
     case "base-advanced":
     case "redaction":
@@ -148,6 +149,16 @@ export async function runWriteFlowScenario(input: {
   const results: (WorkflowEntrypointResult | null)[] = [];
   const observedCodes: string[] = [];
   let modelTurns = 0;
+  const turnFailures: string[] = [];
+  let firstTurn:
+    | {
+        cwd?: string;
+        taskRoot?: string;
+        homeRoot?: string;
+        resultSocket?: string;
+        sessionId?: string;
+      }
+    | undefined;
   const descriptions = new Map<number, PrDescription>();
   const implementationStorage: PrDescriptionStorage = {
     async save(description) {
@@ -203,7 +214,9 @@ export async function runWriteFlowScenario(input: {
               ? "sleep"
               : name === "no-change" || name === "unsafe"
                 ? name
-                : "change";
+                : name === "resume-uncommitted"
+                  ? "uncommitted"
+                  : "change";
           const prompt = await readFile(
             join(import.meta.dir, "prompts/write-flows", `${promptCase}.txt`),
             "utf8",
@@ -288,13 +301,73 @@ export async function runWriteFlowScenario(input: {
                         name === "cancelled"
                           ? setTimeout(() => cancellation?.abort(), 250)
                           : undefined;
+                      let fakePrompt = prompt;
+                      if (name === "resume-uncommitted" && modelTurns === 2) {
+                        const correction = await readFile(
+                          join(
+                            input.root,
+                            "config/prompts/resume/uncommitted-changes.md",
+                          ),
+                          "utf8",
+                        );
+                        if (
+                          agent.prompt !==
+                          [
+                            "Host correction for the current attempt: UNCOMMITTED_CHANGES",
+                            correction.trim(),
+                          ].join("\n\n")
+                        )
+                          turnFailures.push(
+                            "The resume did not use only the configured Host correction",
+                          );
+                        if (
+                          !firstTurn?.sessionId ||
+                          agent.flow?.resume?.id !== firstTurn.sessionId ||
+                          agent.cwd !== firstTurn.cwd ||
+                          agent.flow?.taskRoot !== firstTurn.taskRoot ||
+                          agent.flow?.homeRoot !== firstTurn.homeRoot ||
+                          agent.flow?.resultMcp?.socketPath !==
+                            firstTurn.resultSocket
+                        )
+                          turnFailures.push(
+                            "The resume changed the session, worktree, home, or Result MCP mount",
+                          );
+                        if (
+                          (await attempt.git.readBranch(attempt.branch)) !==
+                            undefined ||
+                          attempt.github.pullRequests.length !== 0
+                        )
+                          turnFailures.push(
+                            "Publication occurred before the resume",
+                          );
+                        fakePrompt = await readFile(
+                          join(
+                            import.meta.dir,
+                            "prompts/write-flows/commit-resume.txt",
+                          ),
+                          "utf8",
+                        );
+                      }
                       const outcome = await runManagedAgent({
                         ...agent,
-                        prompt,
+                        prompt: fakePrompt,
                       }).finally(() => {
                         if (cancellationTimer !== undefined)
                           clearTimeout(cancellationTimer);
                       });
+                      if (name === "resume-uncommitted" && modelTurns === 1) {
+                        firstTurn = {
+                          ...(agent.cwd === undefined
+                            ? {}
+                            : { cwd: agent.cwd }),
+                          taskRoot: agent.flow!.taskRoot,
+                          homeRoot: agent.flow!.homeRoot,
+                          resultSocket: agent.flow!.resultMcp!.socketPath,
+                          ...(outcome.session === undefined
+                            ? {}
+                            : { sessionId: outcome.session.id }),
+                        };
+                      }
                       if (name === "stale-plan") {
                         await attempt.github.octokit.issues.updateComment({
                           owner: "test-owner",
@@ -366,10 +439,53 @@ export async function runWriteFlowScenario(input: {
         "missing-base-before-agent",
       ].includes(name)
         ? 0
-        : 1)
+        : name === "resume-uncommitted"
+          ? 2
+          : 1)
     )
       failures.push(`Unexpected Agent turn count: ${modelTurns}`);
     const workflowResult = results.at(-1) ?? null;
+    failures.push(...turnFailures);
+    if (name === "resume-uncommitted") {
+      const implementation = workflowResult?.run.nodes.find(
+        ({ nodeId }) => nodeId === "implement",
+      );
+      if (
+        implementation?.status !== "succeeded" ||
+        implementation.attempts.length !== 1 ||
+        implementation.attempts[0]?.resumeCount !== 1
+      )
+        failures.push(
+          "The implementation did not complete exactly one resume on its original attempt",
+        );
+      const diagnosticDir = workflowResult?.diagnostics.artifact?.diagnosticDir;
+      const entries =
+        diagnosticDir === undefined
+          ? []
+          : await readdir(diagnosticDir, {
+              recursive: true,
+              withFileTypes: true,
+            });
+      const resultFiles = entries.filter(
+        (entry) => entry.isFile() && entry.name === "result-mcp.jsonl",
+      );
+      const controlPlane = (
+        await Promise.all(
+          resultFiles.map((entry) =>
+            readFile(join(entry.parentPath, entry.name), "utf8"),
+          ),
+        )
+      ).join("\n");
+      if (
+        !controlPlane.includes("resume-uncommitted-changes") ||
+        !controlPlane.includes("example.txt") ||
+        !controlPlane.includes("UNCOMMITTED_CHANGES") ||
+        controlPlane.includes(SECRET_SENTINEL)
+      )
+        failures.push(
+          "Resume diagnostics did not report bounded, redacted dirty-path evidence",
+        );
+    }
     if (name === "cancelled" && workflowResult?.run.status !== "cancelled")
       failures.push("The workflow did not report cancellation");
     if (name === "timeout" && !/timeout/i.test(observedCodes.join(" ")))

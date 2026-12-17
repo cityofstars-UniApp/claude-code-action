@@ -35,6 +35,7 @@ export class ImplementationGitError extends Error {
       | "TASK_CONFLICT"
       | "BRANCH_PUSH_FAILED",
     message: string,
+    readonly dirtyPaths?: readonly string[],
   ) {
     super(message);
     this.name = "ImplementationGitError";
@@ -394,7 +395,34 @@ async function validateCommitChain(input: {
   };
 }
 
+function dirtyPathDetails(
+  staged: string,
+  unstaged: string,
+  credentials: readonly string[],
+): readonly string[] {
+  const paths = new Set<string>();
+  for (const [output, prefix] of [
+    [staged, 0],
+    [unstaged, 3],
+  ] as const) {
+    for (let start = 0; start < output.length && paths.size < 12; ) {
+      const end = output.indexOf("\0", start);
+      if (end < 0) break;
+      const path = output.slice(start + prefix, end);
+      start = end + 1;
+      const safe =
+        path.length > 240 ||
+        credentials.some((key) => key && path.includes(key))
+          ? "[redacted path]"
+          : redactSecrets(path).replace(/[\p{C}]/gu, "?");
+      paths.add(safe);
+    }
+  }
+  return Object.freeze([...paths]);
+}
+
 async function assertCleanWorkspace(input: {
+  readonly credentials: readonly string[];
   readonly cwd: string;
   readonly workspace: string;
   readonly agentIndex: string;
@@ -427,6 +455,7 @@ async function assertCleanWorkspace(input: {
       ...flags,
       "diff",
       "--cached",
+      "--no-renames",
       "--name-only",
       "-z",
       "--no-ext-diff",
@@ -459,6 +488,7 @@ async function assertCleanWorkspace(input: {
       ...flags,
       "status",
       "--porcelain=v1",
+      "--no-renames",
       "-z",
       "--untracked-files=all",
       "--ignore-submodules=all",
@@ -470,6 +500,7 @@ async function assertCleanWorkspace(input: {
     throw new ImplementationGitError(
       "UNCOMMITTED_CHANGES",
       "The task workspace has uncommitted changes.",
+      dirtyPathDetails(staged, unstaged, input.credentials),
     );
 }
 
@@ -606,6 +637,7 @@ export async function prepareImplementationGit(input: {
           signal,
         });
         await assertCleanWorkspace({
+          credentials: input.credentials ?? [],
           cwd: objectStore,
           workspace,
           agentIndex: join(dotGit, "index"),

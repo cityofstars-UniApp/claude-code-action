@@ -365,7 +365,7 @@ state/nodes/normalize-candidates/
 ## 8.1 Attempts、Resume 与 Retry
 
 - `initial`：节点首次执行，attempt index=1。
-- `resume`：属于同一个 attempt，复用同一 backend session、Result MCP、ResultDraft 和 socket，只增加该 attempt 的 `resumeCount`。
+- `resume`：根据 node 显式配置的错误码和 prompt 资源执行，复用同一 attempt、backend session、ResultDraft、Result MCP socket、worktree 和 deadline，增加该 attempt 的 `resumeCount`。
 - `retry`：追加新的 attempt，使用新的 ResultDraft 和 backend session，但复用同一个 node directory 和同样的逻辑 output 路径。
 - Attempt 进入 `succeeded` / `failed` / `cancelled` 后，该条记录不可修改。
 - Node 只有 `succeeded` / `skipped` 是最终不可重开的终态。
