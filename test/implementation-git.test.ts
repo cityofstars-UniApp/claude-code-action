@@ -11,6 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { prepareImplementationGit } from "../src/flows/implementation-git";
+import { ImplementationPublisher } from "../src/flows/implementation-publication";
+import { createFakeOctokit } from "./e2e/fake-octokit";
 import { fixtureGit, prepareLocalGitFixture } from "./e2e/git-fixture";
 import { makeTreeRemovable } from "./e2e/tree-cleanup";
 
@@ -96,6 +98,7 @@ test("prepares a clean full checkout at the frozen base and accepts only descend
 });
 
 test("seals the exact logical commits and rejects dirty or unsafe candidates", async () => {
+  const nativeCredential = "fixture-provider-value-without-recognized-prefix";
   const root = await mkdtemp(join(tmpdir(), "implementation-seal-"));
   try {
     const fixture = await prepareLocalGitFixture({
@@ -109,6 +112,7 @@ test("seals the exact logical commits and rejects dirty or unsafe candidates", a
       baseBranch: fixture.baseBranch,
       baseSha: fixture.baseSha,
       taskBranch: "agent/issue-137-c102",
+      credentials: [nativeCredential],
       signal: AbortSignal.timeout(20_000),
     });
     const workspace = join(root, "workspace");
@@ -134,6 +138,103 @@ test("seals the exact logical commits and rejects dirty or unsafe candidates", a
       ],
       changedPaths: ["example.txt", "other.txt"],
     });
+    for (const [index, value] of [
+      `ghp_${"g".repeat(36)}`,
+      nativeCredential,
+    ].entries()) {
+      await writeFile(join(workspace, "secret.txt"), value);
+      await fixtureGit(workspace, "add", "secret.txt");
+      await fixtureGit(workspace, "commit", "-m", "Add fixture");
+      await expect(
+        git.seal(workspace, join(root, `secret-${index}`)),
+      ).rejects.toMatchObject({
+        code: "PUBLICATION_POLICY_VIOLATION",
+      });
+      await fixtureGit(workspace, "reset", "--hard", second);
+    }
+    for (const [index, args] of [
+      ["-m", nativeCredential],
+      [
+        "--author",
+        `Fixture <${nativeCredential}@example.test>`,
+        "-m",
+        "Safe message",
+      ],
+    ].entries()) {
+      await fixtureGit(workspace, "commit", "--allow-empty", ...args);
+      await expect(
+        git.seal(workspace, join(root, `secret-commit-${index}`)),
+      ).rejects.toMatchObject({
+        code: "PUBLICATION_POLICY_VIOLATION",
+      });
+      await fixtureGit(workspace, "reset", "--hard", second);
+    }
+    const tree = await fixtureGit(workspace, "rev-parse", "HEAD^{tree}");
+    const merge = await fixtureGit(
+      workspace,
+      "commit-tree",
+      tree,
+      "-p",
+      second,
+      "-p",
+      first,
+      "-m",
+      "Fixture merge",
+    );
+    await fixtureGit(workspace, "reset", "--hard", merge);
+    await expect(
+      git.seal(workspace, join(root, "merge")),
+    ).rejects.toMatchObject({ code: "INVALID_COMMIT_HISTORY" });
+    await fixtureGit(workspace, "reset", "--hard", second);
+    const taskRef = "refs/heads/agent/issue-137-c102";
+    const github = createFakeOctokit({
+      issueNumber: 137,
+      readBranch: fixture.readBranch,
+    });
+    const publisher = new ImplementationPublisher({
+      octokit: github.octokit,
+      owner: "test-owner",
+      repo: "test-repo",
+      grant: {
+        verb: "implement",
+        repositoryId: 1,
+        repositoryFullName: "test-owner/test-repo",
+        issueNumber: 137,
+        triggerCommentId: 102,
+        triggerDigest: "a".repeat(64),
+        planCommentId: 100,
+        planDigest: "b".repeat(64),
+        baseBranch: fixture.baseBranch,
+        baseSha: fixture.baseSha,
+      },
+      revalidate: () => git.verifyBase(),
+      async push(head) {
+        await fixtureGit(
+          fixture.remote,
+          "update-ref",
+          taskRef,
+          fixture.baseSha,
+        );
+        await git.push(head);
+      },
+    });
+    expect(await publisher.start()).toBe("run-agent");
+    await expect(publisher.publishBranch(sealed, {})).rejects.toMatchObject({
+      code: "TASK_CONFLICT",
+    });
+    expect(await fixture.readBranch("agent/issue-137-c102")).toBe(
+      fixture.baseSha,
+    );
+    await fixtureGit(fixture.remote, "update-ref", "-d", taskRef);
+    if (process.platform !== "win32") {
+      const hook = join(fixture.remote, "hooks", "pre-receive");
+      await writeFile(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      await expect(git.push(second)).rejects.toMatchObject({
+        code: "BRANCH_PUSH_FAILED",
+      });
+      expect(await fixture.readBranch("agent/issue-137-c102")).toBeUndefined();
+      await rm(hook);
+    }
     if (process.platform !== "win32") {
       await symlink("example.txt", join(workspace, "link"));
       await fixtureGit(workspace, "add", "link");

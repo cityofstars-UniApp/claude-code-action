@@ -13,6 +13,7 @@ import {
 import type { LineRangeIndex } from "../shared/line-ranges";
 import {
   COMMENT_REPLY_CONTRACT_ID,
+  commentReplyFits,
   type CommentReplyResult,
 } from "../mcp/result-contracts";
 import type { NodeOutputInput } from "./node-result-store";
@@ -38,6 +39,16 @@ import {
 } from "./github-pr-review-publisher";
 
 export const GITHUB_REPLY_PUBLISH_ID = "github-reply" as const;
+
+export function issueReplySuffix(
+  context: ParsedGitHubContext,
+  repositoryId: number,
+  runId: string,
+): string {
+  return isIssueCommentEvent(context) && !context.isPR
+    ? `\n\n${issueReplyMarker({ repositoryId, issueNumber: context.entityNumber, commentId: context.payload.comment.id, runId })}`
+    : "";
+}
 
 export interface GitHubWorkflowPublicationContext {
   readonly octokit: Octokit;
@@ -183,24 +194,22 @@ export class GitHubReplyPublisher implements WorkflowPublishExecutor {
     if (status === "published") {
       const owner = this.#input.context.repository.owner;
       const repo = this.#input.context.repository.repo;
-      const context = this.#input.context;
-      const marker =
-        isIssueCommentEvent(context) && !context.isPR
-          ? issueReplyMarker({
-              repositoryId: this.#input.repositoryId,
-              issueNumber: context.entityNumber,
-              commentId: context.payload.comment.id,
-              runId: this.#input.workflowRunId,
-            })
-          : undefined;
+      const suffix = issueReplySuffix(
+        this.#input.context,
+        this.#input.repositoryId,
+        this.#input.workflowRunId,
+      );
+      if (!commentReplyFits(value.reply.body, suffix)) {
+        throw new GitHubPrReviewPublicationError(
+          "PUBLICATION_INPUT_INVALID",
+          "The reply and Host marker exceed the comment limit.",
+        );
+      }
       await this.#input.octokit.issues.createComment({
         owner,
         repo,
         issue_number: this.#input.context.entityNumber,
-        body:
-          marker === undefined
-            ? value.reply.body
-            : `${value.reply.body}\n\n${marker}`,
+        body: value.reply.body + suffix,
         request: { signal: request.signal },
       });
     }

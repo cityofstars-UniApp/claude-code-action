@@ -145,6 +145,17 @@ describe("v2 workflow trigger routing", () => {
     expect(slash?.trigger.prompt).toBe("/review-pr");
   });
 
+  test("treats Issue implementation verbs as ordinary PR comments", () => {
+    for (const verb of ["implement", "implement-pr"]) {
+      const body = `@agent ${verb} plan=101`;
+      const routed = routeReusableWorkflow(
+        commentContext(mockPullRequestCommentContext, body),
+      );
+      expect(routed?.flowId).toBe("comment");
+      expect(routed?.trigger.prompt).toBe(`${verb} plan=101`);
+    }
+  });
+
   test("keeps review-pr commands on Issues in the comment flow", () => {
     const routed = routeReusableWorkflow(
       commentContext(mockIssueCommentContext, "@agent review-pr maybe"),

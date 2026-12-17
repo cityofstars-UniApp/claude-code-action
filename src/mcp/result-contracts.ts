@@ -87,6 +87,9 @@ export interface ResultContract<TItem, TResult, TItemContext, TResultContext> {
 
 export const COMMENT_REPLY_CONTRACT_ID = "comment-reply@1";
 const MAX_COMMENT_REPLY_CHARS = 65_536;
+export function commentReplyFits(body: string, suffix = ""): boolean {
+  return body.length + suffix.length <= MAX_COMMENT_REPLY_CHARS;
+}
 const COMMENT_REPLY_KIND = "reply" as const;
 
 const commentReplyBodySchema = z.string().min(1).max(MAX_COMMENT_REPLY_CHARS);
@@ -129,7 +132,7 @@ export interface CommentReplyResult {
 export const commentReplyContract: ResultContract<
   CommentReplyItem,
   CommentReplyResult,
-  undefined,
+  string | undefined,
   undefined
 > = Object.freeze({
   id: COMMENT_REPLY_CONTRACT_ID,
@@ -143,7 +146,10 @@ export const commentReplyContract: ResultContract<
       "A single reply body for the original Issue, pull request conversation, or review thread.",
   }),
   schema: commentReplyItemSchema,
-  validateItem(item: unknown): ValidationResult<CommentReplyItem> {
+  validateItem(
+    item: unknown,
+    suffix?: string,
+  ): ValidationResult<CommentReplyItem> {
     const parsed = commentReplyItemSchema.safeParse(item);
     if (!parsed.success) {
       return invalidItem(
@@ -158,6 +164,12 @@ export const commentReplyContract: ResultContract<
       issues,
     );
     const reservedMarker = /<!--\s*agent-(?:issue-reply|implementation)\b/i;
+    if (typeof body === "string" && !commentReplyFits(body, suffix)) {
+      issues.push({
+        path: "item.body",
+        message: "The reply and Host marker exceed the comment limit.",
+      });
+    }
     if (
       reservedMarker.test(parsed.data.body) ||
       (typeof body === "string" && reservedMarker.test(body))

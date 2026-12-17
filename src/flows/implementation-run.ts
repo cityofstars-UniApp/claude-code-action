@@ -50,6 +50,16 @@ export async function prepareImplementationRun(input: {
   readonly fetchSkill?: typeof fetch;
   readonly frozen?: FrozenIssueAuthorization;
 }) {
+  const credentials = [
+    input.token,
+    ...[
+      "CODEX_MAIN_API_KEY",
+      "CODEX_SUBAGENT_API_KEY",
+      "CLAUDE_MAIN_API_KEY",
+      "CLAUDE_SUBAGENT_API_KEY",
+      "CODEBUDDY_API_KEY",
+    ].map((name) => process.env[name]?.trim() ?? ""),
+  ].filter(Boolean);
   const parameters = {
     context: input.context,
     octokit: input.octokit,
@@ -77,6 +87,7 @@ export async function prepareImplementationRun(input: {
       baseBranch: grant.baseBranch,
       baseSha: grant.baseSha,
       taskBranch: initial.branch,
+      credentials,
       signal: input.signal,
     });
   let gitPromise: ReturnType<typeof setupGit> | undefined;
@@ -85,6 +96,7 @@ export async function prepareImplementationRun(input: {
     owner: input.context.repository.owner,
     repo: input.context.repository.repo,
     grant: initial.grant,
+    credentials,
     storage:
       input.flow === "implement-pr"
         ? (input.storage ??
@@ -146,7 +158,7 @@ export async function prepareImplementationRun(input: {
   let candidate: Awaited<ReturnType<typeof git.seal>> | undefined;
   let receipt: ImplementationPublicationReceipt | undefined;
   const id = publisher.grant.issueNumber;
-  const contract = implementationResultContract(id);
+  const contract = implementationResultContract(id, credentials);
   const resolveResult: WorkflowAgentResultResolver = () => ({
     contract: contract as unknown as ResultContract<
       unknown,
@@ -195,6 +207,10 @@ export async function prepareImplementationRun(input: {
     },
   };
   return {
+    registerRuntimeCredential(credential: string) {
+      if (credential && !credentials.includes(credential))
+        credentials.push(credential);
+    },
     contextRoot,
     grant: publisher.grant,
     decision,

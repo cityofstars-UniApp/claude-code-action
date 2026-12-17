@@ -32,6 +32,7 @@ import {
 import {
   createGitHubPrReviewPublisher,
   GitHubReplyPublisher,
+  issueReplySuffix,
 } from "./github-workflow-publishers";
 import type {
   GitHubPrReviewCrossProcessLock,
@@ -698,6 +699,7 @@ function specialistRole(node: WorkflowAgentNodePlan) {
 function makeResultResolver(input: {
   readonly snapshot: PreparedWorkflowSnapshot;
   readonly store: NodeResultStore;
+  readonly context: ParsedGitHubContext;
 }): WorkflowAgentResultResolver {
   const diffContext =
     input.snapshot.reviewSnapshot === undefined
@@ -718,7 +720,11 @@ function makeResultResolver(input: {
         binding: {
           itemContractId: COMMENT_REPLY_CONTRACT_ID,
           resultContractId: COMMENT_REPLY_CONTRACT_ID,
-          itemContext: undefined,
+          itemContext: issueReplySuffix(
+            input.context,
+            input.snapshot.repositoryId,
+            input.context.runId,
+          ),
           resultContext: undefined,
         },
       };
@@ -938,8 +944,24 @@ function makeAgentExecutor(input: {
       if (request.resume !== undefined) {
         prompt = `${prompt}\n\n---\n\n${RESUME_PROMPT}`;
       }
-      await input.implementation?.beforeAgent(request.signal);
+      try {
+        await input.implementation?.beforeAgent(request.signal);
+      } catch (error) {
+        if (
+          error instanceof IssueImplementationAuthorizationError ||
+          error instanceof ImplementationGitError
+        ) {
+          throw new WorkflowRuntimeError(
+            error.code,
+            "context",
+            error.message,
+            false,
+          );
+        }
+        throw error;
+      }
       const outcome = await input.runManaged({
+        onRuntimeCredential: input.implementation?.registerRuntimeCredential,
         backend: request.route.backend,
         inputs:
           input.implementation === undefined
@@ -1518,7 +1540,7 @@ export async function runWorkflowEntrypoint(
             }),
             resolveAgentResult:
               implementation?.factory ??
-              makeResultResolver({ snapshot, store }),
+              makeResultResolver({ snapshot, store, context: options.context }),
             agentExecutor,
             publishExecutor,
             ...(dependencies.agentTransportFactory === undefined

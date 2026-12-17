@@ -163,7 +163,7 @@ The host writes the generated model catalog into the isolated runtime directory 
 
 <!-- END GENERATED: codex-gateway-overrides -->
 
-The Codex process receives `CODEX_GATEWAY_TOKEN`. In single or direct dual mode that value is the provider key. In gateway mode it is a per-run loopback credential. The host keeps upstream role keys and logs only the model, target host, and status. OpenCode requests receive the required session header.
+The Codex process receives `CODEX_GATEWAY_TOKEN`. Shell-enabled flows always use a per-run loopback credential. Read-only single or direct dual routes can use a provider key. The Host keeps gateway upstream keys and logs only the model, target host, and status. OpenCode requests receive the required session header.
 
 The calling repository's enforced allowlist must contain the selected catalog hosts. The current Codex routes use `allincode.top` and `opencode.ai`. Standard managed Codex does not use `api.openai.com` or `CODEX_API_KEY` unless a catalog entry for that provider is added.
 

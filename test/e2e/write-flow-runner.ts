@@ -31,6 +31,8 @@ import { fixtureGit } from "./git-fixture";
 const ERRORS: Readonly<Record<string, string>> = Object.freeze({
   unsafe: "PUBLICATION_POLICY_VIOLATION",
   "stale-plan": "PLAN_STALE",
+  "stale-plan-before-agent": "PLAN_STALE",
+  "missing-base-before-agent": "BASE_NOT_FOUND",
   "policy-disabled": "WRITE_POLICY_DISABLED",
   "retry-pr": "PR_PUBLICATION_FAILED",
   unauthorized: "UNAUTHORIZED_TRIGGER",
@@ -109,6 +111,8 @@ function expectations(
       ];
     case "unsafe":
     case "stale-plan":
+    case "stale-plan-before-agent":
+    case "missing-base-before-agent":
     case "timeout":
     case "cancelled":
       return [
@@ -250,6 +254,33 @@ export async function runWriteFlowScenario(input: {
                     },
                     implementationStorage,
                     fetchImplementationSkill,
+                    ...(name === "stale-plan-before-agent" ||
+                    name === "missing-base-before-agent"
+                      ? {
+                          wrapAgentExecutor: (executor) => ({
+                            async execute(request) {
+                              if (name === "missing-base-before-agent") {
+                                await fixtureGit(
+                                  attempt.git.remote,
+                                  "update-ref",
+                                  "-d",
+                                  `refs/heads/${attempt.git.baseBranch}`,
+                                );
+                              } else {
+                                await attempt.github.octokit.issues.updateComment(
+                                  {
+                                    owner: "test-owner",
+                                    repo: "test-repo",
+                                    comment_id: 100,
+                                    body: "The authorized plan changed before launch.",
+                                  },
+                                );
+                              }
+                              return executor.execute(request);
+                            },
+                          }),
+                        }
+                      : {}),
                     cleanupRunRoot: !input.keep,
                     runManaged: async (agent) => {
                       modelTurns++;
@@ -327,7 +358,15 @@ export async function runWriteFlowScenario(input: {
       );
     if (
       modelTurns !==
-      (["policy-disabled", "unauthorized", "conflict"].includes(name) ? 0 : 1)
+      ([
+        "policy-disabled",
+        "unauthorized",
+        "conflict",
+        "stale-plan-before-agent",
+        "missing-base-before-agent",
+      ].includes(name)
+        ? 0
+        : 1)
     )
       failures.push(`Unexpected Agent turn count: ${modelTurns}`);
     const workflowResult = results.at(-1) ?? null;

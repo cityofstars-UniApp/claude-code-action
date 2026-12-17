@@ -66,7 +66,7 @@ async function makeLifecycle(
   NodeResultMcpLifecycle<
     CommentReplyItem,
     CommentReplyResult,
-    undefined,
+    string | undefined,
     undefined
   >
 > {

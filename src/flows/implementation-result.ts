@@ -37,6 +37,7 @@ function invalid(message: string, path = "item"): ValidationFailure {
 
 export function implementationResultContract(
   issueNumber: number,
+  credentials: readonly string[] = [],
 ): ResultContract<
   ImplementationResult,
   ImplementationResult,
@@ -61,6 +62,12 @@ export function implementationResultContract(
       if (!input.success)
         return invalid("Only prTitle and prBody are permitted.");
       const { prTitle, prBody } = input.data;
+      if (
+        credentials.some(
+          (key) => key && (prTitle?.includes(key) || prBody?.includes(key)),
+        )
+      )
+        return invalid("PR prose contains a runtime credential.");
       if (
         prTitle !== undefined &&
         (prTitle.trim() !== prTitle ||

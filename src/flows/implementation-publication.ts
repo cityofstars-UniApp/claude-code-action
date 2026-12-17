@@ -47,6 +47,11 @@ const trackingSchema = z
       "failed",
     ]),
     phase: z.enum(["capture", "publish-branch", "publish-draft-pr"]),
+    errorCode: z
+      .string()
+      .regex(/^[A-Z_]+$/)
+      .optional(),
+    errorMessage: z.string().max(512).optional(),
     head: sha.optional(),
     baseTip: sha.optional(),
     commitCount: z.number().int().min(0).max(20).optional(),
@@ -101,6 +106,7 @@ function conflict(message: string): never {
 }
 
 export class ImplementationPublisher {
+  readonly #credentials: readonly string[];
   readonly #api: Octokit;
   readonly #repo: { owner: string; repo: string };
   readonly #branch: string;
@@ -115,11 +121,13 @@ export class ImplementationPublisher {
     readonly owner: string;
     readonly repo: string;
     readonly grant: FrozenIssueAuthorization;
+    readonly credentials?: readonly string[];
     readonly storage?: PrDescriptionStorage;
     readonly revalidate: (grant: FrozenIssueAuthorization) => Promise<string>;
     readonly push: (head: string) => Promise<void>;
   }) {
     this.#api = input.octokit;
+    this.#credentials = input.credentials ?? [];
     this.#repo = { owner: input.owner, repo: input.repo };
     this.#branch = `agent/issue-${input.grant.issueNumber}-c${input.grant.triggerCommentId}`;
     this.#storage = input.storage;
@@ -164,6 +172,9 @@ export class ImplementationPublisher {
     const lines = [
       `Issue implementation status: **${next.status}**.`,
       `Phase: \`${next.phase}\`.`,
+      ...(next.errorCode === undefined
+        ? []
+        : [`Error: \`${next.errorCode}\`. ${next.errorMessage ?? ""}`]),
       ...(next.head === undefined
         ? []
         : [`Branch: \`${this.#branch}\` at \`${next.head}\`.`]),
@@ -289,6 +300,41 @@ export class ImplementationPublisher {
     candidate: SealedCandidate,
     result: ImplementationResult,
   ): Promise<ImplementationPublicationReceipt> {
+    try {
+      return await this.#publishBranch(candidate, result);
+    } catch (error) {
+      await this.#recordPublishFailure("publish-branch", error);
+      throw error;
+    }
+  }
+
+  async #recordPublishFailure(
+    phase: "publish-branch" | "publish-draft-pr",
+    error: unknown,
+  ) {
+    const known =
+      error instanceof ImplementationGitError ||
+      error instanceof IssueImplementationAuthorizationError ||
+      error instanceof ImplementationPublicationError;
+    await this.#tracking({
+      ...this.#state,
+      status: "failed",
+      phase,
+      errorCode: known
+        ? error.code
+        : phase === "publish-branch"
+          ? "BRANCH_PUSH_FAILED"
+          : "PR_PUBLICATION_FAILED",
+      errorMessage: known
+        ? error.message
+        : "The Host publication operation failed.",
+    }).catch(() => {});
+  }
+
+  async #publishBranch(
+    candidate: SealedCandidate,
+    result: ImplementationResult,
+  ): Promise<ImplementationPublicationReceipt> {
     const { grant } = this.#state;
     const baseTip = await this.#revalidate(grant);
     if ((await this.#remoteHead()) !== undefined)
@@ -315,6 +361,17 @@ export class ImplementationPublisher {
         throw new ImplementationPublicationError(
           "PR_PUBLICATION_FAILED",
           "Validated PR prose could not be persisted for recovery.",
+        );
+      }
+      if (
+        !implementationResultContract(
+          grant.issueNumber,
+          this.#credentials,
+        ).validateItem(result, undefined).ok
+      ) {
+        throw new ImplementationPublicationError(
+          "PR_PUBLICATION_FAILED",
+          "The draft PR description failed publication validation.",
         );
       }
       description = await this.#storage.save({
@@ -349,18 +406,18 @@ export class ImplementationPublisher {
   }
 
   async publishPr(): Promise<ImplementationPublicationReceipt> {
+    try {
+      return await this.#publishPr();
+    } catch (error) {
+      await this.#recordPublishFailure("publish-draft-pr", error);
+      throw error;
+    }
+  }
+
+  async #publishPr(): Promise<ImplementationPublicationReceipt> {
     const state = this.#state;
     const { grant } = state;
-    const baseTip = await this.#revalidate(grant).catch(async (error) => {
-      if (state.head !== undefined && state.status !== "published") {
-        await this.#tracking({
-          ...state,
-          phase: "publish-draft-pr",
-          status: "failed",
-        }).catch(() => {});
-      }
-      throw error;
-    });
+    const baseTip = await this.#revalidate(grant);
     if (state.status === "no-change") return this.#receipt("no-change");
     if (
       grant.verb !== "implement-pr" ||
@@ -394,10 +451,10 @@ export class ImplementationPublisher {
           throw new Error("Missing sealed description");
         const description = await this.#storage.load(state.description);
         if (
-          !implementationResultContract(grant.issueNumber).validateItem(
-            description,
-            undefined,
-          ).ok
+          !implementationResultContract(
+            grant.issueNumber,
+            this.#credentials,
+          ).validateItem(description, undefined).ok
         ) {
           throw new Error("Stored description violates the PR contract");
         }
@@ -413,7 +470,6 @@ export class ImplementationPublisher {
           })
         ).data;
       } catch (error) {
-        await this.#tracking({ ...next, status: "failed" });
         if (
           error instanceof IssueImplementationAuthorizationError ||
           error instanceof ImplementationGitError
@@ -442,6 +498,8 @@ export class ImplementationPublisher {
         ...next,
         status: "published",
         prNumber: pr.number,
+        errorCode: undefined,
+        errorMessage: undefined,
       });
     }
     return this.#receipt("published", pr.html_url);
@@ -463,6 +521,8 @@ export class ImplementationPublisher {
         ...this.#state,
         phase: "publish-branch",
         status: "published",
+        errorCode: undefined,
+        errorMessage: undefined,
       });
     }
     return this.#receipt("published");

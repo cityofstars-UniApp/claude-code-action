@@ -101,6 +101,36 @@ test("authorizes the owner, freezes the exact base and plan, and rejects stale p
         const plan = (
           await github.octokit.issues.getComment({ ...repo, comment_id: 100 })
         ).data;
+        const originalRead = github.octokit.issues.getComment;
+        for (const variant of [
+          {
+            ...plan,
+            user: {
+              ...plan.user!,
+              id: 147187107,
+              login: "test-owner",
+              type: "User",
+            },
+          },
+          { ...plan, body: plan.body?.replace("repository=1", "repository=2") },
+          { ...plan, body: plan.body?.replace("issue=137", "issue=138") },
+        ]) {
+          const api = Object.create(github.octokit) as typeof github.octokit;
+          Object.defineProperty(api, "issues", {
+            value: {
+              ...github.octokit.issues,
+              getComment: async (args: Parameters<typeof originalRead>[0]) => {
+                const response = await originalRead(args);
+                return args?.comment_id === 100
+                  ? { ...response, data: variant }
+                  : response;
+              },
+            },
+          });
+          await expect(
+            authorizeIssueImplementation({ ...input, octokit: api }),
+          ).rejects.toMatchObject({ code: "PLAN_NOT_FOUND" });
+        }
         await github.octokit.issues.updateComment({
           ...repo,
           comment_id: 100,

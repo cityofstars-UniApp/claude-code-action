@@ -57,14 +57,12 @@ function commentCommand(
   const normalized = body.trimStart();
   if (!AGENT_TRIGGER.test(normalized)) return null;
   const implementation = implementationVerb(normalized);
-  if (implementation !== undefined) {
-    return pullRequest
-      ? null
-      : {
-          kind: "issue-comment",
-          command: implementation,
-          prompt: "",
-        };
+  if (!pullRequest && implementation !== undefined) {
+    return {
+      kind: "issue-comment",
+      command: implementation,
+      prompt: "",
+    };
   }
   const remainder = normalized.slice(AGENT_TRIGGER_PHRASE.length).trim();
   if (pullRequest && REVIEW_PR.test(remainder)) {

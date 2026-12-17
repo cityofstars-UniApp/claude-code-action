@@ -14,6 +14,35 @@ const valid = {
 };
 const contract = implementationResultContract(137);
 
+test("reserves space for the Issue marker and rejects exact runtime values in PR prose", () => {
+  const suffix = "\n\n<!-- host marker -->";
+  const body = "a".repeat(65_536 - suffix.length);
+  expect(
+    commentReplyContract.validateItem({ kind: "reply", body }, suffix).ok,
+  ).toBe(true);
+  expect(
+    commentReplyContract.validateItem(
+      { kind: "reply", body: body + "a" },
+      suffix,
+    ).ok,
+  ).toBe(false);
+  expect(
+    commentReplyContract.validateItem(
+      { kind: "reply", body: body + "a" },
+      undefined,
+    ).ok,
+  ).toBe(true);
+  const key = "fixture-provider-value-without-recognized-prefix";
+  const guarded = implementationResultContract(137, [key]);
+  expect(guarded.validateItem({ ...valid, prTitle: key }, undefined).ok).toBe(
+    false,
+  );
+  expect(
+    guarded.validateItem({ ...valid, prBody: valid.prBody + key }, undefined)
+      .ok,
+  ).toBe(false);
+});
+
 test("a comment result cannot impersonate the Host plan marker", () => {
   expect(
     commentReplyContract.validateItem(

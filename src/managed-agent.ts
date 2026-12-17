@@ -210,6 +210,8 @@ export interface RunManagedAgentOptions {
   readonly profile: ManagedAgentProfile;
   /** Final host revalidation immediately before the backend CLI is started. */
   readonly beforeModelRequest?: () => Promise<void>;
+  /** Host-only registration of the credential actually handed to the CLI. */
+  readonly onRuntimeCredential?: (credential: string) => void;
   readonly flow?: ManagedFlowOptions;
   /** Host-only barrier signal invoked after shared managed runtime preparation completes. */
   readonly onRuntimeReady?: () => void;
@@ -1817,6 +1819,7 @@ function createManagedBackend(
   stageId: string | undefined,
   flow: ManagedFlowOptions | undefined,
   onRuntimeReady: (() => void) | undefined,
+  onRuntimeCredential: ((credential: string) => void) | undefined,
 ): AgentBackend {
   return {
     id: pin.backend,
@@ -2396,10 +2399,11 @@ function createManagedBackend(
                 "Managed model routing credentials are missing or incompatible",
               );
             }
-            diagnosticContext.route = decision.gateway ? "gateway" : "direct";
+            const useGateway = decision.gateway || flow?.shellEnabled === true;
+            diagnosticContext.route = useGateway ? "gateway" : "direct";
 
             if (pin.backend === "claude") {
-              if (decision.gateway) {
+              if (useGateway) {
                 const routes = [
                   {
                     model: modelPair.main.model,
@@ -2492,7 +2496,7 @@ function createManagedBackend(
                   },
                 );
                 assertActive(context.signal);
-                if (decision.gateway) {
+                if (useGateway) {
                   const routes = [
                     {
                       model: modelPair.main.model,
@@ -2572,6 +2576,7 @@ function createManagedBackend(
           }
           assertActive(context.signal);
           diagnosticContext.session.addSecret(credentialValue);
+          onRuntimeCredential?.(credentialValue);
           diagnosticContext.session.host(
             `diagnostic route=${diagnosticContext.route} ` +
               `models=${JSON.stringify(diagnosticContext.models ?? {})}`,
@@ -2828,6 +2833,7 @@ export async function runManagedAgent(
     options.stageId,
     options.flow,
     options.onRuntimeReady,
+    options.onRuntimeCredential,
   );
   const runner = createAgentRunner({ backend, platform: "linux" });
   try {

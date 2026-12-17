@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ImplementationPublisher } from "../src/flows/implementation-publication";
+import { createActionsPrDescriptionStorage } from "../src/flows/implementation-pr-storage";
+import { ImplementationGitError } from "../src/flows/implementation-git";
 import type {
   PrDescription,
   PrDescriptionStorage,
@@ -35,6 +41,91 @@ const description = {
   prBody:
     "## Motivation\n\nFixes #137\n\n## Changes\n\nChange an example.\n\n## Testing\n\n<details><summary>Proof</summary>Passed</details>",
 };
+
+test("post-capture push failure records the phase and preserves the original error", async () => {
+  const fake = createFakeOctokit({ issueNumber: 137 });
+  const error = new ImplementationGitError(
+    "TASK_CONFLICT",
+    "The creation lease expired.",
+  );
+  const publisher = new ImplementationPublisher({
+    octokit: fake.octokit,
+    owner: "test-owner",
+    repo: "test-repo",
+    grant: { ...grant, verb: "implement" },
+    async revalidate() {
+      return baseSha;
+    },
+    async push() {
+      throw error;
+    },
+  });
+  await publisher.start();
+  await expect(publisher.publishBranch(candidate, {})).rejects.toBe(error);
+  expect(fake.comments[0]?.body).toContain("status: **failed**");
+  expect(fake.comments[0]?.body).toContain("Phase: \`publish-branch\`");
+  expect(fake.comments[0]?.body).toContain("The creation lease expired.");
+});
+
+test("Actions artifact storage binds validated prose to its workflow run and digest", async () => {
+  const root = await mkdtemp(join(tmpdir(), "implementation-artifact-test-"));
+  try {
+    const session = join(root, "implementation-artifact-session");
+    await mkdir(session);
+    const sessionPath = join(session, "session.json");
+    await writeFile(
+      sessionPath,
+      JSON.stringify({
+        ACTIONS_RUNTIME_TOKEN: "fake-runtime",
+        ACTIONS_RUNTIME_URL: "https://example.invalid",
+        ACTIONS_RESULTS_URL: "https://example.invalid",
+      }),
+    );
+    let payload = "";
+    const storage = createActionsPrDescriptionStorage({
+      root,
+      runnerTemp: root,
+      sessionPath,
+      token: "fake-job",
+      owner: "test-owner",
+      repo: "test-repo",
+      runId: "20",
+      openClient: async () => ({
+        async uploadArtifact(_name, files) {
+          expect(process.env.ACTIONS_RUNTIME_TOKEN).toBe("fake-runtime");
+          payload = await readFile(files[0]!, "utf8");
+          return { id: 1 };
+        },
+        async downloadArtifact(id, options) {
+          expect(id).toBe(1);
+          expect(options?.findBy).toEqual({
+            token: "fake-job",
+            workflowRunId: 20,
+            repositoryOwner: "test-owner",
+            repositoryName: "test-repo",
+          });
+          await writeFile(join(options!.path!, "pr-description.json"), payload);
+          return { downloadPath: options!.path! };
+        },
+      }),
+    });
+    const priorToken = process.env.ACTIONS_RUNTIME_TOKEN;
+    const reference = await storage.save(description);
+    expect(process.env.ACTIONS_RUNTIME_TOKEN).toBe(priorToken);
+    expect(reference.runId).toBe(20);
+    expect(await storage.load(reference)).toEqual(description);
+    payload = JSON.stringify({ ...description, runId: 21 });
+    await expect(storage.load(reference)).rejects.toThrow("digest");
+    await expect(
+      storage.load({
+        ...reference,
+        digest: createHash("sha256").update(payload).digest("hex"),
+      }),
+    ).rejects.toThrow("invalid");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("publishes a sealed branch once, retains it after PR failure, and recovers with its stored prose", async () => {
   let currentHead: string | undefined;
