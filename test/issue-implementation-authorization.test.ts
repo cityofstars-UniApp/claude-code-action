@@ -147,3 +147,67 @@ test("authorizes the owner, freezes the exact base and plan, and rejects stale p
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("authorizes an owner Issue command on a forked repository and rejects other senders", async () => {
+  const root = await mkdtemp(
+    join(tmpdir(), "implementation-authorization-fork-"),
+  );
+  try {
+    const scenario: WriteScenario = {
+      flow: "implement-pr",
+      issueNumber: 154,
+      triggerCommentId: 201,
+      planCommentId: 200,
+      baseBranch: "codex",
+      writePolicy: "issue-draft-pr@1",
+      repositoryFork: true,
+      files: [],
+      attempts: [
+        {
+          outputs: {},
+          remoteBranch: "absent",
+          trackingCount: 0,
+          pullRequestCount: 0,
+        },
+      ],
+    };
+    const failures = await exerciseWriteScenario(
+      root,
+      scenario,
+      async ({ context: source, github, git }) => {
+        const context = parseGitHubContext(source);
+        if (!isEntityContext(context))
+          throw new Error("Expected an entity event");
+        const frozen = await authorizeIssueImplementation({
+          context,
+          octokit: github.octokit,
+          writePolicy: scenario.writePolicy,
+        });
+        expect(frozen.grant.repositoryFullName).toBe("test-owner/test-repo");
+        expect(frozen.grant.baseSha).toBe(git.baseSha);
+        expect(frozen.branch).toBe("agent/issue-154-c201");
+
+        const otherSender = parseGitHubContext({
+          ...source,
+          payload: {
+            ...source.payload,
+            sender: { id: 1, type: "User", login: "other-user" },
+          },
+        });
+        if (!isEntityContext(otherSender))
+          throw new Error("Expected an entity event");
+        await expect(
+          authorizeIssueImplementation({
+            context: otherSender,
+            octokit: github.octokit,
+            writePolicy: scenario.writePolicy,
+          }),
+        ).rejects.toMatchObject({ code: "UNAUTHORIZED_TRIGGER" });
+      },
+    );
+    expect(failures).toEqual([]);
+  } finally {
+    await makeTreeRemovable(root);
+    await rm(root, { recursive: true, force: true });
+  }
+});

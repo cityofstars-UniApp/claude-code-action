@@ -29,6 +29,7 @@ export interface WriteScenario {
   readonly failFirstPullRequest?: boolean;
   readonly preexistingBranch?: boolean;
   readonly issueBody?: string;
+  readonly repositoryFork?: boolean;
   readonly attempts: readonly WriteScenarioExpectation[];
 }
 
@@ -156,7 +157,7 @@ export async function exerciseWriteScenario(
     repository: {
       id: 1,
       full_name: repository,
-      fork: false,
+      fork: scenario.repositoryFork === true,
       default_branch: scenario.baseBranch,
     },
   };

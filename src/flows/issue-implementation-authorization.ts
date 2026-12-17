@@ -168,7 +168,6 @@ export async function authorizeIssueImplementation(input: {
     context.isPR ||
     context.eventAction !== "created" ||
     context.payload.action !== "created" ||
-    context.payload.repository.fork !== false ||
     context.payload.repository.full_name.toLowerCase() !==
       context.repository.full_name.toLowerCase() ||
     context.payload.issue.state !== "open" ||
