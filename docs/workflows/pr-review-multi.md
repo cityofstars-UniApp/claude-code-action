@@ -2,7 +2,7 @@
 
 [Workflow YAML](../../.github/workflows/pr-review-multi.yml)
 
-This page documents the GitHub workflow wrapper for automatic CI-gated reviews and explicit `@agent review-pr` commands. The internal Router-to-publisher graph is documented in [the PR review flow design](../design/flows/pr-review.md). This repository-specific workflow invokes the managed `flow_id: pr-review` v2 graph. Its root Action steps pin accepted runtime merge `1b96ed9deab66055c8692fc1d22e04fe83bd39a7` through full `uses:` references rather than a local `./` Action.
+This page documents the GitHub workflow wrapper for automatic CI-gated reviews and explicit `@agent review-pr` commands. The internal Router-to-publisher graph is documented in [the PR review flow design](../design/flows/pr-review.md). This repository-specific workflow invokes the managed `flow_id: pr-review` v2 graph. Its root Action steps pin accepted runtime merge `1825af7fc22d099aed875ce4c423eedd80b24762` through full `uses:` references rather than a local `./` Action.
 
 ## Trigger and runner
 
@@ -35,14 +35,14 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 | `resolve-ci` / Checkout the default branch         | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                      |
 | `resolve-ci` / Install Bun                         | `oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6`                     | —                                                      |
 | `review-ci-success` / Checkout the default branch  | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                      |
-| `review-ci-success` / `claude`<br>Run Claude Code  | `cityofstars-UniApp/claude-code-action@1b96ed9deab66055c8692fc1d22e04fe83bd39a7` | `steps.select.outputs.backend == 'claude'`             |
-| `review-ci-success` / `codex`<br>Run Codex         | `cityofstars-UniApp/claude-code-action@1b96ed9deab66055c8692fc1d22e04fe83bd39a7` | `steps.select.outputs.backend == 'codex'`              |
-| `review-ci-success` / `codebuddy`<br>Run CodeBuddy | `cityofstars-UniApp/claude-code-action@1b96ed9deab66055c8692fc1d22e04fe83bd39a7` | `steps.select.outputs.backend == 'codebuddy'`          |
+| `review-ci-success` / `claude`<br>Run Claude Code  | `cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762` | `steps.select.outputs.backend == 'claude'`             |
+| `review-ci-success` / `codex`<br>Run Codex         | `cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762` | `steps.select.outputs.backend == 'codex'`              |
+| `review-ci-success` / `codebuddy`<br>Run CodeBuddy | `cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762` | `steps.select.outputs.backend == 'codebuddy'`          |
 | `review-ci-success` / Upload agent diagnostics     | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}` |
 | `review-command` / Checkout the default branch     | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                      |
-| `review-command` / `claude`<br>Run Claude Code     | `cityofstars-UniApp/claude-code-action@1b96ed9deab66055c8692fc1d22e04fe83bd39a7` | `steps.select.outputs.backend == 'claude'`             |
-| `review-command` / `codex`<br>Run Codex            | `cityofstars-UniApp/claude-code-action@1b96ed9deab66055c8692fc1d22e04fe83bd39a7` | `steps.select.outputs.backend == 'codex'`              |
-| `review-command` / `codebuddy`<br>Run CodeBuddy    | `cityofstars-UniApp/claude-code-action@1b96ed9deab66055c8692fc1d22e04fe83bd39a7` | `steps.select.outputs.backend == 'codebuddy'`          |
+| `review-command` / `claude`<br>Run Claude Code     | `cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762` | `steps.select.outputs.backend == 'claude'`             |
+| `review-command` / `codex`<br>Run Codex            | `cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762` | `steps.select.outputs.backend == 'codex'`              |
+| `review-command` / `codebuddy`<br>Run CodeBuddy    | `cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762` | `steps.select.outputs.backend == 'codebuddy'`          |
 | `review-command` / Upload agent diagnostics        | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}` |
 
 <!-- END GENERATED: workflow-jobs -->
