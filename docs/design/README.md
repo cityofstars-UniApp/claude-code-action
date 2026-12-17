@@ -54,6 +54,10 @@ Fake 场景不访问网络、不读取 provider 凭据，也不构成 hosted acc
 - Agent 只能通过 Host-owned Result MCP 提交结构化结果；不能发布 GitHub 内容。
 - Backend 和 main/subagent model 是 run 级设置，不允许 per-node 覆盖。
 
+## 已确认、等待实现的设计
+
+- [Configurable agent resume prompts](workflow/resume-prompts.md)（Issue #155，状态 confirmed；实现前当前行为仍以现有契约文档为准）
+
 ## Schemas
 
 - [Workflow DSL schema](schemas/workflow.schema.json)
