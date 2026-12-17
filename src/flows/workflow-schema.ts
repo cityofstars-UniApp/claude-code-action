@@ -220,7 +220,6 @@ export const nodeMetaSchema = z
     type: z.enum(WORKFLOW_NODE_TYPES),
     when: conditionSchema.optional(),
     outputs: outputsSchema,
-    timeoutSeconds: z.number().int().min(1).optional(),
   })
   .strict();
 export type WorkflowNodeMeta = z.infer<typeof nodeMetaSchema>;

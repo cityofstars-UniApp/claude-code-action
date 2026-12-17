@@ -106,7 +106,6 @@ export interface NodeExecutionContextPlan {
   readonly sandbox: NodeSandboxMode;
   readonly tools: readonly WorkflowTool[];
   readonly skills: readonly InstalledNodeSkill[];
-  readonly timeoutMs: number;
   readonly context: NodeContextViewPlan;
   readonly mounts: readonly NodeContextMount[];
   readonly envAllowlist: Readonly<Record<string, string>>;
@@ -700,7 +699,6 @@ export async function prepareNodeEnvironment(
       sandbox: node.agent.sandbox,
       tools: Object.freeze([...node.agent.tools]),
       skills,
-      timeoutMs: node.timeoutSeconds * 1_000,
       context: options.context,
       mounts: options.context.mounts,
       envAllowlist,

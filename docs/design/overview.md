@@ -310,10 +310,8 @@ all dependencies form a deterministic join
 Deadline：
 
 ```text
-workflow: 7200s
-Agent attempt: min(1800s, remaining)
-Reduce attempt: min(120s, remaining)
-Publish attempt: min(120s, remaining)
+workflow: Flow deadline or Action override, capped at 7200s
+all active nodes share the workflow deadline
 automatic retry: 0
 Result MCP resume: at most 1
 ```

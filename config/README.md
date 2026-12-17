@@ -79,7 +79,6 @@ nodes:
         reply:
           contract: comment-reply@1
           canonical: true
-      timeoutSeconds: 1800
     agent:
       agentName: comment
       prompt: comment-agent
@@ -98,7 +97,6 @@ nodes:
         publication:
           contract: publication-result@1
           canonical: true
-      timeoutSeconds: 120
     publish:
       handler: github-reply
       input: results.comment-agent.reply
@@ -130,7 +128,6 @@ nodes:
         selection:
           contract: review-selection@1
           canonical: true
-      timeoutSeconds: 1800
     agent:
       agentName: router
       prompt: router
@@ -153,7 +150,6 @@ nodes:
         findings:
           contract: review-candidates@1
           canonical: true
-      timeoutSeconds: 1800
     agent:
       agentName: correctness
       prompt: review-correctness
@@ -173,7 +169,6 @@ nodes:
         findings:
           contract: review-candidates@1
           canonical: true
-      timeoutSeconds: 1800
     agent:
       agentName: compatibility
       prompt: review-compatibility
@@ -191,7 +186,6 @@ nodes:
         findings:
           contract: review-candidates@1
           canonical: true
-      timeoutSeconds: 1800
     agent:
       agentName: tests
       prompt: review-tests
@@ -209,7 +203,6 @@ nodes:
         findings:
           contract: review-candidates@1
           canonical: true
-      timeoutSeconds: 1800
     agent:
       agentName: security
       prompt: review-security
@@ -227,7 +220,6 @@ nodes:
         findings:
           contract: review-candidates@1
           canonical: true
-      timeoutSeconds: 1800
     agent:
       agentName: performance
       prompt: review-performance
@@ -245,7 +237,6 @@ nodes:
         findings:
           contract: review-candidates@1
           canonical: true
-      timeoutSeconds: 1800
     agent:
       agentName: documentation
       prompt: review-documentation
@@ -263,7 +254,6 @@ nodes:
         findings:
           contract: review-candidates@1
           canonical: true
-      timeoutSeconds: 1800
     agent:
       agentName: duplication
       prompt: review-duplication
@@ -278,7 +268,6 @@ nodes:
         candidates:
           contract: normalized-candidates@1
           canonical: true
-      timeoutSeconds: 120
     reduce:
       handler: review-normalizer@1
       inputs:
@@ -297,7 +286,6 @@ nodes:
         report:
           contract: review-judge-report@1
           canonical: true
-      timeoutSeconds: 1800
     agent:
       agentName: judge
       prompt: judge
@@ -315,7 +303,6 @@ nodes:
         report:
           contract: pr-review-report@1
           canonical: true
-      timeoutSeconds: 120
     reduce:
       handler: review-report-compiler@1
       inputs:
@@ -328,7 +315,6 @@ nodes:
         publication:
           contract: publication-result@1
           canonical: true
-      timeoutSeconds: 120
     publish:
       handler: github-pr-review
       input: results.compile-review-report.report

@@ -81,9 +81,7 @@
 
 - [x] `AGENT_MAX_PARALLEL_NODES` 限制同时运行的节点数为 `1..8`；默认 `1` 保持串行行为。
 - [x] Ready node 按声明顺序启动；下游等待全部 succeeded/skipped dependencies。
-- [x] Workflow deadline 7200s。
-- [x] Agent attempt `min(1800s, remaining)`。
-- [x] Reduce/Publish attempt `min(120s, remaining)`。
+- [x] 所有节点共用 workflow deadline，仓库上限为 7200s。
 - [x] Activation false -> skipped；invalid/unavailable -> failed。
 - [x] succeeded/skipped satisfy dependencies；failed/cancelled fail closed。
 - [x] Fail-fast=true；首个失败停止启动新节点、中止并等待 active siblings，未调度节点保持 pending。

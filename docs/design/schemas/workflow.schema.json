@@ -226,8 +226,7 @@
                           "maxLength": 64,
                           "pattern": "^(?!meta$)[a-z][a-z0-9]*(?:-[a-z0-9]+)*$"
                         }
-                      },
-                      "timeoutSeconds": { "type": "integer", "minimum": 1 }
+                      }
                     },
                     "required": ["id", "type", "outputs"],
                     "additionalProperties": false

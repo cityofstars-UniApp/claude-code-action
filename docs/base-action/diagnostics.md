@@ -163,7 +163,7 @@ A failed managed host process, including npm installation, is recorded as a stru
 
 ## Gateway and delegation evidence
 
-Loopback gateway requests are recorded as bounded structured metadata. Codex runs also write normalized native delegation evidence so the host can prove that a main request and a native child request reached their configured upstream routes. Request bodies, prompts, headers, keys, and responses are never written to these records.
+Loopback gateway requests are recorded in `gateway.jsonl` as bounded structured metadata. Job stdout reports one workflow node start and terminal event per executed node, plus a single terminal event for each conditionally skipped node. The lines contain the node ID, type, status, attempt, elapsed attempt time when available, and the error code and phase for failures or cancellations. Codex runs also write normalized native delegation evidence so the host can prove that a main request and a native child request reached their configured upstream routes. Request bodies, prompts, headers, keys, and responses are never written to these records.
 
 <!-- BEGIN GENERATED: diagnostic-gateway-fields -->
 

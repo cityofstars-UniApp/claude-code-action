@@ -2433,9 +2433,6 @@ function createManagedBackend(
                       path,
                       status,
                     });
-                    console.log(
-                      `Claude gateway routed ${model} to ${host} (${status})`,
-                    );
                   },
                 });
                 credentialValue = gateway.token;
@@ -2529,9 +2526,6 @@ function createManagedBackend(
                         path,
                         status,
                       });
-                      console.log(
-                        `Codex gateway routed ${model} to ${host} (${status})`,
-                      );
                     },
                   });
                 }

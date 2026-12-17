@@ -251,7 +251,6 @@ Router：不消费上游 output，只读取共享代码与 diff，并产出选�
       selection:
         contract: review-selection@1
         canonical: true
-    timeoutSeconds: 1800
   agent:
     agentName: router
     prompt: router
@@ -277,7 +276,6 @@ Specialist：`when` 只读取 Router 的 boolean 决定是否激活，不把 Rou
       findings:
         contract: review-candidates@1
         canonical: true
-    timeoutSeconds: 1800
   agent:
     agentName: security
     prompt: review-security
@@ -298,7 +296,6 @@ Judge：需要实际读取 Normalizer 的 canonical output，因此通过 `conte
       report:
         contract: review-judge-report@1
         canonical: true
-    timeoutSeconds: 1800
   agent:
     agentName: judge
     prompt: judge

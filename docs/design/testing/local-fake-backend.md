@@ -346,7 +346,7 @@ Fake directive 支持三类动作：
 - `durationMs` 必须是正整数。
 - 单次上限 `60000` 毫秒。
 - 每个 Agent node 累计 sleep 上限 `120000` 毫秒。
-- sleep 必须响应 AbortSignal、node deadline 和 workflow deadline。
+- sleep 必须响应 workflow deadline 触发的 AbortSignal。
 - 取消时必须尽快结束 timer，并以 cancelled 状态退出。
 - sleep 不调用 shell、不访问文件、不访问 MCP。
 - sleep 发出 normalized `tool.started` / `tool.finished` 事件，`serverId` 使用测试标识。
@@ -521,7 +521,7 @@ Result MCP 调用必须经过真实 Unix socket、stdio bridge、authorizer 和 
 - 使用 `durationMs`；
 - 单次最大 `60000`；
 - 每节点累计最大 `120000`；
-- 响应 AbortSignal、node deadline 和 workflow deadline；
+- 响应 workflow deadline 触发的 AbortSignal；
 - 发出 normalized `tool.started` / `tool.finished` 事件。
 
 `sleep` 的目的是模拟 Agent 工作耗时并支持未来并行调度测试，不是生产 tool，也不进入真实 Agent capability set。

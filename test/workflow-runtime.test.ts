@@ -172,7 +172,6 @@ function agentNode(input: {
   readonly dependencies?: readonly string[];
   readonly when?: CompiledCondition;
   readonly agentName?: string;
-  readonly timeoutSeconds?: number;
 }): WorkflowAgentNodePlan {
   return Object.freeze({
     id: input.id,
@@ -190,7 +189,6 @@ function agentNode(input: {
       }),
     }),
     dependencies: Object.freeze([...(input.dependencies ?? [])]),
-    timeoutSeconds: input.timeoutSeconds ?? 1_800,
     ...(input.when === undefined ? {} : { when: input.when }),
     agent: Object.freeze({
       agentName: input.agentName ?? input.id,
@@ -222,7 +220,6 @@ function reduceNode(input: {
     >
   >;
   readonly when?: CompiledCondition;
-  readonly timeoutSeconds?: number;
 }): WorkflowReduceNodePlan {
   const inputs: Record<string, never> = {};
   for (const [name, binding] of Object.entries(input.bindings)) {
@@ -263,7 +260,6 @@ function reduceNode(input: {
       }),
     }),
     dependencies: Object.freeze([...(input.dependencies ?? [])]),
-    timeoutSeconds: input.timeoutSeconds ?? 120,
     ...(input.when === undefined ? {} : { when: input.when }),
     reduce: Object.freeze({
       handler: input.handler,
@@ -277,7 +273,6 @@ function publishNode(input: {
   readonly contract: string;
   readonly dependencies: readonly string[];
   readonly inputRef: CompiledResultReference;
-  readonly timeoutSeconds?: number;
 }): WorkflowPublishNodePlan {
   return Object.freeze({
     id: input.id,
@@ -292,7 +287,6 @@ function publishNode(input: {
       }),
     }),
     dependencies: Object.freeze([...input.dependencies]),
-    timeoutSeconds: input.timeoutSeconds ?? 120,
     publish: Object.freeze({
       handler: "test-publisher",
       input: input.inputRef,
@@ -326,9 +320,6 @@ function planFixture(
       maxOutputsPerNode: 16,
       maxContextBytes: 2 * 1024 * 1024,
       workflowTimeoutSeconds: 7_200,
-      agentTimeoutSeconds: 1_800,
-      reduceTimeoutSeconds: 120,
-      publishTimeoutSeconds: 120,
     },
   });
 }
@@ -416,7 +407,6 @@ function agentEnvironmentFactory(input: {
       sandbox: "read-only" as const,
       tools: node.agent.tools,
       skills: Object.freeze([]),
-      timeoutMs: node.timeoutSeconds * 1_000,
       context: Object.freeze({
         scopes: Object.freeze(["head"] as const),
         mounts: Object.freeze([]),
@@ -1357,7 +1347,6 @@ describe("declarative workflow runtime", () => {
         outputs: {
           reply: { contract: "comment-reply@1", canonical: true },
         },
-        timeoutSeconds: 1_800,
       },
       agent: {
         agentName: "comment",
@@ -1585,7 +1574,7 @@ describe("declarative workflow runtime", () => {
                   session: { backend: "codex", id: "resume-deadline-session" },
                 };
               }
-              clock.time = input.deadline.attemptDeadlineAt;
+              clock.time = input.deadline.workflowDeadlineAt;
               clock.fireNext();
               input.signal.throwIfAborted();
               return {
@@ -1597,11 +1586,11 @@ describe("declarative workflow runtime", () => {
         }),
       );
       expect(result.status).toBe("failed");
-      expect(result.nodes[0]?.error?.code).toBe("NODE_TIMEOUT");
+      expect(result.nodes[0]?.error?.code).toBe("WORKFLOW_TIMEOUT");
       expect(turns).toBe(2);
       expect(seenDeadlines).toEqual([
-        { timeoutMs: 1_800_000, workflowDeadlineAt: 7_200_000 },
-        { timeoutMs: 1_800_000, workflowDeadlineAt: 7_200_000 },
+        { timeoutMs: 7_200_000, workflowDeadlineAt: 7_200_000 },
+        { timeoutMs: 7_200_000, workflowDeadlineAt: 7_200_000 },
       ]);
       expect(clock.scheduled).toHaveLength(1);
       expect(result.nodes[0]?.attempts[0]?.resumeCount).toBe(1);
@@ -1706,7 +1695,7 @@ describe("declarative workflow runtime", () => {
       ).toBe(true);
     });
 
-    test("retries after an abort-ignoring timed-out executor without waiting for it", async () => {
+    test("does not retry after the workflow deadline even if the policy allows retries", async () => {
       const { fixture, contract, plan } = oneAgentFixture(
         "retry-timeout-ignore@1",
       );
@@ -1735,36 +1724,48 @@ describe("declarative workflow runtime", () => {
           },
           agentExecutor: {
             async execute(input) {
-              if (input.attemptIndex === 1) {
-                clock.fireNext();
-                return await new Promise<NodeResultMcpTurnOutcome>(() => {});
-              }
-              await submit(input.lifecycle, "retry-after-timeout", {
-                kind: "value",
-                value: { retriedAfterTimeout: true },
-              });
-              return {
-                status: "success",
-                session: { backend: "codex", id: "retry-after-timeout" },
-              };
+              expect(input.attemptIndex).toBe(1);
+              clock.fireNext();
+              return await new Promise<NodeResultMcpTurnOutcome>(() => {});
             },
           },
         }),
       );
-      expect(result.status).toBe("succeeded");
+      expect(result.status).toBe("failed");
+      expect(result.failure?.code).toBe("WORKFLOW_TIMEOUT");
       expect(
         result.nodes[0]?.attempts.map(({ kind, status }) => ({ kind, status })),
-      ).toEqual([
-        { kind: "initial", status: "failed" },
-        { kind: "retry", status: "succeeded" },
-      ]);
-      expect(result.nodes[0]?.outputs.result?.producedByAttempt).toBe(2);
-      expect(stageRoots).toHaveLength(2);
-      expect(transports.transports).toHaveLength(2);
-      for (const transport of transports.transports)
-        expect(transport.closed).toBe(true);
-      for (const stageRoot of stageRoots)
-        expect(existsSync(stageRoot)).toBe(false);
+      ).toEqual([{ kind: "initial", status: "cancelled" }]);
+      expect(stageRoots).toHaveLength(1);
+      expect(transports.transports[0]?.closed).toBe(true);
+      expect(existsSync(stageRoots[0]!)).toBe(false);
+    });
+
+    test("does not wait for a retry decision after the workflow deadline", async () => {
+      const { fixture, contract, plan } = oneAgentFixture("retry-deadline@1");
+      const clock = new FakeClock();
+      const result = await runDeclarativeWorkflow(
+        plan,
+        runtimeOptions({
+          fixture,
+          plan,
+          clock,
+          maxAttempts: 2,
+          contracts: { [contract.id]: cloneContract(contract) },
+          agentExecutor: {
+            async execute() {
+              return { status: "failure" };
+            },
+          },
+          async retryPolicy() {
+            clock.fireNext();
+            return await new Promise<boolean>(() => {});
+          },
+        }),
+      );
+      expect(result.status).toBe("failed");
+      expect(result.failure?.code).toBe("WORKFLOW_TIMEOUT");
+      expect(result.nodes[0]?.attempts).toHaveLength(1);
     });
 
     test("stops retries at the policy decision and max-attempt budget", async () => {
@@ -1887,7 +1888,7 @@ describe("declarative workflow runtime", () => {
       expect(result.nodes[0]?.attempts[1]?.status).toBe("failed");
     });
 
-    test("maps node timeout to NODE_TIMEOUT and cleans the live attempt", async () => {
+    test("cancels the live attempt at WORKFLOW_TIMEOUT and cleans the live attempt", async () => {
       const { fixture, contract, plan } = oneAgentFixture("timeout-agent@1");
       const clock = new FakeClock();
       const transports = memoryTransports();
@@ -1935,8 +1936,9 @@ describe("declarative workflow runtime", () => {
         }),
       );
       expect(result.status).toBe("failed");
-      expect(result.nodes[0]?.status).toBe("failed");
-      expect(result.nodes[0]?.error?.code).toBe("NODE_TIMEOUT");
+      expect(result.nodes[0]?.status).toBe("cancelled");
+      expect(result.failure?.code).toBe("WORKFLOW_TIMEOUT");
+      expect(result.nodes[0]?.error?.code).toBe("WORKFLOW_TIMEOUT");
       expect(cleaned).toBe(true);
       expect(transports.transports[0]?.closed).toBe(true);
     });
@@ -2013,58 +2015,19 @@ describe("declarative workflow runtime", () => {
       expect(transports.transports[0]?.closed).toBe(true);
     });
 
-    test("computes exact workflow, agent, reduce, and publish deadlines with remaining-time clamping", () => {
-      const fixture = runtimeFixture();
-      const agent = agentNode({ id: "agent", contract: "deadline-agent@1" });
-      const reduce = reduceNode({
-        id: "reduce",
-        contract: "deadline-reduce@1",
-        handler: "deadline@1",
-        bindings: {},
-      });
-      const publish = publishNode({
-        id: "publish",
-        contract: "deadline-publish@1",
-        dependencies: [],
-        inputRef: resultRef("reduce", "result", "deadline-reduce@1"),
-      });
-      void fixture;
-      const plan = planFixture([agent, reduce, publish]);
-      const workflowDeadline = computeWorkflowDeadline(plan, 0);
-      expect(workflowDeadline).toBe(7_200_000);
-      expect(
-        computeAttemptDeadline(plan, agent, 0, workflowDeadline).timeoutMs,
-      ).toBe(1_800_000);
-      expect(
-        computeAttemptDeadline(plan, reduce, 0, workflowDeadline).timeoutMs,
-      ).toBe(120_000);
-      expect(
-        computeAttemptDeadline(plan, publish, 0, workflowDeadline).timeoutMs,
-      ).toBe(120_000);
-      expect(
-        computeAttemptDeadline(plan, agent, 5_500_000, workflowDeadline),
-      ).toEqual({
-        workflowDeadlineAt: 7_200_000,
-        attemptDeadlineAt: 7_200_000,
-        timeoutMs: 1_700_000,
-        clampedByWorkflow: true,
+    test("uses the configured workflow deadline and gives each attempt all remaining time", () => {
+      const plan = planWithWorkflowTimeout(planFixture([]), 3_600);
+      expect(computeWorkflowDeadline(plan, 1_000)).toBe(3_601_000);
+      const workflowDeadlineAt = computeWorkflowDeadline(plan, 1_000, 7_200);
+      expect(workflowDeadlineAt).toBe(7_201_000);
+      expect(computeAttemptDeadline(2_001_000, workflowDeadlineAt)).toEqual({
+        workflowDeadlineAt,
+        timeoutMs: 5_200_000,
       });
       expect(
-        computeAttemptDeadline(plan, reduce, 7_150_000, workflowDeadline),
-      ).toEqual({
-        workflowDeadlineAt: 7_200_000,
-        attemptDeadlineAt: 7_200_000,
-        timeoutMs: 50_000,
-        clampedByWorkflow: true,
-      });
-      expect(
-        computeAttemptDeadline(plan, publish, 7_180_000, workflowDeadline),
-      ).toEqual({
-        workflowDeadlineAt: 7_200_000,
-        attemptDeadlineAt: 7_200_000,
-        timeoutMs: 20_000,
-        clampedByWorkflow: true,
-      });
+        computeAttemptDeadline(workflowDeadlineAt, workflowDeadlineAt)
+          .timeoutMs,
+      ).toBe(0);
     });
   });
   test("rejects reduce failure, timeout, and missing declared output", async () => {
@@ -2106,13 +2069,15 @@ describe("declarative workflow runtime", () => {
         }),
       );
       expect(result.status).toBe("failed");
-      expect(result.nodes[0]?.status).toBe("failed");
+      expect(result.nodes[0]?.status).toBe(
+        mode === "timeout" ? "cancelled" : "failed",
+      );
       expect(result.nodes[0]?.outputs).toEqual({});
       expect(result.nodes[0]?.error?.code).toBe(
         mode === "failure"
           ? "NODE_EXECUTION_FAILED"
           : mode === "timeout"
-            ? "NODE_TIMEOUT"
+            ? "WORKFLOW_TIMEOUT"
             : "MISSING_NODE_OUTPUT",
       );
     }
@@ -2168,13 +2133,15 @@ describe("declarative workflow runtime", () => {
         }),
       );
       expect(result.status).toBe("failed");
-      expect(result.nodes[1]?.status).toBe("failed");
+      expect(result.nodes[1]?.status).toBe(
+        mode === "timeout" ? "cancelled" : "failed",
+      );
       expect(result.nodes[1]?.outputs).toEqual({});
       expect(result.nodes[1]?.error?.code).toBe(
         mode === "failure"
           ? "NODE_EXECUTION_FAILED"
           : mode === "timeout"
-            ? "NODE_TIMEOUT"
+            ? "WORKFLOW_TIMEOUT"
             : "MISSING_NODE_OUTPUT",
       );
     }
@@ -2381,6 +2348,87 @@ describe("declarative workflow runtime", () => {
     ]);
   });
 
+  test("logs and cleans both active siblings when the single workflow timer expires", async () => {
+    const fixture = runtimeFixture();
+    const contract = valueContract("parallel-deadline@1");
+    const plan = planFixture([
+      agentNode({ id: "first", contract: contract.id }),
+      agentNode({ id: "second", contract: contract.id }),
+      agentNode({ id: "queued", contract: contract.id }),
+    ]);
+    const clock = new FakeClock();
+    const transports = memoryTransports();
+    const stageRoots: string[] = [];
+    const baseEnvironment = agentEnvironmentFactory({
+      runRoot: fixture.runRoot,
+      runtimeRoot: fixture.runtimeRoot,
+      headPath: fixture.headPath,
+    });
+    const log = spyOn(console, "log");
+    const started: string[] = [];
+    try {
+      const result = await runDeclarativeWorkflow(
+        plan,
+        runtimeOptions({
+          fixture,
+          plan,
+          clock,
+          transports,
+          maxParallelNodes: 2,
+          contracts: { [contract.id]: cloneContract(contract) },
+          prepareAgentEnvironment: async (input) => {
+            const prepared = await baseEnvironment(input);
+            stageRoots.push(prepared.environment.stageRoot);
+            return prepared;
+          },
+          agentExecutor: {
+            async execute(input) {
+              started.push(input.node.id);
+              if (started.length === 2) {
+                expect(input.deadline.timeoutMs).toBe(7_200_000);
+                clock.time = input.deadline.workflowDeadlineAt;
+                clock.fireNext();
+                input.signal.throwIfAborted();
+              }
+              return await new Promise<NodeResultMcpTurnOutcome>(() => {});
+            },
+          },
+        }),
+      );
+      expect(clock.scheduled.map(({ delayMs }) => delayMs)).toEqual([
+        7_200_000,
+      ]);
+      expect(result.status).toBe("failed");
+      expect(result.failure?.code).toBe("WORKFLOW_TIMEOUT");
+      expect(result.nodes.map(({ status }) => status)).toEqual([
+        "cancelled",
+        "cancelled",
+        "pending",
+      ]);
+      expect(result.unstartedNodeIds).toEqual(["queued"]);
+      expect(stageRoots).toHaveLength(2);
+      for (const root of stageRoots) expect(existsSync(root)).toBe(false);
+      for (const transport of transports.transports)
+        expect(transport.closed).toBe(true);
+      const lines = log.mock.calls
+        .map(([line]) => String(line))
+        .filter((line) => line.startsWith("[workflow]"));
+      expect(lines).toHaveLength(4);
+      for (const id of ["first", "second"]) {
+        expect(lines.filter((line) => line.includes(`node=${id} `))).toEqual([
+          `[workflow] node=${id} type=agent event=started attempt=1`,
+          expect.stringMatching(
+            new RegExp(
+              String.raw`^\[workflow\] node=${id} type=agent event=cancelled attempt=1 duration_ms=[0-9]+ error=WORKFLOW_TIMEOUT phase=execution$`,
+            ),
+          ),
+        ]);
+      }
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   test("maps remaining workflow deadline exhaustion to WORKFLOW_TIMEOUT", async () => {
     const { fixture, contract } = oneAgentFixture("workflow-timeout@1");
     const plan = finalizeWorkflowPlan({
@@ -2395,9 +2443,6 @@ describe("declarative workflow runtime", () => {
         maxOutputsPerNode: 16,
         maxContextBytes: 2 * 1024 * 1024,
         workflowTimeoutSeconds: 1,
-        agentTimeoutSeconds: 1_800,
-        reduceTimeoutSeconds: 120,
-        publishTimeoutSeconds: 120,
       },
     } as never);
     const clock = new FakeClock();
@@ -2896,7 +2941,7 @@ describe("declarative workflow runtime", () => {
       }),
     );
     expect(result.status).toBe("failed");
-    expect(result.nodes[0]?.error?.code).toBe("NODE_TIMEOUT");
+    expect(result.nodes[0]?.error?.code).toBe("WORKFLOW_TIMEOUT");
     expect(transports.transports[0]?.closed).toBe(true);
   });
   test("evaluates every compiled condition operator without short-circuiting invalid refs", async () => {

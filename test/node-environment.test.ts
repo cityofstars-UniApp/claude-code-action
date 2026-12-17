@@ -70,7 +70,6 @@ function planFixture(
           },
         },
         dependencies: [],
-        timeoutSeconds: 123,
         agent: {
           agentName: "worker-agent",
           prompt: { id: "worker", path: "config/prompts/worker.md" },
@@ -92,9 +91,6 @@ function planFixture(
       maxOutputsPerNode: 16,
       maxContextBytes: 2 * 1024 * 1024,
       workflowTimeoutSeconds: 7200,
-      agentTimeoutSeconds: 1800,
-      reduceTimeoutSeconds: 120,
-      publishTimeoutSeconds: 120,
     },
   });
 }
@@ -221,7 +217,6 @@ test("creates independent attempt resources and cleans only owned state", async 
   }
   expect(retry.cwd).toBe("/agent/workspace");
   expect(retry.tools).toEqual(["read", "grep"]);
-  expect(retry.timeoutMs).toBe(123_000);
   expect(retry.resultSocket).toBe(join(retry.ipcDirectory, "result.sock"));
   expect(retry.envAllowlist.HOME).toBe(retry.homeRoot);
   expect(retry.envAllowlist.TMPDIR).toBe(retry.tempRoot);
@@ -535,7 +530,6 @@ test("reduce and publish nodes never receive skill or attempt resources", async 
               },
             },
             dependencies: [],
-            timeoutSeconds: 120,
             reduce: { handler: "test-handler@1", inputs: {} },
           }
         : {
@@ -551,7 +545,6 @@ test("reduce and publish nodes never receive skill or attempt resources", async 
               },
             },
             dependencies: [],
-            timeoutSeconds: 120,
             publish: {
               handler: "test-publisher",
               input: {
