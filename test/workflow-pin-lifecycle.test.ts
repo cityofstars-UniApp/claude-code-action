@@ -531,23 +531,26 @@ test("reusable callers grant the permissions requested by the pinned called work
   const called = YAML.parse(
     git(["show", `${finalCallerPin}:${workflowPath}`]),
   ) as PermissionWorkflow;
-  const reference = `${repositoryReference}/${workflowPath}@${finalCallerPin}`;
-  for (const file of [
-    "examples/agent-run.yml",
-    ".github/workflows/agent-reusable-acceptance.yml",
-  ]) {
+  const reference =
+    `${repositoryReference}/${workflowPath}@${finalCallerPin}`.toLowerCase();
+  const callerFiles = trackedYamlFiles().filter(
+    (file) =>
+      file.startsWith(".github/workflows/") || file.startsWith("examples/"),
+  );
+  const matchedJobs = new Set<string>();
+  for (const file of callerFiles) {
     const caller = YAML.parse(read(file)) as PermissionWorkflow;
-    const jobs = Object.entries(caller.jobs).filter(
-      ([, job]) => job.uses?.toLowerCase() === reference.toLowerCase(),
-    );
-    expect(jobs, file).not.toHaveLength(0);
-    for (const [jobName, job] of jobs) {
-      expect(
-        insufficientPermissions(caller, job, called),
-        `${file}:${jobName}`,
-      ).toEqual([]);
+    for (const [jobName, job] of Object.entries(caller?.jobs ?? {})) {
+      if (job.uses?.toLowerCase() !== reference) continue;
+      const label = `${file}:${jobName}`;
+      matchedJobs.add(label);
+      expect(insufficientPermissions(caller, job, called), label).toEqual([]);
     }
   }
+  expect(matchedJobs).toContain("examples/agent-run.yml:agent");
+  expect(matchedJobs).toContain(
+    ".github/workflows/agent-reusable-acceptance.yml:reusable-task",
+  );
 });
 
 test("missing, downgraded, or overridden caller permissions fail the contract", () => {
