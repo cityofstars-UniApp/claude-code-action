@@ -14,13 +14,13 @@
 
 <!-- BEGIN GENERATED: workflow-jobs -->
 
-**Workflow-level permissions:** `contents`: `read`<br>`pull-requests`: `write`
+**Workflow-level permissions:** `contents`: `read`<br>`issues`: `write`<br>`pull-requests`: `write`
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
-| Job             | Runner                       | Needs | Declared permissions                           | Condition / reusable call                                                                                                                                                                                                                                                                                                              |
-| --------------- | ---------------------------- | ----- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `reusable-task` | Delegated to called workflow | —     | `contents`: `read`<br>`pull-requests`: `write` | Reusable: `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@e6fefdc5e25c6e61cfe498387931612515946676`<br>if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'accept-reusable/')` |
+| Job             | Runner                       | Needs | Declared permissions                                                | Condition / reusable call                                                                                                                                                                                                                                                                                                              |
+| --------------- | ---------------------------- | ----- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `reusable-task` | Delegated to called workflow | —     | `contents`: `read`<br>`issues`: `write`<br>`pull-requests`: `write` | Reusable: `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@e6fefdc5e25c6e61cfe498387931612515946676`<br>if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'accept-reusable/')` |
 
 **Action calls**
 

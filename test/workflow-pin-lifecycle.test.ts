@@ -401,6 +401,7 @@ test("pinned reusable contract and event-routed caller are compatible", () => {
   };
   const callerJob = YAML.parse(read("examples/agent-run.yml")) as {
     readonly on?: Record<string, unknown>;
+    readonly permissions?: Record<string, unknown>;
     readonly concurrency?: {
       readonly group?: string;
       readonly "cancel-in-progress"?: boolean;
@@ -475,10 +476,15 @@ test("pinned reusable contract and event-routed caller are compatible", () => {
   expect(acceptance.on).toMatchObject({
     pull_request: { types: ["opened"] },
   });
-  expect(acceptance.jobs?.["reusable-task"]?.permissions).toMatchObject({
+  const acceptancePermissions = {
     contents: "read",
+    issues: "write",
     "pull-requests": "write",
-  });
+  };
+  expect(acceptance.permissions).toMatchObject(acceptancePermissions);
+  expect(acceptance.jobs?.["reusable-task"]?.permissions).toMatchObject(
+    acceptancePermissions,
+  );
   expect(acceptance.concurrency?.["cancel-in-progress"]).toBe(false);
   expect(
     acceptance.jobs?.["reusable-task"]?.with?.publication_concurrency_key,
@@ -486,6 +492,106 @@ test("pinned reusable contract and event-routed caller are compatible", () => {
   expect(String(acceptance.jobs?.["reusable-task"]?.if)).toContain(
     "accept-reusable/",
   );
+});
+
+const permissionLevels = { none: 0, read: 1, write: 2 } as const;
+type Permissions = Readonly<Record<string, keyof typeof permissionLevels>>;
+type PermissionJob = {
+  readonly uses?: string;
+  readonly permissions?: Permissions;
+};
+type PermissionWorkflow = {
+  readonly permissions?: Permissions;
+  readonly jobs: Readonly<Record<string, PermissionJob>>;
+};
+
+function insufficientPermissions(
+  caller: PermissionWorkflow,
+  callerJob: PermissionJob,
+  called: PermissionWorkflow,
+): string[] {
+  const granted = callerJob.permissions ?? caller.permissions ?? {};
+  const insufficient: string[] = [];
+  for (const [jobName, job] of Object.entries(called.jobs)) {
+    const requested = job.permissions ?? called.permissions ?? {};
+    for (const [scope, required] of Object.entries(requested)) {
+      const actual = granted[scope] ?? "none";
+      if (!(permissionLevels[actual] >= permissionLevels[required])) {
+        insufficient.push(
+          `${jobName} requires ${scope}: ${required} (granted ${actual})`,
+        );
+      }
+    }
+  }
+  return insufficient;
+}
+
+test("reusable callers grant the permissions requested by the pinned called workflow", () => {
+  const workflowPath = ".github/workflows/agent-run.yml";
+  const called = YAML.parse(
+    git(["show", `${finalCallerPin}:${workflowPath}`]),
+  ) as PermissionWorkflow;
+  const reference = `${repositoryReference}/${workflowPath}@${finalCallerPin}`;
+  for (const file of [
+    "examples/agent-run.yml",
+    ".github/workflows/agent-reusable-acceptance.yml",
+  ]) {
+    const caller = YAML.parse(read(file)) as PermissionWorkflow;
+    const jobs = Object.entries(caller.jobs).filter(
+      ([, job]) => job.uses?.toLowerCase() === reference.toLowerCase(),
+    );
+    expect(jobs, file).not.toHaveLength(0);
+    for (const [jobName, job] of jobs) {
+      expect(
+        insufficientPermissions(caller, job, called),
+        `${file}:${jobName}`,
+      ).toEqual([]);
+    }
+  }
+});
+
+test("missing, downgraded, or overridden caller permissions fail the contract", () => {
+  const called = {
+    jobs: { "agent-run": { permissions: { issues: "write" } } },
+  } as const;
+  const caller = { jobs: {} };
+  const missing = { permissions: { contents: "read" } } as const;
+  const downgraded = { permissions: { issues: "read" } } as const;
+  const workflowGrant = {
+    ...caller,
+    permissions: { issues: "write" },
+  } as const;
+
+  expect(insufficientPermissions(caller, missing, called)).toEqual([
+    "agent-run requires issues: write (granted none)",
+  ]);
+  expect(insufficientPermissions(caller, downgraded, called)).toEqual([
+    "agent-run requires issues: write (granted read)",
+  ]);
+  expect(insufficientPermissions(workflowGrant, missing, called)).toEqual([
+    "agent-run requires issues: write (granted none)",
+  ]);
+});
+
+test("workflow permissions apply when a job has no declaration, and write covers read", () => {
+  const caller = { jobs: {}, permissions: { contents: "write" } } as const;
+  const called = {
+    jobs: { "agent-run": {} },
+    permissions: { contents: "read" },
+  } as const;
+  expect(insufficientPermissions(caller, {}, called)).toEqual([]);
+});
+
+test("new permissions requested by a called job require a matching caller grant", () => {
+  const callerJob = { permissions: { contents: "read" } } as const;
+  const called = {
+    jobs: {
+      "agent-run": { permissions: { contents: "read", statuses: "read" } },
+    },
+  } as const;
+  expect(insufficientPermissions({ jobs: {} }, callerJob, called)).toEqual([
+    "agent-run requires statuses: read (granted none)",
+  ]);
 });
 
 test("current documentation and callers contain no stale pin variants", () => {
