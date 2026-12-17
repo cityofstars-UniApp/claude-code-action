@@ -614,6 +614,46 @@ describe("workflow diagnostics artifacts", () => {
     );
   });
 
+  test("full implement artifacts project native records to protocol metadata", async () => {
+    const f = await fixture();
+    const workflowId = "implement";
+    const artifact = await writeWorkflowDiagnosticsArtifact(
+      buildInput(f, {
+        mode: "full",
+        plan: { ...f.plan, workflowId },
+        run: { ...f.run, workflowId },
+        sources: [
+          {
+            nodeId: "router",
+            attempt: 1,
+            native: [
+              {
+                type: "result",
+                subtype: "success",
+                session_id: "super-secret-token",
+                prompt: "raw-prompt-fixture",
+                result: "raw-result-fixture",
+                response_body: "raw-http-fixture",
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const native = readFileSync(
+      join(
+        artifact.diagnosticDir,
+        "nodes/router/diagnostics/attempt-1/native.jsonl",
+      ),
+      "utf8",
+    );
+    expect(JSON.parse(native)).toEqual({
+      type: "result",
+      subtype: "success",
+      session_id: "[REDACTED]",
+    });
+  });
+
   test("reports incomplete, cancelled, and workflow-timeout stage status truthfully", async () => {
     const incomplete = await fixture();
     const incompleteResult = await writeWorkflowDiagnosticsArtifact(

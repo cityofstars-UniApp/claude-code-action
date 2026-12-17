@@ -47,6 +47,7 @@ jobs:
           bun run e2e:local --flow pr-review --case one-finding --max-parallel-nodes 2 --keep
           bun run e2e:local --flow pr-review --case one-finding --max-parallel-nodes 3 --keep
           bun run e2e:local --flow implement --case success
+          bun run e2e:local --flow implement --case resume-uncommitted --keep
           bun run e2e:local --flow implement-pr --case success
           bun run e2e:local --flow implement-pr --case no-change
           bun run e2e:local --flow implement-pr --case retry-pr
