@@ -33,6 +33,8 @@ const ERRORS: Readonly<Record<string, string>> = Object.freeze({
   "stale-plan": "PLAN_STALE",
   "stale-plan-before-agent": "PLAN_STALE",
   "missing-base-before-agent": "BASE_NOT_FOUND",
+  "resume-stale-plan": "PLAN_STALE",
+  "resume-missing-base": "BASE_NOT_FOUND",
   "policy-disabled": "WRITE_POLICY_DISABLED",
   "retry-pr": "PR_PUBLICATION_FAILED",
   unauthorized: "UNAUTHORIZED_TRIGGER",
@@ -112,6 +114,8 @@ function expectations(
       ];
     case "unsafe":
     case "stale-plan":
+    case "resume-stale-plan":
+    case "resume-missing-base":
     case "stale-plan-before-agent":
     case "missing-base-before-agent":
     case "timeout":
@@ -136,6 +140,9 @@ export async function runWriteFlowScenario(input: {
   readonly keep: boolean;
 }): Promise<LocalRunResult> {
   const name = input.case;
+  const resumeMutation =
+    name === "resume-stale-plan" || name === "resume-missing-base";
+  const resumesUncommitted = name === "resume-uncommitted" || resumeMutation;
   const expected = expectations(input.flow, name);
   const root = await mkdtemp(join(await realpath(tmpdir()), "write-e2e-"));
   const reports = join(
@@ -214,7 +221,7 @@ export async function runWriteFlowScenario(input: {
               ? "sleep"
               : name === "no-change" || name === "unsafe"
                 ? name
-                : name === "resume-uncommitted"
+                : resumesUncommitted
                   ? "uncommitted"
                   : "change";
           const prompt = await readFile(
@@ -302,7 +309,7 @@ export async function runWriteFlowScenario(input: {
                           ? setTimeout(() => cancellation?.abort(), 250)
                           : undefined;
                       let fakePrompt = prompt;
-                      if (name === "resume-uncommitted" && modelTurns === 2) {
+                      if (resumesUncommitted && modelTurns === 2) {
                         const correction = await readFile(
                           join(
                             input.root,
@@ -348,6 +355,23 @@ export async function runWriteFlowScenario(input: {
                           "utf8",
                         );
                       }
+                      if (agent.flow?.resume !== undefined) {
+                        if (name === "resume-stale-plan") {
+                          await attempt.github.octokit.issues.updateComment({
+                            owner: "test-owner",
+                            repo: "test-repo",
+                            comment_id: 100,
+                            body: "The plan changed during the correction turn.",
+                          });
+                        } else if (name === "resume-missing-base") {
+                          await fixtureGit(
+                            attempt.git.remote,
+                            "update-ref",
+                            "-d",
+                            `refs/heads/${attempt.git.baseBranch}`,
+                          );
+                        }
+                      }
                       const outcome = await runManagedAgent({
                         ...agent,
                         prompt: fakePrompt,
@@ -355,7 +379,7 @@ export async function runWriteFlowScenario(input: {
                         if (cancellationTimer !== undefined)
                           clearTimeout(cancellationTimer);
                       });
-                      if (name === "resume-uncommitted" && modelTurns === 1) {
+                      if (resumesUncommitted && modelTurns === 1) {
                         firstTurn = {
                           ...(agent.cwd === undefined
                             ? {}
@@ -439,24 +463,31 @@ export async function runWriteFlowScenario(input: {
         "missing-base-before-agent",
       ].includes(name)
         ? 0
-        : name === "resume-uncommitted"
+        : resumesUncommitted
           ? 2
           : 1)
     )
       failures.push(`Unexpected Agent turn count: ${modelTurns}`);
     const workflowResult = results.at(-1) ?? null;
     failures.push(...turnFailures);
-    if (name === "resume-uncommitted") {
+    if (resumesUncommitted) {
       const implementation = workflowResult?.run.nodes.find(
         ({ nodeId }) => nodeId === "implement",
       );
       if (
-        implementation?.status !== "succeeded" ||
+        implementation?.status !== (resumeMutation ? "failed" : "succeeded") ||
         implementation.attempts.length !== 1 ||
         implementation.attempts[0]?.resumeCount !== 1
       )
         failures.push(
           "The implementation did not complete exactly one resume on its original attempt",
+        );
+      if (
+        resumeMutation &&
+        Object.keys(implementation?.outputs ?? {}).length !== 0
+      )
+        failures.push(
+          "A canonical implementation result was written after authorization changed",
         );
       const diagnosticDir = workflowResult?.diagnostics.artifact?.diagnosticDir;
       const entries =
@@ -476,6 +507,18 @@ export async function runWriteFlowScenario(input: {
           ),
         )
       ).join("\n");
+      if (
+        resumeMutation &&
+        controlPlane
+          .split("\n")
+          .some(
+            (line) =>
+              line.trim() !== "" && JSON.parse(line).type === "finalize",
+          )
+      )
+        failures.push(
+          "Result MCP attempted finalization after authorization changed",
+        );
       if (
         !controlPlane.includes("resume-uncommitted-changes") ||
         !controlPlane.includes("example.txt") ||
