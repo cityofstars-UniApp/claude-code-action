@@ -346,7 +346,6 @@ nodes:
         implementation:
           contract: implementation-result@1
           canonical: true
-      timeoutSeconds: 1800
     agent:
       agentName: implement
       prompt: implement-issue
@@ -361,7 +360,6 @@ nodes:
         publication:
           contract: implementation-publication@1
           canonical: true
-      timeoutSeconds: 120
     publish:
       handler: publish-branch
       input: results.implement.implementation
@@ -391,7 +389,6 @@ nodes:
         implementation:
           contract: implementation-result@1
           canonical: true
-      timeoutSeconds: 1800
     agent:
       agentName: implement
       prompt: implement-issue
@@ -406,7 +403,6 @@ nodes:
         publication:
           contract: implementation-publication@1
           canonical: true
-      timeoutSeconds: 120
     publish:
       handler: publish-branch
       input: results.implement.implementation
@@ -417,7 +413,6 @@ nodes:
         publication:
           contract: implementation-publication@1
           canonical: true
-      timeoutSeconds: 120
     publish:
       handler: publish-draft-pr
       input: results.publish-branch.publication
