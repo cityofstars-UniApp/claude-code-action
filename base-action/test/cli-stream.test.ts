@@ -382,7 +382,13 @@ test.each([
       flow: { ...flow, resumeSessionId: "session-1" },
     });
     expect(resume).not.toContain("--sandbox");
-    expect(resume).toContain(`sandbox_mode="${sandboxMode}"`);
+    expect(
+      resume.some(
+        (value, index) =>
+          value === "-c" &&
+          resume[index + 1] === `sandbox_mode="${sandboxMode}"`,
+      ),
+    ).toBe(true);
     for (const args of [initial, resume]) {
       if (readOnly) {
         expect(args).not.toContain("--add-dir");
@@ -391,7 +397,14 @@ test.each([
         );
       } else {
         expect(args.slice(2, 5)).toEqual(["--add-dir", gitDirectory, "exec"]);
-        expect(args).toContain("sandbox_workspace_write.network_access=false");
+        expect(
+          args.some(
+            (value, index) =>
+              value === "-c" &&
+              args[index + 1] ===
+                "sandbox_workspace_write.network_access=false",
+          ),
+        ).toBe(true);
       }
     }
   },
