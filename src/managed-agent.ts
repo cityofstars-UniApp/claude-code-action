@@ -210,8 +210,9 @@ export interface RunManagedAgentOptions {
   readonly profile: ManagedAgentProfile;
   /** Final host revalidation immediately before the backend CLI is started. */
   readonly beforeModelRequest?: () => Promise<void>;
-  /** Host-only registration of the credential actually handed to the CLI. */
+  /** Limit full-mode native diagnostics to bounded protocol metadata. */
   readonly nativeMetadataOnly?: boolean;
+  /** Host-only registration of the credential actually handed to the CLI. */
   readonly onRuntimeCredential?: (credential: string) => void;
   readonly flow?: ManagedFlowOptions;
   /** Host-only barrier signal invoked after shared managed runtime preparation completes. */
