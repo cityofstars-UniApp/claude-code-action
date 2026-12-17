@@ -357,12 +357,18 @@ test("answers a CodeBuddy tool request while stdin remains open", async () => {
   expect(JSON.stringify(events)).toContain("CODEBUDDY_TOOL_ALLOWED");
 });
 test.each([
-  { readOnly: false, sandboxMode: "danger-full-access" },
+  { readOnly: false, sandboxMode: "workspace-write" },
   { readOnly: true, sandboxMode: "read-only" },
 ])(
   "Codex uses $sandboxMode for flow launch and resume",
   ({ readOnly, sandboxMode }) => {
-    const flow = { tools: [], enableSubagents: false, enableSkills: false };
+    const gitDirectory = "/agent/workspace/.git";
+    const flow = {
+      tools: [],
+      enableSubagents: false,
+      enableSkills: false,
+      codexWritableGitDirectory: gitDirectory,
+    };
     const initial = agentCliArguments("codex", { readOnly, flow });
     expect(
       initial.slice(
@@ -377,6 +383,17 @@ test.each([
     });
     expect(resume).not.toContain("--sandbox");
     expect(resume).toContain(`sandbox_mode="${sandboxMode}"`);
+    for (const args of [initial, resume]) {
+      if (readOnly) {
+        expect(args).not.toContain("--add-dir");
+        expect(args).not.toContain(
+          "sandbox_workspace_write.network_access=false",
+        );
+      } else {
+        expect(args.slice(2, 5)).toEqual(["--add-dir", gitDirectory, "exec"]);
+        expect(args).toContain("sandbox_workspace_write.network_access=false");
+      }
+    }
   },
 );
 
@@ -385,6 +402,7 @@ test.each([
   { readOnly: true, sandboxMode: "read-only" },
 ])("Codex uses $sandboxMode for non-flow runs", ({ readOnly, sandboxMode }) => {
   const args = agentCliArguments("codex", { readOnly });
+  expect(args).not.toContain("--add-dir");
   expect(
     args.slice(args.indexOf("--sandbox"), args.indexOf("--sandbox") + 2),
   ).toEqual(["--sandbox", sandboxMode]);
