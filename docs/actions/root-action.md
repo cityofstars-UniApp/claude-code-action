@@ -64,6 +64,6 @@ The Action exposes normalized `flow_id`, `result_status`, `publication_status`, 
 
 ## Rollout
 
-Deterministic local and Linux checks cover the v2 declarative graphs, Result MCP behavior, scope plans, Context materialization, publication idempotency, diagnostics, and Bubblewrap multi-mount handling. [Hosted acceptance: Issue #101](../guides/hosted-acceptance-issue-101.md) records the current Codex-hosted review paths, idempotency and stale-head behavior, diagnostics/redaction evidence, CodeBuddy hosted explicit-review and WSL evidence, and the unit-only Claude boundary.
+Deterministic local and Linux checks cover the v2 declarative graphs, Result MCP behavior, scope plans, Context materialization, publication idempotency, diagnostics, and Bubblewrap multi-mount handling. The historical record covers Codex-hosted review before the opening-marker requirement, idempotency and stale-head behavior, diagnostics, CodeBuddy hosted explicit review and WSL execution, and Claude unit and integration coverage. [Hosted acceptance: Issue #101](../guides/hosted-acceptance-issue-101.md)
 
 See [Configuration](../guides/configuration.md) and [Security](../security.md).

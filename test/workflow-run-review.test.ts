@@ -100,6 +100,7 @@ function fakeOctokit(input: {
   readonly pull?: PullRequestEvent["pull_request"];
   readonly associated?: readonly PullRequestEvent["pull_request"][];
   readonly jobs?: readonly Record<string, unknown>[];
+  readonly jobPages?: readonly (readonly Record<string, unknown>[])[];
   readonly reviews?: readonly Record<string, unknown>[];
 }): {
   readonly octokit: Octokit;
@@ -108,30 +109,31 @@ function fakeOctokit(input: {
 } {
   const pulled: number[] = [];
   const associatedCommitShas: string[] = [];
+  const listJobsForWorkflowRun = Symbol("listJobsForWorkflowRun");
+  const listReviews = Symbol("listReviews");
   const octokit = {
-    actions: {
-      listJobsForWorkflowRun: async (request: { run_id: number }) => {
+    actions: { listJobsForWorkflowRun },
+    paginate: {
+      iterator: async function* (endpoint: symbol, request: unknown) {
+        if (endpoint === listReviews) {
+          yield { data: input.reviews ?? [] };
+          return;
+        }
+        expect(endpoint).toBe(listJobsForWorkflowRun);
         expect(request).toMatchObject({
           owner: "test-owner",
           repo: "test-repo",
           run_id: 9001,
-          filter: "latest",
+          filter: "all",
+          per_page: 100,
         });
         const pull = input.pull ?? input.associated?.at(-1) ?? pullRequest();
-        return {
-          data: {
-            jobs: input.jobs ?? [
-              openingJob({
-                name: `PR opened ${pull.id} at ${HEAD_SHA}`,
-              }),
-            ],
-          },
-        };
-      },
-    },
-    paginate: {
-      iterator: async function* () {
-        yield { data: input.reviews ?? [] };
+        const jobPages = input.jobPages ?? [
+          input.jobs ?? [
+            openingJob({ name: `PR opened ${pull.id} at ${HEAD_SHA}` }),
+          ],
+        ];
+        for (const jobs of jobPages) yield { data: jobs };
       },
     },
     repos: {
@@ -143,6 +145,7 @@ function fakeOctokit(input: {
       },
     },
     pulls: {
+      listReviews,
       get: async (request: { readonly pull_number: number }) => {
         pulled.push(request.pull_number);
         return {
@@ -203,6 +206,26 @@ describe("workflow_run CI-success review resolution", () => {
       identity: "pull-request-opened:98765",
       target: { kind: "pull-request", number: 456 },
       ci: { workflowRunId: 9001, testedHeadSha: HEAD_SHA },
+    });
+  });
+
+  test("finds the opening marker from an earlier attempt after retrying only failed jobs", async () => {
+    const fake = fakeOctokit({
+      jobPages: [
+        [openingJob({ name: "ci / test", run_attempt: 2 })],
+        [openingJob({ run_attempt: 1 })],
+      ],
+    });
+    expect(
+      await resolveWorkflowRunReviewContext({
+        context: automationContext(workflowRunEvent({ run_attempt: 2 })),
+        octokit: fake.octokit,
+      }),
+    ).toMatchObject({
+      status: "ready",
+      context: {
+        payload: { ci: { workflowRunId: 9001, workflowRunAttempt: 2 } },
+      },
     });
   });
 

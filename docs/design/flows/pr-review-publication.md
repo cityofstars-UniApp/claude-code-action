@@ -486,7 +486,8 @@ id-token: write
 
 ### Hosted 验收
 
-- successful `CI All` `workflow_run` 自动发布一个 `COMMENT` review；
+- 首次打开 PR 的 `CI All` 成功且通过 opening marker 验证后，自动发布一个 `COMMENT` review；
+- synchronize 或 reopen 的 CI 缺少 opening marker，解析器以 `missing-opened-marker` 跳过；
 - review 的 `commit_id` 等于 opening head SHA；
 - review body 非空，含隐藏 marker；
 - inline findings 位于合法 RIGHT-side lines；

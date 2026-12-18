@@ -386,6 +386,7 @@ test("pinned reusable contract and event-routed caller are compatible", () => {
     readonly on?: {
       readonly workflow_call?: {
         readonly inputs?: Record<string, unknown>;
+        readonly secrets?: Record<string, unknown>;
       };
     };
     readonly jobs?: Record<
@@ -413,6 +414,7 @@ test("pinned reusable contract and event-routed caller are compatible", () => {
         readonly uses?: string;
         readonly with?: Record<string, unknown>;
         readonly permissions?: Record<string, unknown>;
+        readonly secrets?: Record<string, string>;
       }
     >;
   };
@@ -473,7 +475,30 @@ test("pinned reusable contract and event-routed caller are compatible", () => {
   expect(callerJob.jobs?.agent?.with?.prompt).toBeUndefined();
   expect(callerJob.jobs?.agent?.with?.flow_id).toBeUndefined();
 
-  expect(acceptance.on).toEqual({ workflow_call: null });
+  expect(Object.keys(acceptance.on ?? {})).toEqual(["workflow_call"]);
+  const acceptanceContract = acceptance.on?.workflow_call as {
+    secrets: Record<string, { required: boolean }>;
+  };
+  const forwardedSecrets = acceptance.jobs?.["reusable-task"]?.secrets ?? {};
+  const providerSecrets = [
+    "CLAUDE_MAIN_API_KEY",
+    "CLAUDE_SUBAGENT_API_KEY",
+    "CODEX_MAIN_API_KEY",
+    "CODEX_SUBAGENT_API_KEY",
+    "CODEBUDDY_API_KEY",
+  ];
+  expect(Object.keys(acceptanceContract.secrets).sort()).toEqual(
+    [...providerSecrets].sort(),
+  );
+  expect(Object.keys(forwardedSecrets).sort()).toEqual(
+    providerSecrets.map((secret) => secret.toLowerCase()).sort(),
+  );
+  for (const secret of providerSecrets) {
+    const nestedName = secret.toLowerCase();
+    expect(acceptanceContract.secrets[secret]?.required).toBe(false);
+    expect(forwardedSecrets[nestedName]).toBe(`\${{ secrets.${secret} }}`);
+    expect(target.on?.workflow_call?.secrets).toHaveProperty(nestedName);
+  }
   const acceptancePermissions = {
     contents: "read",
     issues: "write",

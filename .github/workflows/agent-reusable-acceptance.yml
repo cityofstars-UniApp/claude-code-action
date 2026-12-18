@@ -8,6 +8,22 @@ name: Reusable agent acceptance
 
 on:
   workflow_call:
+    secrets:
+      CLAUDE_MAIN_API_KEY:
+        description: API key for the Claude main model
+        required: false
+      CLAUDE_SUBAGENT_API_KEY:
+        description: API key for the Claude subagent model
+        required: false
+      CODEX_MAIN_API_KEY:
+        description: API key for the Codex main model
+        required: false
+      CODEX_SUBAGENT_API_KEY:
+        description: API key for the Codex subagent model
+        required: false
+      CODEBUDDY_API_KEY:
+        description: API key for the CodeBuddy model
+        required: false
 
 concurrency:
   group: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number, github.event_name, github.event.pull_request.head.sha) }}
