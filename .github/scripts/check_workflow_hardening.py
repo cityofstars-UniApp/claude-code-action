@@ -222,7 +222,7 @@ def action_path(uses: str) -> str:
     return uses.split("@", 1)[0].strip().rstrip("/").lower()
 
 
-def is_upstream_action(uses: str) -> bool:
+def is_unsupported_upstream_action(uses: str) -> bool:
     return action_path(uses) in UPSTREAM_ACTIONS
 
 
@@ -323,7 +323,10 @@ def analyze_step(
     commit; a working-tree workflow passes None.
     """
     uses = str(step.get("uses", ""))
-    if is_upstream_action(uses) or is_fork_action(uses):
+    if is_unsupported_upstream_action(uses):
+        problem = f"uses unsupported upstream Anthropic Action '{action_path(uses)}'"
+        return [], [(label, problem)], False
+    if is_fork_action(uses):
         return [Invocation(step, mapping(inherited_env), label)], [], False
     action_dir, problem = local_action_dir(uses)
     if problem:
