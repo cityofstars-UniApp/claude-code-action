@@ -43,34 +43,6 @@ const SYSTEM_NAMES = new Map(
 );
 const ENVIRONMENTS = new WeakSet<object>();
 
-const CLAUDE_FIELDS = new Set(["ANTHROPIC_CONFIG_DIR", "ANTHROPIC_PROFILE"]);
-
-/** Host-internal derivation, not an arbitrary environment rebranding channel. */
-export function buildClaudeRuntimeEnvironment(
-  source: RuntimeEnvironment,
-  identity: Readonly<Record<string, string | undefined>> = {},
-): RuntimeEnvironment {
-  if (!isRuntimeEnvironment(source)) throw new RuntimeEnvironmentError();
-  const env = { ...source };
-  for (const [name, value] of Object.entries(identity)) {
-    if (
-      !CLAUDE_FIELDS.has(name) ||
-      (value !== undefined && (!validValue(value) || /[\r\n]/.test(value)))
-    )
-      throw new RuntimeEnvironmentError();
-    if (value !== undefined) env[name] = value;
-  }
-  env.TMPDIR = source.HOME!;
-  env.TMP = source.HOME!;
-  env.TEMP = source.HOME!;
-  env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = "1";
-  env.CLAUDE_CODE_DISABLE_AGENT_VIEW = "1";
-  env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
-  Object.freeze(env);
-  ENVIRONMENTS.add(env);
-  return env;
-}
-
 /** Only environments constructed here may cross the supervisor boundary. */
 export function isRuntimeEnvironment(
   value: unknown,
@@ -158,7 +130,6 @@ export function buildRuntimeEnvironment(
       "APPDATA",
       "LOCALAPPDATA",
       "XDG_CONFIG_HOME",
-      "CLAUDE_CONFIG_DIR",
       "CODEX_HOME",
       "CODEBUDDY_CONFIG_DIR",
     ])

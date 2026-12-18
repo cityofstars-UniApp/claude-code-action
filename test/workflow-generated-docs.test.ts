@@ -37,9 +37,6 @@ test("every workflow YAML has exactly one registered documentation page", async 
 });
 
 test("generated trigger tables preserve event activity types and filters", async () => {
-  const legacy = await renderWorkflowTriggers(repositoryRoot, "claude-review");
-  expect(legacy).toContain("| `workflow_dispatch` | — | Manual dispatch |");
-
   const review = await renderWorkflowTriggers(
     repositoryRoot,
     "pr-review-multi",
@@ -61,16 +58,6 @@ test("generated job and Action tables preserve runners, permissions, and pins", 
   const aggregate = await renderWorkflowJobs(repositoryRoot, "ci-all");
   expect(aggregate).toMatch(/`mark-pr-opened`[^\n]*None \(explicit\)/);
 
-  const review = await renderWorkflowJobs(repositoryRoot, "claude-review");
-  expect(review).toContain("**Workflow-level permissions:** Not declared");
-  expect(review).toContain(
-    "| `review` | `ubuntu-24.04-firewall` | — | `contents`: `read`<br>`pull-requests`: `write` |",
-  );
-  expect(review).toContain("if: `false`");
-  for (const backend of ["Claude", "Codex", "CodeBuddy"]) {
-    expect(review).toContain(`Run ${backend}`);
-  }
-
   const reusable = await renderWorkflowJobs(repositoryRoot, "agent-run");
   const source = await readFile(
     join(repositoryRoot, ".github/workflows/agent-run.yml"),
@@ -81,10 +68,10 @@ test("generated job and Action tables preserve runners, permissions, and pins", 
       /cityofstars-UniApp\/claude-code-action@([0-9a-f]{40})/g,
     ),
   ].map((match) => match[1]);
-  expect(pins).toHaveLength(3);
+  expect(pins).toHaveLength(2);
   expect(new Set(pins).size).toBe(1);
   const pin = pins[0]!;
-  expect(reusable.match(new RegExp(pin, "g"))).toHaveLength(3);
+  expect(reusable.match(new RegExp(pin, "g"))).toHaveLength(2);
   expect(reusable).toContain(
     "`actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`",
   );

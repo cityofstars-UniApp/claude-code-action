@@ -55,8 +55,10 @@ describe("managed-only root Action metadata", () => {
   test("exposes only the managed role credentials", () => {
     expect(action.inputs.codex_main_api_key).toBeDefined();
     expect(action.inputs.codex_subagent_api_key).toBeDefined();
-    expect(action.inputs.claude_main_api_key).toBeDefined();
-    expect(action.inputs.claude_subagent_api_key).toBeDefined();
+    expect(action.inputs.claude_main_model).toBeUndefined();
+    expect(action.inputs.claude_subagent_model).toBeUndefined();
+    expect(action.inputs.claude_main_api_key).toBeUndefined();
+    expect(action.inputs.claude_subagent_api_key).toBeUndefined();
     expect(action.inputs.codebuddy_api_key).toBeDefined();
     for (const name of forbiddenInputs) {
       expect(action.inputs[name]).toBeUndefined();

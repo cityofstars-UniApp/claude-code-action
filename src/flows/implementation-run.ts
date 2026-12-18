@@ -55,8 +55,6 @@ export async function prepareImplementationRun(input: {
     ...[
       "CODEX_MAIN_API_KEY",
       "CODEX_SUBAGENT_API_KEY",
-      "CLAUDE_MAIN_API_KEY",
-      "CLAUDE_SUBAGENT_API_KEY",
       "CODEBUDDY_API_KEY",
     ].map((name) => process.env[name]?.trim() ?? ""),
   ].filter(Boolean);

@@ -16,7 +16,7 @@ on:
   workflow_call:
     inputs:
       agent_backend:
-        description: "Backend for this run: 'repository-default', 'claude', 'codex' or 'codebuddy'. Empty means 'repository-default'."
+        description: "Backend for this run: 'repository-default', 'codex' or 'codebuddy'. Empty means 'repository-default'."
         required: false
         type: string
         default: "repository-default"
@@ -50,16 +50,7 @@ on:
         required: false
         type: string
         default: "1"
-      claude_main_model:
-        description: "Provider/model reference for the Claude main agent, for example allin-ai/model-id."
-        required: false
-        type: string
-        default: ""
-      claude_subagent_model:
-        description: "Provider/model reference for Claude subagents. Required."
-        required: false
-        type: string
-        default: ""
+
       codex_main_model:
         description: "Provider/model reference for the Codex main agent, for example allin-ai/gpt-6.2-sol."
         required: false
@@ -86,12 +77,6 @@ on:
         type: string
         default: "summary"
     secrets:
-      claude_main_api_key:
-        description: "API key for the selected Claude main model provider."
-        required: false
-      claude_subagent_api_key:
-        description: "API key for the selected Claude subagent model provider."
-        required: false
       codex_main_api_key:
         description: "API key for the selected Codex main model provider."
         required: false
@@ -105,7 +90,7 @@ on:
     # a later job cannot read the files they name.
     outputs:
       backend:
-        description: "Backend the run selected: 'claude', 'codex' or 'codebuddy'."
+        description: "Backend the run selected: 'codex' or 'codebuddy'."
         value: ${{ jobs.agent-run.outputs.backend }}
       conclusion:
         description: "Conclusion of the selected backend's step: 'success' or 'failure'."
@@ -142,10 +127,10 @@ jobs:
       pull-requests: write
     outputs:
       backend: ${{ steps.select.outputs.backend }}
-      conclusion: ${{ steps.claude.outputs.conclusion || steps.codex.outputs.conclusion || steps.codebuddy.outputs.conclusion }}
-      run_status: ${{ steps.claude.outputs.run_status || steps.codex.outputs.run_status || steps.codebuddy.outputs.run_status }}
-      session_id: ${{ steps.claude.outputs.session_id || steps.codex.outputs.session_id || steps.codebuddy.outputs.session_id }}
-      branch_name: ${{ steps.claude.outputs.branch_name || steps.codex.outputs.branch_name || steps.codebuddy.outputs.branch_name }}
+      conclusion: ${{ steps.codex.outputs.conclusion || steps.codebuddy.outputs.conclusion }}
+      run_status: ${{ steps.codex.outputs.run_status || steps.codebuddy.outputs.run_status }}
+      session_id: ${{ steps.codex.outputs.session_id || steps.codebuddy.outputs.session_id }}
+      branch_name: ${{ steps.codex.outputs.branch_name || steps.codebuddy.outputs.branch_name }}
     steps:
       - name: Route the event
         id: route
@@ -264,8 +249,6 @@ jobs:
         env:
           AGENT_BACKEND_CHOICE: ${{ inputs.agent_backend }}
           REPOSITORY_DEFAULT_BACKEND: ${{ vars.AGENT_BACKEND || inputs.repository_default_backend }}
-          CLAUDE_MAIN_MODEL: ${{ inputs.claude_main_model }}
-          CLAUDE_SUBAGENT_MODEL: ${{ inputs.claude_subagent_model }}
           CODEX_MAIN_MODEL: ${{ inputs.codex_main_model }}
           CODEX_SUBAGENT_MODEL: ${{ inputs.codex_subagent_model }}
           CODEBUDDY_MODEL: ${{ inputs.codebuddy_model }}
@@ -277,7 +260,7 @@ jobs:
           import re
           import sys
 
-          BACKENDS = ("claude", "codex", "codebuddy")
+          BACKENDS = ("codex", "codebuddy")
           REPOSITORY_DEFAULT = "repository-default"
           def fail(message):
               print(f"::error::{message}", file=sys.stderr)
@@ -333,7 +316,7 @@ jobs:
           subagent_model = ""
           model = ""
           codebuddy_internet_environment = "internal"
-          if backend in ("claude", "codex"):
+          if backend == "codex":
               prefix = backend.upper()
               main_model = single_line(
                   f"{backend}_main_model", raw(f"{prefix}_MAIN_MODEL")
@@ -387,22 +370,6 @@ jobs:
 
       # Separate conditional steps, one per backend, so hardening review can see
       # which arguments and credentials each backend receives.
-      - name: Run the Claude backend
-        id: claude
-        if: steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'claude'
-        uses: cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762
-        with:
-          agent_backend: claude
-          flow_id: ${{ steps.route.outputs.flow }}
-          publication_concurrency_key: ${{ inputs.publication_concurrency_key }}
-          diagnostic_mode: ${{ inputs.diagnostic_mode }}
-          claude_main_model: ${{ steps.select.outputs.main_model }}
-          claude_subagent_model: ${{ steps.select.outputs.subagent_model }}
-          claude_main_api_key: ${{ secrets.claude_main_api_key }}
-          claude_subagent_api_key: ${{ secrets.claude_subagent_api_key }}
-          timeout_seconds: ${{ inputs.timeout_seconds }}
-          max_parallel_nodes: ${{ inputs.max_parallel_nodes }}
-
       - name: Run the Codex backend
         id: codex
         if: steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'codex'

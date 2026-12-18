@@ -56,16 +56,14 @@ test("offers connectivity and Codex-only subagent scenarios", () => {
 test("uses fixed prompts and a six-hundred-second timeout", () => {
   const connectivity = step("Run Codex connectivity smoke");
   const delegation = step("Run Codex native-subagent smoke");
-  const claude = step("Run Claude smoke");
 
   expect(connectivity.with?.prompt).toContain("SMOKE_OK");
-  expect(claude.with?.prompt).toContain("SMOKE_OK");
   const prompt = String(delegation.with?.prompt);
   expect(prompt).toContain("spawn_agent");
   expect(prompt).toContain("wait_agent");
   expect(prompt).toContain("CODEX_MAIN_PROBE_A");
   expect(prompt).toContain("CODEX_SUBAGENT_PROBE_B");
-  for (const value of [connectivity, delegation, claude]) {
+  for (const value of [connectivity, delegation]) {
     expect(value.with?.timeout_seconds).toBe("600");
     expect(value.with?.diagnostic_mode).toBe("${{ inputs.diagnostic_mode }}");
   }

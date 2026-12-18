@@ -31,13 +31,13 @@ test("repository workflows do not call the standalone base Action", () => {
   }
 });
 
-test("ordinary Issue comments keep the claude job least-privilege", () => {
+test("ordinary Issue comments keep the Issue-comment job least-privilege", () => {
   const workflow = YAML.parse(
     readFileSync(join(root, ".github/workflows/claude.yml"), "utf8"),
   ) as {
     jobs?: Record<string, { permissions?: Record<string, string> }>;
   };
-  const permissions = workflow.jobs?.claude?.permissions;
+  const permissions = workflow.jobs?.["issue-comment"]?.permissions;
 
   expect(permissions).toEqual({
     contents: "read",

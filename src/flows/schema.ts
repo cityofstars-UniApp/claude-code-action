@@ -8,7 +8,7 @@ export const FLOW_IDS = [
 ] as const;
 export type FlowId = (typeof FLOW_IDS)[number];
 
-export const AGENT_BACKENDS = ["codex", "claude", "codebuddy", "fake"] as const;
+export const AGENT_BACKENDS = ["codex", "codebuddy", "fake"] as const;
 export type AgentBackend = (typeof AGENT_BACKENDS)[number];
 
 export const DIAGNOSTIC_MODES = ["summary", "full"] as const;
@@ -84,7 +84,7 @@ export const REPOSITORY_SETTINGS_FIELD_METADATA: readonly SchemaFieldMetadata[] 
       type: "string | null",
       required: true,
       description:
-        "Main model selection. Codex and Claude require a catalog provider/model reference.",
+        "Main model selection. Codex requires a catalog provider/model reference.",
     },
     {
       name: "subagentModel",

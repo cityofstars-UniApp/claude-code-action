@@ -5,14 +5,11 @@
 # prompt from the caller's GitHub event. A caller-supplied flow_id is optional,
 # but when present it must match that derived flow.
 #
-# This caller pins the final reviewed reusable workflow object at
-# `e6fefdc5e25c6e61cfe498387931612515946676`. Its internal Action steps pin the
-# accepted runtime `1825af7fc22d099aed875ce4c423eedd80b24762`.
+# This caller uses the existing reviewed reusable workflow until the Stage 2
+# pin update for Issue #152.
 #
 # Repository variables:
-#   AGENT_BACKEND              default backend: claude, codex or codebuddy (empty means codex)
-#   CLAUDE_MAIN_MODEL          provider/model reference for the Claude main agent
-#   CLAUDE_SUBAGENT_MODEL      required provider/model reference for Claude subagents
+#   AGENT_BACKEND              default backend: codex or codebuddy (empty means codex)
 #   CODEX_MAIN_MODEL           provider/model reference for the Codex main agent
 #   CODEX_SUBAGENT_MODEL       required provider/model reference for Codex subagents
 #   CODEBUDDY_MODEL            native CodeBuddy model ID
@@ -22,8 +19,7 @@
 #   AGENT_MAX_PARALLEL_NODES   maximum simultaneous workflow nodes, 1..8 (default: 1)
 #
 # Repository secrets:
-#   CLAUDE_MAIN_API_KEY, CLAUDE_SUBAGENT_API_KEY, CODEX_MAIN_API_KEY,
-#   CODEX_SUBAGENT_API_KEY, CODEBUDDY_API_KEY
+#   CODEX_MAIN_API_KEY, CODEX_SUBAGENT_API_KEY, CODEBUDDY_API_KEY
 #
 # The called workflow supplies ubuntu-24.04-firewall. The calling repository's
 # .github/egress-firewall.yaml must allow the selected model and package hosts.
@@ -59,8 +55,6 @@ jobs:
       agent_backend: ${{ vars.AGENT_BACKEND || 'repository-default' }}
       publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.head.sha || github.event.comment.id) }}
       repository_default_backend: ${{ vars.AGENT_BACKEND }}
-      claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
-      claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
       codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
       codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
       codebuddy_model: ${{ vars.CODEBUDDY_MODEL }}
@@ -69,8 +63,6 @@ jobs:
       max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
       timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
     secrets:
-      claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
-      claude_subagent_api_key: ${{ secrets.CLAUDE_SUBAGENT_API_KEY }}
       codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
       codex_subagent_api_key: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
       codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}

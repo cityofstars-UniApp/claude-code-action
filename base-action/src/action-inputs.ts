@@ -13,8 +13,6 @@ export const MANAGED_INPUT_NAMES: readonly string[] = Object.freeze([
   "diagnostic_mode",
   "codex_main_model",
   "codex_subagent_model",
-  "claude_main_model",
-  "claude_subagent_model",
   "codebuddy_internet_environment",
   "model",
   "timeout_seconds",

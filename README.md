@@ -1,6 +1,6 @@
 # Claude Code Action fork
 
-Run managed Claude, Codex, or CodeBuddy on GitHub-hosted runners. The repository defaults to Codex for ordinary Issue comments, PR mentions, automatic PR review, and event-routed reusable tasks; there is no direct-provider Action path.
+Run managed Codex or CodeBuddy on GitHub-hosted runners. The repository defaults to Codex for ordinary Issue comments, PR mentions, automatic PR review, and event-routed reusable tasks; there is no direct-provider Action path.
 
 Agent execution is restricted to `Cityofstarso-O` (GitHub actor ID `147187107`). A workflow rerun must also be initiated by the same actor. Other users, collaborators, bots, and GitHub Apps are skipped before Runner allocation and model execution. For an owner-triggered mention on a fork PR, a read-only `fork-check` preflight may start to inspect the PR, but the sensitive Agent runner and model execution are skipped. Pull requests remain enabled with a collaborator-only creation policy.
 

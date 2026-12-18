@@ -67,7 +67,7 @@ jobs:
           set -euo pipefail
           backend="${AGENT_BACKEND:-codex}"
           case "$backend" in
-            codex|claude|codebuddy) echo "backend=$backend" >> "$GITHUB_OUTPUT" ;;
+            codex|codebuddy) echo "backend=$backend" >> "$GITHUB_OUTPUT" ;;
             *) echo "::error::Unsupported AGENT_BACKEND." >&2; exit 1 ;;
           esac
 
@@ -91,23 +91,6 @@ jobs:
           codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
           codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
           codex_subagent_api_key: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
-
-      - name: Run managed claude
-        if: steps.select.outputs.backend == 'claude'
-        uses: ./
-        env:
-          AGENT_IMPLEMENTATION_AUTHORIZATION: ${{ needs.authorize.outputs.grant }}
-          AGENT_ARTIFACT_SESSION: ${{ steps.artifact-session.outputs.path }}
-        with:
-          flow_id: implement-pr
-          write_policy: ${{ vars.AGENT_ISSUE_IMPLEMENTATION_POLICY }}
-          agent_backend: claude
-          diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
-          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
-          claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
-          claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
-          claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
-          claude_subagent_api_key: ${{ secrets.CLAUDE_SUBAGENT_API_KEY }}
 
       - name: Run managed codebuddy
         if: steps.select.outputs.backend == 'codebuddy'

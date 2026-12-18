@@ -64,8 +64,6 @@ const FORK_REFUSED =
   'Skipped, because allow_fork_prs is not true and this pull request or workflow run is from a fork. To allow forks, set allow_fork_prs: "true" after reviewing the fork security guidance.';
 
 const CREDENTIAL_ENV_NAMES: readonly string[] = [
-  "CLAUDE_MAIN_API_KEY",
-  "CLAUDE_SUBAGENT_API_KEY",
   "CODEX_MAIN_API_KEY",
   "CODEX_SUBAGENT_API_KEY",
   "CODEBUDDY_API_KEY",

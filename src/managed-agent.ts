@@ -29,7 +29,6 @@ import { fileURLToPath } from "node:url";
 import { readActionInput } from "../base-action/src/action-inputs";
 import {
   agentCliArguments,
-  claudeCliPermissionMode,
   executeAgentCli,
   type AgentFlowCliOptions,
   type AgentWorkspaceToolsCliOptions,
@@ -72,7 +71,6 @@ import {
 } from "./codex/gateway-config";
 import { qualifiedResultToolNames } from "./mcp/result-broker";
 import { startResponsesGateway } from "./codex/responses-gateway";
-import { startClaudeMessagesGateway } from "./claude/messages-gateway";
 import {
   createBestEffortDiagnosticSession,
   type DiagnosticModels,
@@ -87,7 +85,7 @@ import {
   type ResolvedModelPair,
 } from "./providers/model-routing";
 
-export type ManagedAgentBackend = "claude" | "codex" | "codebuddy" | "fake";
+export type ManagedAgentBackend = "codex" | "codebuddy" | "fake";
 export type ManagedAgentProfile = "read-only" | "workspace-write";
 
 export interface ManagedRepositoryContext {
@@ -247,15 +245,6 @@ export interface ManagedAgentPin {
 export const MANAGED_AGENT_PINS: Readonly<
   Record<ManagedAgentBackend, ManagedAgentPin>
 > = Object.freeze({
-  claude: Object.freeze({
-    backend: "claude",
-    runtime: "npm",
-    packageName: "@anthropic-ai/claude-code-linux-x64",
-    packageVersion: "2.1.332",
-    cliVersion: "2.1.332",
-    credentialNames: ["CLAUDE_MAIN_API_KEY", "CLAUDE_SUBAGENT_API_KEY"],
-    fallbackEntry: "claude",
-  }),
   codex: Object.freeze({
     backend: "codex",
     runtime: "npm",
@@ -480,12 +469,7 @@ function parseManagedOptions(
     throw invalid("Managed agent options are required");
   }
   const backend = options.backend;
-  if (
-    backend !== "claude" &&
-    backend !== "codex" &&
-    backend !== "codebuddy" &&
-    backend !== "fake"
-  ) {
+  if (backend !== "codex" && backend !== "codebuddy" && backend !== "fake") {
     throw invalid("Managed runs require a supported backend");
   }
   if (
@@ -564,11 +548,7 @@ function parseManagedOptions(
   }
 
   const selectedBackend = readInput(options.inputs, "agent_backend");
-  if (
-    selectedBackend !== undefined &&
-    selectedBackend !== backend &&
-    !(backend === "claude" && selectedBackend === "cc")
-  ) {
+  if (selectedBackend !== undefined && selectedBackend !== backend) {
     throw invalid("agent_backend does not match the managed backend");
   }
 
@@ -666,7 +646,7 @@ function parseManagedOptions(
       throw invalid("Fake backend model must be fake/local");
     }
     model = "fake/local";
-  } else if (backend === "codex" || backend === "claude") {
+  } else if (backend === "codex") {
     const mainSelection = readInput(options.inputs, `${backend}_main_model`);
     const subagentSelection = readInput(
       options.inputs,
@@ -1392,11 +1372,7 @@ function selectCredential(
 }
 
 function optionalGatewayKey(
-  name:
-    | "CODEX_MAIN_API_KEY"
-    | "CODEX_SUBAGENT_API_KEY"
-    | "CLAUDE_MAIN_API_KEY"
-    | "CLAUDE_SUBAGENT_API_KEY",
+  name: "CODEX_MAIN_API_KEY" | "CODEX_SUBAGENT_API_KEY",
 ): string | undefined {
   const key = process.env[name];
   if (key === undefined || key === "") return undefined;
@@ -1404,24 +1380,6 @@ function optionalGatewayKey(
     throw authError(`Invalid managed gateway credential: ${name}`);
   }
   return key;
-}
-
-export function claudeGatewayEnvironment(
-  baseUrl: string,
-  token: string,
-  subagentModel?: string,
-): Record<string, string> {
-  return {
-    ANTHROPIC_BASE_URL: baseUrl,
-    ANTHROPIC_AUTH_TOKEN: token,
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    ...(subagentModel
-      ? {
-          CLAUDE_CODE_SUBAGENT_MODEL: subagentModel,
-          CLAUDE_CODE_SUBAGENT_MODEL_FORCE: "1",
-        }
-      : {}),
-  };
 }
 
 async function createRuntimeLayout(
@@ -2392,7 +2350,7 @@ function createManagedBackend(
           let credentialValue: string;
           let env: Record<string, string>;
           let codexConfigOverrides: string[] | undefined;
-          if (pin.backend === "claude" || pin.backend === "codex") {
+          if (pin.backend === "codex") {
             if (!modelPair) {
               throw invalid("Managed model routing is missing");
             }
@@ -2400,13 +2358,12 @@ function createManagedBackend(
               main: modelPair.main.reference,
               subagent: modelPair.sub.reference,
             };
-            const keyPrefix = pin.backend === "claude" ? "CLAUDE" : "CODEX";
             let decision;
             try {
               decision = decideModelRouting(
                 modelPair,
-                optionalGatewayKey(`${keyPrefix}_MAIN_API_KEY`),
-                optionalGatewayKey(`${keyPrefix}_SUBAGENT_API_KEY`),
+                optionalGatewayKey("CODEX_MAIN_API_KEY"),
+                optionalGatewayKey("CODEX_SUBAGENT_API_KEY"),
               );
             } catch {
               throw authError(
@@ -2416,7 +2373,37 @@ function createManagedBackend(
             const useGateway = decision.gateway || flow?.shellEnabled === true;
             diagnosticContext.route = useGateway ? "gateway" : "direct";
 
-            if (pin.backend === "claude") {
+            const catalogPath = join(
+              layout.runtimeDir,
+              "codex-model-catalog.json",
+            );
+            try {
+              await writeFile(
+                catalogPath,
+                JSON.stringify({
+                  models: buildCodexModelCatalog(
+                    modelPair,
+                    flow !== undefined
+                      ? {
+                          shell: flow.shellEnabled,
+                          applyPatch: flow.applyPatchEnabled,
+                          subagents: flow.enableSubagents,
+                        }
+                      : repositoryContext !== undefined
+                        ? {
+                            shell: false,
+                            applyPatch: false,
+                            subagents: false,
+                          }
+                        : undefined,
+                  ),
+                }),
+                {
+                  flag: flow?.reuseRuntime ? "w" : "wx",
+                  mode: 0o600,
+                },
+              );
+              assertActive(context.signal);
               if (useGateway) {
                 const routes = [
                   {
@@ -2440,7 +2427,7 @@ function createManagedBackend(
                       ]
                     : []),
                 ];
-                gateway = startClaudeMessagesGateway({
+                gateway = startResponsesGateway({
                   routes,
                   signal: context.signal,
                   onRequest: ({ model, host, method, path, status }) => {
@@ -2460,116 +2447,22 @@ function createManagedBackend(
                     });
                   },
                 });
-                credentialValue = gateway.token;
-                env = {
-                  ...claudeGatewayEnvironment(
-                    gateway.baseUrl,
-                    gateway.token,
-                    modelPair.single ? undefined : modelPair.sub.model,
-                  ),
-                };
-              } else {
-                credentialValue = decision.mainKey;
-                env = {
-                  ...claudeGatewayEnvironment(
-                    modelPair.main.endpoint,
-                    decision.mainKey,
-                    modelPair.single ? undefined : modelPair.sub.model,
-                  ),
-                };
               }
-            } else {
-              const catalogPath = join(
-                layout.runtimeDir,
-                "codex-model-catalog.json",
+            } catch {
+              assertActive(context.signal);
+              throw backendError(
+                "Managed Codex model routing could not be prepared",
               );
-              try {
-                await writeFile(
-                  catalogPath,
-                  JSON.stringify({
-                    models: buildCodexModelCatalog(
-                      modelPair,
-                      flow !== undefined
-                        ? {
-                            shell: flow.shellEnabled,
-                            applyPatch: flow.applyPatchEnabled,
-                            subagents: flow.enableSubagents,
-                          }
-                        : repositoryContext !== undefined
-                          ? {
-                              shell: false,
-                              applyPatch: false,
-                              subagents: false,
-                            }
-                          : undefined,
-                    ),
-                  }),
-                  {
-                    flag: flow?.reuseRuntime ? "w" : "wx",
-                    mode: 0o600,
-                  },
-                );
-                assertActive(context.signal);
-                if (useGateway) {
-                  const routes = [
-                    {
-                      model: modelPair.main.model,
-                      baseUrl: modelPair.main.endpoint,
-                      apiKey: decision.mainKey,
-                      ...(modelPair.main.sessionHeader
-                        ? { sessionHeader: modelPair.main.sessionHeader }
-                        : {}),
-                    },
-                    ...(!modelPair.single
-                      ? [
-                          {
-                            model: modelPair.sub.model,
-                            baseUrl: modelPair.sub.endpoint,
-                            apiKey: decision.subKey,
-                            ...(modelPair.sub.sessionHeader
-                              ? { sessionHeader: modelPair.sub.sessionHeader }
-                              : {}),
-                          },
-                        ]
-                      : []),
-                  ];
-                  gateway = startResponsesGateway({
-                    routes,
-                    signal: context.signal,
-                    onRequest: ({ model, host, method, path, status }) => {
-                      const route =
-                        model === modelPair.main.model
-                          ? modelPair.main
-                          : modelPair.sub;
-                      diagnosticContext.session.recordGatewayRequest({
-                        role:
-                          model === modelPair.main.model ? "main" : "subagent",
-                        provider: route.provider,
-                        model,
-                        host,
-                        method,
-                        path,
-                        status,
-                      });
-                    },
-                  });
-                }
-              } catch {
-                assertActive(context.signal);
-                throw backendError(
-                  "Managed Codex model routing could not be prepared",
-                );
-              }
-              credentialValue = gateway?.token ?? decision.mainKey;
-              env = { [CODEX_GATEWAY_TOKEN_ENV]: credentialValue };
-              codexConfigOverrides = gatewayCliOptions({
-                baseUrl: gateway?.baseUrl ?? modelPair.main.endpoint,
-                catalogPath,
-                ...(modelPair.single || !modelPair.sub.metadata
-                  ? {}
-                  : { subagentModel: modelPair.sub.metadata }),
-              });
             }
+            credentialValue = gateway?.token ?? decision.mainKey;
+            env = { [CODEX_GATEWAY_TOKEN_ENV]: credentialValue };
+            codexConfigOverrides = gatewayCliOptions({
+              baseUrl: gateway?.baseUrl ?? modelPair.main.endpoint,
+              catalogPath,
+              ...(modelPair.single || !modelPair.sub.metadata
+                ? {}
+                : { subagentModel: modelPair.sub.metadata }),
+            });
           } else {
             const credential = selectCredential(pin.backend, pin);
             credentialValue = credential.value;
@@ -2654,7 +2547,6 @@ function createManagedBackend(
             emit,
             context.signal,
             credentialValue,
-            pin.backend === "claude" ? request.model : undefined,
             pin.backend === "codebuddy"
               ? flow !== undefined
                 ? [
@@ -2681,14 +2573,6 @@ function createManagedBackend(
                     ]
               : undefined,
             (record) => diagnosticContext.session.observeNativeRecord(record),
-            pin.backend === "claude"
-              ? {
-                  permissionMode: claudeCliPermissionMode(
-                    flow !== undefined,
-                    cliWorkspaceTools !== undefined,
-                  ),
-                }
-              : undefined,
           );
         },
       };
@@ -2753,7 +2637,7 @@ async function readRepositoryContextDiagnostic(
 }
 
 /**
- * Runs one managed Codex, Claude, or CodeBuddy task. The caller selects the profile:
+ * Runs one managed Codex or CodeBuddy task. The caller selects the profile:
  * managed issue tasks normally use workspace-write, while reusable prompt tasks
  * can use read-only. This function does not publish results or mutate registry
  * qualification state.
@@ -2821,8 +2705,6 @@ export async function runManagedAgent(
     "GITHUB_TOKEN",
     "CODEX_MAIN_API_KEY",
     "CODEX_SUBAGENT_API_KEY",
-    "CLAUDE_MAIN_API_KEY",
-    "CLAUDE_SUBAGENT_API_KEY",
     "CODEBUDDY_API_KEY",
   ]) {
     const value = process.env[name];

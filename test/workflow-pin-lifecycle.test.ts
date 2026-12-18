@@ -11,10 +11,7 @@ const finalRuntimePin: string = "1825af7fc22d099aed875ce4c423eedd80b24762";
 const finalCallerPin: string = "e6fefdc5e25c6e61cfe498387931612515946676";
 const runtimePinWithoutJudgeWrapper =
   "2446890604425b151fe1c112f77602dd54af2735";
-const requiredActionWorkflows = [
-  ".github/workflows/claude.yml",
-  ".github/workflows/claude-review.yml",
-] as const;
+const requiredActionWorkflows = [".github/workflows/claude.yml"] as const;
 const repositoryReference = "cityofstars-UniApp/claude-code-action";
 const repositoryReferenceLower = repositoryReference.toLowerCase();
 const actionRefPattern =
@@ -181,12 +178,7 @@ function actionPins(source: string): string[] {
 function onePin(kind: PinReference["kind"]): string {
   const files =
     kind === "action"
-      ? [
-          ".github/workflows/claude.yml",
-          ".github/workflows/claude-review.yml",
-          ".github/workflows/agent-run.yml",
-          "examples/claude.yml",
-        ]
+      ? [".github/workflows/claude.yml", ".github/workflows/agent-run.yml"]
       : [
           ".github/workflows/agent-reusable-acceptance.yml",
           "examples/agent-run.yml",
@@ -322,7 +314,6 @@ test("direct Action callers and reusable internals use the final runtime pin", (
       new Set(actionPins(read(file)).map((pin) => pin.toLowerCase())),
     ).toEqual(new Set([finalRuntimePin]));
   }
-  expect(actionPins(read("examples/claude.yml"))).toEqual([finalRuntimePin]);
   expect(new Set(actionPins(read(".github/workflows/agent-run.yml")))).toEqual(
     new Set([finalRuntimePin]),
   );
@@ -481,8 +472,6 @@ test("pinned reusable contract and event-routed caller are compatible", () => {
   };
   const forwardedSecrets = acceptance.jobs?.["reusable-task"]?.secrets ?? {};
   const providerSecrets = [
-    "CLAUDE_MAIN_API_KEY",
-    "CLAUDE_SUBAGENT_API_KEY",
     "CODEX_MAIN_API_KEY",
     "CODEX_SUBAGENT_API_KEY",
     "CODEBUDDY_API_KEY",
@@ -641,11 +630,8 @@ test("current documentation and callers contain no stale pin variants", () => {
 
   for (const file of [
     ".github/workflows/claude.yml",
-    ".github/workflows/claude-review.yml",
-    "examples/claude.yml",
     "config/README.md",
     "docs/workflows/claude.md",
-    "docs/workflows/claude-review.md",
     "docs/workflows/pr-review-multi.md",
     "docs/workflows/agent-run.md",
     "docs/workflows/agent-reusable-acceptance.md",
@@ -704,7 +690,6 @@ test("current documentation and callers contain no stale pin variants", () => {
 
   for (const path of [
     "docs/workflows/claude.md",
-    "docs/workflows/claude-review.md",
     "docs/workflows/pr-review-multi.md",
   ]) {
     const pins = [...read(path).matchAll(repositoryPinPattern)].map((match) =>

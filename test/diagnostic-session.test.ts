@@ -251,7 +251,7 @@ test("writes redacted native records in full mode", () => {
   const root = tempRoot();
   const session = createDiagnosticSession({
     runnerTempRoot: root,
-    backend: "claude",
+    backend: "codebuddy",
     mode: "full",
     redact: (value) => value.replaceAll("CALLBACK_SECRET", "[REDACTED]"),
   });
@@ -274,7 +274,7 @@ test("writes redacted native records in full mode", () => {
   });
 
   const result = session.finish({
-    backend: "claude",
+    backend: "codebuddy",
     status: "success",
     models: {
       main: "opencode/deepseek-v4.1-flash",
@@ -345,7 +345,7 @@ test("bounds implementation native metadata without losing command collection", 
   ).toContain("git status --short");
 });
 
-test.each(["claude", "codebuddy"] as const)(
+test.each(["codebuddy"] as const)(
   "preserves correlated %s tool metadata without persisting message bodies",
   (backend) => {
     const session = createDiagnosticSession({

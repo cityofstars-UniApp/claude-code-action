@@ -176,7 +176,6 @@ export function renderFlowToolMappings(): string {
     "| Backend | Model roles | Agent tools | Workspace MCP |",
     "| --- | --- | --- | --- |",
     `| ${code("codex")} | ${code("main, subagent")} | ${code("read, glob, grep")} | ${code("mcp__workspace__Glob, mcp__workspace__Read, mcp__workspace__Grep")} |`,
-    `| ${code("claude")} | ${code("main, subagent")} | ${code("read, glob, grep")} | ${code("Glob, Read, Grep")} |`,
     `| ${code("codebuddy")} | ${code("main")} | ${code("read, glob, grep")} | ${code("Glob, Read, Grep")} |`,
   ].join("\n");
 }
@@ -257,7 +256,7 @@ export function renderFlowCliCommands(): string {
     ],
   } as const;
   const rows: string[] = [];
-  for (const backend of ["codex", "claude", "codebuddy"] as const) {
+  for (const backend of ["codex", "codebuddy"] as const) {
     const flow =
       backend === "codex"
         ? {

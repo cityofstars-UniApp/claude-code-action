@@ -2,7 +2,7 @@
 
 [Action metadata](../../action.yml) · [Bun entry point](../../src/entrypoints/run.ts)
 
-The root Action is the only public Agent Action in this repository. It runs a fixed managed CLI for Claude, Codex, or CodeBuddy and publishes normalized results.
+The root Action is the only public Agent Action in this repository. It runs a fixed managed CLI for Codex or CodeBuddy and publishes normalized results.
 
 ## Inputs
 
@@ -10,7 +10,6 @@ The root Action is the only public Agent Action in this repository. It runs a fi
 | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `flow_id`, `publication_concurrency_key`, `agent_backend`, `diagnostic_mode`, `timeout_seconds`, `max_parallel_nodes` | Select the declarative flow, publication lease, backend, diagnostics, shared deadline, and bounded node concurrency. |
 | `codex_main_model`, `codex_subagent_model`, `codex_main_api_key`, `codex_subagent_api_key`                            | Codex role model references and credentials.                                                                         |
-| `claude_main_model`, `claude_subagent_model`, `claude_main_api_key`, `claude_subagent_api_key`                        | Claude role model references and credentials.                                                                        |
 | `model`, `codebuddy_api_key`, `codebuddy_internet_environment`                                                        | Native CodeBuddy model, credential, and network environment.                                                         |
 | `trigger_phrase`, actor controls                                                                                      | Apply the leading comment trigger and owner-only repository checks.                                                  |
 | Legacy branch controls                                                                                                | Compatibility-only pre-flow inputs; unused by declarative flows.                                                     |
@@ -40,7 +39,7 @@ The repository workflows set `flow_id` to `comment` for ordinary `@agent` Issue 
 
 ### `comment`
 
-The host materializes an exact read-only head snapshot. Codex uses the host-owned workspace MCP for `Glob`, `Read`, and `Grep`; Claude and CodeBuddy use their native `Glob`, `Read`, and `Grep` tools. Every backend submits one `reply` item through the result MCP and cannot write files or call an arbitrary MCP server. The host replies to the original Issue, PR conversation, or inline review thread after validating the result and, for PRs, rechecking freshness.
+The host materializes an exact read-only head snapshot. Codex uses the host-owned workspace MCP for `Glob`, `Read`, and `Grep`; CodeBuddy uses native `Glob`, `Read`, and `Grep` tools. Every backend submits one `reply` item through the result MCP and cannot write files or call an arbitrary MCP server. The host replies to the original Issue, PR conversation, or inline review thread after validating the result and, for PRs, rechecking freshness.
 
 ### `pr-review`
 
@@ -64,6 +63,6 @@ The Action exposes normalized `flow_id`, `result_status`, `publication_status`, 
 
 ## Rollout
 
-Deterministic local and Linux checks cover the v2 declarative graphs, Result MCP behavior, scope plans, Context materialization, publication idempotency, diagnostics, and Bubblewrap multi-mount handling. The historical record covers Codex-hosted review before the opening-marker requirement, idempotency and stale-head behavior, diagnostics, CodeBuddy hosted explicit review and WSL execution, and Claude unit and integration coverage. [Hosted acceptance: Issue #101](../guides/hosted-acceptance-issue-101.md)
+Deterministic local and Linux checks cover the v2 declarative graphs, Result MCP behavior, scope plans, Context materialization, publication idempotency, diagnostics, and Bubblewrap multi-mount handling. The historical record covers Codex-hosted review before the opening-marker requirement, idempotency and stale-head behavior, diagnostics, CodeBuddy hosted explicit review and WSL execution,. [Hosted acceptance: Issue #101](../guides/hosted-acceptance-issue-101.md)
 
 See [Configuration](../guides/configuration.md) and [Security](../security.md).

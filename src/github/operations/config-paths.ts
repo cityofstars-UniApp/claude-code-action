@@ -4,7 +4,7 @@ import { isAbsolute, posix, relative, resolve, sep } from "path";
 import {
   ACCUMULATE_DELIMITER,
   parseClaudeArgsToExtraArgs,
-} from "../../../base-action/src/parse-sdk-options";
+} from "../../modes/agent/legacy-args";
 import { SENSITIVE_PATHS } from "./restore-config";
 import {
   fold,

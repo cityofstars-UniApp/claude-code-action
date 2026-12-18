@@ -55,7 +55,7 @@ function makeWriter(
 ): ArtifactWriter {
   return createArtifactWriter({
     root,
-    backend: "claude",
+    backend: "codex",
     ...overrides,
   });
 }
@@ -67,7 +67,7 @@ function makeOutcome(
   return {
     schemaVersion: 1,
     runId,
-    backend: "claude",
+    backend: "codex",
     status: "success",
     conclusion: "success",
     phase: "execute",
@@ -284,7 +284,7 @@ describe("event stream", () => {
     ]);
     for (const event of events) {
       expect(event.runId).toBe("run-events");
-      expect(event.backend).toBe("claude");
+      expect(event.backend).toBe("codex");
       expect(Number.isNaN(Date.parse(event.timestamp))).toBe(false);
     }
     expect(
@@ -485,7 +485,7 @@ describe("finalization", () => {
     await expect(
       writer.writeEffectiveConfig({
         schemaVersion: 1,
-        backend: "claude",
+        backend: "codex",
         versions: {},
         sources: ["preinstalled"],
         capabilities: ["tools"],
@@ -512,7 +512,7 @@ describe("finalization", () => {
     await writer.start();
     const config = {
       schemaVersion: 1 as const,
-      backend: "claude" as const,
+      backend: "codex" as const,
       versions: {},
       sources: ["preinstalled" as const],
       capabilities: [],
@@ -575,7 +575,7 @@ describe("finalization", () => {
     await writer.start();
     const config = {
       schemaVersion: 1 as const,
-      backend: "claude" as const,
+      backend: "codex" as const,
       versions: {},
       sources: ["preinstalled" as const],
       capabilities: [],
@@ -627,7 +627,7 @@ describe("finalization", () => {
             await expect(
               writer.writeEffectiveConfig({
                 schemaVersion: 1,
-                backend: "claude",
+                backend: "codex",
                 versions: {},
                 sources: ["preinstalled"],
                 capabilities: [],
@@ -706,7 +706,7 @@ describe("finalization", () => {
     const writing = expect(
       writer.writeEffectiveConfig({
         schemaVersion: 1,
-        backend: "claude",
+        backend: "codex",
         versions: {},
         sources: ["preinstalled"],
         capabilities: [],
@@ -948,7 +948,7 @@ describe("redaction", () => {
       await writer.appendNative({ note: secret });
       await writer.writeEffectiveConfig({
         schemaVersion: 1,
-        backend: "claude",
+        backend: "codex",
         versions: {
           backendVersion: secret,
           sdkVersion: secret,
@@ -962,7 +962,7 @@ describe("redaction", () => {
           backendVersion: secret,
           sdkPackage: secret,
           sdkVersion: secret,
-          session: { backend: "claude", id: secret },
+          session: { backend: "codex", id: secret },
           finalText: secret,
           structuredOutput: { note: secret },
           warnings: [secret],
@@ -1253,7 +1253,7 @@ describe("write failure and limits", () => {
           ? writer.finalize(makeOutcome(writer.runId))
           : writer.writeEffectiveConfig({
               schemaVersion: 1,
-              backend: "claude",
+              backend: "codex",
               versions: {},
               sources: ["preinstalled"],
               capabilities: [],
@@ -1451,10 +1451,10 @@ describe("native capture", () => {
 describe("effective config", () => {
   const validConfig = {
     schemaVersion: 1 as const,
-    backend: "claude" as const,
+    backend: "codex" as const,
     versions: {
       backendVersion: "2.1.333",
-      sdkPackage: "@anthropic-ai/claude-agent-sdk",
+      sdkPackage: "@openai/codex-sdk",
       sdkVersion: "0.3.333",
     },
     sources: ["preinstalled" as const],
@@ -1535,7 +1535,7 @@ describe("recovery", () => {
     await expect(
       recovered.writeEffectiveConfig({
         schemaVersion: 1,
-        backend: "claude",
+        backend: "codex",
         versions: {},
         sources: ["preinstalled"],
         capabilities: [],
@@ -1727,7 +1727,7 @@ describe("recovery", () => {
       await original.appendNative({ ok: true });
       await original.writeEffectiveConfig({
         schemaVersion: 1,
-        backend: "claude",
+        backend: "codex",
         versions: {},
         sources: ["preinstalled"],
         capabilities: [],
@@ -1752,7 +1752,7 @@ describe("recovery", () => {
           file,
           artifact.endsWith("run")
             ? text.replaceAll(original.runId, "run-foreign")
-            : text.replaceAll('"claude"', '"codex"'),
+            : text.replaceAll('"codex"', '"codebuddy"'),
         );
       // Native is checked even when capture is not requested by the new writer.
       const recovered = makeWriter(root, {
@@ -1835,14 +1835,14 @@ describe("recovery", () => {
     await expect(
       writer.writeEffectiveConfig({
         schemaVersion: 1,
-        backend: "codex",
+        backend: "codebuddy",
         versions: {},
         sources: ["preinstalled"],
         capabilities: [],
       }),
     ).rejects.toBeInstanceOf(ContractValidationError);
     await expect(
-      writer.finalize(makeOutcome(writer.runId, { backend: "codex" })),
+      writer.finalize(makeOutcome(writer.runId, { backend: "codebuddy" })),
     ).rejects.toBeInstanceOf(ContractValidationError);
     await expect(
       writer.finalize(makeOutcome("run-foreign")),
@@ -1850,7 +1850,7 @@ describe("recovery", () => {
     await expect(
       writer.appendBackendEvent({
         kind: "session.started",
-        data: { session: { backend: "codex", id: "thread" } },
+        data: { session: { backend: "codebuddy", id: "thread" } },
       }),
     ).rejects.toBeInstanceOf(ContractValidationError);
     expect(existsSync(writer.effectiveConfigFile)).toBe(false);
@@ -1939,7 +1939,7 @@ describe("recovery", () => {
 
     const wrong = makeWriter(root, {
       runId: "run-mismatch",
-      backend: "codex",
+      backend: "codebuddy",
       recovery: true,
     });
     await expect(wrong.start()).rejects.toBeInstanceOf(ArtifactWriterError);

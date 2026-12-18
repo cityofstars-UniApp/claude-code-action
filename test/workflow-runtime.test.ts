@@ -1770,7 +1770,7 @@ describe("declarative workflow runtime", () => {
               turns += 1;
               return {
                 status: "success",
-                session: { backend: "claude", id: "incompatible-session" },
+                session: { backend: "codebuddy", id: "incompatible-session" },
               };
             },
           },

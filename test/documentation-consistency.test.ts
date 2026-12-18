@@ -53,10 +53,10 @@ test("current Issue and PR review flows retain their declared read-only scopes",
     "It does not create, commit, or push a task branch.",
   );
 
-  const reviewWorkflow = await read("docs/workflows/claude-review.md");
-  expect(reviewWorkflow).toContain("exact head and diff scopes");
-  expect(reviewWorkflow).toContain("result MCP");
-  expect(reviewWorkflow).toContain("COMMENT review");
+  const reviewWorkflow = await read("docs/workflows/pr-review-multi.md");
+  expect(reviewWorkflow).toContain("read-only");
+  expect(reviewWorkflow).toContain("Result MCP");
+  expect(reviewWorkflow).toContain("COMMENT");
 
   const faq = await read("docs/faq.md");
   expect(faq).toContain("### What can the current `pr-review` flow read?");
@@ -74,17 +74,6 @@ test("backend documentation matches current MCP and session boundaries", async (
   expect(codex).toContain("mcp_servers.result.required=true");
   expect(codex).toContain("--sandbox read-only");
 
-  const claude = await read("docs/base-action/backend/claude.md");
-  expect(claude).toContain(
-    "Current declarative flows use native Claude `Read`, `Glob`, and `Grep`",
-  );
-  expect(claude).toContain("do not configure the workspace MCP server");
-  expect(claude).toContain("Declarative flows retain a verified session");
-  expect(claude).toContain(
-    "Legacy non-flow managed runs use `--permission-mode auto` and `--no-session-persistence`",
-  );
-  expect(claude).toContain("`mcp__result__submit_result`");
-
   const codebuddy = await read("docs/base-action/backend/codebuddy.md");
   expect(codebuddy).toContain(
     "Current declarative flows use native `Glob`, `Read`, and `Grep`",
@@ -101,11 +90,11 @@ test("backend documentation matches current MCP and session boundaries", async (
   );
   const sharedRunner = await read("docs/base-action/README.md");
   expect(sharedRunner).toContain(
-    "Claude and CodeBuddy use their native `Glob`, `Read`, and `Grep` tools",
+    "CodeBuddy uses native `Glob`, `Read`, and `Grep` tools",
   );
   const security = await read("docs/security.md");
   expect(security).toContain(
-    "current Claude and CodeBuddy flows use native `Glob`/`Read`/`Grep` plus the required Result MCP",
+    "current CodeBuddy flows use native `Glob`/`Read`/`Grep` plus the required Result MCP",
   );
 });
 
@@ -115,7 +104,7 @@ test("top-level tool summaries distinguish backend access modes", async () => {
     "Codex uses the host-owned workspace MCP for `Glob`, `Read`, and `Grep`",
   );
   expect(rootAction).toContain(
-    "Claude and CodeBuddy use their native `Glob`, `Read`, and `Grep` tools",
+    "CodeBuddy uses native `Glob`, `Read`, and `Grep` tools",
   );
   expect(rootAction).toContain("through the result MCP");
 
@@ -123,7 +112,7 @@ test("top-level tool summaries distinguish backend access modes", async () => {
     "docs/guides/capabilities-and-limitations.md",
   );
   expect(capabilities).toContain("Codex uses workspace MCP");
-  expect(capabilities).toContain("Claude/CodeBuddy use native tools");
+  expect(capabilities).toContain("CodeBuddy uses native tools");
   expect(capabilities).toContain("result MCP");
 });
 

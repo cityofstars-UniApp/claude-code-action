@@ -32,7 +32,6 @@ test("flow documentation preserves complete flow IDs and repaired structure", as
     "docs/guides/usage.md",
     "docs/setup.md",
     "docs/workflows/claude.md",
-    "docs/workflows/claude-review.md",
     "docs/workflows/pr-review-multi.md",
     "docs/actions/root-action.md",
   ];
@@ -57,7 +56,6 @@ test("flow documentation preserves complete flow IDs and repaired structure", as
     ["docs/guides/usage.md", ["comment", "pr-review"]],
     ["docs/setup.md", ["comment", "pr-review"]],
     ["docs/workflows/claude.md", ["comment", "pr-review"]],
-    ["docs/workflows/claude-review.md", ["pr-review"]],
     ["docs/workflows/pr-review-multi.md", ["pr-review"]],
   ] as const) {
     for (const value of values) {
@@ -79,9 +77,6 @@ test("flow documentation preserves complete flow IDs and repaired structure", as
   );
   expect(pages.get("docs/setup.md")).toContain(
     "Flow scope comes only from `config/flows/*.yml`. `AGENT_PR_REVIEW_CONTEXT` is obsolete and is not read by active workflows. `managed_pr` and `managed_pr_context` have been removed and now fail explicitly.\n\n## Security\n\nNever commit provider keys.",
-  );
-  expect(pages.get("docs/workflows/claude-review.md")).toContain(
-    "Legacy manual execution is disabled. Active review execution calls accepted runtime root Action `1825af7fc22d099aed875ce4c423eedd80b24762` with `flow_id: pr-review`",
   );
   expect(pages.get("docs/actions/root-action.md")).toContain(
     "## Rollout\n\nDeterministic local and Linux checks cover the v2 declarative graphs",
@@ -105,7 +100,7 @@ test("the variable table combines references into one numbered row per variable"
   expect(backend).toContain("1, 2: [`.github/workflows/claude.yml`]");
   expect(backend).toContain("3, 4: [`.github/workflows/pr-review-multi.yml`]");
   expect(backend).toContain(
-    "1. `claude / select · env.AGENT_BACKEND`<br>2. `pr-mention / select · env.AGENT_BACKEND`<br>3. `review-ci-success / select · env.AGENT_BACKEND`<br>4. `review-command / select · env.AGENT_BACKEND`",
+    "1. `issue-comment / select · env.AGENT_BACKEND`<br>2. `pr-mention / select · env.AGENT_BACKEND`<br>3. `review-ci-success / select · env.AGENT_BACKEND`<br>4. `review-command / select · env.AGENT_BACKEND`",
   );
 
   const codexModel = rows.find(
@@ -149,27 +144,19 @@ test("workflow variable references identify model role values", async () => {
   const issue = await variablesIn(".github/workflows/claude.yml");
   expect(issue).toContainEqual({
     variable: "CODEX_MAIN_MODEL",
-    destination: "claude / codex · with.codex_main_model",
+    destination: "issue-comment / codex · with.codex_main_model",
     use: "Value",
   });
   expect(issue).toContainEqual({
     variable: "CODEX_SUBAGENT_MODEL",
-    destination: "claude / codex · with.codex_subagent_model",
-    use: "Value",
-  });
-  expect(issue).toContainEqual({
-    variable: "CLAUDE_MAIN_MODEL",
-    destination: "claude / claude · with.claude_main_model",
-    use: "Value",
-  });
-  expect(issue).toContainEqual({
-    variable: "CLAUDE_SUBAGENT_MODEL",
-    destination: "claude / claude · with.claude_subagent_model",
+    destination: "issue-comment / codex · with.codex_subagent_model",
     use: "Value",
   });
   for (const removed of [
     "CODEX_MODEL",
     "CLAUDE_MODEL",
+    "CLAUDE_MAIN_MODEL",
+    "CLAUDE_SUBAGENT_MODEL",
     "CODEX_GATEWAY_ENABLED",
     "CLAUDE_GATEWAY_ENABLED",
     "CLAUDE_GATEWAY_MAIN_MODEL",
@@ -204,8 +191,6 @@ test("the pinned caller maps main and subagent model roles", async () => {
   for (const [variable, field] of [
     ["CODEX_MAIN_MODEL", "codex_main_model"],
     ["CODEX_SUBAGENT_MODEL", "codex_subagent_model"],
-    ["CLAUDE_MAIN_MODEL", "claude_main_model"],
-    ["CLAUDE_SUBAGENT_MODEL", "claude_subagent_model"],
     ["CODEBUDDY_MODEL", "codebuddy_model"],
   ] as const) {
     expect(caller).toContainEqual({
@@ -217,6 +202,8 @@ test("the pinned caller maps main and subagent model roles", async () => {
   for (const removed of [
     "CODEX_MODEL",
     "CLAUDE_MODEL",
+    "CLAUDE_MAIN_MODEL",
+    "CLAUDE_SUBAGENT_MODEL",
     "CODEX_GATEWAY_ENABLED",
     "CLAUDE_GATEWAY_ENABLED",
     "CLAUDE_GATEWAY_MAIN_MODEL",

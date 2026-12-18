@@ -31,7 +31,7 @@ See the [guide index](guides/README.md) for operator tasks and the [configuratio
 
 Automatic review now runs once for the PR's initial head after its opening `CI All` succeeds. An owner can request a review of the current same-repository head with `@agent review-pr`. See [the review workflow](workflows/pr-review-multi.md). Historical CI-gated automatic review acceptance is recorded in [Hosted acceptance: Issue #16 CI-gated automatic PR review](guides/hosted-acceptance-issue-16.md). It covers the hosted successful, failed, stale-head, and duplicate-event paths, manual review and ordinary PR mention behavior, diagnostics, redaction, and seven-day artifact retention.
 
-The [historical Issue #101 acceptance record](guides/hosted-acceptance-issue-101.md) covers Codex-hosted comments and reviews, publication and diagnostics checks, and CodeBuddy hosted explicit review and WSL execution. Its automatic-review samples predate the opening-marker requirement. The record also documents unit and integration coverage for Claude.
+The [historical Issue #101 acceptance record](guides/hosted-acceptance-issue-101.md) covers Codex-hosted comments and reviews, publication and diagnostics checks, and CodeBuddy hosted explicit review and WSL execution. Its automatic-review samples predate the opening-marker requirement.
 
 Deterministic local and Linux verification covers flow schema and compilation, resource rendering, CLI argument construction, read-only scope and mount plans, Result MCP draft/update/resume behavior, workflow selection, generated documentation, and Bubblewrap multi-mount behavior. Historical hosted component evidence remains useful for backend and gateway context, but it predates the current declarative flows:
 
@@ -41,6 +41,6 @@ Deterministic local and Linux verification covers flow schema and compilation, r
 
 Local Linux verification also covers the v2 `pr-review` Router, independent specialists, Context-backed Judge, compiler, publisher, and diagnostics with deterministic fixtures. Local fixtures and skipped jobs are not hosted acceptance.
 
-Managed structured output, custom settings, and user-configurable MCP support are not implemented yet; they are tracked in Issue #10. The fixed internal workspace tools server, where used by Codex or legacy repository mode, is not part of that public interface. The catalog contains `allin-ai/gpt-6.2-sol` for Responses and `opencode/deepseek-v4.1-flash` for Responses and Messages. No Allin Claude Messages model is registered because its exact ID is unverified.
+Managed structured output, custom settings, and user-configurable MCP support are not implemented yet; they are tracked in Issue #10. The fixed internal workspace tools server, where used by Codex or legacy repository mode, is not part of that public interface. The catalog contains `allin-ai/gpt-6.2-sol` for Responses and `opencode/deepseek-v4.1-flash` for Responses.
 
 The [caller example](../examples/agent-run.yml) pins the reviewed reusable workflow revision whose contract it uses. Upgrade it separately after the workflow and Action revisions have passed local checks.

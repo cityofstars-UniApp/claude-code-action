@@ -571,7 +571,7 @@ function routeForSettings(settings: RepositorySettings): ResolvedWorkflowRoute {
 
 function nativeTools(
   node: WorkflowAgentNodePlan,
-  backend: "codex" | "claude" | "codebuddy" | "fake",
+  backend: "codex" | "codebuddy" | "fake",
 ): readonly string[] {
   const names =
     backend === "codex"
@@ -603,7 +603,7 @@ function nativeTools(
 
 function workspaceTools(
   node: WorkflowAgentNodePlan,
-  backend: "codex" | "claude" | "codebuddy" | "fake",
+  backend: "codex" | "codebuddy" | "fake",
 ): readonly string[] {
   return backend === "codex" || backend === "fake"
     ? nativeTools(node, backend)
@@ -1586,8 +1586,6 @@ export async function runWorkflowEntrypoint(
           options.githubToken,
           process.env.CODEX_MAIN_API_KEY,
           process.env.CODEX_SUBAGENT_API_KEY,
-          process.env.CLAUDE_MAIN_API_KEY,
-          process.env.CLAUDE_SUBAGENT_API_KEY,
           process.env.CODEBUDDY_API_KEY,
         ].filter(
           (value): value is string =>

@@ -383,7 +383,7 @@ export function renderDiagnosticGatewayFields(): string {
     "| Field | Meaning |",
     "| --- | --- |",
     "| `seq` | Host-owned monotonic gateway request sequence. |",
-    "| `backend` | `codex` or `claude`. |",
+    "| `backend` | `codex`. |",
     "| `role` | Configured role: `main` or `subagent`. |",
     "| `provider` | Catalog provider selected for the route. |",
     "| `model` | Provider model ID selected for the route. |",

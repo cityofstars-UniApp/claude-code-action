@@ -4,9 +4,6 @@
       "protocols": {
         "responses": {
           "baseUrl": "https://allincode.top/v1"
-        },
-        "messages": {
-          "baseUrl": "https://allincode.top"
         }
       }
     },
@@ -14,9 +11,6 @@
       "protocols": {
         "responses": {
           "baseUrl": "https://opencode.ai/inference/go/openai/v1"
-        },
-        "messages": {
-          "baseUrl": "https://opencode.ai/inference/go/anthropic"
         }
       },
       "sessionHeader": "opencode"
@@ -46,7 +40,7 @@
     "opencode/deepseek-v4.1-flash": {
       "provider": "opencode",
       "model": "deepseek-v4.1-flash",
-      "protocols": ["responses", "messages"],
+      "protocols": ["responses"],
       "responsesModel": {
         "slug": "deepseek-v4.1-flash",
         "display_name": "DeepSeek V4.1 Flash (OpenCode Go)",

@@ -440,7 +440,7 @@ describe("registered v2 workflows", () => {
     expect(compilationCode(mcp)).toBe("WF_SCHEMA_INVALID");
   });
   test("uses one run-level backend/model context for every node", async () => {
-    for (const backend of ["codex", "claude", "codebuddy", "fake"] as const) {
+    for (const backend of ["codex", "codebuddy", "fake"] as const) {
       const settings = parseRepositorySettings({
         INPUT_AGENT_BACKEND: backend,
         ...(backend === "codex"
@@ -448,14 +448,9 @@ describe("registered v2 workflows", () => {
               INPUT_CODEX_MAIN_MODEL: "openai/gpt-test",
               INPUT_CODEX_SUBAGENT_MODEL: "openai/gpt-test-subagent",
             }
-          : backend === "claude"
-            ? {
-                INPUT_CLAUDE_MAIN_MODEL: "anthropic/claude-test",
-                INPUT_CLAUDE_SUBAGENT_MODEL: "anthropic/claude-test-subagent",
-              }
-            : backend === "codebuddy"
-              ? { INPUT_MODEL: "codebuddy-test" }
-              : { INPUT_MODEL: "fake/local" }),
+          : backend === "codebuddy"
+            ? { INPUT_MODEL: "codebuddy-test" }
+            : { INPUT_MODEL: "fake/local" }),
       });
       expect(workflowCompileContextForRun(settings)).toMatchObject({
         backend,

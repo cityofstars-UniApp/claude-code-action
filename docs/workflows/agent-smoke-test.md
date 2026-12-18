@@ -24,14 +24,13 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 **Action calls**
 
-| Job / step                                                     | Action reference                                                   | Declared condition                                                |
-| -------------------------------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------- |
-| `smoke` / Checkout repository                                  | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`        | —                                                                 |
-| `smoke` / `codex-connectivity`<br>Run Codex connectivity smoke | `./`                                                               | `inputs.backend == 'codex' && inputs.scenario == 'connectivity'`  |
-| `smoke` / `codex-subagent`<br>Run Codex native-subagent smoke  | `./`                                                               | `inputs.backend == 'codex' && inputs.scenario == 'subagent'`      |
-| `smoke` / `codebuddy`<br>Run CodeBuddy smoke                   | `./`                                                               | `inputs.backend == 'codebuddy'`                                   |
-| `smoke` / `claude`<br>Run Claude smoke                         | `./`                                                               | `inputs.backend == 'claude' && inputs.scenario == 'connectivity'` |
-| `smoke` / Upload smoke diagnostics                             | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02` | `always()`                                                        |
+| Job / step                                                     | Action reference                                                   | Declared condition                                               |
+| -------------------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| `smoke` / Checkout repository                                  | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`        | —                                                                |
+| `smoke` / `codex-connectivity`<br>Run Codex connectivity smoke | `./`                                                               | `inputs.backend == 'codex' && inputs.scenario == 'connectivity'` |
+| `smoke` / `codex-subagent`<br>Run Codex native-subagent smoke  | `./`                                                               | `inputs.backend == 'codex' && inputs.scenario == 'subagent'`     |
+| `smoke` / `codebuddy`<br>Run CodeBuddy smoke                   | `./`                                                               | `inputs.backend == 'codebuddy'`                                  |
+| `smoke` / Upload smoke diagnostics                             | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02` | `always()`                                                       |
 
 <!-- END GENERATED: workflow-jobs -->
 
@@ -39,8 +38,8 @@ This manual workflow checks that the selected managed backend can install its fi
 
 ## Inputs and execution
 
-- `backend`: `codex`, `codebuddy`, or `claude`.
+- `backend`: `codex` or `codebuddy`.
 - `scenario`: `connectivity`, or `subagent` for Codex only.
 - `diagnostic_mode`: `summary` or `full`.
 - Connectivity uses a fixed `SMOKE_OK` prompt without tools or file edits.
-- Hosted Codex native delegation and Claude connectivity runs have passed. These scenarios remain the repeatable backend-connectivity gates.
+- The smoke workflow provides repeatable backend-connectivity checks and a Codex native delegation scenario.

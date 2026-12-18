@@ -1,13 +1,13 @@
-name: Claude Code
+name: Agent
 
 on:
   issue_comment:
     types: [created]
 
 jobs:
-  # In this repository Claude doesn't run on fork PRs, whatever triggers it. The event for a comment
+  # In this repository Agent doesn't run on fork PRs, whatever triggers it. The event for a comment
   # on a PR's conversation doesn't say where the PR's branch is, so this job asks GitHub. If it can't
-  # tell, Claude doesn't run.
+  # tell, Agent doesn't run.
   fork-check:
     if: |
       github.actor_id == '147187107' &&
@@ -18,7 +18,7 @@ jobs:
     permissions:
       pull-requests: read
     outputs:
-      run-claude: ${{ steps.check.outputs.run-claude }}
+      run-agent: ${{ steps.check.outputs.run-agent }}
     steps:
       - name: Check that a pull request is not from a fork
         id: check
@@ -30,7 +30,7 @@ jobs:
           ISSUE_COMMENT_BODY: ${{ github.event.comment.body }}
         run: |
           if [[ -z "$PR_NUMBER" && "$ISSUE_COMMENT_BODY" =~ ^[[:space:]]*@agent[[:space:]]+(implement-pr|implement)([[:space:]]|$) ]]; then
-            echo "run-claude=false" >> "$GITHUB_OUTPUT"
+            echo "run-agent=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           same_repo=true
@@ -42,20 +42,20 @@ jobs:
             done
           fi
           if [ "$same_repo" = true ]; then
-            echo "run-claude=true" >> "$GITHUB_OUTPUT"
+            echo "run-agent=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::Claude does not run on pull requests from forks in this repository."
+            echo "::notice::Agent does not run on pull requests from forks in this repository."
           fi
 
-  claude:
+  issue-comment:
     needs: fork-check
     if: |
       github.actor_id == '147187107' &&
       github.triggering_actor == github.actor &&
-      needs.fork-check.outputs.run-claude == 'true' &&
+      needs.fork-check.outputs.run-agent == 'true' &&
       github.event.pull_request == null &&
       github.event.issue.pull_request == null
-    # This job calls Claude, so it runs on GitHub's egress-firewall runner, which
+    # This job calls Agent, so it runs on GitHub's egress-firewall runner, which
     # filters the job's outbound network traffic (allow list: .github/egress-firewall.yaml).
     runs-on: ubuntu-24.04-firewall
     permissions:
@@ -79,29 +79,13 @@ jobs:
           set -euo pipefail
           backend="${AGENT_BACKEND:-codex}"
           case "${backend}" in
-            claude|codex|codebuddy) ;;
+            codex|codebuddy) ;;
             *)
-              echo "::error::AGENT_BACKEND must be empty or one of claude, codex, codebuddy." >&2
+              echo "::error::AGENT_BACKEND must be empty or one of codex or codebuddy." >&2
               exit 1
               ;;
           esac
           echo "backend=${backend}" >> "$GITHUB_OUTPUT"
-
-      - name: Run managed Claude Code
-        id: claude
-        if: github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'claude'
-        uses: ./
-        with:
-          flow_id: comment
-          agent_backend: claude
-          trigger_phrase: "@agent"
-          diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
-          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
-          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
-          claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
-          claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
-          claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
-          claude_subagent_api_key: ${{ secrets.CLAUDE_SUBAGENT_API_KEY }}
 
       - name: Run Codex
         id: codex
@@ -148,7 +132,7 @@ jobs:
     if: |
       github.actor_id == '147187107' &&
       github.triggering_actor == github.actor &&
-      needs.fork-check.outputs.run-claude == 'true' &&
+      needs.fork-check.outputs.run-agent == 'true' &&
       (github.event.pull_request != null || github.event.issue.pull_request != null)
     runs-on: ubuntu-24.04-firewall
     permissions:
@@ -165,9 +149,9 @@ jobs:
           set -euo pipefail
           backend="${AGENT_BACKEND:-codex}"
           case "${backend}" in
-            claude|codex|codebuddy) ;;
+            codex|codebuddy) ;;
             *)
-              echo "::error::AGENT_BACKEND must be empty or one of claude, codex, codebuddy." >&2
+              echo "::error::AGENT_BACKEND must be empty or one of codex or codebuddy." >&2
               exit 1
               ;;
           esac
@@ -185,22 +169,6 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 1
           persist-credentials: false
-
-      - name: Run Claude Code
-        id: claude
-        if: steps.select.outputs.is_review_command != 'true' && steps.select.outputs.backend == 'claude'
-        uses: cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762
-        with:
-          flow_id: comment
-          agent_backend: claude
-          diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
-          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
-          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
-          trigger_phrase: "@agent"
-          claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
-          claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
-          claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
-          claude_subagent_api_key: ${{ secrets.CLAUDE_SUBAGENT_API_KEY }}
 
       - name: Run Codex
         id: codex

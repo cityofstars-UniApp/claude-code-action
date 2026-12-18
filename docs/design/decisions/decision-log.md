@@ -175,7 +175,7 @@
 - [x] Global candidates 140。
 - [x] Context 2 MiB。
 - [x] Scheduler concurrency 1；multi-review native subagents disabled。
-- [x] Claude 只做 deterministic/unit tests，不做真实 WSL/hosted。
+- [x] 当时的 Claude 验证仅覆盖确定性测试。当前后端范围见[后端说明](../../base-action/backend/README.md)。
 - [x] CodeBuddy 在 WSL 跑真实全流程。
 - [x] Codex 跑 hosted opened PR 和 explicit review-pr。
 - [x] Hosted acceptance 在 merge 后、启用 caller pin 前完成。

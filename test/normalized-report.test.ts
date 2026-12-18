@@ -225,7 +225,7 @@ describe("normalized report", () => {
           "message",
           { role: "assistant", text: "hi" },
           {
-            backend: "claude",
+            backend: "codebuddy",
           },
         ) + "\n";
       expect(() => parseNormalizedEvents(content, identity)).toThrow(

@@ -44,7 +44,7 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 ## Permissions and authentication
 
-The workflow uses `contents: read` and no repository or model secrets. Provider-backed Claude, Codex, and CodeBuddy checks remain manual in the smoke workflow.
+The workflow uses `contents: read` and no repository or model secrets. Provider-backed Codex and CodeBuddy checks remain manual in the smoke workflow.
 
 ## Process and result
 

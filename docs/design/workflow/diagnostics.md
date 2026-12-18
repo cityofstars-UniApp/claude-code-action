@@ -194,7 +194,7 @@ interface WorkflowRunManifest {
     readonly headSha: string;
     readonly diffDigest: string;
   };
-  readonly backend: "codex" | "claude" | "codebuddy";
+  readonly backend: "codex" | "codebuddy";
   readonly models: {
     readonly main: string;
     readonly subagent: string | null;
@@ -239,7 +239,7 @@ interface StageIndexEntry {
   readonly status: NodeStatus;
   readonly activation: "true" | "false" | "error" | "not-evaluated";
   readonly currentAttempt: number | null;
-  readonly backend: "codex" | "claude" | "codebuddy" | null;
+  readonly backend: "codex" | "codebuddy" | null;
   readonly modelRole: "main" | "subagent" | null;
   readonly model: string | null;
   readonly route: "direct" | "gateway" | null;
@@ -292,7 +292,7 @@ interface NodeObservation {
     readonly errorCode: string | null;
   };
   readonly runtime: {
-    readonly backend: "codex" | "claude" | "codebuddy" | null;
+    readonly backend: "codex" | "codebuddy" | null;
     readonly modelRole: "main" | "subagent" | null;
     readonly model: string | null;
     readonly route: "direct" | "gateway" | null;

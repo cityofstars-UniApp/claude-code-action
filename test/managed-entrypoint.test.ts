@@ -49,9 +49,9 @@ function withComment(context: GitHubContext, body: string, action = "created") {
 describe("managed v2 entrypoint", () => {
   test("uses the managed backend defaults and validates explicit selections", () => {
     expect(selectedManagedBackend({})).toBe("codex");
-    expect(selectedManagedBackend({ INPUT_AGENT_BACKEND: "claude" })).toBe(
-      "claude",
-    );
+    expect(() =>
+      selectedManagedBackend({ INPUT_AGENT_BACKEND: "claude" }),
+    ).toThrow(/agent_backend/);
     expect(() =>
       selectedManagedBackend({ INPUT_AGENT_BACKEND: "other" }),
     ).toThrow("not routable");

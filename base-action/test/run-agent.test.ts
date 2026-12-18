@@ -32,7 +32,7 @@ afterEach(() => {
 });
 
 const descriptor: BackendDescriptor = {
-  id: "claude",
+  id: "codex",
   version: "fake-1",
   sdkPackage: "fake-sdk",
   sdkVersion: "1.0.0",
@@ -58,7 +58,7 @@ function fixture() {
     verifiedExternalControls: [],
   });
   const request: AgentRunRequest = {
-    backend: "claude",
+    backend: "codex",
     cwd: root,
     prompt: { requestFile },
     installation: { policy: "preinstalled" },
@@ -77,7 +77,7 @@ function fakeBackend(
     execute: async () => ({ status: "success", finalText: "done" }),
   }),
 ): AgentBackend {
-  return { id: "claude", prepare };
+  return { id: "codex", prepare };
 }
 
 function deferred<T>() {
@@ -146,7 +146,7 @@ function runner(
 }
 
 describe("createAgentRunner", () => {
-  test("default Claude entry persists candidate profile rejection without any CLI setup", async () => {
+  test("Codex entry persists candidate profile rejection without any CLI setup", async () => {
     const { host, request } = fixture();
     // No executable, credentials, SDK injection, or CLI fixture: candidate
     // qualification must reject before any of these resources are needed.
@@ -549,7 +549,7 @@ describe("createAgentRunner", () => {
         execute: async (emit) => {
           await emit({
             kind: "session.started",
-            data: { session: { backend: "claude", id: "observed-only" } },
+            data: { session: { backend: "codex", id: "observed-only" } },
           });
           return { status: "success" };
         },
@@ -591,7 +591,7 @@ describe("createAgentRunner", () => {
           execute: async (emit) => {
             await emit({
               kind: "session.started",
-              data: { session: { backend: "claude", id: "session-1" } },
+              data: { session: { backend: "codex", id: "session-1" } },
             });
             await emit({
               kind: "message",
@@ -764,7 +764,7 @@ describe("createAgentRunner", () => {
         execute: async (emit) => {
           await emit({
             kind: "session.started",
-            data: { session: { backend: "claude", id: "partial" } },
+            data: { session: { backend: "codex", id: "partial" } },
           });
           throw new Error("private");
         },
@@ -775,7 +775,7 @@ describe("createAgentRunner", () => {
   });
 
   test.each([
-    { ...descriptor, id: "codex" },
+    { ...descriptor, id: "codebuddy" },
     { ...descriptor, version: "" },
     { ...descriptor, version: "bad\nversion" },
     { ...descriptor, capabilities: ["bad"] },
@@ -900,7 +900,7 @@ describe("createAgentRunner", () => {
         execute: async (emit) => {
           await emit({
             kind: "session.started",
-            data: { session: { backend: "claude", id: "partial" } },
+            data: { session: { backend: "codex", id: "partial" } },
           });
           entered.resolve(emit);
           return pending.promise;
@@ -1074,7 +1074,7 @@ describe("createAgentRunner", () => {
           );
           return {
             status: "cancelled",
-            session: { backend: "claude", id: "grace-session" },
+            session: { backend: "codex", id: "grace-session" },
           };
         },
       })),

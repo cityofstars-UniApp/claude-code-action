@@ -7,7 +7,6 @@ import {
   fchownSync,
   fstatSync,
   lstatSync,
-  mkdirSync,
   openSync,
   readFileSync,
   readlinkSync,
@@ -16,7 +15,7 @@ import {
   writeFileSync,
 } from "fs";
 import { homedir } from "os";
-import { dirname, isAbsolute, join, resolve } from "path";
+import { isAbsolute, join, resolve } from "path";
 
 // The action itself writes to some after the session. A session may write to one that
 // keeps its writes, but not put a link in its place.
@@ -41,13 +40,6 @@ type FileSnapshot = TrackedFile & {
 };
 
 const MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024;
-
-const SESSION_STATE_FILES = [
-  ".push-branch",
-  ".no-hooks",
-  ".git-repo",
-  ".restored-paths",
-];
 
 const NO_IMPLICIT_BARE_REPOSITORY: [string, string] = [
   "safe.bareRepository",
@@ -347,62 +339,6 @@ export function disableGitPrograms({ hooks }: { hooks: boolean }): void {
   process.env.GIT_CONFIG_COUNT = String(count);
 }
 
-const sessionFile = (name: string): string | undefined =>
-  process.env.GITHUB_ACTION_PATH
-    ? join(process.env.GITHUB_ACTION_PATH, "scripts", name)
-    : undefined;
-
-function writeSessionFile(name: string, content: string): void {
-  const path = sessionFile(name);
-  if (!path) return;
-  mkdirSync(dirname(path), { recursive: true });
-  rmSync(path, { force: true, recursive: true });
-  writeFileSync(path, content, { mode: 0o444 });
-}
-
-/** Records the only branch the push wrapper may update. */
-export function pinPushBranch(branch: string): void {
-  try {
-    writeSessionFile(".push-branch", branch);
-  } catch (error) {
-    // With no file and no variable, the wrapper refuses to push.
-    core.warning(`Could not record the session's branch (${codeOf(error)})`);
-  }
-}
-
-/**
- * Records the paths that the commit wrapper leaves out, because the action took them
- * from a branch other than the pull request's base.
- */
-export function pinRestoredPaths(paths: string[]): void {
-  const pathspecs = paths.map((path) =>
-    // Its commands are replaced in subdirectories too.
-    path === "package.json"
-      ? ":(top,glob)**/package.json"
-      : `:(top,literal)${path}`,
-  );
-  try {
-    writeSessionFile(".restored-paths", `${pathspecs.join("\n")}\n`);
-  } catch (error) {
-    core.warning(
-      `Could not record the restored files, so a commit can include them (${codeOf(error)})`,
-    );
-  }
-}
-
-/** Removes what the wrappers read, so another step in this job can't inherit it. */
-export function clearSessionState(): void {
-  for (const name of SESSION_STATE_FILES) {
-    const path = sessionFile(name);
-    if (!path) continue;
-    try {
-      rmSync(path, { force: true, recursive: true });
-    } catch (error) {
-      core.warning(`Could not remove ${name} (${codeOf(error)})`);
-    }
-  }
-}
-
 const gitOutput = (...args: string[]): string | null => {
   try {
     return execFileSync("git", args, {
@@ -417,7 +353,7 @@ const gitOutput = (...args: string[]): string | null => {
 
 /**
  * Moves the settings from disableGitPrograms out of the environment for the session.
- * Repository config and the wrappers keep them in force instead, and
+ * Repository config keeps them in force instead, and
  * snapshotSessionFiles puts the config back afterwards. Elsewhere the concern is a
  * repository git finds in a plain folder, with its own config. Git ignores
  * safe.bareRepository in repository config, so the session gets it from global config.
@@ -443,19 +379,6 @@ export function prepareGitForSession({ hooks }: { hooks: boolean }): void {
 
   // Before the global setting, which stops git from finding a bare repository here.
   const gitDir = gitOutput("rev-parse", "--absolute-git-dir");
-  const workTree = gitDir && gitOutput("rev-parse", "--show-toplevel");
   if (gitDir) setConfig("--local", gitProgramSettings({ hooks }));
   setConfig("--global", [NO_IMPLICIT_BARE_REPOSITORY]);
-
-  try {
-    if (hooks) writeSessionFile(".no-hooks", "");
-    if (gitDir && workTree) {
-      const home = process.env.HOME || homedir();
-      writeSessionFile(".git-repo", `${gitDir}\n${workTree}\n${home}\n`);
-    }
-  } catch (error) {
-    core.warning(
-      `Could not record git settings for the wrappers (${codeOf(error)})`,
-    );
-  }
 }

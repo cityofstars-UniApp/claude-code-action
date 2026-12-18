@@ -27,7 +27,6 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 | Job / step                                             | Action reference                                                                 | Declared condition                                                                          |
 | ------------------------------------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | `agent-run` / Checkout the calling repository          | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                                                           |
-| `agent-run` / `claude`<br>Run the Claude backend       | `cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762` | `steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'claude'`             |
 | `agent-run` / `codex`<br>Run the Codex backend         | `cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762` | `steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'codex'`              |
 | `agent-run` / `codebuddy`<br>Run the CodeBuddy backend | `cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762` | `steps.route.outputs.run == 'true' && steps.select.outputs.backend == 'codebuddy'`          |
 | `agent-run` / Upload agent diagnostics                 | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.route.outputs.run == 'true' && steps.select.outcome == 'success' }}` |
@@ -42,12 +41,12 @@ The event job declares `contents: read`, `issues: write`, and `pull-requests: wr
 
 1. Derive `comment` or `pr-review` from the caller's GitHub event. When `flow_id` is supplied, require it to match that derived flow.
 2. Require a nonempty `publication_concurrency_key` only for `pr-review`; ordinary comments do not need the key.
-3. Choose an explicit `agent_backend` unless it is empty or `repository-default`. Resolve the repository default from `vars.AGENT_BACKEND`, then `repository_default_backend`, then `codex`. A selected backend must be `claude`, `codex`, or `codebuddy`.
-4. Read only the selected backend's model settings. Codex and Claude require both main and subagent provider/model roles.
+3. Choose an explicit `agent_backend` unless it is empty or `repository-default`. Resolve the repository default from `vars.AGENT_BACKEND`, then `repository_default_backend`, then `codex`. A selected backend must be `codex`, or `codebuddy`.
+4. Read only the selected backend's model settings. Codex requires both main and subagent provider/model roles.
 5. Check out the calling repository at depth 1 with credential persistence disabled.
-6. Run the selected literal backend step from a read-only snapshot. All three Action steps pin the same reviewed v2 runtime and receive the event-derived `flow_id` plus the caller-owned publication key.
+6. Run the selected literal backend step from a read-only snapshot. Both Action steps pin the same reviewed v2 runtime and receive the event-derived `flow_id` plus the caller-owned publication key.
 
-The reusable workflow object is pinned at final caller commit `e6fefdc5e25c6e61cfe498387931612515946676`; its internal Action steps pin the accepted runtime `1825af7fc22d099aed875ce4c423eedd80b24762`. The checked-in `examples/agent-run.yml` and `.github/workflows/agent-reusable-acceptance.yml` invoke that final object.
+During Stage 1 of Issue #152, `examples/agent-run.yml` and the reusable acceptance workflow continue to use the existing reviewed pin from `codex`. Stage 2 will move both callers to the merged revision of this workflow.
 
 The optional `prompt` input remains in the `workflow_call` interface only for legacy compatibility. Event-routed v2 runs derive the target and prompt from the GitHub event and do not forward a caller prompt override.
 
@@ -69,38 +68,34 @@ Generated from `on.workflow_call`.
 
 ### Inputs
 
-| Input                            | Type     | Required | Default                | Description                                                                                                     |
-| -------------------------------- | -------- | -------- | ---------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `agent_backend`                  | `string` | No       | `"repository-default"` | Backend for this run: 'repository-default', 'claude', 'codex' or 'codebuddy'. Empty means 'repository-default'. |
-| `prompt`                         | `string` | No       | `""`                   | Legacy interface compatibility only; event-routed runs derive their prompt from the GitHub event.               |
-| `flow_id`                        | `string` | No       | `""`                   | Optional requested flow. When supplied, it must match the flow derived from the GitHub event.                   |
-| `publication_concurrency_key`    | `string` | No       | `""`                   | Host-derived key required for PR review publication; the caller job must use the same concurrency group.        |
-| `repository_default_backend`     | `string` | No       | `""`                   | The calling repository's default backend, normally its AGENT_BACKEND variable. Empty means 'codex'.             |
-| `timeout_seconds`                | `string` | No       | `""`                   | Run deadline in seconds for the backend contract. Empty keeps the action's timing.                              |
-| `max_parallel_nodes`             | `string` | No       | `"1"`                  | Maximum simultaneously running workflow nodes, from 1 to 8.                                                     |
-| `claude_main_model`              | `string` | No       | `""`                   | Provider/model reference for the Claude main agent, for example allin-ai/model-id.                              |
-| `claude_subagent_model`          | `string` | No       | `""`                   | Provider/model reference for Claude subagents. Required.                                                        |
-| `codex_main_model`               | `string` | No       | `""`                   | Provider/model reference for the Codex main agent, for example allin-ai/gpt-6.2-sol.                            |
-| `codex_subagent_model`           | `string` | No       | `""`                   | Provider/model reference for Codex subagents. Required.                                                         |
-| `codebuddy_model`                | `string` | No       | `""`                   | Native CodeBuddy model ID. Empty keeps the action's default.                                                    |
-| `codebuddy_internet_environment` | `string` | No       | `"internal"`           | CodeBuddy network environment. Domestic CodeBuddy uses internal.                                                |
-| `diagnostic_mode`                | `string` | No       | `"summary"`            | Managed diagnostic capture: summary or full.                                                                    |
+| Input                            | Type     | Required | Default                | Description                                                                                              |
+| -------------------------------- | -------- | -------- | ---------------------- | -------------------------------------------------------------------------------------------------------- |
+| `agent_backend`                  | `string` | No       | `"repository-default"` | Backend for this run: 'repository-default', 'codex' or 'codebuddy'. Empty means 'repository-default'.    |
+| `prompt`                         | `string` | No       | `""`                   | Legacy interface compatibility only; event-routed runs derive their prompt from the GitHub event.        |
+| `flow_id`                        | `string` | No       | `""`                   | Optional requested flow. When supplied, it must match the flow derived from the GitHub event.            |
+| `publication_concurrency_key`    | `string` | No       | `""`                   | Host-derived key required for PR review publication; the caller job must use the same concurrency group. |
+| `repository_default_backend`     | `string` | No       | `""`                   | The calling repository's default backend, normally its AGENT_BACKEND variable. Empty means 'codex'.      |
+| `timeout_seconds`                | `string` | No       | `""`                   | Run deadline in seconds for the backend contract. Empty keeps the action's timing.                       |
+| `max_parallel_nodes`             | `string` | No       | `"1"`                  | Maximum simultaneously running workflow nodes, from 1 to 8.                                              |
+| `codex_main_model`               | `string` | No       | `""`                   | Provider/model reference for the Codex main agent, for example allin-ai/gpt-6.2-sol.                     |
+| `codex_subagent_model`           | `string` | No       | `""`                   | Provider/model reference for Codex subagents. Required.                                                  |
+| `codebuddy_model`                | `string` | No       | `""`                   | Native CodeBuddy model ID. Empty keeps the action's default.                                             |
+| `codebuddy_internet_environment` | `string` | No       | `"internal"`           | CodeBuddy network environment. Domestic CodeBuddy uses internal.                                         |
+| `diagnostic_mode`                | `string` | No       | `"summary"`            | Managed diagnostic capture: summary or full.                                                             |
 
 ### Secrets
 
-| Secret                    | Required | Description                                               |
-| ------------------------- | -------- | --------------------------------------------------------- |
-| `claude_main_api_key`     | No       | API key for the selected Claude main model provider.      |
-| `claude_subagent_api_key` | No       | API key for the selected Claude subagent model provider.  |
-| `codex_main_api_key`      | No       | API key for the selected Codex main model provider.       |
-| `codex_subagent_api_key`  | No       | API key for the selected Codex subagent model provider.   |
-| `codebuddy_api_key`       | No       | CodeBuddy API key for the codebuddy_api_key Action input. |
+| Secret                   | Required | Description                                               |
+| ------------------------ | -------- | --------------------------------------------------------- |
+| `codex_main_api_key`     | No       | API key for the selected Codex main model provider.       |
+| `codex_subagent_api_key` | No       | API key for the selected Codex subagent model provider.   |
+| `codebuddy_api_key`      | No       | CodeBuddy API key for the codebuddy_api_key Action input. |
 
 ### Outputs
 
 | Output        | Description                                                                                                                    | Value                                       |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- |
-| `backend`     | Backend the run selected: 'claude', 'codex' or 'codebuddy'.                                                                    | `${{ jobs.agent-run.outputs.backend }}`     |
+| `backend`     | Backend the run selected: 'codex' or 'codebuddy'.                                                                              | `${{ jobs.agent-run.outputs.backend }}`     |
 | `conclusion`  | Conclusion of the selected backend's step: 'success' or 'failure'.                                                             | `${{ jobs.agent-run.outputs.conclusion }}`  |
 | `run_status`  | Normalized run status when the backend contract reports one: 'success', 'failure', 'cancelled' or 'timed_out'.                 | `${{ jobs.agent-run.outputs.run_status }}`  |
 | `session_id`  | Session ID for the run, when the backend reports one.                                                                          | `${{ jobs.agent-run.outputs.session_id }}`  |
@@ -108,19 +103,17 @@ Generated from `on.workflow_call`.
 
 <!-- END GENERATED: workflow-call-contract -->
 
-The generated input descriptions and defaults are normative. Codex and Claude model inputs are `provider/model` references, not arbitrary CLI model strings. The managed selector rejects arbitrary `agent_config` and `agent_args`. The legacy repository-context mode does not add a reusable workflow input or public MCP/settings surface.
+The generated input descriptions and defaults are normative. Codex model inputs are `provider/model` references, not arbitrary CLI model strings. The managed selector rejects arbitrary `agent_config` and `agent_args`. The legacy repository-context mode does not add a reusable workflow input or public MCP/settings surface.
 
 ## Credential routing
 
 The root Action uses the caller job's built-in GitHub token. There is no GitHub token secret.
 
-| Caller secret             | Recipient                                                                               |
-| ------------------------- | --------------------------------------------------------------------------------------- |
-| `claude_main_api_key`     | The selected Claude main-model provider.                                                |
-| `claude_subagent_api_key` | The selected Claude subagent provider. Empty reuses the main key for the same provider. |
-| `codex_main_api_key`      | The selected Codex main-model provider.                                                 |
-| `codex_subagent_api_key`  | The selected Codex subagent provider. Empty reuses the main key for the same provider.  |
-| `codebuddy_api_key`       | Native CodeBuddy authentication.                                                        |
+| Caller secret            | Recipient                                                                              |
+| ------------------------ | -------------------------------------------------------------------------------------- |
+| `codex_main_api_key`     | The selected Codex main-model provider.                                                |
+| `codex_subagent_api_key` | The selected Codex subagent provider. Empty reuses the main key for the same provider. |
+| `codebuddy_api_key`      | Native CodeBuddy authentication.                                                       |
 
 When the host starts a gateway, provider keys remain in the host process. The CLI receives only a temporary loopback token and a per-run credential generated by the Action.
 
@@ -128,4 +121,4 @@ When the host starts a gateway, provider keys remain in the host process. The CL
 
 The workflow returns scalar backend and run status outputs. A routed `comment` run publishes one host-validated reply to the originating Issue or PR conversation. A routed `pr-review` run publishes one idempotent formal `COMMENT` review for the current head. The generated `branch_name` output remains for root Action compatibility; the current reusable flows do not create a branch.
 
-`examples/agent-run.yml` and the event-routed acceptance caller pin `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@e6fefdc5e25c6e61cfe498387931612515946676`. The reusable workflow object pins its internal Action steps to `cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762`. [Verification status](../README.md#verification-status)
+`examples/agent-run.yml` and the event-routed acceptance caller pin `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@e6fefdc5e25c6e61cfe498387931612515946676`. The checked-in workflow above uses the reviewed Action runtime pin shown in its job table. [Verification status](../README.md#verification-status)

@@ -46,14 +46,14 @@ describe("managed trigger validation", () => {
       ).text(),
     ) as {
       jobs: {
-        claude: {
+        "issue-comment": {
           steps: { id?: string; with?: { trigger_phrase?: string } }[];
         };
       };
     };
     expect(
-      workflow.jobs.claude.steps.find((step) => step.id === "claude")?.with
-        ?.trigger_phrase,
+      workflow.jobs["issue-comment"].steps.find((step) => step.id === "codex")
+        ?.with?.trigger_phrase,
     ).toBe("@agent");
   });
 

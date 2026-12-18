@@ -1,86 +1,5 @@
-import { existsSync, statSync } from "fs";
-import { mkdir, open, unlink, writeFile } from "fs/promises";
-import { dirname, isAbsolute, join } from "path";
-import { legacyInlinePromptPath } from "./temp-paths";
-
-export type PreparePromptInput = {
-  prompt: string;
-  promptFile: string;
-};
-
-export type PreparePromptConfig = {
-  type: "file" | "inline";
-  path: string;
-};
-
-async function validateAndPreparePrompt(
-  input: PreparePromptInput,
-): Promise<PreparePromptConfig> {
-  // Validate inputs
-  if (!input.prompt && !input.promptFile) {
-    throw new Error(
-      "Neither 'prompt' nor 'prompt_file' was provided. At least one is required.",
-    );
-  }
-
-  if (input.prompt && input.promptFile) {
-    throw new Error(
-      "Both 'prompt' and 'prompt_file' were provided. Please specify only one.",
-    );
-  }
-
-  // Handle prompt file
-  if (input.promptFile) {
-    if (!existsSync(input.promptFile)) {
-      throw new Error(`Prompt file '${input.promptFile}' does not exist.`);
-    }
-
-    // Validate that the file is not empty
-    const stats = statSync(input.promptFile);
-    if (stats.size === 0) {
-      throw new Error(
-        "Prompt file is empty. Please provide a non-empty prompt.",
-      );
-    }
-
-    return {
-      type: "file",
-      path: input.promptFile,
-    };
-  }
-
-  // Handle inline prompt
-  if (!input.prompt || input.prompt.trim().length === 0) {
-    throw new Error("Prompt is empty. Please provide a non-empty prompt.");
-  }
-
-  const inlinePath = legacyInlinePromptPath();
-  return {
-    type: "inline",
-    path: inlinePath,
-  };
-}
-
-async function createTemporaryPromptFile(
-  prompt: string,
-  promptPath: string,
-): Promise<void> {
-  // Create the directory path
-  await mkdir(dirname(promptPath), { recursive: true });
-  await writeFile(promptPath, prompt);
-}
-
-export async function preparePrompt(
-  input: PreparePromptInput,
-): Promise<PreparePromptConfig> {
-  const config = await validateAndPreparePrompt(input);
-
-  if (config.type === "inline") {
-    await createTemporaryPromptFile(input.prompt, config.path);
-  }
-
-  return config;
-}
+import { open, unlink } from "fs/promises";
+import { isAbsolute, join } from "path";
 
 /** The only file a run-owned prompt directory holds. */
 export const RUN_OWNED_PROMPT_FILENAME = "prompt.txt";
@@ -111,7 +30,7 @@ export type RunOwnedPrompt = {
  * The file is created with `wx`/`0o600`, so a file this run did not create is
  * never overwritten or removed. POSIX modes are a real permission boundary on
  * Linux; on Windows a mode is not an ACL, so the caller must prove private
- * storage separately before asking for this file. The shared inline prompt path stays legacy-only.
+ * storage separately before asking for this file.
  */
 export async function createRunOwnedPromptFile(
   input: RunOwnedPromptInput,

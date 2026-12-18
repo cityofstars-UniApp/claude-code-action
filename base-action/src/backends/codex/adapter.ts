@@ -5,7 +5,7 @@
  * registry and process-control gates before any SDK resolution, module import,
  * executable probe or child spawn. Every Codex profile is still a candidate,
  * so it rejects unconditionally today. `prepareCodexExecution()` is the shared
- * host-internal composition (like `prepareClaudeExecution()`) that the gate
+ * host-internal composition that the gate
  * delegates to and that offline tests exercise directly.
  */
 import {
@@ -104,7 +104,7 @@ export function createCodexBackend(
 }
 
 /**
- * Host-internal production composition, like `prepareClaudeExecution()`.
+ * Host-internal production composition.
  * Exported so offline tests can exercise the real composition without a new
  * AgentBackend. It makes no qualification claim: the registry and
  * process-control gates belong to `createCodexBackend()`. There is no bypass

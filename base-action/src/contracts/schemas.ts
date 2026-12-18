@@ -54,12 +54,8 @@ export const policyProfileSchema = z.enum(
 export type InstallPolicy = "auto" | "managed" | "preinstalled";
 export const installPolicySchema = z.enum(["auto", "managed", "preinstalled"]);
 
-export type ExecutionFormat = "auto" | "legacy-claude" | "normalized-v1";
-export const executionFormatSchema = z.enum([
-  "auto",
-  "legacy-claude",
-  "normalized-v1",
-]);
+export type ExecutionFormat = "auto" | "normalized-v1";
+export const executionFormatSchema = z.enum(["auto", "normalized-v1"]);
 
 export type RunStatus = "success" | "failure" | "cancelled" | "timed_out";
 export const runStatusSchema = z.enum([
@@ -452,8 +448,6 @@ export const resumeHandleSchema = z
   })
   .strict();
 
-export const claudeBackendOptionsSchema = z.object({}).strict();
-
 /**
  * Smallest verified Codex option set. Unsupported or unknown keys are
  * rejected; future adapter fields are added here explicitly so the extension
@@ -598,8 +592,6 @@ function backendOptionsIssues(
   input: unknown,
 ): ContractIssue[] {
   switch (backend) {
-    case "claude":
-      return zodIssues(claudeBackendOptionsSchema.safeParse(input));
     case "codex":
       return zodIssues(codexBackendOptionsSchema.safeParse(input));
     case "codebuddy":

@@ -38,10 +38,6 @@ const workflowGroups: readonly {
           "Owner-authorized Issue implementation and draft PR publication",
       },
       {
-        slug: "claude-review",
-        description: "Disabled legacy single-stage review workflow",
-      },
-      {
         slug: "pr-review-multi",
         description:
           "One automatic review on opening plus explicit review commands",

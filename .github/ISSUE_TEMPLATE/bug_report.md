@@ -23,14 +23,13 @@ A clear and concise description of what you expected to happen.
 **Screenshots**
 If applicable, add screenshots to help explain your problem.
 
-**Workflow yml file**
-If it's not sensitive, consider including a paste of your full Claude workflow.yml file.
+**Agent workflow**
+Include the relevant workflow file or a run URL. Remove credentials before sharing logs or configuration.
 
-**API Provider**
+**Backend**
 
-[ ] Anthropic First-Party API (default)
-[ ] AWS Bedrock
-[ ] GCP Vertex
+- [ ] Codex
+- [ ] CodeBuddy
 
 **Additional context**
 Add any other context about the problem here.

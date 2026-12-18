@@ -1,5 +1,5 @@
 name: "Managed Agent Action"
-description: "Run managed Claude, Codex, or CodeBuddy agents on GitHub-hosted runners."
+description: "Run managed Codex or CodeBuddy agents on GitHub-hosted runners."
 branding:
   icon: "at-sign"
   color: "orange"
@@ -76,7 +76,7 @@ inputs:
     required: false
     default: "true"
   agent_backend:
-    description: "Managed backend to run: codex, claude, codebuddy, or fake."
+    description: "Managed backend to run: codex or codebuddy. The fake backend is test-only."
     required: false
     default: "codex"
   diagnostic_mode:
@@ -97,20 +97,7 @@ inputs:
   codex_subagent_api_key:
     description: "API key for the managed Codex subagent model provider."
     required: false
-  claude_main_model:
-    description: "Provider/model reference for the managed Claude main agent."
-    required: false
-    default: ""
-  claude_subagent_model:
-    description: "Provider/model reference for managed Claude subagents."
-    required: false
-    default: ""
-  claude_main_api_key:
-    description: "API key for the managed Claude main model provider."
-    required: false
-  claude_subagent_api_key:
-    description: "API key for the managed Claude subagent model provider."
-    required: false
+
   codebuddy_api_key:
     description: "API key for the managed CodeBuddy execution step."
     required: false
@@ -264,10 +251,6 @@ runs:
         PUBLICATION_CONCURRENCY_MODE: github-actions-workflow-concurrency
         INPUT_AGENT_BACKEND: ${{ inputs.agent_backend }}
         INPUT_DIAGNOSTIC_MODE: ${{ inputs.diagnostic_mode }}
-        INPUT_CLAUDE_MAIN_MODEL: ${{ inputs.claude_main_model }}
-        INPUT_CLAUDE_SUBAGENT_MODEL: ${{ inputs.claude_subagent_model }}
-        CLAUDE_MAIN_API_KEY: ${{ inputs.agent_backend == 'claude' && inputs.claude_main_api_key || '' }}
-        CLAUDE_SUBAGENT_API_KEY: ${{ inputs.agent_backend == 'claude' && inputs.claude_subagent_api_key || '' }}
         INPUT_CODEX_MAIN_MODEL: ${{ inputs.codex_main_model }}
         INPUT_CODEX_SUBAGENT_MODEL: ${{ inputs.codex_subagent_model }}
         CODEX_MAIN_API_KEY: ${{ inputs.agent_backend == 'codex' && inputs.codex_main_api_key || '' }}

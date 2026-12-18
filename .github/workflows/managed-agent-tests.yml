@@ -106,7 +106,6 @@ jobs:
             test/action-metadata.test.ts \
             test/managed-entrypoint.test.ts \
             test/managed-agent.test.ts \
-            test/managed-claude.test.ts \
             test/flows-result-ipc.test.ts \
             test/result-ipc-v2.test.ts \
             test/result-mcp-v2.test.ts \
@@ -122,7 +121,6 @@ jobs:
             test/workflow-diagnostics-artifacts.test.ts \
             test/model-routing.test.ts \
             test/codex-responses-gateway.test.ts \
-            test/claude-messages-gateway.test.ts \
             test/diagnostic-session.test.ts \
             test/managed-host-process.test.ts \
             test/command-diagnostics.test.ts \
