@@ -63,6 +63,7 @@ function ciSuccessContext(): ParsedGitHubContext {
       pull_request: payload.pull_request,
       repository: payload.repository,
       ci: {
+        pullRequestAction: "opened",
         workflowRunId: 9001,
         workflowRunAttempt: 1,
         workflowName: "CI All",

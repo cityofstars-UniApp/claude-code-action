@@ -1,15 +1,13 @@
 # Event-routed acceptance through the fork's final reusable Agent workflow.
 #
-# Open a same-repository PR from an `accept-reusable/...` branch. This workflow
-# exercises the public `pull_request.opened` route without running for ordinary
-# PRs. The CALLER_PIN below must be moved with examples/agent-run.yml to the
+# Call explicitly from a temporary acceptance workflow on `pull_request.opened`
+# for an `accept-reusable/...` branch. The CALLER_PIN below must be moved with examples/agent-run.yml to the
 # final reused workflow object. Its internal Action steps remain on the reviewed
 # runtime pin rather than self-referencing this merge SHA.
 name: Reusable agent acceptance
 
 on:
-  pull_request:
-    types: [opened]
+  workflow_call:
 
 concurrency:
   group: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number, github.event_name, github.event.pull_request.head.sha) }}
@@ -24,6 +22,7 @@ jobs:
   reusable-task:
     if: |
       github.actor_id == '147187107' && github.triggering_actor == github.actor &&
+      github.event_name == 'pull_request' && github.event.action == 'opened' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       startsWith(github.head_ref, 'accept-reusable/')
     permissions:

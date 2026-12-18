@@ -201,7 +201,7 @@ describe("managed v2 entrypoint", () => {
     expect(workflowCalls).toBe(0);
   });
 
-  test("skips a workflow_run after CI review resolution and records the skip summary", async () => {
+  test("skips a workflow_run without an opening marker before executing the graph", async () => {
     let workflowCalls = 0;
     let resolverCalls = 0;
     const octokit = {
@@ -250,7 +250,7 @@ describe("managed v2 entrypoint", () => {
           expect(input.context.eventName).toBe("workflow_run");
           return {
             status: "skipped" as const,
-            reason: "stale-head" as const,
+            reason: "missing-opened-marker",
             workflowRunId: "9001",
             workflowRunAttempt: 1,
             conclusion: "success",
@@ -269,7 +269,7 @@ describe("managed v2 entrypoint", () => {
       expect(resolverCalls).toBe(1);
       expect(workflowCalls).toBe(0);
       const summary = readFileSync(summaryFile, "utf8");
-      expect(summary).toContain("stale-head");
+      expect(summary).toContain("missing-opened-marker");
       expect(summary).toContain(testedHead);
       expect(summary).toContain(currentHead);
     } finally {
@@ -307,6 +307,7 @@ describe("managed v2 entrypoint", () => {
       },
       repository: openedPayload.repository,
       ci: {
+        pullRequestAction: "opened",
         workflowRunId: 9001,
         workflowRunAttempt: 1,
         workflowName: "CI All",

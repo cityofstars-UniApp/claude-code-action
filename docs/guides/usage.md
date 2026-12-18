@@ -20,7 +20,7 @@ For a focused Issue or PR question, post a comment such as `@agent Explain why t
 
 To request changes, first ask for an implementation plan in an ordinary Issue comment. After reviewing the reply, the owner can post `@agent implement plan=<comment_id> [<request>]` for a branch or `@agent implement-pr plan=<comment_id> [<request>]` for a draft PR. Use the ID of the Host's reply. Configure the write policy before triggering either flow. See the [branch workflow](../workflows/issue-implement.md) and [draft PR workflow](../workflows/issue-implement-pr.md).
 
-Ordinary PR comments use `flow_id: comment`. Automatic review waits for successful `CI All` on the same head; explicit `@agent review-pr` runs immediately. Both use `flow_id: pr-review` with read-only head and diff scopes. Both run the v2 declarative workflow runtime, submit structured items through Result MCP, and cannot access a GitHub credential, arbitrary workflow YAML, or an arbitrary MCP server.
+Ordinary PR comments use `flow_id: comment`. Automatic review runs once when `CI All` succeeds for the PR's opening head. An explicit `@agent review-pr` command reviews the current head immediately. Both use `flow_id: pr-review` with read-only head and diff scopes. Both run the v2 declarative workflow runtime, submit structured items through Result MCP, and cannot access a GitHub credential, arbitrary workflow YAML, or an arbitrary MCP server.
 
 ## Local development
 

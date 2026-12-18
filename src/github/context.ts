@@ -45,6 +45,7 @@ export type PullRequestCiSuccessEvent = {
   readonly pull_request: PullRequestEvent["pull_request"];
   readonly repository: PullRequestEvent["repository"];
   readonly ci: {
+    readonly pullRequestAction: "opened";
     readonly workflowRunId: number;
     readonly workflowRunAttempt: number;
     readonly workflowName: string;
@@ -319,6 +320,8 @@ export function isPullRequestCiSuccessContext(
     context.sourceEventName === "workflow_run" &&
     context.eventAction === "completed" &&
     "ci" in context.payload &&
+    (context.payload as PullRequestCiSuccessEvent).ci?.pullRequestAction ===
+      "opened" &&
     "pull_request" in context.payload
   );
 }

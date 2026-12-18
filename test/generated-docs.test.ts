@@ -72,7 +72,7 @@ test("flow documentation preserves complete flow IDs and repaired structure", as
     "`@agent implement plan=<comment_id> [<request>]`",
   );
   expect(pages.get("docs/guides/usage.md")).toContain(
-    "Ordinary PR comments use `flow_id: comment`. Automatic review waits for successful `CI All` on the same head; explicit `@agent review-pr` runs immediately. Both use `flow_id: pr-review`",
+    "Ordinary PR comments use `flow_id: comment`. Automatic review runs once when `CI All` succeeds for the PR's opening head. An explicit `@agent review-pr` command reviews the current head immediately. Both use `flow_id: pr-review`",
   );
   expect(pages.get("docs/setup.md")).toContain(
     "## Declarative flows\n\nThe repository workflows select `flow_id: comment`",

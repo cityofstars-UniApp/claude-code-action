@@ -32,7 +32,7 @@ pr-review-report@1
 
 `review-pr` 路径统一使用该发布方式，包括：
 
-- successful `CI All` `workflow_run` 自动 review；
+- 通过打开标记验证的成功 `CI All` `workflow_run` 自动 review；
 - PR conversation 开头的 `@agent review-pr ...` 显式 review；
 - 以后其他受控入口显式选择的 `pr-review`。
 

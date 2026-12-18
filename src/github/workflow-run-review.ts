@@ -9,6 +9,8 @@ import type {
   ParsedGitHubContext,
   PullRequestCiSuccessEvent,
 } from "./context";
+import { GITHUB_ACTIONS_BOT_LOGIN } from "./constants";
+import { isPublishedOpeningReview } from "../flows/github-pr-review-publisher";
 
 export const TRUSTED_CI_WORKFLOW_NAME = "CI All" as const;
 export const TRUSTED_CI_WORKFLOW_PATH = ".github/workflows/ci-all.yml" as const;
@@ -18,6 +20,7 @@ export type WorkflowRunReviewSkipReason =
   | "upstream-not-pull-request"
   | "upstream-ci-not-successful"
   | "untrusted-workflow"
+  | "untrusted-ci-actor"
   | "repository-mismatch"
   | "fork-head"
   | "missing-head-sha"
@@ -27,7 +30,9 @@ export type WorkflowRunReviewSkipReason =
   | "ambiguous-pull-request"
   | "pull-request-not-open"
   | "stale-head"
-  | "fork-pull-request";
+  | "fork-pull-request"
+  | "missing-opened-marker"
+  | "opening-review-already-published";
 
 export interface WorkflowRunReviewSkipped {
   readonly status: "skipped";
@@ -166,6 +171,12 @@ export async function resolveWorkflowRunReviewContext(
   ) {
     return skip(input, "fork-head");
   }
+  if (
+    run.actor?.id !== 147187107 ||
+    run.triggering_actor?.id !== run.actor.id
+  ) {
+    return skip(input, "untrusted-ci-actor");
+  }
   const testedHeadSha =
     typeof run.head_sha === "string" ? run.head_sha.toLowerCase() : "";
   if (!FULL_SHA.test(testedHeadSha)) {
@@ -272,7 +283,60 @@ export async function resolveWorkflowRunReviewContext(
     });
   }
 
+  // The marker is GitHub job metadata, not an artifact written by CI code.
+  // The latest job executions include successful jobs retained on a partial rerun.
+  const {
+    data: { jobs },
+  } = await input.octokit.actions.listJobsForWorkflowRun({
+    owner: repository.owner,
+    repo: repository.repo,
+    run_id: run.id,
+    filter: "latest",
+    per_page: 100,
+  });
+  const markerName = `PR opened ${pull.id} at ${testedHeadSha}`;
+  if (
+    !jobs.some(
+      (job) =>
+        job.run_id === run.id &&
+        job.name === markerName &&
+        job.status === "completed" &&
+        job.conclusion === "success",
+    )
+  ) {
+    return skip(input, "missing-opened-marker", {
+      currentHeadSha,
+      pullRequestNumber,
+    });
+  }
+
+  for await (const { data: reviews } of input.octokit.paginate.iterator(
+    input.octokit.pulls.listReviews,
+    {
+      owner: repository.owner,
+      repo: repository.repo,
+      pull_number: pullRequestNumber,
+      per_page: 100,
+    },
+  )) {
+    if (
+      reviews.some(
+        (review) =>
+          review.state === "COMMENTED" &&
+          review.user?.login === GITHUB_ACTIONS_BOT_LOGIN &&
+          review.commit_id === testedHeadSha &&
+          isPublishedOpeningReview(review.body ?? "", pull.id, testedHeadSha),
+      )
+    ) {
+      return skip(input, "opening-review-already-published", {
+        currentHeadSha,
+        pullRequestNumber,
+      });
+    }
+  }
+
   const ci: PullRequestCiSuccessEvent["ci"] = Object.freeze({
+    pullRequestAction: "opened",
     workflowRunId: run.id,
     workflowRunAttempt:
       typeof run.run_attempt === "number" &&

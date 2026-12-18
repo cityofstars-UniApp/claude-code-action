@@ -522,6 +522,21 @@ function parseMarker(body: string): PublicationMarker | null {
   });
 }
 
+export function isPublishedOpeningReview(
+  body: string,
+  pullRequestId: number,
+  headSha: string,
+): boolean {
+  const marker = parseMarker(body);
+  return (
+    marker?.operation === GITHUB_PR_REVIEW_PUBLISH_ID &&
+    marker.workflow === "pr-review" &&
+    marker.trigger ===
+      `opened:${compactMarkerComponent(`pull-request-opened:${pullRequestId}`)}` &&
+    marker.head === headSha
+  );
+}
+
 async function validateReport(
   input: GitHubPrReviewReportInput,
   lineRanges: LineRangeIndex,

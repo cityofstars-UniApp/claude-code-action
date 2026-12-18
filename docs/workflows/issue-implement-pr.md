@@ -18,7 +18,7 @@ The repository owner can comment `@agent implement-pr plan=<comment_id> [<reques
 
 <!-- BEGIN GENERATED: workflow-jobs -->
 
-**Workflow-level permissions:** Not declared
+**Workflow-level permissions:** None (explicit)
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 

@@ -22,6 +22,7 @@ type Workflow = {
   readonly jobs?: Record<
     string,
     {
+      readonly name?: string;
       readonly if?: unknown;
       readonly needs?: string | string[];
       readonly concurrency?: {
@@ -149,11 +150,16 @@ test("workflow_run CI success gates automatic review while review commands stay 
     },
     issue_comment: { types: ["created"] },
   });
-  expect(workflow.concurrency).toBeUndefined();
+  expect(workflow.concurrency).toEqual({
+    group:
+      "${{ github.event_name == 'workflow_run' && format('auto-pr-review:ci:{0}', github.event.workflow_run.id) || format('pr-review-command:run:{0}', github.run_id) }}",
+    "cancel-in-progress": false,
+  });
 
   const resolve = workflow.jobs?.["resolve-ci"];
   expect(resolve?.if).toContain("github.event_name == 'workflow_run'");
   expect(resolve?.permissions).toEqual({
+    actions: "read",
     contents: "read",
     "pull-requests": "read",
   });
@@ -176,6 +182,13 @@ test("workflow_run CI success gates automatic review while review commands stay 
     group: "${{ needs.resolve-ci.outputs.concurrency_key }}",
     "cancel-in-progress": false,
   });
+  expect(opened?.steps?.find((step) => step.id === "recheck")).toMatchObject({
+    if: "github.run_attempt > 1",
+    run: "bun scripts/resolve-ci-success-review.ts",
+  });
+  expect(opened?.steps?.find((step) => step.id === "select")?.if).toBe(
+    "github.run_attempt == 1 || steps.recheck.outputs.run == 'true'",
+  );
   const command = workflow.jobs?.["review-command"];
   expect(String(command?.if)).toContain("github.event_name == 'issue_comment'");
   expect(command?.concurrency).toEqual({
@@ -226,7 +239,22 @@ test("CI All is the only direct pull-request CI workflow", () => {
     expect(read(filename).on?.pull_request, filename).toBeUndefined();
   }
   const aggregate = read("ci-all.yml");
-  expect(aggregate.on?.pull_request).toBeDefined();
+  expect(aggregate.on?.pull_request).toBeNull();
+  const marker = aggregate.jobs?.["mark-pr-opened"];
+  expect(marker?.name).toBe(
+    "PR opened ${{ github.event.pull_request.id }} at ${{ github.event.pull_request.head.sha }}",
+  );
+  expect(marker?.if).toBe(
+    "github.event_name == 'pull_request' &&\n" +
+      "github.event.action == 'opened' &&\n" +
+      "github.actor_id == '147187107' &&\n" +
+      "github.triggering_actor == github.actor &&\n" +
+      "github.event.pull_request.head.repo.id == github.event.repository.id\n",
+  );
+  expect(marker?.permissions).toEqual({});
+  expect(marker?.steps).toEqual([
+    { name: "Record opening in the CI job metadata", run: ":" },
+  ]);
   expect(aggregate.jobs?.["ci"]?.uses).toBe("./.github/workflows/ci.yml");
   expect(aggregate.jobs?.["managed-agent-tests"]?.uses).toBe(
     "./.github/workflows/managed-agent-tests.yml",
