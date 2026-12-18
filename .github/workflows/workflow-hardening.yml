@@ -1,6 +1,4 @@
-# Fails when a workflow job that calls Claude lacks its security settings.
-# The rules are in CLAUDE.md, "Security hardening for GitHub Actions".
-name: Security check for workflows that call Claude
+name: Agent workflow hardening
 
 on:
   workflow_call:
@@ -26,5 +24,5 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - name: Check security settings of workflows that call Claude
+      - name: Audit Agent workflows and egress policy
         run: python3 .github/scripts/check_workflow_hardening.py

@@ -5,8 +5,7 @@
 # prompt from the caller's GitHub event. A caller-supplied flow_id is optional,
 # but when present it must match that derived flow.
 #
-# This caller uses the existing reviewed reusable workflow until the Stage 2
-# pin update for Issue #152.
+# Pin the reviewed reusable workflow to an exact commit already in codex history.
 #
 # Repository variables:
 #   AGENT_BACKEND              default backend: codex or codebuddy (empty means codex)
@@ -50,7 +49,7 @@ jobs:
       contents: read
       issues: write
       pull-requests: write
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@e6fefdc5e25c6e61cfe498387931612515946676
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@12e2e526c3b405731c17cf1cb4fbb5eb8be49538
     with:
       agent_backend: ${{ vars.AGENT_BACKEND || 'repository-default' }}
       publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.head.sha || github.event.comment.id) }}

@@ -20,7 +20,7 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 | Job             | Runner                       | Needs | Declared permissions                                                | Condition / reusable call                                                                                                                                                                                                                                                                                                                                                                                        |
 | --------------- | ---------------------------- | ----- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `reusable-task` | Delegated to called workflow | —     | `contents`: `read`<br>`issues`: `write`<br>`pull-requests`: `write` | Reusable: `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@e6fefdc5e25c6e61cfe498387931612515946676`<br>if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event_name == 'pull_request' && github.event.action == 'opened' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'accept-reusable/')` |
+| `reusable-task` | Delegated to called workflow | —     | `contents`: `read`<br>`issues`: `write`<br>`pull-requests`: `write` | Reusable: `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@12e2e526c3b405731c17cf1cb4fbb5eb8be49538`<br>if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event_name == 'pull_request' && github.event.action == 'opened' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'accept-reusable/')` |
 
 **Action calls**
 
@@ -28,7 +28,7 @@ _No step-level Action calls._
 
 <!-- END GENERATED: workflow-jobs -->
 
-This reusable acceptance harness requires an explicit caller and an owner-opened same-repository PR from an `accept-reusable/...` branch. It exercises `pull_request.opened -> pr-review` and passes the matching publication concurrency key. The harness and `examples/agent-run.yml` pin the reusable workflow object at `e6fefdc5e25c6e61cfe498387931612515946676`, which remains in use until the Stage 2 pin update for Issue #152. This repository's automatic review is managed by [pr-review-multi](pr-review-multi.md).
+This reusable acceptance harness requires an explicit caller and an owner-opened same-repository PR from an `accept-reusable/...` branch. It exercises `pull_request.opened -> pr-review` and passes the matching publication concurrency key. The harness and `examples/agent-run.yml` pin the reusable workflow object at `12e2e526c3b405731c17cf1cb4fbb5eb8be49538` in the accepted `codex` history. This repository's automatic review is managed by [pr-review-multi](pr-review-multi.md).
 
 ## Inputs and execution
 

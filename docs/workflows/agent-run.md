@@ -46,8 +46,6 @@ The event job declares `contents: read`, `issues: write`, and `pull-requests: wr
 5. Check out the calling repository at depth 1 with credential persistence disabled.
 6. Run the selected literal backend step from a read-only snapshot. Both Action steps pin the same reviewed v2 runtime and receive the event-derived `flow_id` plus the caller-owned publication key.
 
-During Stage 1 of Issue #152, `examples/agent-run.yml` and the reusable acceptance workflow continue to use the existing reviewed pin from `codex`. Stage 2 will move both callers to the merged revision of this workflow.
-
 The optional `prompt` input remains in the `workflow_call` interface only for legacy compatibility. Event-routed v2 runs derive the target and prompt from the GitHub event and do not forward a caller prompt override.
 
 The reusable contract does not expose `managed_pr` or `managed_pr_context`; both inputs have been removed. It also does not expose arbitrary workflow YAML, custom MCP/settings/schema paths, or snapshot budget controls. Current declarative context is selected by the Issue/PR event and the registered `comment` or `pr-review` flow.
@@ -121,4 +119,4 @@ When the host starts a gateway, provider keys remain in the host process. The CL
 
 The workflow returns scalar backend and run status outputs. A routed `comment` run publishes one host-validated reply to the originating Issue or PR conversation. A routed `pr-review` run publishes one idempotent formal `COMMENT` review for the current head. The generated `branch_name` output remains for root Action compatibility; the current reusable flows do not create a branch.
 
-`examples/agent-run.yml` and the event-routed acceptance caller pin `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@e6fefdc5e25c6e61cfe498387931612515946676`. The checked-in workflow above uses the reviewed Action runtime pin shown in its job table. [Verification status](../README.md#verification-status)
+`examples/agent-run.yml` and the event-routed acceptance caller pin `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@12e2e526c3b405731c17cf1cb4fbb5eb8be49538`. This revision is in the accepted `codex` history. Its internal Action steps use the reviewed runtime pin in the job table. [Verification status](../README.md#verification-status)
