@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Run the repository's complete deterministic PR validation through one workflow, including core tests, managed Agent tests, workflow hardening, and the advisory non-write-users check. Automatic PR review is triggered only after this workflow succeeds for the tested head.
+Run the repository's complete deterministic PR validation through one workflow, including core tests, managed Agent tests, workflow hardening, and the advisory non-write-users check. Automatic PR review is eligible only after this workflow succeeds for the PR's opening head.
 
 ## Trigger and filters
 
@@ -28,12 +28,13 @@ The push filter is branch-only. Pull requests have no path filter, so every revi
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
-| Job                     | Runner                       | Needs | Declared permissions                           | Condition / reusable call                                 |
-| ----------------------- | ---------------------------- | ----- | ---------------------------------------------- | --------------------------------------------------------- |
-| `ci`                    | Delegated to called workflow | —     | Not declared                                   | Reusable: `./.github/workflows/ci.yml`                    |
-| `managed-agent-tests`   | Delegated to called workflow | —     | Not declared                                   | Reusable: `./.github/workflows/managed-agent-tests.yml`   |
-| `workflow-hardening`    | Delegated to called workflow | —     | `contents`: `read`                             | Reusable: `./.github/workflows/workflow-hardening.yml`    |
-| `non-write-users-check` | Delegated to called workflow | —     | `contents`: `read`<br>`pull-requests`: `write` | Reusable: `./.github/workflows/non-write-users-check.yml` |
+| Job                                                                                                            | Runner                       | Needs | Declared permissions                           | Condition / reusable call                                                                                                                                                                                                         |
+| -------------------------------------------------------------------------------------------------------------- | ---------------------------- | ----- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mark-pr-opened`<br>PR opened ${{ github.event.pull_request.id }} at ${{ github.event.pull_request.head.sha }} | `ubuntu-latest`              | —     | None (explicit)                                | if: `github.event_name == 'pull_request' && github.event.action == 'opened' && github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event.pull_request.head.repo.id == github.event.repository.id` |
+| `ci`                                                                                                           | Delegated to called workflow | —     | Not declared                                   | Reusable: `./.github/workflows/ci.yml`                                                                                                                                                                                            |
+| `managed-agent-tests`                                                                                          | Delegated to called workflow | —     | Not declared                                   | Reusable: `./.github/workflows/managed-agent-tests.yml`                                                                                                                                                                           |
+| `workflow-hardening`                                                                                           | Delegated to called workflow | —     | `contents`: `read`                             | Reusable: `./.github/workflows/workflow-hardening.yml`                                                                                                                                                                            |
+| `non-write-users-check`                                                                                        | Delegated to called workflow | —     | `contents`: `read`<br>`pull-requests`: `write` | Reusable: `./.github/workflows/non-write-users-check.yml`                                                                                                                                                                         |
 
 **Action calls**
 
@@ -49,4 +50,4 @@ The generated declarations are the complete workflow permissions. The caller dec
 
 ## Process and result
 
-The four called workflows run as parallel jobs. CI All succeeds only when all called jobs succeed. It publishes no artifacts or outputs. `pr-review-multi.yml` listens to successful CI All completion through `workflow_run` and independently revalidates the live PR head before review.
+The four called workflows run in parallel on opens, synchronizations, and reopens. On an owner-opened same-repository PR, `mark-pr-opened` also runs with empty token permissions and a single no-op step. GitHub records its completed job name with the PR ID and opening head SHA. `pr-review-multi.yml` checks that record through the Actions jobs API for the triggering run and revalidates the live PR head. The marker job has no checkout, secrets, or artifact upload.

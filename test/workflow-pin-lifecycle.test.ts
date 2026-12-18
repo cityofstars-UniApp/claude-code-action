@@ -473,9 +473,7 @@ test("pinned reusable contract and event-routed caller are compatible", () => {
   expect(callerJob.jobs?.agent?.with?.prompt).toBeUndefined();
   expect(callerJob.jobs?.agent?.with?.flow_id).toBeUndefined();
 
-  expect(acceptance.on).toMatchObject({
-    pull_request: { types: ["opened"] },
-  });
+  expect(acceptance.on).toEqual({ workflow_call: null });
   const acceptancePermissions = {
     contents: "read",
     issues: "write",
@@ -491,6 +489,9 @@ test("pinned reusable contract and event-routed caller are compatible", () => {
   ).toBe(acceptance.concurrency?.group);
   expect(String(acceptance.jobs?.["reusable-task"]?.if)).toContain(
     "accept-reusable/",
+  );
+  expect(String(acceptance.jobs?.["reusable-task"]?.if)).toContain(
+    "github.event_name == 'pull_request' && github.event.action == 'opened'",
   );
 });
 

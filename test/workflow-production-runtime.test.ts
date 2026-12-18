@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Octokit } from "@octokit/rest";
+import type { IssueCommentEvent } from "@octokit/webhooks-types";
 import { existsSync } from "node:fs";
 import {
   access,
@@ -53,6 +54,7 @@ import {
 } from "../src/flows/github-pr-review-publisher";
 import {
   mockIssueCommentContext,
+  mockPullRequestCommentContext,
   mockPullRequestOpenedContext,
 } from "./mockContext";
 
@@ -361,7 +363,7 @@ async function submit(
   }
 }
 
-function fakeAgent(selection: "zero" | "one" | "many") {
+function fakeAgent(selection: "zero" | "one" | "many", acceptFindings = false) {
   return {
     async execute(
       request: WorkflowAgentExecutionRequest,
@@ -413,13 +415,30 @@ function fakeAgent(selection: "zero" | "one" | "many") {
             kind: "report",
             report: {
               version: 1,
-              summary: "No finding is accepted by the test Judge.",
-              accepted: [],
-              rejected: normalized.candidates.map((candidate) => ({
-                candidateId: candidate.candidateId,
-                reason: "low_impact",
-                detail: "Test Judge rejects the candidate.",
-              })),
+              summary: acceptFindings
+                ? "The test Judge accepts the findings."
+                : "No finding is accepted by the test Judge.",
+              accepted: acceptFindings
+                ? normalized.candidates.map((candidate) => ({
+                    candidateIds: [candidate.candidateId],
+                    path: candidate.path,
+                    line: candidate.line,
+                    lineEnd: candidate.lineEnd,
+                    severity: candidate.severity,
+                    category: candidate.role,
+                    title: candidate.title,
+                    body: candidate.body,
+                    evidence: candidate.evidence,
+                    confidence: candidate.confidence,
+                  }))
+                : [],
+              rejected: acceptFindings
+                ? []
+                : normalized.candidates.map((candidate) => ({
+                    candidateId: candidate.candidateId,
+                    reason: "low_impact",
+                    detail: "Test Judge rejects the candidate.",
+                  })),
               coverage: {
                 degraded: false,
                 missingRoles: [],
@@ -451,6 +470,7 @@ function settings(): RepositorySettings {
 async function prepareSnapshot(input: {
   readonly root: string;
   readonly review: boolean;
+  readonly headSha?: string;
   readonly sourceSnapshot?: PrAgentReviewSourceSnapshot;
 }): Promise<PreparedWorkflowSnapshot> {
   const snapshotRoot = join(input.root, "snapshot");
@@ -490,7 +510,7 @@ async function prepareSnapshot(input: {
     headRepository: { id: 1, fullName: "test-owner/test-repo" },
     number: 456,
     baseSha: BASE_SHA,
-    headSha: HEAD_SHA,
+    headSha: input.headSha ?? HEAD_SHA,
     expectedChangedFiles: 1,
     mentionThreadCommentId: null,
     title: "Runtime review",
@@ -526,7 +546,7 @@ async function prepareSnapshot(input: {
     reviewSnapshot,
     repositoryId: 1,
     repositoryFullName: "test-owner/test-repo",
-    headSha: HEAD_SHA,
+    headSha: reviewSnapshot.headSha,
     baseSha: BASE_SHA,
     diffDigest: `sha256:${"1".repeat(64)}`,
   });
@@ -543,11 +563,13 @@ interface FakeGitHub {
   readonly octokit: Octokit;
   readonly comments: Array<{ body: string }>;
   readonly reviews: Array<Record<string, unknown>>;
+  readonly reviewRequests: Array<Record<string, unknown>>;
 }
 
 function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
   const comments: Array<{ body: string }> = [];
   const reviews: Array<Record<string, unknown>> = [];
+  const reviewRequests: Array<Record<string, unknown>> = [];
   const o = {
     pulls: {
       get: async () => ({
@@ -579,6 +601,7 @@ function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
       }),
       listReviews: async () => ({ data: reviews }),
       createReview: async (input: Record<string, any>) => {
+        reviewRequests.push(input);
         const review = {
           id: 90,
           html_url:
@@ -609,6 +632,7 @@ function fakeGitHub(options: FakeGitHubOptions = {}): FakeGitHub {
     octokit: o as unknown as Octokit,
     comments,
     reviews,
+    reviewRequests,
   };
 }
 
@@ -653,6 +677,7 @@ function ciSuccessReviewContext(): ParsedGitHubContext {
       },
       repository: payload.repository,
       ci: {
+        pullRequestAction: "opened",
         workflowRunId: 9001,
         workflowRunAttempt: 1,
         workflowName: "CI All",
@@ -1523,6 +1548,42 @@ cat >/dev/null
     expect(first?.run.status).toBe("succeeded");
     expect(second?.run.status).toBe("succeeded");
     expect(github.reviews).toHaveLength(1);
+  });
+
+  test("an explicit review command publishes inline findings on the rebased head", async () => {
+    const root = await tempRoot();
+    const context = {
+      ...structuredClone(mockPullRequestCommentContext),
+      entityNumber: 456,
+    };
+    (context.payload as IssueCommentEvent).comment.body = "@agent review-pr";
+    const github = fakeGitHub({ headSha: MOVED_HEAD_SHA });
+    const result = await runWorkflowEntrypoint(
+      prepareOptions(context, github.octokit, root, "pr-review"),
+      {
+        settings: settings(),
+        prepareSnapshot: async ({ root: runRoot }) =>
+          await prepareSnapshot({
+            root: runRoot,
+            review: true,
+            headSha: MOVED_HEAD_SHA,
+          }),
+        agentExecutor: fakeAgent("one", true),
+        agentTransportFactory: () => new MemoryTransport(),
+        prReviewLock: {
+          acquire: async () => ({ release: async () => undefined }),
+        },
+      },
+    );
+    expect(result?.publicationStatus).toBe("published");
+    expect(github.reviews).toHaveLength(1);
+    expect(github.reviews[0]).toMatchObject({
+      state: "COMMENT",
+      commit_id: MOVED_HEAD_SHA,
+    });
+    expect(github.reviewRequests[0]).toMatchObject({
+      comments: [expect.objectContaining({ path: "src/example.ts" })],
+    });
   });
   test("fails closed without a supported host concurrency mode", async () => {
     const root = await tempRoot();

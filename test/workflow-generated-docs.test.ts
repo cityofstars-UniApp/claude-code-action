@@ -58,6 +58,9 @@ test("generated trigger tables preserve event activity types and filters", async
 });
 
 test("generated job and Action tables preserve runners, permissions, and pins", async () => {
+  const aggregate = await renderWorkflowJobs(repositoryRoot, "ci-all");
+  expect(aggregate).toMatch(/`mark-pr-opened`[^\n]*None \(explicit\)/);
+
   const review = await renderWorkflowJobs(repositoryRoot, "claude-review");
   expect(review).toContain("**Workflow-level permissions:** Not declared");
   expect(review).toContain(

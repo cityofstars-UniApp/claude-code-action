@@ -115,7 +115,7 @@
 - [x] Issue 评论以第一个非空 token `@agent` 触发 `comment`。
 - [x] PR conversation 评论以 `@agent` 触发 `comment`。
 - [x] 开头 `@agent review-pr` 触发 `pr-review`。
-- [x] `CI All` 对当前 head 成功后的 `workflow_run` 触发 `pr-review`。
+- [x] Issue #16 曾在 `CI All` 对当前 head 成功后触发 review。Issue #153 将自动 review 限定为首次打开的 head。
 - [x] Issue/PR body、Review body 不触发。
 - [x] Inline review comment 不触发。
 - [x] `issues.opened` 不触发。

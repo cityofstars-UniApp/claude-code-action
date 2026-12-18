@@ -7,6 +7,7 @@ import type {
 
 import type { AutomationContext } from "../src/github/context";
 import { deriveWorkflowTrigger } from "../src/flows/trigger-context";
+import { createGitHubPrReviewMarker } from "../src/flows/github-pr-review-publisher";
 import {
   TRUSTED_CI_WORKFLOW_NAME,
   TRUSTED_CI_WORKFLOW_PATH,
@@ -32,6 +33,8 @@ function workflowRunEvent(
       event: "pull_request",
       status: "completed",
       conclusion: "success",
+      actor: { id: 147187107 },
+      triggering_actor: { id: 147187107 },
       head_sha: HEAD_SHA,
       head_branch: "feature",
       head_repository: {
@@ -96,6 +99,8 @@ function pullRequest(
 function fakeOctokit(input: {
   readonly pull?: PullRequestEvent["pull_request"];
   readonly associated?: readonly PullRequestEvent["pull_request"][];
+  readonly jobs?: readonly Record<string, unknown>[];
+  readonly reviews?: readonly Record<string, unknown>[];
 }): {
   readonly octokit: Octokit;
   readonly pulled: number[];
@@ -104,6 +109,31 @@ function fakeOctokit(input: {
   const pulled: number[] = [];
   const associatedCommitShas: string[] = [];
   const octokit = {
+    actions: {
+      listJobsForWorkflowRun: async (request: { run_id: number }) => {
+        expect(request).toMatchObject({
+          owner: "test-owner",
+          repo: "test-repo",
+          run_id: 9001,
+          filter: "latest",
+        });
+        const pull = input.pull ?? input.associated?.at(-1) ?? pullRequest();
+        return {
+          data: {
+            jobs: input.jobs ?? [
+              openingJob({
+                name: `PR opened ${pull.id} at ${HEAD_SHA}`,
+              }),
+            ],
+          },
+        };
+      },
+    },
+    paginate: {
+      iterator: async function* () {
+        yield { data: input.reviews ?? [] };
+      },
+    },
     repos: {
       listPullRequestsAssociatedWithCommit: async (request: {
         readonly commit_sha: string;
@@ -116,12 +146,27 @@ function fakeOctokit(input: {
       get: async (request: { readonly pull_number: number }) => {
         pulled.push(request.pull_number);
         return {
-          data: input.pull ?? pullRequest({ number: request.pull_number }),
+          data:
+            input.pull ??
+            input.associated?.find(
+              (pull) => pull.number === request.pull_number,
+            ) ??
+            pullRequest({ number: request.pull_number }),
         };
       },
     },
   } as unknown as Octokit;
   return { octokit, pulled, associatedCommitShas };
+}
+
+function openingJob(overrides: Record<string, unknown> = {}) {
+  return {
+    run_id: 9001,
+    name: `PR opened 98765 at ${HEAD_SHA}`,
+    status: "completed",
+    conclusion: "success",
+    ...overrides,
+  };
 }
 
 describe("workflow_run CI-success review resolution", () => {
@@ -158,6 +203,71 @@ describe("workflow_run CI-success review resolution", () => {
       identity: "pull-request-opened:98765",
       target: { kind: "pull-request", number: 456 },
       ci: { workflowRunId: 9001, testedHeadSha: HEAD_SHA },
+    });
+  });
+
+  test.each([
+    ["synchronize or rebase at the live head", MOVED_HEAD_SHA, []],
+    [
+      "reopen at the same head",
+      HEAD_SHA,
+      [openingJob({ conclusion: "skipped" })],
+    ],
+    ["rerun of later-head CI", MOVED_HEAD_SHA, [openingJob()]],
+    ["marker from another run", HEAD_SHA, [openingJob({ run_id: 9000 })]],
+    [
+      "marker for another PR",
+      HEAD_SHA,
+      [openingJob({ name: `PR opened 98766 at ${HEAD_SHA}` })],
+    ],
+  ] as const)(
+    "skips %s without a verified opening marker",
+    async (_, head, jobs) => {
+      const fake = fakeOctokit({
+        jobs,
+        pull: pullRequest({ head: { ...pullRequest().head, sha: head } }),
+      });
+      expect(
+        await resolveWorkflowRunReviewContext({
+          context: automationContext(
+            workflowRunEvent({ head_sha: head, run_attempt: 2 }),
+          ),
+          octokit: fake.octokit,
+        }),
+      ).toMatchObject({ status: "skipped", reason: "missing-opened-marker" });
+    },
+  );
+
+  test("runs an opening retry only while there is no bot-published opening review", async () => {
+    const body = createGitHubPrReviewMarker({
+      publicationKey: `sha256:${"a".repeat(64)}`,
+      reportDigest: `sha256:${"b".repeat(64)}`,
+      workflowId: "pr-review",
+      trigger: { kind: "opened", identity: "pull-request-opened:98765" },
+      workflowRunId: "9002",
+      attemptIndex: 1,
+      headSha: HEAD_SHA,
+    });
+    const review = { body, state: "COMMENTED", commit_id: HEAD_SHA };
+    const retry = automationContext(workflowRunEvent({ run_attempt: 2 }));
+    expect(
+      await resolveWorkflowRunReviewContext({
+        context: retry,
+        octokit: fakeOctokit({
+          reviews: [{ ...review, user: { login: "human" } }],
+        }).octokit,
+      }),
+    ).toMatchObject({ status: "ready" });
+    expect(
+      await resolveWorkflowRunReviewContext({
+        context: retry,
+        octokit: fakeOctokit({
+          reviews: [{ ...review, user: { login: "github-actions[bot]" } }],
+        }).octokit,
+      }),
+    ).toMatchObject({
+      status: "skipped",
+      reason: "opening-review-already-published",
     });
   });
 
@@ -240,6 +350,16 @@ describe("workflow_run CI-success review resolution", () => {
       [
         "upstream-ci-not-successful",
         workflowRunEvent({ conclusion: "failure" }),
+        fakeOctokit({}).octokit,
+      ],
+      [
+        "untrusted-ci-actor",
+        workflowRunEvent({ actor: { id: 123 } }),
+        fakeOctokit({}).octokit,
+      ],
+      [
+        "untrusted-ci-actor",
+        workflowRunEvent({ triggering_actor: { id: 123 }, run_attempt: 2 }),
         fakeOctokit({}).octokit,
       ],
       [

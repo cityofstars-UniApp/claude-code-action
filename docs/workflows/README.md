@@ -12,10 +12,10 @@ Each page links to the checked-in YAML and describes the GitHub workflow wrapper
 | [issue-implement](issue-implement.md)                     | [`.github/workflows/issue-implement.yml`](../../.github/workflows/issue-implement.yml)                     | `issue_comment`                 | Owner-authorized Issue implementation and branch publication   |
 | [issue-implement-pr](issue-implement-pr.md)               | [`.github/workflows/issue-implement-pr.yml`](../../.github/workflows/issue-implement-pr.yml)               | `issue_comment`                 | Owner-authorized Issue implementation and draft PR publication |
 | [claude-review](claude-review.md)                         | [`.github/workflows/claude-review.yml`](../../.github/workflows/claude-review.yml)                         | `workflow_dispatch`             | Disabled legacy single-stage review workflow                   |
-| [pr-review-multi](pr-review-multi.md)                     | [`.github/workflows/pr-review-multi.yml`](../../.github/workflows/pr-review-multi.yml)                     | `workflow_run`, `issue_comment` | Active automatic and review-pr multi-reviewer PR workflow      |
+| [pr-review-multi](pr-review-multi.md)                     | [`.github/workflows/pr-review-multi.yml`](../../.github/workflows/pr-review-multi.yml)                     | `workflow_run`, `issue_comment` | One automatic review on opening plus explicit review commands  |
 | [agent-run](agent-run.md)                                 | [`.github/workflows/agent-run.yml`](../../.github/workflows/agent-run.yml)                                 | `workflow_call`                 | Reusable event-routed v2 Agent workflow                        |
 | [agent-smoke-test](agent-smoke-test.md)                   | [`.github/workflows/agent-smoke-test.yml`](../../.github/workflows/agent-smoke-test.yml)                   | `workflow_dispatch`             | Manual hosted backend connectivity smoke test                  |
-| [agent-reusable-acceptance](agent-reusable-acceptance.md) | [`.github/workflows/agent-reusable-acceptance.yml`](../../.github/workflows/agent-reusable-acceptance.yml) | `pull_request`                  | Event-routed reusable PR review acceptance                     |
+| [agent-reusable-acceptance](agent-reusable-acceptance.md) | [`.github/workflows/agent-reusable-acceptance.yml`](../../.github/workflows/agent-reusable-acceptance.yml) | `workflow_call`                 | Event-routed reusable PR review acceptance                     |
 
 ## CI and validation
 

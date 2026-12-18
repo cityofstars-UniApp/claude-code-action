@@ -12,6 +12,20 @@ permissions:
   contents: read
 
 jobs:
+  mark-pr-opened:
+    name: "PR opened ${{ github.event.pull_request.id }} at ${{ github.event.pull_request.head.sha }}"
+    if: |
+      github.event_name == 'pull_request' &&
+      github.event.action == 'opened' &&
+      github.actor_id == '147187107' &&
+      github.triggering_actor == github.actor &&
+      github.event.pull_request.head.repo.id == github.event.repository.id
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Record opening in the CI job metadata
+        run: ":"
+
   ci:
     uses: ./.github/workflows/ci.yml
 

@@ -1,5 +1,7 @@
 # Hosted acceptance: Issue #101 declarative workflows
 
+> Historical acceptance. The automatic review samples below predate the current [Issue #153](https://github.com/cityofstars-UniApp/claude-code-action/issues/153) requirement for successful `CI All` tied to the initial PR opening. See [the current review workflow](../workflows/pr-review-multi.md).
+
 This page records Issue #101 acceptance evidence. It distinguishes GitHub-hosted Codex and CodeBuddy evidence, real WSL CodeBuddy evidence, and unit-only Claude coverage. Local fixtures and skipped jobs are not presented as hosted runs.
 
 ## Accepted baseline

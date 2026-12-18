@@ -1,6 +1,6 @@
 # PR review flow
 
-`pr-review` 是当前唯一 PR review flow，用于 same-repository PR 的自动 opened review 和显式 `@agent review-pr`。它在同一份 immutable head/diff snapshot 上运行 Router、Router 选择的 Specialist、Normalizer、Judge、report compiler 和 Host publisher。
+`pr-review` 是当前唯一 PR review flow，用于 same-repository PR 首次打开且初始 head 通过 `CI All` 后的一次自动 review 和显式 `@agent review-pr`。它在同一份 immutable head/diff snapshot 上运行 Router、Router 选择的 Specialist、Normalizer、Judge、report compiler 和 Host publisher。
 
 ## 图
 

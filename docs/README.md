@@ -29,7 +29,7 @@ See the [guide index](guides/README.md) for operator tasks and the [configuratio
 
 ## Verification status
 
-CI-gated automatic review acceptance is recorded in [Hosted acceptance: Issue #16 CI-gated automatic PR review](guides/hosted-acceptance-issue-16.md). It covers the hosted successful, failed, stale-head, and duplicate-event paths, manual review and ordinary PR mention behavior, diagnostics, redaction, and seven-day artifact retention.
+Automatic review now runs once for the PR's initial head after its opening `CI All` succeeds. An owner can request a review of the current same-repository head with `@agent review-pr`. See [the review workflow](workflows/pr-review-multi.md). Historical CI-gated automatic review acceptance is recorded in [Hosted acceptance: Issue #16 CI-gated automatic PR review](guides/hosted-acceptance-issue-16.md). It covers the hosted successful, failed, stale-head, and duplicate-event paths, manual review and ordinary PR mention behavior, diagnostics, redaction, and seven-day artifact retention.
 
 Final Issue #101 acceptance is recorded in [Hosted acceptance: Issue #101 declarative workflows](guides/hosted-acceptance-issue-101.md). It covers the Codex-hosted ordinary comment, automatic review, and explicit review paths, a no-finding review, hosted idempotency and stale-head zero-write behavior, diagnostics and redaction, a CodeBuddy hosted explicit-review publication, and the opt-in real CodeBuddy WSL model harness. Claude coverage is unit/integration only and is not claimed as hosted acceptance.
 

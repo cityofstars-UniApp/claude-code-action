@@ -44,7 +44,7 @@ const workflowGroups: readonly {
       {
         slug: "pr-review-multi",
         description:
-          "Active automatic and review-pr multi-reviewer PR workflow",
+          "One automatic review on opening plus explicit review commands",
       },
       {
         slug: "agent-run",
@@ -231,7 +231,9 @@ function declaredPermissions(value: unknown): string {
   if (typeof value === "string") return code(value);
   const entries = Object.entries(mapping(value));
   return entries.length === 0
-    ? "Not declared"
+    ? value != null && typeof value === "object" && !Array.isArray(value)
+      ? "None (explicit)"
+      : "Not declared"
     : entries
         .map(
           ([name, permission]) => `${code(name)}: ${code(scalar(permission))}`,

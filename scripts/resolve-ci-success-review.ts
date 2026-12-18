@@ -3,8 +3,13 @@
 import * as core from "@actions/core";
 
 import { createOctokit } from "../src/github/api/client";
-import { isWorkflowRunEvent, parseGitHubContext } from "../src/github/context";
+import {
+  isPullRequestCiSuccessContext,
+  isWorkflowRunEvent,
+  parseGitHubContext,
+} from "../src/github/context";
 import { computeGitHubPrReviewConcurrencyKey } from "../src/flows/github-pr-review-publisher";
+import { deriveWorkflowTrigger } from "../src/flows/trigger-context";
 import {
   resolveWorkflowRunReviewContext,
   type WorkflowRunReviewSkipped,
@@ -53,11 +58,15 @@ async function main(): Promise<void> {
     return;
   }
 
-  const payload = resolution.context.payload;
-  if (!("ci" in payload)) {
-    throw new Error("resolved workflow_run context has no CI metadata");
+  const resolved = resolution.context;
+  const trigger = deriveWorkflowTrigger(resolved);
+  if (
+    !isPullRequestCiSuccessContext(resolved) ||
+    trigger?.kind !== "pull-request-ci-success"
+  ) {
+    throw new Error("resolved workflow_run context has no opening CI metadata");
   }
-  const pullRequestId = payload.pull_request.id;
+  const payload = resolved.payload;
   const headSha = payload.ci.testedHeadSha;
   const prNumber = resolution.context.entityNumber;
   const concurrencyKey = computeGitHubPrReviewConcurrencyKey({
@@ -65,7 +74,7 @@ async function main(): Promise<void> {
     pullRequestNumber: prNumber,
     trigger: {
       kind: "opened",
-      identity: `pull-request-opened:${pullRequestId}`,
+      identity: trigger.identity,
     },
     headSha,
   });
