@@ -170,9 +170,9 @@ function callerReferences(source: string): PinReference[] {
 }
 
 function localWorkflowReferences(source: string): string[] {
-  return usesValues(YAML.parse(source)).filter((value) =>
-    /^(?:\.|\$)\/\.github\/workflows\/[^@\s]+$/.test(value),
-  );
+  return usesValues(YAML.parse(source))
+    .filter((value) => /^(?:\.|\$)\/\.github\/workflows\/[^@\s]+$/.test(value))
+    .map((value) => value.slice(2));
 }
 
 function hasWorkflowCall(parsed: unknown): boolean {
@@ -604,6 +604,67 @@ test("recursively validates local reusable workflow references", () => {
       () => target,
     ),
   ).toThrow("mutable or invalid same-repository reference");
+});
+
+test.each(["./", "$/"])(
+  "resolves %s workflow paths in the worktree and under a pinned caller",
+  (prefix) => {
+    const entry = ".github/workflows/entry.yml";
+    const nested = ".github/workflows/nested.yml";
+    const localCaller = `on: workflow_call\njobs:\n  inner:\n    uses: ${prefix}${nested}\n`;
+    const pinnedCaller = `jobs:\n  outer:\n    uses: ${repositoryReference}/${entry}@${finalCallerPin}\n`;
+    const target = "on: workflow_call\njobs: {}\n";
+    const unexpectedRead = (path: string): never => {
+      throw new Error(`Unexpected workflow read: ${path}`);
+    };
+    const worktreeReads: string[] = [];
+    validateReusableCallers(
+      localCaller,
+      finalCallerPin,
+      unexpectedRead,
+      (path) => {
+        worktreeReads.push(path);
+        return target;
+      },
+    );
+    expect(worktreeReads).toEqual([nested]);
+
+    const pinnedReads: string[] = [];
+    validateReusableCallers(
+      pinnedCaller,
+      finalCallerPin,
+      (pin, path) => {
+        pinnedReads.push(`${pin}:${path}`);
+        return path === entry ? localCaller : target;
+      },
+      unexpectedRead,
+    );
+    expect(pinnedReads).toEqual([
+      `${finalCallerPin}:${entry}`,
+      `${finalCallerPin}:${nested}`,
+    ]);
+  },
+);
+
+test("rejects a stale Action pin reached through a self-repository workflow reference", () => {
+  const caller =
+    "jobs:\n  delegate:\n    uses: $/.github/workflows/nested.yml\n";
+  const target = `on: workflow_call\njobs:\n  agent:\n    steps:\n      - uses: ${repositoryReference}@${finalRuntimePin}\n`;
+  expect(() =>
+    validateReusableCallers(caller, finalCallerPin, read, (path) => {
+      expect(path).toBe(".github/workflows/nested.yml");
+      return target;
+    }),
+  ).toThrow("reusable workflow contains a stale Action pin");
+});
+
+test("follows the acceptance caller's self-repository reference in the worktree", () => {
+  validateReusableCallers(
+    read(".github/workflows/agent-reusable-acceptance.yml"),
+    finalCallerPin,
+    (pin, path) => git(["show", `${pin}:${path}`]),
+    read,
+  );
 });
 
 test("pin-object checks run with full Git history", () => {
