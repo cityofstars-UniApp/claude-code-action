@@ -29,7 +29,7 @@ import type { WorkflowAgentNodePlan, WorkflowPlan } from "./workflow-plan";
 import type { WorkflowErrorCode, WorkflowTool } from "./workflow-schema";
 
 export const NODE_ENVIRONMENT_MARKER = ".node-environment-owner" as const;
-export type NodeBackend = "codex" | "claude" | "codebuddy" | "fake";
+export type NodeBackend = "codex" | "codebuddy" | "fake";
 export type NodeSandboxMode = "read-only" | "workspace-write";
 
 export interface InstalledNodeSkill {
@@ -148,11 +148,6 @@ const SAFE_ENV_NAMES = new Set(["CI", "NO_COLOR", "LANG", "LC_ALL"]);
 const BACKEND_ENV_NAMES: Readonly<Record<NodeBackend, readonly string[]>> =
   Object.freeze({
     codex: Object.freeze(["CODEX_HOME", "CODEX_GATEWAY_TOKEN"]),
-    claude: Object.freeze([
-      "CLAUDE_CONFIG_DIR",
-      "ANTHROPIC_BASE_URL",
-      "ANTHROPIC_AUTH_TOKEN",
-    ]),
     codebuddy: Object.freeze([
       "CODEBUDDY_CONFIG_DIR",
       "CODEBUDDY_API_KEY",
@@ -276,7 +271,6 @@ function environmentAllowlist(
     "/bin",
   ].join(":");
   if (backend === "codex") env.CODEX_HOME = homeRoot;
-  else if (backend === "claude") env.CLAUDE_CONFIG_DIR = homeRoot;
   else if (backend === "codebuddy") env.CODEBUDDY_CONFIG_DIR = homeRoot;
   else env.FAKE_HOME = homeRoot;
   for (const [name, value] of Object.entries(safeEnvironment)) {

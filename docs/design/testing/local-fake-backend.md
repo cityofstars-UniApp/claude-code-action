@@ -10,7 +10,7 @@
 
 ## 1. 目标
 
-提供一条可在本地 Linux/WSL 中执行的端到端路径，在不安装、不调用真实 Codex、Claude、CodeBuddy CLI 的情况下，完整执行生产声明式工作流。
+提供一条可在本地 Linux/WSL 中执行的端到端路径，在不安装、不调用真实 Codex、CodeBuddy CLI 的情况下，完整执行生产声明式工作流。
 
 目标链路：
 
@@ -124,7 +124,7 @@ runManagedAgent(options)
 状态：已确认
 
 ```ts
-export type BackendId = "claude" | "codex" | "codebuddy" | "fake";
+export type BackendId = "codex" | "codebuddy" | "fake";
 ```
 
 用户接受 `fake` 出现在公开 backend 列表和 Action 输入中。
@@ -145,7 +145,7 @@ export type BackendId = "claude" | "codex" | "codebuddy" | "fake";
 - 本地 workflow 和 harness 选择。
 
 ```ts
-export const AGENT_BACKENDS = ["codex", "claude", "codebuddy", "fake"] as const;
+export const AGENT_BACKENDS = ["codex", "codebuddy", "fake"] as const;
 ```
 
 诊断和 run outcome 必须报告 `backend: "fake"`。
@@ -750,7 +750,7 @@ WSL E2E 验收：
 
 选择：B，仅放在 GitHub workflow 入口
 
-- GitHub workflow 的 backend selector 只接受 `codex`、`claude`、`codebuddy`。
+- GitHub workflow 的 backend selector 只接受 `codex`、`codebuddy`。
 - hosted workflow 不提供 `fake` 选项。
 - 共享类型、registry、managed runtime 和导出的 `run()` 仍允许 `agent_backend=fake`。
 - 本地 WSL harness 仍通过真实 `run()` 执行 Fake backend 和 Fake CLI。

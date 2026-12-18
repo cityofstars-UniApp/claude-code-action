@@ -35,7 +35,6 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 | `authorize` / Step 2                   | `oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6`       | —                                                      |
 | `implement` / Step 1                   | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`        | —                                                      |
 | `implement` / Run managed codex        | `./`                                                               | `steps.select.outputs.backend == 'codex'`              |
-| `implement` / Run managed claude       | `./`                                                               | `steps.select.outputs.backend == 'claude'`             |
 | `implement` / Run managed codebuddy    | `./`                                                               | `steps.select.outputs.backend == 'codebuddy'`          |
 | `implement` / Upload agent diagnostics | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02` | `${{ always() && steps.select.outcome == 'success' }}` |
 

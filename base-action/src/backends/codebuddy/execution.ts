@@ -839,7 +839,7 @@ export interface ExecuteCodeBuddyOptions {
 }
 
 /**
- * Host-internal offline seam, like `executeClaude()`. It makes no production
+ * Host-internal offline seam. It makes no production
  * qualification: the capability gate lives in `createCodeBuddyBackend()` and
  * `prepareCodeBuddyExecution()`. It re-validates the request and every
  * unsupported-control combination, maps only provable SDK options, and never

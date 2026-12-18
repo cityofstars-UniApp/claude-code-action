@@ -23,7 +23,7 @@ function readWorkflow(path: string): Workflow {
 const agentWorkflows = [
   {
     path: ".github/workflows/claude.yml",
-    jobs: ["fork-check", "claude", "pr-mention"],
+    jobs: ["fork-check", "issue-comment", "pr-mention"],
   },
   {
     path: ".github/workflows/pr-review-multi.yml",
@@ -36,10 +36,6 @@ const agentWorkflows = [
   {
     path: ".github/workflows/agent-smoke-test.yml",
     jobs: ["smoke"],
-  },
-  {
-    path: "examples/claude.yml",
-    jobs: ["agent"],
   },
   {
     path: "examples/agent-run.yml",

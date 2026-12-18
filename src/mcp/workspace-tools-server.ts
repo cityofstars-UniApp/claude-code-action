@@ -978,25 +978,9 @@ function error(id: unknown, code: number, message: string): void {
 }
 
 function assertNoSensitiveEnvironment(): void {
-  const exact = new Set([
-    "GITHUB_TOKEN",
-    "GH_TOKEN",
-    "DEFAULT_WORKFLOW_TOKEN",
-    "CODEX_MAIN_API_KEY",
-    "CODEX_SUBAGENT_API_KEY",
-    "CLAUDE_MAIN_API_KEY",
-    "CLAUDE_SUBAGENT_API_KEY",
-    "CODEBUDDY_API_KEY",
-    "CODEX_GATEWAY_TOKEN",
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "CODEBUDDY_AUTH_TOKEN",
-  ]);
   for (const [name, value] of Object.entries(process.env)) {
     if (value === undefined || value.length === 0) continue;
     if (
-      exact.has(name) ||
       name.startsWith("GITHUB_") ||
       name.startsWith("GH_") ||
       name.startsWith("ACTIONS_") ||

@@ -4,11 +4,11 @@
 
 ### Which trigger does this repository use?
 
-`@agent` on supported Issue comments, PR comments, and PR reviews. Opened and assigned Issue events no longer start a direct Claude run.
+`@agent` on supported Issue comments, PR comments, and PR reviews.
 
 ### Which backend handles PR comments and automatic reviews?
 
-`AGENT_BACKEND` selects `claude`, `codex`, or `codebuddy`. Empty defaults to `codex`. The `comment` flow answers from a read-only head snapshot. The `pr-review` flow uses read-only head and diff scopes and submits validated findings through the result MCP.
+`AGENT_BACKEND` selects `codex`, or `codebuddy`. Empty defaults to `codex`. The `comment` flow answers from a read-only head snapshot. The `pr-review` flow uses read-only head and diff scopes and submits validated findings through the result MCP.
 
 ### Where does a managed Issue reply go?
 
@@ -24,7 +24,7 @@ Yes. It is obsolete and is not read by active workflows. Flow scope comes only f
 
 ### What hosted acceptance is complete?
 
-The [historical Issue #101 record](guides/hosted-acceptance-issue-101.md) covers Codex-hosted automatic and explicit `pr-review`, publication and diagnostics checks, and CodeBuddy hosted explicit review and WSL execution. Its automatic-review samples predate the opening-marker requirement. The record documents unit and integration coverage for Claude. See [verification status](README.md#verification-status) for current coverage.
+The [historical Issue #101 record](guides/hosted-acceptance-issue-101.md) covers Codex-hosted automatic and explicit `pr-review`, publication and diagnostics checks, and CodeBuddy hosted explicit review and WSL execution. Its automatic-review samples predate the opening-marker requirement. See [verification status](README.md#verification-status) for current coverage.
 
 ## Authentication and permissions
 
@@ -34,21 +34,21 @@ The actor must have repository write permission, the PR must not come from a for
 
 ### Why are GitHub API writes showing `github-actions[bot]`?
 
-The root Action uses the current job's built-in `GITHUB_TOKEN`; it does not use a personal token or a Claude GitHub App.
+The root Action uses the current job's built-in `GITHUB_TOKEN`; it does not use a personal token.
 
 ### Where do provider credentials go?
 
-Use repository secrets: `CODEX_MAIN_API_KEY`, `CODEX_SUBAGENT_API_KEY`, `CLAUDE_MAIN_API_KEY`, `CLAUDE_SUBAGENT_API_KEY`, and `CODEBUDDY_API_KEY`. Never place them in variables or checked-in files.
+Use repository secrets: `CODEX_MAIN_API_KEY`, `CODEX_SUBAGENT_API_KEY`, and `CODEBUDDY_API_KEY`. Never place them in variables or checked-in files.
 
 ## Capabilities
 
 ### Can managed agents use custom settings, MCP servers, output schemas, or arbitrary CLI arguments?
 
-Not yet. The managed interface rejects user-provided settings, MCP servers, output schemas, and arbitrary CLI arguments. Current flows add only host-owned internal servers: Codex uses `workspace` plus `result`, while Claude and CodeBuddy use native `Glob`/`Read`/`Grep` plus `result`. The legacy repository-context mode uses a fixed workspace server. Public MCP/settings support remains tracked in Issue #10.
+Not yet. The managed interface rejects user-provided settings, MCP servers, output schemas, and arbitrary CLI arguments. Current flows add only host-owned internal servers: Codex uses `workspace` plus `result`, while CodeBuddy uses native `Glob`/`Read`/`Grep` plus `result`. The legacy repository-context mode uses a fixed workspace server. Public MCP/settings support remains tracked in Issue #10.
 
 ### What can the current `pr-review` flow read?
 
-It reads only the selected head and diff scopes. Codex receives a host-owned workspace MCP plus the required Result MCP; Claude and CodeBuddy receive native `Glob`/`Read`/`Grep` plus the Result MCP. Validated findings are published as one host-owned `COMMENT` review with inline locations. The model cannot access `.git`, submodules, symlinks, paths outside those roots, shell commands, tests, builds, or network tools.
+It reads only the selected head and diff scopes. Codex receives a host-owned workspace MCP plus the required Result MCP; CodeBuddy receives native `Glob`/`Read`/`Grep` plus the Result MCP. Validated findings are published as one host-owned `COMMENT` review with inline locations. The model cannot access `.git`, submodules, symlinks, paths outside those roots, shell commands, tests, builds, or network tools.
 
 ### What can the legacy repository-context mode read?
 

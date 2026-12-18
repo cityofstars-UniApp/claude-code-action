@@ -47,7 +47,7 @@ function expectSchemaError(
 const baseOutcome: AgentRunOutcome = {
   schemaVersion: 1,
   runId: "run-schema",
-  backend: "claude",
+  backend: "codex",
   status: "success",
   conclusion: "success",
   phase: "execute",

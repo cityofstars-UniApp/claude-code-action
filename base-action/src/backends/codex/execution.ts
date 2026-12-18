@@ -868,7 +868,7 @@ export interface ExecuteCodexOptions {
 }
 
 /**
- * Host-internal execution composition. Like `executeClaude()` this is not a
+ * Host-internal execution composition. This is not a
  * production qualification: the registry gate lives in `createCodexBackend()`.
  * It re-validates the request and every unsupported-control combination, and
  * it never reports an exit code the public SDK does not expose.

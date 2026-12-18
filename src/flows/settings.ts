@@ -30,11 +30,7 @@ export const REPOSITORY_SETTING_INPUTS: readonly RepositorySettingInput[] =
     },
     {
       field: "mainModel",
-      inputs: Object.freeze([
-        "codex_main_model",
-        "claude_main_model",
-        "model (codebuddy)",
-      ]),
+      inputs: Object.freeze(["codex_main_model", "model (codebuddy)"]),
       defaultValue: "empty",
       description:
         "Main model role, selected through the active backend input.",
@@ -43,7 +39,6 @@ export const REPOSITORY_SETTING_INPUTS: readonly RepositorySettingInput[] =
       field: "subagentModel",
       inputs: Object.freeze([
         "codex_subagent_model",
-        "claude_subagent_model",
         "model (codebuddy, inherited)",
       ]),
       defaultValue: "empty",
@@ -87,16 +82,11 @@ function nullableSelection(value: string | undefined): string | null {
 
 function parseBackend(inputs: ActionInputs): AgentBackend {
   const backend = read(inputs, "agent_backend") ?? "codex";
-  if (
-    backend === "codex" ||
-    backend === "claude" ||
-    backend === "codebuddy" ||
-    backend === "fake"
-  ) {
+  if (backend === "codex" || backend === "codebuddy" || backend === "fake") {
     return backend;
   }
   throw new RepositorySettingsError(
-    `agent_backend must be codex, claude, codebuddy, or fake: ${backend}`,
+    `agent_backend must be codex, codebuddy, or test-only fake: ${backend}`,
   );
 }
 
@@ -158,12 +148,7 @@ function parseModelRoles(
         "Fake backend model must be fake/local",
       );
     }
-    for (const name of [
-      "codex_main_model",
-      "codex_subagent_model",
-      "claude_main_model",
-      "claude_subagent_model",
-    ]) {
+    for (const name of ["codex_main_model", "codex_subagent_model"]) {
       if (nullableSelection(read(inputs, name)) !== null) {
         throw new RepositorySettingsError(
           "Fake backend does not accept provider model inputs",

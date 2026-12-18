@@ -603,27 +603,39 @@ test("Grep files and count discard partial trailing records after output truncat
   expect(count.numMatches).toBe(count.totalFiles);
 });
 
-test("workspace MCP server exits before serving when it inherits a sensitive variable", () => {
-  const root = mkdtempSync(join(tmpdir(), "workspace-tools-sensitive-"));
-  roots.push(root);
-  const workspace = join(root, "workspace");
-  mkdirSync(workspace);
-  const server = resolve(
-    import.meta.dir,
-    "../src/mcp/workspace-tools-server.ts",
-  );
-  const result = spawnSync(
-    process.execPath,
-    [server, workspace, "", "", join(root, "state.json"), RIPGREP_PATH],
-    {
-      env: { ...process.env, GITHUB_TOKEN: "must-not-reach-tools" },
-      encoding: "utf8",
-      timeout: 10_000,
-    },
-  );
-  expect(result.status).not.toBe(0);
-  expect(result.stderr).toContain("sensitive environment variable");
-});
+test.each([
+  "GITHUB_TOKEN",
+  "CLAUDE_MAIN_API_KEY",
+  "CLAUDE_SUBAGENT_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_AUTH_TOKEN",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+])(
+  "workspace MCP server exits before serving with inherited %s",
+  (variable) => {
+    const root = mkdtempSync(join(tmpdir(), "workspace-tools-sensitive-"));
+    roots.push(root);
+    const workspace = join(root, "workspace");
+    mkdirSync(workspace);
+    const server = resolve(
+      import.meta.dir,
+      "../src/mcp/workspace-tools-server.ts",
+    );
+    const result = spawnSync(
+      process.execPath,
+      [server, workspace, "", "", join(root, "state.json"), RIPGREP_PATH],
+      {
+        env: { PATH: process.env.PATH, [variable]: "must-not-reach-tools" },
+        encoding: "utf8",
+        timeout: 10_000,
+      },
+    );
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain(
+      "sensitive environment variable: " + variable,
+    );
+  },
+);
 
 test("workspace MCP launcher strips credentials and ignores workspace preload", () => {
   const root = mkdtempSync(join(tmpdir(), "workspace-tools-launcher-"));

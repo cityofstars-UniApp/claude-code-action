@@ -285,16 +285,16 @@ describe("v2 workflow trigger routing", () => {
   test("resolves backend precedence with one run-level selection", () => {
     expect(
       resolveRunBackend({
-        explicitBackend: "claude",
+        explicitBackend: "codebuddy",
         repositoryDefaultBackend: "codebuddy",
       }),
-    ).toBe("claude");
+    ).toBe("codebuddy");
     expect(
       resolveRunBackend({
         explicitBackend: "repository-default",
-        repositoryDefaultBackend: "claude",
+        repositoryDefaultBackend: "codebuddy",
       }),
-    ).toBe("claude");
+    ).toBe("codebuddy");
     expect(
       resolveRunBackend({
         explicitBackend: "",
@@ -320,4 +320,13 @@ describe("v2 workflow trigger routing", () => {
       }),
     ).toThrow(WorkflowTriggerRoutingError);
   });
+});
+
+test("rejects removed reusable backend selections", () => {
+  expect(() => resolveRunBackend({ explicitBackend: "claude" })).toThrow(
+    /Explicit backend/,
+  );
+  expect(() =>
+    resolveRunBackend({ repositoryDefaultBackend: "claude" }),
+  ).toThrow(/Repository backend/);
 });

@@ -9,11 +9,9 @@ import codebuddyCnModels from "./codebuddy-cn-models.json";
 export type ManagedSecretName =
   | "CODEX_MAIN_API_KEY"
   | "CODEX_SUBAGENT_API_KEY"
-  | "CLAUDE_MAIN_API_KEY"
-  | "CLAUDE_SUBAGENT_API_KEY"
   | "CODEBUDDY_API_KEY";
 
-export type AgentBackend = "codex" | "claude" | "codebuddy";
+export type AgentBackend = "codex" | "codebuddy";
 
 export interface InteractiveVariableDefinition {
   name: string;
@@ -67,7 +65,7 @@ export interface InteractiveConfigState {
 export interface ActionModelChoice {
   value: string;
   label: string;
-  protocols: readonly ("responses" | "messages")[];
+  protocols: readonly "responses"[];
   source: "action";
 }
 
@@ -109,8 +107,7 @@ export function buildActionModelChoices(
     const model = record(raw);
     const protocols = Array.isArray(model?.protocols)
       ? model.protocols.filter(
-          (protocol): protocol is "responses" | "messages" =>
-            protocol === "responses" || protocol === "messages",
+          (protocol): protocol is "responses" => protocol === "responses",
         )
       : [];
     if (protocols.length === 0) continue;
@@ -223,9 +220,8 @@ function modelOptionsFor(
   actionChoices: readonly ActionModelChoice[],
   localChoices: readonly LocalModelChoice[],
 ): { value: string; label: string; source: string }[] {
-  let protocol: "responses" | "messages" | undefined;
+  let protocol: "responses" | undefined;
   if (name.startsWith("CODEX_")) protocol = "responses";
-  if (name.startsWith("CLAUDE_")) protocol = "messages";
   const action = protocol
     ? actionChoices.filter((choice) => choice.protocols.includes(protocol))
     : [];
@@ -234,7 +230,6 @@ function modelOptionsFor(
 
 function backendForVariable(name: string): AgentBackend | undefined {
   if (name.startsWith("CODEX_")) return "codex";
-  if (name.startsWith("CLAUDE_")) return "claude";
   if (name.startsWith("CODEBUDDY_")) return "codebuddy";
   return undefined;
 }
@@ -265,7 +260,6 @@ export function buildInteractiveDefinitions(
         options: [
           { value: "", label: "Default (currently Codex)", source: "workflow" },
           { value: "codex", label: "Codex", source: "workflow" },
-          { value: "claude", label: "Claude", source: "workflow" },
           { value: "codebuddy", label: "CodeBuddy", source: "workflow" },
         ],
         source: "Supported backend selector",
@@ -365,10 +359,6 @@ function modelSecretName(name: string): ManagedSecretName | undefined {
       return "CODEX_MAIN_API_KEY";
     case "CODEX_SUBAGENT_MODEL":
       return "CODEX_SUBAGENT_API_KEY";
-    case "CLAUDE_MAIN_MODEL":
-      return "CLAUDE_MAIN_API_KEY";
-    case "CLAUDE_SUBAGENT_MODEL":
-      return "CLAUDE_SUBAGENT_API_KEY";
     case "CODEBUDDY_MODEL":
       return "CODEBUDDY_API_KEY";
     default:

@@ -10,13 +10,7 @@ import {
   finishCodeBuddyReduction,
   reduceCodeBuddyMessage,
 } from "./codebuddy/execution";
-import {
-  createClaudeReduction,
-  finishClaudeReduction,
-  reduceClaudeMessage,
-} from "./claude/execution";
-
-export type CliBackendId = "codex" | "codebuddy" | "claude";
+export type CliBackendId = "codex" | "codebuddy";
 
 export interface AgentWorkspaceToolsCliOptions {
   readonly mcpConfig: string;
@@ -53,15 +47,6 @@ export interface AgentFlowCliOptions {
   readonly workspaceMcp?: AgentManagedMcpCliOptions;
   readonly resultMcp?: AgentManagedMcpCliOptions;
   readonly resumeSessionId?: string;
-}
-
-export type ClaudeCliPermissionMode = "auto" | "dontAsk";
-
-export function claudeCliPermissionMode(
-  flow: boolean,
-  workspaceTools: boolean,
-): ClaudeCliPermissionMode {
-  return flow || workspaceTools ? "dontAsk" : "auto";
 }
 
 function flowMcpConfiguration(options: AgentFlowCliOptions): string {
@@ -204,53 +189,6 @@ export function agentCliArguments(
       "-",
     ];
   }
-  if (backend === "claude") {
-    const tools = flow
-      ? flowNativeTools(flow).join(",")
-      : workspaceTools
-        ? ""
-        : readOnly
-          ? "Read,Glob,Grep,Agent"
-          : "Read,Glob,Grep,Edit,Write,Bash,Agent";
-    const flowAllowed = flow
-      ? [
-          ...flowNativeTools(flow),
-          ...(flow.workspaceMcp?.approvedTools ?? []),
-          ...(flow.resultMcp?.approvedTools ?? []),
-        ]
-      : [];
-    const allowedTools = flow
-      ? flowAllowed.join(",")
-      : workspaceTools?.approvedTools.join(",");
-    if (!model) throw new Error("Managed Claude requires an explicit model");
-    return [
-      "--print",
-      "--verbose",
-      "--output-format",
-      "stream-json",
-      "--input-format",
-      "stream-json",
-      ...(flow ? [] : ["--no-session-persistence"]),
-      "--strict-mcp-config",
-      "--mcp-config",
-      flow
-        ? flowMcpConfiguration(flow)
-        : (workspaceTools?.mcpConfig ?? '{"mcpServers":{}}'),
-      "--setting-sources",
-      "user",
-      "--permission-mode",
-      claudeCliPermissionMode(flow !== undefined, workspaceTools !== undefined),
-      "--tools",
-      tools,
-      ...(allowedTools ? ["--allowedTools", allowedTools] : []),
-      ...(workspaceTools
-        ? ["--disallowedTools", "Agent,Task,EndConversation,ToolSearch"]
-        : []),
-      ...(flow?.resumeSessionId ? ["--resume", flow.resumeSessionId] : []),
-      "--model",
-      model,
-    ];
-  }
   const flowTools = flow ? flowNativeTools(flow) : [];
   const repositoryTools = workspaceTools
     ? [...workspaceTools.approvedTools, "ToolSearch", "DeferExecuteTool"]
@@ -386,10 +324,6 @@ export function codeBuddyControlResponse(
   };
 }
 
-export interface ClaudeCliPolicy {
-  readonly permissionMode: "auto" | "dontAsk";
-}
-
 export async function executeAgentCli(
   backend: CliBackendId,
   cli: AgentCliProcess,
@@ -397,15 +331,11 @@ export async function executeAgentCli(
   emit: (event: BackendEvent) => Promise<void>,
   signal: AbortSignal,
   credential?: string,
-  expectedClaudeModel?: string,
   approvedTools?: readonly string[],
   diagnosticRecord?: (record: unknown) => void,
-  claudePolicy?: ClaudeCliPolicy,
 ): Promise<BackendExecutionResult> {
   let codex = createCodexReduction();
   let codebuddy = createCodeBuddyReduction();
-  let claude = createClaudeReduction();
-  let claudeInitialized = false;
   let pending = "";
   let records = 0;
   // Never relay diagnostic stderr or native records to workflow logs.
@@ -466,41 +396,13 @@ export async function executeAgentCli(
       const next = reduceCodexEvent(codex, scrubbed);
       codex = next.state;
       for (const event of next.events) await emit(event);
-    } else if (backend === "codebuddy") {
+    } else {
       const next = reduceCodeBuddyMessage(codebuddy, scrubbed);
       codebuddy = next.state;
       for (const event of next.events) await emit(event);
       if (scrubbed?.type === "result" && !cli.process.stdin.writableEnded) {
         cli.process.stdin.end();
       }
-    } else {
-      if (scrubbed?.type === "system" && scrubbed.subtype === "init") {
-        const expectedPermissionMode = claudePolicy?.permissionMode ?? "auto";
-        if (
-          claudeInitialized ||
-          scrubbed.permissionMode !== expectedPermissionMode ||
-          !expectedClaudeModel ||
-          scrubbed.model !== expectedClaudeModel
-        ) {
-          throw new Error(
-            "Managed Claude did not initialize with the required model and permission mode",
-          );
-        }
-        claudeInitialized = true;
-      } else if (!claudeInitialized) {
-        throw new Error("Managed Claude did not report its initial policy");
-      }
-      if (
-        (scrubbed?.permissionMode !== undefined &&
-          scrubbed.permissionMode !==
-            (claudePolicy?.permissionMode ?? "auto")) ||
-        scrubbed?.type === "model_refusal_fallback"
-      ) {
-        throw new Error("Managed Claude changed its model or permission mode");
-      }
-      const next = reduceClaudeMessage(claude, scrubbed);
-      claude = next.state;
-      for (const event of next.events) await emit(event);
     }
   }
 
@@ -524,9 +426,7 @@ export async function executeAgentCli(
     const result =
       backend === "codex"
         ? finishCodexReduction(codex, { outputSchemaRequested: false })
-        : backend === "codebuddy"
-          ? finishCodeBuddyReduction(codebuddy)
-          : finishClaudeReduction(claude);
+        : finishCodeBuddyReduction(codebuddy);
     if (result.status !== "success") return result;
     if (code !== 0)
       return {

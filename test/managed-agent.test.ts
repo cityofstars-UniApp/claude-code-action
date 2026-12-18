@@ -59,7 +59,6 @@ function workerSource(fixture: {
     | "codex warm reuse flow"
     | "codex root rg flow"
     | "codex workspace staging flow"
-    | "claude flow"
     | "codebuddy flow";
 }): string {
   return `
@@ -75,20 +74,14 @@ const useGateway = fixture.scenario.startsWith("gateway");
 const isolatedFlow = fixture.scenario.endsWith(" flow");
 const writableFlow = fixture.scenario === "codex writable flow";
 const rootOnlyRipgrep = fixture.scenario === "codex root rg flow";
-const backend = fixture.scenario.startsWith("claude")
-  ? "claude"
-  : fixture.scenario.startsWith("codebuddy")
+const backend = fixture.scenario.startsWith("codebuddy")
     ? "codebuddy"
     : "codex";
 const version = backend === "codebuddy"
   ? "2.188.1"
-  : backend === "claude"
-    ? "2.1.332"
     : "0.173.0";
 const credential = backend === "codebuddy"
   ? "CODEBUDDY_API_KEY"
-  : backend === "claude"
-    ? "CLAUDE_MAIN_API_KEY"
     : undefined;
 const profile =
   backend === "codex" && (!isolatedFlow || writableFlow) ? "workspace-write" : "read-only";
@@ -178,14 +171,6 @@ mock.module(fixture.isolatedCliModule, () => ({
       }
     }
     if (fixture.scenario === "timeout") return makeFakeProcess();
-    if (backend === "claude") {
-      return makeFakeProcess([
-        { type: "system", subtype: "init", model: "deepseek-v4.1-flash", permissionMode: "dontAsk", session_id: "session-1" },
-        { type: "result", subtype: "success", is_error: false, session_id: "session-1",
-          result: "managed answer", num_turns: 1, total_cost_usd: 0,
-          usage: { input_tokens: 1, cached_input_tokens: 0, cache_write_input_tokens: 0, output_tokens: 1 } },
-      ].map((event) => JSON.stringify(event)).join("\\n"));
-    }
     if (backend === "codebuddy") {
       return makeFakeProcess([
         { type: "system", subtype: "init", session_id: "session-1" },
@@ -273,14 +258,6 @@ mock.module("node:child_process", () => ({
             "host-owned conflict",
           );
         }
-      } else if (spec === "@anthropic-ai/claude-code-linux-x64@2.1.332") {
-        const packageRoot = join(runtimeDir, "node_modules", "@anthropic-ai", "claude-code-linux-x64");
-        const binary = join(packageRoot, "claude");
-        mkdirSync(packageRoot, { recursive: true });
-        writeFileSync(join(packageRoot, "package.json"), JSON.stringify({
-          name: "@anthropic-ai/claude-code-linux-x64", version, bin: { claude: "claude" },
-        }));
-        executable(binary, "fake-native-claude");
       } else if (spec === "@tencent-ai/codebuddy-code@2.188.1") {
         const packageRoot = join(runtimeDir, "node_modules", "@tencent-ai", "codebuddy-code");
         const binary = join(packageRoot, "bin", "codebuddy");
@@ -310,13 +287,12 @@ delete process.env.CODEX_API_KEY;
 delete process.env.CODEBUDDY_API_KEY;
 delete process.env.CODEX_MAIN_API_KEY;
 delete process.env.CODEX_SUBAGENT_API_KEY;
-delete process.env.CLAUDE_MAIN_API_KEY;
-delete process.env.CLAUDE_SUBAGENT_API_KEY;
+if (fixture.scenario === "missing key" || fixture.scenario === "gateway missing key") {
+  process.env.CLAUDE_MAIN_API_KEY = "removed-credential-fixture";
+  process.env.CLAUDE_SUBAGENT_API_KEY = "removed-credential-fixture";
+}
 if (backend === "codebuddy" && fixture.scenario !== "missing key") {
   process.env[credential] = "fixture-api-key";
-}
-if (backend === "claude") {
-  process.env.CLAUDE_MAIN_API_KEY = "fixture-claude-key";
 }
 if (backend === "codex" && fixture.scenario !== "missing key" && fixture.scenario !== "gateway missing key") {
   process.env.CODEX_MAIN_API_KEY = "fixture-main-upstream-key";
@@ -404,11 +380,6 @@ test("managed worker fixture", async () => {
                 ? "opencode/deepseek-v4.1-flash"
                 : "allin-ai/gpt-6.2-sol",
             }
-          : backend === "claude"
-            ? {
-                INPUT_CLAUDE_MAIN_MODEL: "opencode/deepseek-v4.1-flash",
-                INPUT_CLAUDE_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash",
-              }
             : backend === "codebuddy"
               ? { INPUT_MODEL: "codebuddy-model" }
               : {}),
@@ -551,15 +522,6 @@ test("managed worker fixture", async () => {
   if (useGateway) {
     expect(executionCall.env).toEqual({ CODEX_GATEWAY_TOKEN: expect.stringMatching(/^[a-f0-9]{64}$/) });
     await expect(fetch(gatewayBaseUrl + "/responses")).rejects.toThrow();
-  } else if (backend === "claude") {
-    const gatewayUrl = new URL(executionCall.env.ANTHROPIC_BASE_URL);
-    expect(gatewayUrl.protocol).toBe("http:");
-    expect(gatewayUrl.hostname).toBe("127.0.0.1");
-    expect(gatewayUrl.port).not.toBe("");
-    expect(executionCall.env.ANTHROPIC_AUTH_TOKEN).toMatch(/^[a-f0-9]{64}$/);
-    expect(executionCall.env).toMatchObject({
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    });
   } else if (backend === "codebuddy") {
     expect(executionCall.env).toEqual({
       CODEBUDDY_API_KEY: "fixture-api-key",
@@ -583,8 +545,6 @@ test("managed worker fixture", async () => {
   expect(executionCall.args).toContain(
     backend === "codebuddy"
       ? "codebuddy-model"
-      : backend === "claude"
-        ? "deepseek-v4.1-flash"
         : "gpt-6.2-sol",
   );
 
@@ -749,7 +709,6 @@ describe("managed agent", () => {
     "codex warm reuse flow",
     "codex root rg flow",
     "codex workspace staging flow",
-    "claude flow",
     "codebuddy flow",
   ] as const)(
     "runs the managed %s case through the real runner in an isolated worker",
@@ -804,23 +763,16 @@ describe("managed agent", () => {
         scenario !== "codex" &&
         scenario !== "codex flow" &&
         scenario !== "codex warm reuse flow" &&
-        scenario !== "claude flow" &&
         scenario !== "codebuddy flow"
       ) {
         return;
       }
 
-      const expectedBackend = scenario.startsWith("claude")
-        ? "claude"
-        : scenario.startsWith("codebuddy")
-          ? "codebuddy"
-          : "codex";
+      const expectedBackend = scenario.startsWith("codebuddy")
+        ? "codebuddy"
+        : "codex";
       const expectedVersion =
-        expectedBackend === "claude"
-          ? "2.1.332"
-          : expectedBackend === "codebuddy"
-            ? "2.188.1"
-            : "0.173.0";
+        expectedBackend === "codebuddy" ? "2.188.1" : "0.173.0";
       const result = JSON.parse(readFileSync(resultFile, "utf8")) as {
         outcome: {
           status: string;

@@ -66,7 +66,7 @@ export interface CreateNodeInput {
 
 export interface StartAttemptInput {
   readonly kind: NodeAttemptKind;
-  readonly backend?: "codex" | "claude" | "codebuddy" | "fake" | null;
+  readonly backend?: "codex" | "codebuddy" | "fake" | null;
   readonly sessionId?: string | null;
 }
 

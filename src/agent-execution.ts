@@ -46,7 +46,7 @@ import { createAgentRunner } from "../base-action/src/run-agent";
  * The root distribution's package root, derived from this module's own location
  * — the engine repository, not the checkout the action runs in. The root action
  * installs the three pinned SDK dependencies there, so this is the only layout
- * its engine-owned code may hand to an adapter or to the legacy Claude chain.
+ * its engine-owned code may hand to an adapter.
  * Neither the cwd, an Action input, a request field nor an environment variable
  * can move it, and it never selects a fallback location: a standalone
  * base-action keeps its own package root instead.
@@ -228,19 +228,6 @@ export async function executeAgentContract(
       generatedPromptPath: candidateRequestFilePath(host),
     },
   );
-  if (normalized.mode !== "agent") {
-    throw new ContractValidationError(
-      "INVALID_INPUT",
-      "The agent contract selected a legacy plan; check the collected inputs",
-    );
-  }
-  if (normalized.request.executionFormat === "legacy-claude") {
-    throw new ContractValidationError(
-      "UNSUPPORTED_CAPABILITY",
-      "The legacy-claude projection is not implemented for the agent contract; request execution_format normalized-v1",
-    );
-  }
-
   const runner = resolveRunner(execution, normalized.request);
 
   const running = runner(normalized.request, {

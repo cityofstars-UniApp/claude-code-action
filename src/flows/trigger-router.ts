@@ -69,7 +69,7 @@ function normalizeBackend(
   if (!parsed.success) {
     throw new WorkflowTriggerRoutingError(
       "WF_ENVIRONMENT_INVALID",
-      `${label} must be codex, claude, codebuddy, or repository-default`,
+      `${label} must be codex, codebuddy, or repository-default`,
     );
   }
   return parsed.data;

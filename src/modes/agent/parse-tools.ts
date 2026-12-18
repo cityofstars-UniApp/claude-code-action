@@ -4,7 +4,7 @@ import {
   escapeShellMeta,
   parseClaudeArgsToExtraArgs,
   unescapeShellMeta,
-} from "../../../base-action/src/parse-sdk-options";
+} from "./legacy-args";
 
 // Flags whose values make up the allowed-tools list.
 // Include both camelCase and hyphenated variants for CLI compatibility.
@@ -13,7 +13,7 @@ const ALLOWED_TOOLS_FLAGS = new Set(["allowedTools", "allowed-tools"]);
 /**
  * Strip comment lines from a shell argument string.
  * Lines whose first non-whitespace character is `#` are removed entirely.
- * Mirrors stripShellComments in base-action/src/parse-sdk-options.ts.
+ * Mirrors stripShellComments in src/modes/agent/legacy-args.ts.
  */
 export function stripShellComments(input: string): string {
   return input
@@ -23,7 +23,7 @@ export function stripShellComments(input: string): string {
 }
 
 /**
- * Tokenize a claude_args string the same way base-action/src/parse-sdk-options.ts
+ * Tokenize a claude_args string the same way src/modes/agent/legacy-args.ts
  * does: strip full comment lines, escape shell metacharacters so that an unquoted
  * `Bash(gh:*)` stays one token, then run shell-quote. shell-quote returns unquoted
  * glob patterns (e.g. `mcp__github__*`) as `{ op: "glob", pattern }` objects rather
@@ -46,7 +46,7 @@ function tokenize(claudeArgs: string): string[] {
  *
  * This is used to decide which GitHub MCP servers to install. It MUST stay in
  * agreement with how the actual tool list is built for the SDK in
- * base-action/src/parse-sdk-options.ts (parseClaudeArgsToExtraArgs): otherwise a
+ * src/modes/agent/legacy-args.ts (parseClaudeArgsToExtraArgs): otherwise a
  * tool can be granted to Claude without its MCP server being installed, or a
  * server can be installed for a tool that was never granted (#1357).
  *
@@ -111,40 +111,4 @@ export function parseDeniedBashPatterns(claudeArgs: string): string[] {
   ]);
   return [...new Set(patterns)];
 }
-
-/**
- * One rule in a list. Like the CLI, it ends at a comma or space outside parentheses,
- * where any `)` ends the parentheses.
- */
 const RULE = /(?:\([^)]*\)?|[^ ,(])+/g;
-
-/**
- * The deny rules a wrapper needs so a workflow's rules for the command it runs still
- * apply: all of it for a rule that covers every use, otherwise each narrower form, so
- * `git add -A:*` becomes `<wrapper> -A:*`.
- */
-export function wrapperDenyRules(
-  patterns: string[],
-  command: string,
-  wrapper: string,
-): string[] {
-  if (deniesCommand(patterns, command)) return [`Bash(${wrapper}:*)`];
-  return patterns
-    .filter((pattern) => pattern.startsWith(`${command} `))
-    .map((pattern) => `Bash(${wrapper}${pattern.slice(command.length)})`);
-}
-
-/**
- * Whether a Bash deny pattern covers every use of a command. Narrower patterns,
- * such as `git commit --amend:*`, don't count.
- */
-export function deniesCommand(patterns: string[], command: string): boolean {
-  return patterns.some((pattern) => {
-    const escape = (text: string) => text.replace(/[.+?^${}()|[\]\\]/g, "\\$&");
-    const toRegex = (glob: string) => glob.split("*").map(escape).join(".*");
-    const source = pattern.endsWith(":*")
-      ? `${toRegex(pattern.slice(0, -2))}( .*)?`
-      : toRegex(pattern);
-    return new RegExp(`^${source}$`, "s").test(`${command} \0`);
-  });
-}

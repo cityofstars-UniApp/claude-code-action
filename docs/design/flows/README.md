@@ -19,8 +19,6 @@ GitHub workflow 负责事件、权限和 Action 版本。`config/flows/*.yml` �
 - [`docs/workflows/`](../../workflows/README.md) 描述 GitHub workflow wrapper：事件、权限、runner、Action pin 和 artifact upload。
 - 本目录描述内部 flow：节点图、scope、Result MCP、contracts、transform 和 publisher。
 
-`claude-review.yml` 是 disabled legacy wrapper；当前自动和显式 PR review 都由 `pr-review-multi.yml` 进入 `flow_id: pr-review`。
-
 ## Backend 选择
 
 一次 run 只有一个 backend 和一套 role model：
@@ -29,7 +27,7 @@ GitHub workflow 负责事件、权限和 Action 版本。`config/flows/*.yml` �
 explicit caller selection > caller repository AGENT_BACKEND > codex
 ```
 
-Codex 和 Claude 使用 main/subagent role 配置；CodeBuddy 只使用一个主模型。Backend/model 不能按节点覆盖。
+Codex 使用 main/subagent role 配置；CodeBuddy 只使用一个主模型。Backend/model 不能按节点覆盖。
 
 ## Flow 文档
 

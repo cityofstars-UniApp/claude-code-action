@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import modelCatalog from "../src/providers/model-catalog.json";
 import {
   buildCodexModelCatalog,
-  buildMessagesRoutes,
   decideModelRouting,
   parseModelReference,
   protocolForBackend,
@@ -66,15 +65,12 @@ describe("versioned model catalog", () => {
       slug: "deepseek-v4.1-flash",
       context_window: 1048576,
     });
-    expect(modelCatalog.models[deepseek].protocols).toEqual([
-      "responses",
-      "messages",
-    ]);
+    expect(modelCatalog.models[deepseek].protocols).toEqual(["responses"]);
   });
 });
 
 describe("model reference parsing", () => {
-  test("resolves both protocols to their provider endpoints", () => {
+  test("resolves Responses models to their provider endpoints", () => {
     expect(parseModelReference(allin, "responses")).toMatchObject({
       reference: allin,
       provider: "allin-ai",
@@ -82,14 +78,6 @@ describe("model reference parsing", () => {
       protocol: "responses",
       endpoint: "https://allincode.top/v1",
       metadata: modelCatalog.models[allin].responsesModel,
-    });
-    expect(parseModelReference(deepseek, "messages")).toEqual({
-      reference: deepseek,
-      provider: "opencode",
-      model: "deepseek-v4.1-flash",
-      protocol: "messages",
-      endpoint: "https://opencode.ai/inference/go/anthropic",
-      sessionHeader: "opencode",
     });
   });
 
@@ -109,14 +97,10 @@ describe("model reference parsing", () => {
     expect(() =>
       parseModelReference("opencode/team/deepseek-v4.1-flash", "responses"),
     ).toThrow("Unknown model: opencode/team/deepseek-v4.1-flash");
-    expect(() => parseModelReference(allin, "messages")).toThrow(
-      "does not support the messages protocol",
-    );
   });
 
   test("maps each agent backend to its wire protocol", () => {
     expect(protocolForBackend("codex")).toBe("responses");
-    expect(protocolForBackend("claude")).toBe("messages");
     expect(() => protocolForBackend("other" as unknown as "codex")).toThrow(
       "Unsupported agent backend",
     );
@@ -139,23 +123,11 @@ describe("model pair resolution", () => {
     expect(repeated.main).toEqual(repeated.sub);
     expect(repeated.main.reference).toBe(allin);
   });
-
-  test("uses Messages for Claude and still requires both roles", () => {
-    const pair = resolveModelPair("claude", deepseek, deepseek);
-    expect(pair.protocol).toBe("messages");
-    expect(pair.single).toBe(true);
-    expect(() => resolveModelPair("claude", deepseek, "")).toThrow(
-      "subagent model selection is required",
-    );
-    expect(() => resolveModelPair("claude", allin, deepseek)).toThrow(
-      "does not support the messages protocol",
-    );
-  });
 });
 
 describe("routing decisions", () => {
   test("uses the gateway for providers that require a session header", () => {
-    for (const backend of ["codex", "claude"] as const) {
+    for (const backend of ["codex"] as const) {
       const model = resolveModelPair(backend, deepseek, deepseek);
       expect(decideModelRouting(model, "provider-key", "")).toEqual({
         mode: "gateway",
@@ -267,39 +239,6 @@ describe("gateway catalog builders", () => {
     ]);
   });
 
-  test("deduplicates Messages routes and retains OpenCode session routing", () => {
-    const single = resolveModelPair("claude", deepseek, deepseek);
-    expect(buildMessagesRoutes(single)).toEqual([
-      {
-        model: "deepseek-v4.1-flash",
-        baseUrl: "https://opencode.ai/inference/go/anthropic",
-        sessionHeader: "opencode",
-      },
-    ]);
-
-    const models = pair(
-      route("allin-ai", "claude-main", "https://allincode.top"),
-      route(
-        "opencode",
-        "deepseek-v4.1-flash",
-        "https://opencode.ai/inference/go/anthropic",
-        "opencode",
-      ),
-      "messages",
-    );
-    expect(buildMessagesRoutes(models)).toEqual([
-      {
-        model: "claude-main",
-        baseUrl: "https://allincode.top",
-      },
-      {
-        model: "deepseek-v4.1-flash",
-        baseUrl: "https://opencode.ai/inference/go/anthropic",
-        sessionHeader: "opencode",
-      },
-    ]);
-  });
-
   test("Codex flow metadata follows explicit shell, write and subagent policy", () => {
     const single = resolveModelPair("codex", allin, allin);
     const [readOnly] = buildCodexModelCatalog(single, {
@@ -341,14 +280,5 @@ describe("gateway catalog builders", () => {
       apply_patch_tool_type: "freeform",
       multi_agent_version: "v1",
     });
-  });
-
-  test("rejects protocol mismatches", () => {
-    const responses = resolveModelPair("codex", allin, allin);
-    const messages = resolveModelPair("claude", deepseek, deepseek);
-    expect(() => buildMessagesRoutes(responses)).toThrow("messages protocol");
-    expect(() => buildCodexModelCatalog(messages)).toThrow(
-      "responses protocol",
-    );
   });
 });

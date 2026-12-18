@@ -133,29 +133,13 @@ jobs:
           set -euo pipefail
           backend="${AGENT_BACKEND:-codex}"
           case "${backend}" in
-            claude|codex|codebuddy) ;;
+            codex|codebuddy) ;;
             *)
-              echo "::error::AGENT_BACKEND must be empty or one of claude, codex, codebuddy." >&2
+              echo "::error::AGENT_BACKEND must be empty or one of codex or codebuddy." >&2
               exit 1
               ;;
           esac
           echo "backend=${backend}" >> "$GITHUB_OUTPUT"
-
-      - name: Run Claude Code
-        id: claude
-        if: steps.select.outputs.backend == 'claude'
-        uses: cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762
-        with:
-          flow_id: pr-review
-          publication_concurrency_key: ${{ needs.resolve-ci.outputs.concurrency_key }}
-          agent_backend: claude
-          diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
-          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
-          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
-          claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
-          claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
-          claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
-          claude_subagent_api_key: ${{ secrets.CLAUDE_SUBAGENT_API_KEY }}
 
       - name: Run Codex
         id: codex
@@ -221,9 +205,9 @@ jobs:
           set -euo pipefail
           backend="${AGENT_BACKEND:-codex}"
           case "${backend}" in
-            claude|codex|codebuddy) ;;
+            codex|codebuddy) ;;
             *)
-              echo "::error::AGENT_BACKEND must be empty or one of claude, codex, codebuddy." >&2
+              echo "::error::AGENT_BACKEND must be empty or one of codex or codebuddy." >&2
               exit 1
               ;;
           esac
@@ -235,23 +219,6 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 1
           persist-credentials: false
-
-      - name: Run Claude Code
-        id: claude
-        if: steps.select.outputs.backend == 'claude'
-        uses: cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762
-        with:
-          flow_id: pr-review
-          publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:issue_comment:{2}', github.repository, github.event.issue.number, github.event.comment.id) }}
-          agent_backend: claude
-          trigger_phrase: "@agent"
-          diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
-          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
-          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
-          claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
-          claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
-          claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
-          claude_subagent_api_key: ${{ secrets.CLAUDE_SUBAGENT_API_KEY }}
 
       - name: Run Codex
         id: codex

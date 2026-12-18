@@ -9,12 +9,6 @@ name: Reusable agent acceptance
 on:
   workflow_call:
     secrets:
-      CLAUDE_MAIN_API_KEY:
-        description: API key for the Claude main model
-        required: false
-      CLAUDE_SUBAGENT_API_KEY:
-        description: API key for the Claude subagent model
-        required: false
       CODEX_MAIN_API_KEY:
         description: API key for the Codex main model
         required: false
@@ -50,8 +44,6 @@ jobs:
       agent_backend: ${{ vars.AGENT_BACKEND || 'repository-default' }}
       publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number, github.event_name, github.event.pull_request.head.sha) }}
       repository_default_backend: ${{ vars.AGENT_BACKEND }}
-      claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
-      claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
       codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
       codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
       codebuddy_model: ${{ vars.CODEBUDDY_MODEL }}
@@ -60,8 +52,6 @@ jobs:
       max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
       timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
     secrets:
-      claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
-      claude_subagent_api_key: ${{ secrets.CLAUDE_SUBAGENT_API_KEY }}
       codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
       codex_subagent_api_key: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
       codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}

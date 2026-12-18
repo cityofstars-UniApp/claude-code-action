@@ -5,11 +5,6 @@ import {
 import { EventEmitter } from "node:events";
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import type {
-  SpawnedProcess,
-  SpawnOptions,
-} from "@anthropic-ai/claude-agent-sdk";
-import { getBackendCandidate } from "../backends/registry";
 import type { BackendContext } from "../contracts";
 import { boundedMilliseconds, settleWithin } from "./cleanup";
 import { isRuntimeEnvironment, type RuntimeEnvironment } from "./environment";
@@ -48,10 +43,16 @@ export interface ProcessResult {
   readonly failed: boolean;
 }
 
+type SupervisedChild = Pick<
+  ChildProcessWithoutNullStreams,
+  "stdin" | "stdout" | "kill" | "exitCode" | "signalCode" | "killed"
+> &
+  Pick<EventEmitter, "on" | "once" | "off">;
+
 export interface SupervisedProcess {
   readonly pid: number | undefined;
-  /** SDK-compatible facade: asynchronous spawn failures contain only safe text. */
-  readonly process: SpawnedProcess;
+  /** Process facade: asynchronous spawn failures contain only safe text. */
+  readonly process: SupervisedChild;
   readonly wait: (timeoutMs: number) => Promise<ProcessResult>;
   readonly terminate: () => Promise<void>;
 }
@@ -117,15 +118,6 @@ export function createProcessSupervisor(options: ProcessSupervisorOptions) {
   if (!closed)
     scopeSignal.addEventListener("abort", onScopeAbort, { once: true });
   if (scopeSignal.aborted) onScopeAbort();
-
-  // Exact defaults observed in the pinned Claude SDK query/ProcessTransport.
-  // They authorize request validation only, never general env overrides.
-  const claudeSdkMetadata: Readonly<Record<string, string>> = Object.freeze({
-    CLAUDE_CODE_ENTRYPOINT: "sdk-ts",
-    CLAUDE_AGENT_SDK_VERSION: getBackendCandidate("claude").sdkVersion,
-    CLAUDE_CODE_SDK_READS_SESSION_STATE: "1",
-    BUN_ENABLE_CRASH_REPORTING: "0",
-  });
 
   function spawn(
     executable: ResolvedExecutable,
@@ -236,7 +228,7 @@ export function createProcessSupervisor(options: ProcessSupervisorOptions) {
     // Recheck after registration: abort may race with startup/child acquisition.
     if (closed || scopeSignal.aborted || signal?.aborted) onAbort();
 
-    const sdkProcess: SpawnedProcess = {
+    const process: SupervisedChild = {
       stdin: child.stdin,
       stdout: child.stdout,
       get killed() {
@@ -264,7 +256,7 @@ export function createProcessSupervisor(options: ProcessSupervisorOptions) {
     child.stderr.resume();
     return {
       pid: child.pid,
-      process: sdkProcess,
+      process: process,
       async wait(timeoutMs) {
         if (!(await settleWithin(done, boundedMilliseconds(timeoutMs)))) {
           throw new RuntimeProcessError("PROCESS_TIMEOUT");
@@ -275,51 +267,9 @@ export function createProcessSupervisor(options: ProcessSupervisorOptions) {
     };
   }
 
-  /** Pins executable, cwd and env at host construction; rejects SDK overrides. */
-  function createSdkSpawn(
-    executable: ResolvedExecutable,
-  ): (request: SpawnOptions) => SpawnedProcess {
-    return (request) => {
-      if (
-        !isResolvedExecutable(executable) ||
-        !request ||
-        (request.command !== executable.command &&
-          !(
-            executable.backend === "claude" &&
-            executable.requiresNode &&
-            request.command === "node"
-          )) ||
-        !Array.isArray(request.args) ||
-        executable.prefixArgs.some(
-          (arg, index) => request.args[index] !== arg,
-        ) ||
-        (request.cwd !== undefined && request.cwd !== cwd) ||
-        !request.env ||
-        typeof request.env !== "object" ||
-        Array.isArray(request.env) ||
-        Object.entries(request.env).some(([key, value]) => {
-          if (Object.hasOwn(env, key)) return value !== env[key];
-          return (
-            executable.backend !== "claude" ||
-            !Object.hasOwn(claudeSdkMetadata, key) ||
-            value !== claudeSdkMetadata[key]
-          );
-        })
-      )
-        throw new RuntimeProcessError("INVALID_PROCESS_OPTIONS");
-      // SDK args already include the pinned JS entry when command is Node.
-      return spawn(
-        executable,
-        request.args.slice(executable.prefixArgs.length),
-        request.signal,
-      ).process;
-    };
-  }
-
   return {
     capability: "direct-child-only" as const,
     spawn,
-    createSdkSpawn,
     dispose,
     get activeCount() {
       return active.size;

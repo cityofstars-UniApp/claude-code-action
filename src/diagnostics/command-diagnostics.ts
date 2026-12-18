@@ -6,11 +6,7 @@
  * environment variables or credentials; callers provide redaction explicitly.
  */
 
-export type CommandDiagnosticBackend =
-  | "codex"
-  | "claude"
-  | "codebuddy"
-  | "fake";
+export type CommandDiagnosticBackend = "codex" | "codebuddy" | "fake";
 
 export type CommandDiagnosticStatus = "success" | "failure" | "unknown";
 
@@ -141,7 +137,7 @@ class Collector implements CommandDiagnosticsCollector {
       this.#observeCodex(parsed);
       return;
     }
-    this.#observeClaudeFamily(parsed);
+    this.#observeCodeBuddy(parsed);
   }
 
   finish(): CommandDiagnosticSnapshot {
@@ -214,7 +210,7 @@ class Collector implements CommandDiagnosticsCollector {
     if (id !== undefined) this.#pending.delete(id);
   }
 
-  #observeClaudeFamily(record: Record<string, unknown>): void {
+  #observeCodeBuddy(record: Record<string, unknown>): void {
     const body = asRecord(record.message);
     const content = body?.content;
     if (!Array.isArray(content)) return;

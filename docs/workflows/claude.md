@@ -1,4 +1,4 @@
-# Issue and PR mentions
+# Agent workflow for Issue and PR mentions
 
 [Workflow YAML](../../.github/workflows/claude.yml)
 
@@ -24,38 +24,36 @@ The read-only `fork-check` job runs on `ubuntu-latest` to resolve PR identity. A
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
-| Job          | Runner                  | Needs        | Declared permissions                           | Condition / reusable call                                                                                                                                                                                            |
-| ------------ | ----------------------- | ------------ | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fork-check` | `ubuntu-latest`         | —            | `pull-requests`: `read`                        | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event_name == 'issue_comment' && contains(github.event.comment.body, '@agent')`                                             |
-| `claude`     | `ubuntu-24.04-firewall` | `fork-check` | `contents`: `read`<br>`issues`: `write`        | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && needs.fork-check.outputs.run-claude == 'true' && github.event.pull_request == null && github.event.issue.pull_request == null`     |
-| `pr-mention` | `ubuntu-24.04-firewall` | `fork-check` | `contents`: `read`<br>`pull-requests`: `write` | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && needs.fork-check.outputs.run-claude == 'true' && (github.event.pull_request != null \|\| github.event.issue.pull_request != null)` |
+| Job             | Runner                  | Needs        | Declared permissions                           | Condition / reusable call                                                                                                                                                                                           |
+| --------------- | ----------------------- | ------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fork-check`    | `ubuntu-latest`         | —            | `pull-requests`: `read`                        | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event_name == 'issue_comment' && contains(github.event.comment.body, '@agent')`                                            |
+| `issue-comment` | `ubuntu-24.04-firewall` | `fork-check` | `contents`: `read`<br>`issues`: `write`        | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && needs.fork-check.outputs.run-agent == 'true' && github.event.pull_request == null && github.event.issue.pull_request == null`     |
+| `pr-mention`    | `ubuntu-24.04-firewall` | `fork-check` | `contents`: `read`<br>`pull-requests`: `write` | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && needs.fork-check.outputs.run-agent == 'true' && (github.event.pull_request != null \|\| github.event.issue.pull_request != null)` |
 
 **Action calls**
 
 | Job / step                                     | Action reference                                                                 | Declared condition                                                                                                               |
 | ---------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `claude` / Checkout repository                 | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                                                                                                |
-| `claude` / `claude`<br>Run managed Claude Code | `./`                                                                             | `github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'claude'`    |
-| `claude` / `codex`<br>Run Codex                | `./`                                                                             | `github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'codex'`     |
-| `claude` / `codebuddy`<br>Run CodeBuddy        | `./`                                                                             | `github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'codebuddy'` |
-| `claude` / Upload agent diagnostics            | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}`                                                                           |
+| `issue-comment` / Checkout repository          | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                                                                                                |
+| `issue-comment` / `codex`<br>Run Codex         | `./`                                                                             | `github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'codex'`     |
+| `issue-comment` / `codebuddy`<br>Run CodeBuddy | `./`                                                                             | `github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'codebuddy'` |
+| `issue-comment` / Upload agent diagnostics     | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}`                                                                           |
 | `pr-mention` / Checkout the default branch     | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                                                                                                |
-| `pr-mention` / `claude`<br>Run Claude Code     | `cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762` | `steps.select.outputs.is_review_command != 'true' && steps.select.outputs.backend == 'claude'`                                   |
 | `pr-mention` / `codex`<br>Run Codex            | `cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762` | `steps.select.outputs.is_review_command != 'true' && steps.select.outputs.backend == 'codex'`                                    |
 | `pr-mention` / `codebuddy`<br>Run CodeBuddy    | `cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762` | `steps.select.outputs.is_review_command != 'true' && steps.select.outputs.backend == 'codebuddy'`                                |
 | `pr-mention` / Upload agent diagnostics        | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}`                                                                           |
 
 <!-- END GENERATED: workflow-jobs -->
 
-The `claude` job handles ordinary Issue comments with `flow_id: comment` and has only `contents: read` plus `issues: write`. Checkout and the head-only read access use `contents: read`; the single validated Issue reply uses `issues: write`. The job has no repository or pull-request write permission and does not request Actions-data access. The pr-mention job keeps ordinary PR comments on `flow_id: comment`; explicit `@agent review-pr` commands are handled by the separate `pr-review-multi` workflow. The Action answers the original Issue or PR conversation after the result MCP validates one reply. PR tasks recheck freshness before publication. No branch is pushed.
+The `issue-comment` job handles ordinary Issue comments with `flow_id: comment` and has only `contents: read` plus `issues: write`. Checkout and the head-only read access use `contents: read`; the single validated Issue reply uses `issues: write`. The job has no repository or pull-request write permission and does not request Actions-data access. The pr-mention job keeps ordinary PR comments on `flow_id: comment`; explicit `@agent review-pr` commands are handled by the separate `pr-review-multi` workflow. The Action answers the original Issue or PR conversation after the result MCP validates one reply. PR tasks recheck freshness before publication. No branch is pushed.
 
 Ordinary PR `@agent` comments continue to use `comment`. Explicit `@agent review-pr` requests are skipped by this workflow and run through `pr-review-multi.yml`.
 
 ## Settings and Action calls
 
-For ordinary Issue comments, the selector accepts `claude`, `codex`, and `codebuddy`. An invalid value fails before a backend starts. Each managed backend is a separate literal Action step so workflow hardening can audit its inputs independently. There is no legacy direct-provider Issue path.
+For ordinary Issue comments, the selector accepts `codex`, and `codebuddy`. An invalid value fails before a backend starts. Each managed backend is a separate literal Action step so workflow hardening can audit its inputs independently. There is no legacy direct-provider Issue path.
 
-Codex and Claude accept provider/model role references. Both main and subagent roles are required. The host chooses direct or loopback gateway routing from the catalog provider and effective role keys. There is no gateway switch.
+Codex accepts provider/model role references. Both main and subagent roles are required. The host chooses direct or loopback gateway routing from the catalog provider and effective role keys. There is no gateway switch.
 
 Ordinary comment steps pass `flow_id: comment`; explicit review-pr commands and automatic review run through `pr-review-multi.yml` with `flow_id: pr-review`. Repository variables select only backend, model roles, deadline, and diagnostics.
 
@@ -69,4 +67,4 @@ The Issue job loads the local Action from the checked-out workflow commit so its
 
 For a PR conversation mention, the host publishes one validated reply to the original PR conversation. The comment flow reads a read-only head snapshot and cannot write files. Failed, cancelled, invalid, or stale results are not published. The host rechecks PR freshness immediately before its single write; GitHub lacks an atomic compare-and-write operation, so a narrow check-to-write race remains.
 
-Deterministic local and Linux checks cover the v2 declarative comment and review paths. Final Issue #101 hosted and WSL evidence for the review path is recorded in [Hosted acceptance: Issue #101 declarative workflows](../guides/hosted-acceptance-issue-101.md); Claude remains unit/integration-only and no hosted Claude acceptance claim is made there.
+Deterministic local and Linux checks cover the v2 declarative comment and review paths. Final Issue #101 hosted and WSL evidence for the review path is recorded in [Hosted acceptance: Issue #101 declarative workflows](../guides/hosted-acceptance-issue-101.md).

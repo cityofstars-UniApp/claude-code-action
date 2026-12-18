@@ -1,5 +1,5 @@
 /**
- * Fixed candidate registry for the Claude, Codex, CodeBuddy and local Fake backends.
+ * Fixed candidate registry for the Codex, CodeBuddy and test-only Fake backends.
  *
  * Every version entry is a candidate pin. It records the SDK/CLI pair this
  * checkout is pointed at, not a verified support claim. Every
@@ -15,7 +15,7 @@ import { existsSync, readFileSync, realpathSync } from "fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import { fileURLToPath } from "url";
 
-export type BackendId = "claude" | "codex" | "codebuddy" | "fake";
+export type BackendId = "codex" | "codebuddy" | "fake";
 
 export type AgentPlatform = "linux" | "win32";
 
@@ -94,12 +94,7 @@ export class SdkResolutionError extends Error {
   }
 }
 
-const BACKEND_IDS: readonly BackendId[] = [
-  "claude",
-  "codex",
-  "codebuddy",
-  "fake",
-];
+const BACKEND_IDS: readonly BackendId[] = ["codex", "codebuddy", "fake"];
 
 const PLATFORMS: readonly AgentPlatform[] = ["linux", "win32"];
 
@@ -113,22 +108,11 @@ const PROFILES: readonly PolicyProfile[] = [
  * Candidate pins only. The CodeBuddy SDK's bundled `cli/package.json` was
  * audited and matches the observed global CLI version, but none of these
  * pairs has been run against a model or a real runner yet. Each pin lives in
- * the owning distribution package's `dependencies`, exactly like Claude's.
+ * the owning distribution package's `dependencies`.
  */
 export const BACKEND_CANDIDATES: Readonly<
   Record<BackendId, BackendVersionCandidate>
 > = Object.freeze({
-  claude: Object.freeze({
-    backend: "claude",
-    sdkPackage: "@anthropic-ai/claude-agent-sdk",
-    sdkVersion: "0.3.333",
-    cliVersion: "2.1.333",
-    sdkLocation: "dependency",
-    evidence: Object.freeze([
-      "local-cli-version-observed",
-      "sdk-cli-compatibility-unverified",
-    ]),
-  }),
   codex: Object.freeze({
     backend: "codex",
     sdkPackage: "@openai/codex-sdk",
@@ -248,7 +232,7 @@ export function getBackendSupport(
 /**
  * Resolves an already-installed SDK package for `backend`.
  *
- * All three backends are looked up as a normal dependency of the distribution
+ * Codex and CodeBuddy are looked up as a normal dependency of the distribution
  * package that owns them, that is
  * `<packageRoot>/node_modules/<sdkPackage>`. Upward module resolution is
  * deliberately rejected so a missing dependency cannot silently use a copy from

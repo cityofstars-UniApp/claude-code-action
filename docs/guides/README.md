@@ -12,4 +12,4 @@
 
 ## Managed backend model
 
-All repository Agent entry points use managed Claude, Codex, or CodeBuddy. There is no direct provider Action path. Codex and Claude use role model pairs and loopback gateways when routing requires one; CodeBuddy remains native and single-model. See the [backend index](../base-action/backend/README.md).
+All repository Agent entry points use managed Codex or CodeBuddy. There is no direct provider Action path. Codex uses role model pairs and loopback gateways when routing requires one; CodeBuddy remains native and single-model. See the [backend index](../base-action/backend/README.md).

@@ -1,7 +1,7 @@
 import catalogJson from "./model-catalog.json";
 
-export type ModelBackend = "codex" | "claude";
-export type ModelProtocol = "responses" | "messages";
+export type ModelBackend = "codex";
+export type ModelProtocol = "responses";
 
 export interface CodexModelMetadata {
   readonly slug: string;
@@ -37,12 +37,6 @@ export interface ModelRoutingDecision {
   readonly subKey: string;
 }
 
-export interface MessagesModelRoute {
-  readonly model: string;
-  readonly baseUrl: string;
-  readonly sessionHeader?: "opencode";
-}
-
 interface ProviderProtocolConfig {
   readonly baseUrl: string;
 }
@@ -64,7 +58,7 @@ interface ModelCatalog {
   readonly models: Readonly<Record<string, ModelConfig>>;
 }
 
-const supportedProtocols = new Set<ModelProtocol>(["responses", "messages"]);
+const supportedProtocols = new Set<ModelProtocol>(["responses"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -115,10 +109,6 @@ function validateProvider(providerId: string, value: unknown): ProviderConfig {
     protocols.responses,
     `Provider ${providerId}.protocols.responses`,
   );
-  const messages = requireRecord(
-    protocols.messages,
-    `Provider ${providerId}.protocols.messages`,
-  );
   const sessionHeader = provider.sessionHeader;
   if (sessionHeader !== undefined && sessionHeader !== "opencode") {
     throw new Error(`Provider ${providerId} has an unsupported session header`);
@@ -129,12 +119,6 @@ function validateProvider(providerId: string, value: unknown): ProviderConfig {
         baseUrl: requireHttpsBaseUrl(
           responses.baseUrl,
           `Provider ${providerId} Responses base URL`,
-        ),
-      },
-      messages: {
-        baseUrl: requireHttpsBaseUrl(
-          messages.baseUrl,
-          `Provider ${providerId} Messages base URL`,
         ),
       },
     },
@@ -251,7 +235,6 @@ const modelCatalog = validateCatalog(catalogJson);
 
 export function protocolForBackend(backend: ModelBackend): ModelProtocol {
   if (backend === "codex") return "responses";
-  if (backend === "claude") return "messages";
   throw new Error(`Unsupported agent backend: ${String(backend)}`);
 }
 
@@ -259,7 +242,7 @@ export function parseModelReference(
   selection: string,
   protocol: ModelProtocol,
 ): ResolvedModel {
-  if (protocol !== "responses" && protocol !== "messages") {
+  if (protocol !== "responses") {
     throw new Error(`Unsupported model protocol: ${String(protocol)}`);
   }
   const reference = selection.trim();
@@ -413,24 +396,4 @@ export function buildCodexModelCatalog(
     }
   }
   return models;
-}
-
-export function buildMessagesRoutes(
-  pair: ResolvedModelPair,
-): readonly MessagesModelRoute[] {
-  if (pair.protocol !== "messages") {
-    throw new Error("Messages routes require the messages protocol");
-  }
-  const routes: MessagesModelRoute[] = [];
-  const seen = new Set<string>();
-  for (const route of [pair.main, pair.sub]) {
-    if (seen.has(route.model)) continue;
-    seen.add(route.model);
-    routes.push({
-      model: route.model,
-      baseUrl: route.endpoint,
-      ...(route.sessionHeader ? { sessionHeader: route.sessionHeader } : {}),
-    });
-  }
-  return routes;
 }

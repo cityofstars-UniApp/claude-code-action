@@ -1,6 +1,5 @@
 import { mkdir, realpath, stat } from "fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "path";
-import { createClaudeBackend } from "./backends/claude/adapter";
 import { createCodexBackend } from "./backends/codex/adapter";
 import { createCodeBuddyBackend } from "./backends/codebuddy/adapter";
 import {
@@ -643,17 +642,15 @@ export function createAgentRunner(
 
 /** Each selected adapter keeps its own fail-closed production qualification. */
 const productionRunners = {
-  claude: createAgentRunner({ backend: createClaudeBackend() }),
   codex: createAgentRunner({ backend: createCodexBackend() }),
   codebuddy: createAgentRunner({ backend: createCodeBuddyBackend() }),
 };
 
 export const runAgent: RunAgent = (request, options) => {
+  // The runner validates unknown backends before it prepares an adapter.
   const selected =
-    request?.backend === "codex"
-      ? productionRunners.codex
-      : request?.backend === "codebuddy"
-        ? productionRunners.codebuddy
-        : productionRunners.claude;
+    request?.backend === "codebuddy"
+      ? productionRunners.codebuddy
+      : productionRunners.codex;
   return selected(request, options);
 };

@@ -210,7 +210,7 @@ test("workflow_run CI success gates automatic review while review commands stay 
     ["review-ci-success", "${{ needs.resolve-ci.outputs.concurrency_key }}"],
     ["review-command", commandKey],
   ] as const) {
-    for (const backend of ["claude", "codex", "codebuddy"]) {
+    for (const backend of ["codex", "codebuddy"]) {
       const action = workflow.jobs?.[job]?.steps?.find(
         (step) => step.id === backend,
       );
@@ -299,11 +299,7 @@ test("enabled reusable callers produce valid runtime keys and reuse them as Acti
   }
 });
 
-test("legacy single-stage review is disabled and ordinary PR comments skip review-pr", () => {
-  const legacy = read("claude-review.yml");
-  expect(legacy.on).toEqual({ workflow_dispatch: null });
-  expect(legacy.jobs?.review?.if).toBe(false);
-
+test("ordinary PR comments skip review-pr", () => {
   const workflow = read("claude.yml");
   const select = workflow.jobs?.["pr-mention"]?.steps?.find(
     (step) => step.id === "select",
@@ -312,7 +308,7 @@ test("legacy single-stage review is disabled and ordinary PR comments skip revie
     "${{ github.event.comment.body || '' }}",
   );
   expect(select?.run).toContain("is_review_command=true");
-  for (const backend of ["claude", "codex", "codebuddy"]) {
+  for (const backend of ["codex", "codebuddy"]) {
     const action = workflow.jobs?.["pr-mention"]?.steps?.find(
       (step) => step.id === backend,
     );
@@ -322,29 +318,12 @@ test("legacy single-stage review is disabled and ordinary PR comments skip revie
   }
 });
 
-test("direct comment example has publish permissions, routing, and pinned setup", () => {
-  const example = readExample("claude.yml");
-  expect(example.on).toMatchObject({ issue_comment: { types: ["created"] } });
-  expect(example.permissions).toMatchObject({
-    contents: "read",
-    issues: "write",
-    "pull-requests": "write",
-  });
-  const steps = example.jobs?.agent?.steps ?? [];
-  const checkout = steps.find((step) => step.name === undefined && step.uses);
-  expect(checkout?.uses).toBe(
-    "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd",
-  );
-  const action = steps.find((step) => step.with?.flow_id === "comment");
-  expect(action?.uses).toMatch(
-    /^cityofstars-UniApp\/claude-code-action@[0-9a-f]{40}$/,
-  );
-  expect(action?.with?.prompt).toBeUndefined();
-  expect(action?.with?.publication_concurrency_key).toBeUndefined();
-});
-
 test("pins every repository Action call to one full commit", () => {
-  for (const filename of ["claude.yml", "claude-review.yml"]) {
+  for (const filename of [
+    "claude.yml",
+    "agent-run.yml",
+    "pr-review-multi.yml",
+  ]) {
     const workflow = read(filename);
     const refs = Object.values(workflow.jobs ?? {})
       .flatMap((job) => job.steps ?? [])

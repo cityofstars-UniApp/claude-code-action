@@ -301,24 +301,19 @@ test("copies only declared agent skills into the isolated .agents view", async (
 });
 
 test("environment allowlist keeps only current-backend runtime values and credentials", async () => {
-  for (const backend of ["codex", "claude", "codebuddy", "fake"] as const) {
+  for (const backend of ["codex", "codebuddy", "fake"] as const) {
     const f = fixture();
     const plan = planFixture();
     const options = environmentOptions(f, plan);
     const required =
       backend === "codex"
         ? { CODEX_GATEWAY_TOKEN: "codex-gateway-secret" }
-        : backend === "claude"
+        : backend === "codebuddy"
           ? {
-              ANTHROPIC_AUTH_TOKEN: "anthropic-secret",
-              ANTHROPIC_BASE_URL: "http://127.0.0.1:4100",
+              CODEBUDDY_API_KEY: "codebuddy-secret",
+              CODEBUDDY_INTERNET_ENVIRONMENT: "internal",
             }
-          : backend === "codebuddy"
-            ? {
-                CODEBUDDY_API_KEY: "codebuddy-secret",
-                CODEBUDDY_INTERNET_ENVIRONMENT: "internal",
-              }
-            : {};
+          : {};
     const prepared = await prepareNodeEnvironment({
       ...options,
       backend,
@@ -354,11 +349,9 @@ test("environment allowlist keeps only current-backend runtime values and creden
       prepared.envAllowlist[
         backend === "codex"
           ? "CODEX_HOME"
-          : backend === "claude"
-            ? "CLAUDE_CONFIG_DIR"
-            : backend === "codebuddy"
-              ? "CODEBUDDY_CONFIG_DIR"
-              : "FAKE_HOME"
+          : backend === "codebuddy"
+            ? "CODEBUDDY_CONFIG_DIR"
+            : "FAKE_HOME"
       ],
     ).toBe(prepared.homeRoot);
     expect(JSON.stringify(prepared.envAllowlist)).not.toContain(
@@ -367,8 +360,7 @@ test("environment allowlist keeps only current-backend runtime values and creden
     expect(prepared.envAllowlist).not.toHaveProperty("GITHUB_TOKEN");
     expect(prepared.envAllowlist).not.toHaveProperty("CLAUDE_MAIN_API_KEY");
     expect(prepared.envAllowlist).not.toHaveProperty("CODEX_MAIN_API_KEY");
-    if (backend !== "claude")
-      expect(prepared.envAllowlist).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
+    expect(prepared.envAllowlist).not.toHaveProperty("ANTHROPIC_AUTH_TOKEN");
     if (backend !== "codebuddy")
       expect(prepared.envAllowlist).not.toHaveProperty("CODEBUDDY_API_KEY");
   }

@@ -443,11 +443,6 @@ export const WORKFLOW_REGISTRY: WorkflowRegistry = Object.freeze({
       tools: ["read", "glob", "grep", "write", "shell"],
     },
     {
-      id: "claude",
-      modelRoles: ["main", "subagent"],
-      tools: ["read", "glob", "grep", "write", "shell"],
-    },
-    {
       id: "codebuddy",
       modelRoles: ["main"],
       tools: ["read", "glob", "grep", "write", "shell"],

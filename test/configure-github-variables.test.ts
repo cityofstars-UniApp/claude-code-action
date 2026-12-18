@@ -30,8 +30,8 @@ test("discovers repository workflow variables with operator descriptions", async
   expect(names).toContain("AGENT_BACKEND");
   expect(names).toContain("CODEX_MAIN_MODEL");
   expect(names).toContain("CODEX_SUBAGENT_MODEL");
-  expect(names).toContain("CLAUDE_MAIN_MODEL");
-  expect(names).toContain("CLAUDE_SUBAGENT_MODEL");
+  expect(names).not.toContain("CLAUDE_MAIN_MODEL");
+  expect(names).not.toContain("CLAUDE_SUBAGENT_MODEL");
   expect(names).not.toContain("AGENT_PR_REVIEW_CONTEXT");
 
   expect(names).toEqual([...names].sort());
@@ -40,7 +40,7 @@ test("discovers repository workflow variables with operator descriptions", async
   expect(definitions.find(({ name }) => name === "AGENT_BACKEND")).toEqual({
     name: "AGENT_BACKEND",
     description:
-      "Backend selector: Default (empty, currently Codex), claude, codex, or codebuddy.",
+      "Backend selector: Default (empty, currently Codex), codex or codebuddy.",
   });
   expect(
     definitions.find(({ name }) => name === "CODEX_MAIN_MODEL")?.suggestedValue,
@@ -179,7 +179,7 @@ test("interactive choices separate Action catalog models by backend protocol", (
   expect(choices).toContainEqual({
     value: "opencode/deepseek-v4.1-flash",
     label: "DeepSeek V4.1 Flash (OpenCode Go) [opencode/deepseek-v4.1-flash]",
-    protocols: ["responses", "messages"],
+    protocols: ["responses"],
     source: "action",
   });
 
@@ -187,7 +187,6 @@ test("interactive choices separate Action catalog models by backend protocol", (
     [
       { name: "AGENT_BACKEND", description: "backend" },
       { name: "CODEX_MAIN_MODEL", description: "codex" },
-      { name: "CLAUDE_MAIN_MODEL", description: "claude" },
     ],
     new Map(),
     choices,
@@ -209,10 +208,6 @@ test("interactive choices separate Action catalog models by backend protocol", (
   expect(definitions[1]?.secretName).toBe("CODEX_MAIN_API_KEY");
   expect(definitions[1]?.options.map(({ value }) => value)).toEqual([
     "allin-ai/gpt-6.2-sol",
-    "ccs-opencode/deepseek-v4.1-flash",
-    "opencode/deepseek-v4.1-flash",
-  ]);
-  expect(definitions[2]?.options.map(({ value }) => value)).toEqual([
     "ccs-opencode/deepseek-v4.1-flash",
     "opencode/deepseek-v4.1-flash",
   ]);
@@ -399,7 +394,6 @@ test("backend-specific interactive variables carry backend ownership", () => {
     [
       { name: "AGENT_BACKEND", description: "backend" },
       { name: "CODEX_MAIN_MODEL", description: "codex model" },
-      { name: "CLAUDE_MAIN_MODEL", description: "claude model" },
       { name: "CODEBUDDY_MODEL", description: "codebuddy model" },
       {
         name: "CODEBUDDY_INTERNET_ENVIRONMENT",
@@ -411,7 +405,6 @@ test("backend-specific interactive variables carry backend ownership", () => {
   expect(definitions.map(({ name, backend }) => ({ name, backend }))).toEqual([
     { name: "AGENT_BACKEND", backend: undefined },
     { name: "CODEX_MAIN_MODEL", backend: "codex" },
-    { name: "CLAUDE_MAIN_MODEL", backend: "claude" },
     { name: "CODEBUDDY_MODEL", backend: "codebuddy" },
     { name: "CODEBUDDY_INTERNET_ENVIRONMENT", backend: "codebuddy" },
   ]);
@@ -449,7 +442,7 @@ test("interactive values ignore variables owned by inactive backends", () => {
     ]),
   ).toEqual([]);
 
-  for (const backend of ["codex", "claude"] as const) {
+  for (const backend of ["codex"] as const) {
     const definitions = buildInteractiveDefinitions(
       variableDefinitions,
       new Map([["AGENT_BACKEND", backend]]),
@@ -464,19 +457,6 @@ test("interactive values ignore variables owned by inactive backends", () => {
       ]),
     ).toEqual([{ name: "AGENT_BACKEND", value: backend }]);
   }
-
-  const currentClaude = buildInteractiveDefinitions(
-    variableDefinitions,
-    new Map([["AGENT_BACKEND", "claude"]]),
-  );
-  expect(
-    resolveInteractiveValues(currentClaude, [
-      {
-        name: "CODEBUDDY_INTERNET_ENVIRONMENT",
-        value: "internal",
-      },
-    ]),
-  ).toEqual([]);
 
   const codebuddyBackend = buildInteractiveDefinitions(
     variableDefinitions,

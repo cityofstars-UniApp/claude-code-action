@@ -41,17 +41,7 @@ export interface VariableTargetOptions {
 const variableHelp: Record<string, Omit<VariableDefinition, "name">> = {
   AGENT_BACKEND: {
     description:
-      "Backend selector: Default (empty, currently Codex), claude, codex, or codebuddy.",
-  },
-  CLAUDE_MAIN_MODEL: {
-    description:
-      "Claude main model as provider/model. It must declare the Messages protocol in the versioned model catalog.",
-    suggestedValue: "opencode/deepseek-v4.1-flash",
-  },
-  CLAUDE_SUBAGENT_MODEL: {
-    description:
-      "Claude subagent model as provider/model. Required; defaults to the OpenCode DeepSeek model.",
-    suggestedValue: "opencode/deepseek-v4.1-flash",
+      "Backend selector: Default (empty, currently Codex), codex or codebuddy.",
   },
   CODEBUDDY_MODEL: {
     description:

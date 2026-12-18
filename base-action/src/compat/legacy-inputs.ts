@@ -1,18 +1,6 @@
-/**
- * Backward-compatible input normalization for the standalone base action.
- *
- * This is a mapping layer: it decides whether inputs keep the legacy Claude
- * contract or select the backend-neutral one, and describes the request. It
- * never reads `process.env`; legacy environment values (`CLAUDE_WORKING_DIR`,
- * `GITHUB_WORKSPACE`, `ANTHROPIC_MODEL`) must be passed in `raw` explicitly.
- *
- * MCP definitions in `agent_config` are user definitions only. Trusted host
- * servers, credential grants and protected IDs are merged in a host layer.
- */
 import { readFile, stat } from "fs/promises";
 import { isAbsolute, resolve } from "path";
 import { z } from "zod";
-import { legacyInlinePromptPath } from "../temp-paths";
 
 import {
   ContractValidationError,
@@ -32,7 +20,6 @@ import type {
   PolicyProfile,
   ResumeHandle,
 } from "../contracts";
-import type { ClaudeOptions } from "../run-claude";
 
 /** Where a normalized field came from. */
 export type InputSource = "default" | "env" | "config" | "explicit";
@@ -92,22 +79,6 @@ export type PromptIntent =
       readonly requestFile: string;
     };
 
-export interface LegacyClaudeOptions extends ClaudeOptions {
-  readonly settings?: string;
-  readonly plugins?: string;
-  readonly pluginMarketplaces?: string;
-}
-
-export interface NormalizedLegacyInputs {
-  readonly mode: "legacy-claude";
-  readonly backend: "claude";
-  readonly sources: NormalizedSources;
-  readonly legacyOptions: LegacyClaudeOptions;
-  /** Absent when neither `prompt` nor `prompt_file` was supplied. */
-  readonly promptIntent?: PromptIntent;
-  readonly timeoutSeconds?: number;
-}
-
 export interface NormalizedNewInputs {
   readonly mode: "agent";
   readonly backend: BackendId;
@@ -115,10 +86,6 @@ export interface NormalizedNewInputs {
   readonly request: AgentRunRequest;
   readonly promptIntent: PromptIntent;
 }
-
-export type NormalizedAgentInputs =
-  | NormalizedLegacyInputs
-  | NormalizedNewInputs;
 
 const F = {
   backend: "agent_backend",
@@ -135,7 +102,6 @@ const F = {
   prompt: "prompt",
   promptFile: "prompt_file",
   showFullOutput: "show_full_output",
-  claudeArgs: "claude_args",
   settings: "settings",
   plugins: "plugins",
   pluginMarketplaces: "plugin_marketplaces",
@@ -149,12 +115,10 @@ const F = {
 } as const;
 
 const CLAUDE_ONLY_INPUTS = (
-  "claude_args settings plugins plugin_marketplaces " +
+  "claude_main_model claude_subagent_model claude_main_api_key claude_subagent_api_key claude_args settings plugins plugin_marketplaces " +
   "allowed_tools disallowed_tools max_turns mcp_config system_prompt " +
   "append_system_prompt fallback_model"
 ).split(" ");
-
-const CLAUDE_CREDENTIAL_INPUTS: readonly string[] = [];
 
 const CLOUD_ROUTING_INPUTS = ["use_bedrock", "use_vertex", "use_foundry"];
 
@@ -166,7 +130,7 @@ const DEFAULTABLE_FIELDS: ReadonlySet<string> = new Set(
 
 const INSTALL_POLICIES: readonly InstallPolicy[] = ["auto", "managed"];
 
-const EXECUTION_FORMATS = ["auto", "legacy-claude", "normalized-v1"] as const;
+const EXECUTION_FORMATS = ["auto", "normalized-v1"] as const;
 type ExecutionFormat = (typeof EXECUTION_FORMATS)[number];
 
 const NEW_CONTRACT_DEFAULT_TIMEOUT_SECONDS = 1800;
@@ -193,7 +157,6 @@ const RESERVED_ARG_FLAGS: ReadonlySet<string> = new Set(
  * accepting a new flag so the normalizer and adapter cannot disagree.
  */
 const BACKEND_ARG_FLAGS: Readonly<Record<BackendId, ReadonlySet<string>>> = {
-  claude: new Set(),
   codex: new Set(["sandbox", "approval"]),
   codebuddy: new Set(),
   fake: new Set(),
@@ -211,7 +174,7 @@ const TRUSTED_HOST_KEYS: ReadonlySet<string> = new Set(
 export async function normalizeAgentInputs(
   raw: Readonly<Record<string, string | undefined>>,
   options: NormalizeAgentInputsOptions,
-): Promise<NormalizedAgentInputs> {
+): Promise<NormalizedNewInputs> {
   const cwd = requireAbsoluteCwd(options.cwd);
   validateDefaultKeys(options.defaults);
 
@@ -221,46 +184,15 @@ export async function normalizeAgentInputs(
   const installPolicy = resolveInstallPolicy(reader, options);
   const captureNativeOutput = resolveCaptureNativeOutput(reader, options);
   const timeoutSeconds = resolveTimeoutSeconds(reader, options);
-  const workingDirectory = resolveWorkingDirectory(reader, backend, cwd);
+  const workingDirectory = resolveWorkingDirectory(reader, cwd);
   const agentArgs = parseAgentArgs(reader.get(F.agentArgs).value, backend);
-
-  assertCompatConflicts(reader);
-  if (executionFormat === "legacy-claude" && backend !== "claude") {
-    fail(
-      "UNSUPPORTED_CAPABILITY",
-      `${backend} rejects execution_format "legacy-claude"`,
-    );
-  }
-
-  const newContract =
-    backend !== "claude" ||
-    hasEffectiveGenericInput(reader, {
-      executionFormat,
-      installPolicy,
-      captureNativeOutput,
-      agentArgs,
-    });
 
   const sources = buildSources(reader, options, timeoutSeconds);
   const promptIntent = buildPromptIntent(
     reader,
     cwd,
-    newContract,
     options.generatedPromptPath,
-    raw,
   );
-
-  if (!newContract) {
-    return {
-      mode: "legacy-claude",
-      backend: "claude",
-      sources,
-      legacyOptions: buildLegacyOptions(reader),
-      ...(promptIntent !== undefined && { promptIntent }),
-      ...(timeoutSeconds !== undefined && { timeoutSeconds }),
-    };
-  }
-
   return normalizeNewContract({
     reader,
     options,
@@ -361,12 +293,9 @@ function resolveBackend(
   options: NormalizeAgentInputsOptions,
 ): BackendId {
   const raw = reader.get(F.backend).value ?? options.defaults?.backend;
-  if (!hasText(raw)) return "claude";
+  if (!hasText(raw)) return "codex";
 
   switch (raw.trim().toLowerCase()) {
-    case "claude":
-    case "cc":
-      return "claude";
     case "codex":
       return "codex";
     case "codebuddy":
@@ -376,7 +305,7 @@ function resolveBackend(
     default:
       fail(
         "INVALID_INPUT",
-        "agent_backend must be one of claude, cc, codex, codebuddy or fake",
+        "agent_backend must be one of codex, codebuddy or test-only fake",
       );
   }
 }
@@ -393,10 +322,7 @@ function resolveExecutionFormat(
   if ((EXECUTION_FORMATS as readonly string[]).includes(value)) {
     return value as ExecutionFormat;
   }
-  fail(
-    "INVALID_INPUT",
-    "execution_format must be auto, legacy-claude or normalized-v1",
-  );
+  fail("INVALID_INPUT", "execution_format must be auto or normalized-v1");
 }
 
 function resolveInstallPolicy(
@@ -443,66 +369,25 @@ function resolveTimeoutSeconds(
   return Number(value);
 }
 
-function resolveWorkingDirectory(
-  reader: InputReader,
-  backend: BackendId,
-  cwd: string,
-): string {
+function resolveWorkingDirectory(reader: InputReader, cwd: string): string {
   const explicit = reader.get(F.workingDirectory).value;
   if (explicit !== undefined) return absoluteFrom(cwd, explicit.trim());
 
-  const legacyDir = reader.named("CLAUDE_WORKING_DIR").value;
-  if (legacyDir !== undefined) {
-    if (backend !== "claude") {
-      fail(
-        "UNSUPPORTED_CAPABILITY",
-        `CLAUDE_WORKING_DIR cannot select a working directory for ${backend}`,
-      );
-    }
-    return absoluteFrom(cwd, legacyDir.trim());
-  }
-
-  const workspace = reader.named("GITHUB_WORKSPACE").value;
-  if (backend === "claude" && workspace !== undefined) {
-    return absoluteFrom(cwd, workspace.trim());
-  }
   return resolve(cwd);
 }
 
-/**
- * On the agent path, `prompt_file` wins over inline text; the legacy path
- * keeps preparePrompt's mutual exclusion. An inline agent prompt needs the
- * entry-owned unique `generatedPromptPath`; the historical fixed file is kept
- * only in the legacy branch.
- */
 function buildPromptIntent(
   reader: InputReader,
   cwd: string,
-  newContract: boolean,
   generatedPromptPath: string | undefined,
-  env: Readonly<Record<string, string | undefined>>,
 ): PromptIntent | undefined {
   const promptFile = reader.get(F.promptFile).value;
   const prompt = reader.get(F.prompt).value;
-  if (!newContract && promptFile !== undefined && prompt !== undefined) {
-    fail(
-      "INVALID_INPUT",
-      "Both 'prompt' and 'prompt_file' were provided. Please specify only one.",
-    );
-  }
   if (promptFile !== undefined) {
     return { kind: "file", path: absoluteFrom(cwd, promptFile.trim()) };
   }
 
   if (prompt === undefined) return undefined;
-
-  if (!newContract) {
-    return {
-      kind: "inline",
-      text: prompt,
-      requestFile: legacyInlinePromptPath(env),
-    };
-  }
 
   if (generatedPromptPath === undefined || !isAbsolute(generatedPromptPath)) {
     fail(
@@ -515,49 +400,6 @@ function buildPromptIntent(
 
 function absoluteFrom(base: string, value: string): string {
   return isAbsolute(value) ? value : resolve(base, value);
-}
-
-function assertCompatConflicts(reader: InputReader): void {
-  const agentArgs = reader.get(F.agentArgs).value;
-  if (
-    agentArgs !== undefined &&
-    parsedArgsAreNonEmpty(agentArgs) &&
-    reader.get(F.claudeArgs).value !== undefined
-  ) {
-    fail(
-      "INVALID_INPUT",
-      "agent_args and claude_args cannot both be used; [] counts as empty",
-    );
-  }
-}
-
-function parsedArgsAreNonEmpty(raw: string): boolean {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return !Array.isArray(parsed) || parsed.length > 0;
-  } catch {
-    return true;
-  }
-}
-
-function hasEffectiveGenericInput(
-  reader: InputReader,
-  scaled: {
-    readonly executionFormat: ExecutionFormat;
-    readonly installPolicy: InstallPolicy;
-    readonly captureNativeOutput: boolean;
-    readonly agentArgs: { readonly argv: readonly string[] };
-  },
-): boolean {
-  return (
-    scaled.executionFormat === "normalized-v1" ||
-    scaled.installPolicy !== "auto" ||
-    scaled.captureNativeOutput ||
-    scaled.agentArgs.argv.length > 0 ||
-    [F.agentConfig, F.workingDirectory, F.model, F.schema, F.resume].some(
-      (field) => reader.get(field).value !== undefined,
-    )
-  );
 }
 
 interface ParsedAgentArgs {
@@ -670,25 +512,6 @@ function assertNativeOptionValue(
   }
 }
 
-function buildLegacyOptions(reader: InputReader): LegacyClaudeOptions {
-  const value = (field: string) => reader.get(field).value;
-  return {
-    claudeArgs: value(F.claudeArgs),
-    allowedTools: value(F.allowedTools),
-    disallowedTools: value(F.disallowedTools),
-    maxTurns: value(F.maxTurns),
-    mcpConfig: value(F.mcpConfig),
-    systemPrompt: value(F.systemPrompt),
-    appendSystemPrompt: value(F.appendSystemPrompt),
-    fallbackModel: value(F.fallbackModel),
-    model: reader.named("ANTHROPIC_MODEL").value,
-    showFullOutput: value(F.showFullOutput),
-    settings: value(F.settings),
-    plugins: value(F.plugins),
-    pluginMarketplaces: value(F.pluginMarketplaces),
-  };
-}
-
 interface NewContractContext {
   readonly reader: InputReader;
   readonly options: NormalizeAgentInputsOptions;
@@ -765,15 +588,13 @@ async function normalizeNewContract(
 }
 
 /**
- * The new contract has no legacy option converter yet. Every Claude-only input
- * is rejected on the agent path instead of being silently ignored; the legacy
- * branch still consumes them.
+ * Reject removed inputs explicitly.
  */
 function assertNoClaudeOnlyInputs(
   reader: InputReader,
   backend: BackendId,
 ): void {
-  for (const field of [...CLAUDE_ONLY_INPUTS, ...CLAUDE_CREDENTIAL_INPUTS]) {
+  for (const field of CLAUDE_ONLY_INPUTS) {
     if (reader.get(field).value !== undefined) {
       fail(
         "UNSUPPORTED_CAPABILITY",
@@ -1082,10 +903,10 @@ function buildAgentRequest({
       context.timeoutSeconds ?? NEW_CONTRACT_DEFAULT_TIMEOUT_SECONDS,
     ...(resume !== undefined && { resume }),
     ...(outputSchemaFile !== undefined && { outputSchemaFile }),
-    executionFormat: resolveRequestExecutionFormat(
-      context.executionFormat,
-      backend,
-    ),
+    executionFormat:
+      context.executionFormat === "auto"
+        ? "normalized-v1"
+        : context.executionFormat,
     captureNativeOutput: context.captureNativeOutput,
     policy: { profile: config.profile, requiredControls: [] },
     ...(config.mcpServers !== undefined && { mcpServers: config.mcpServers }),
@@ -1093,14 +914,6 @@ function buildAgentRequest({
   };
 
   return parseAgentRunRequest(request);
-}
-
-function resolveRequestExecutionFormat(
-  format: ExecutionFormat,
-  backend: BackendId,
-): ExecutionFormat {
-  if (format !== "auto") return format;
-  return backend === "claude" ? "legacy-claude" : "normalized-v1";
 }
 
 /** Records only source labels, never prompt text or other input values. */

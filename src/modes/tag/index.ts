@@ -1,6 +1,5 @@
 import { checkHumanActor } from "../../github/validation/actor";
 import { defaultsToAutoMode } from "../permission-mode";
-import { pinPushBranch } from "../../github/operations/session-guard";
 import { createInitialComment } from "../../github/operations/comments/create-initial";
 import { setupBranch } from "../../github/operations/branch";
 import {
@@ -30,11 +29,7 @@ import { updateClaudeComment } from "../../github/operations/comments/update-cla
 import { stickyCommentMarker } from "../../github/operations/comments/sticky-comment";
 import type { GitHubContext } from "../../github/context";
 import type { Octokits } from "../../github/api/client";
-import {
-  parseAllowedTools,
-  parseDeniedBashPatterns,
-  wrapperDenyRules,
-} from "../agent/parse-tools";
+import { parseAllowedTools } from "../agent/parse-tools";
 import type {
   BackendId,
   PolicyProfile,
@@ -172,7 +167,7 @@ export function createTagPolicyIntent(options: {
 }
 
 /**
- * Claude keeps its existing, already-implemented controls. A candidate
+ * A candidate
  * backend must be explicitly enabled *and* have every requested capability
  * verified; otherwise preparation fails before the model starts. Today no
  * candidate has verified capabilities, so the second check always rejects.
@@ -182,15 +177,13 @@ export function assertTagPolicySupportedForBackend(
   intent: TagToolPolicyIntent,
   options: { candidateBackendsEnabled?: boolean } = {},
 ): void {
-  if (backend === "claude") return;
-
   const candidatesEnabled =
     options.candidateBackendsEnabled ?? TAG_CANDIDATE_BACKENDS_ENABLED;
   if (!candidatesEnabled) {
     throw new TagPolicyRejectionError("CANDIDATE_BACKEND_DISABLED", backend);
   }
 
-  // No tag control has been verified for a non-Claude backend. Listing every
+  // No tag control has been verified for these backends. Listing every
   // requirement is deliberate: a weaker sandbox is never a fallback.
   throw new TagPolicyRejectionError(
     "UNVERIFIED_CAPABILITY",
@@ -315,14 +308,6 @@ export async function prepareTagMode({
   );
 
   const sessionBranch = branchInfo.claudeBranch || branchInfo.currentBranch;
-  // scripts/git-push.sh refuses to update any other branch.
-  pinPushBranch(sessionBranch);
-
-  const gitAddWrapper = `${process.env.GITHUB_ACTION_PATH}/scripts/git-add.sh`;
-  const gitRmWrapper = `${process.env.GITHUB_ACTION_PATH}/scripts/git-rm.sh`;
-  const gitPushWrapper = `${process.env.GITHUB_ACTION_PATH}/scripts/git-push.sh`;
-  const gitCommitWrapper = `${process.env.GITHUB_ACTION_PATH}/scripts/git-commit.sh`;
-
   // Build claude_args for tag mode with required tools.
   // Edit/MultiEdit/Write are intentionally omitted: the permission mode (set below) allows
   // file edits inside $GITHUB_WORKSPACE and doesn't allow every write outside (e.g. ~/.bashrc).
@@ -339,17 +324,7 @@ export async function prepareTagMode({
     ...userAllowedMCPTools,
   ];
 
-  // Add git commands when using git CLI (no API commit signing, or SSH signing)
-  // SSH signing still uses git CLI, just with signing enabled
-  if (!useApiCommitSigning) {
-    tagModeTools.push(
-      `Bash(${gitAddWrapper}:*)`,
-      `Bash(${gitCommitWrapper}:*)`,
-      `Bash(${gitPushWrapper}:*)`,
-      `Bash(${gitRmWrapper}:*)`,
-    );
-  } else {
-    // When using API commit signing, use MCP file ops tools
+  if (useApiCommitSigning) {
     tagModeTools.push(
       "mcp__github_file_ops__commit_files",
       "mcp__github_file_ops__delete_files",
@@ -384,24 +359,6 @@ export async function prepareTagMode({
   // prompt handler, so anything that falls through to "ask" is denied.
   const permissionMode = defaultsToAutoMode() ? "auto" : "acceptEdits";
   claudeArgs += ` --permission-mode ${permissionMode} --allowedTools "${tagModeTools.join(",")}"`;
-
-  // Deny rules match the command's text, so a workflow's deny of a git command
-  // wouldn't match the wrapper that runs it. Deny the wrappers too.
-  const userDeniedTools = parseDeniedBashPatterns(userClaudeArgs);
-  const wrappers: [string, string][] = [
-    ["git commit", gitCommitWrapper],
-    ["git push", gitPushWrapper],
-    ["git add", gitAddWrapper],
-    ["git rm", gitRmWrapper],
-  ];
-  const deniedWrappers = wrappers.flatMap(([command, wrapper]) =>
-    wrapperDenyRules(userDeniedTools, command, wrapper),
-  );
-  if (deniedWrappers.length > 0) {
-    // A narrower rule can hold quotes or a $, and this string gets parsed again.
-    const rules = deniedWrappers.join(",").replace(/'/g, "'\\''");
-    claudeArgs += ` --disallowedTools '${rules}'`;
-  }
 
   // Append user's claude_args (which may have more --mcp-config flags, or another
   // --permission-mode, where the last one wins)

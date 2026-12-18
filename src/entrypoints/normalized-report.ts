@@ -536,7 +536,6 @@ export function createNormalizedReport(
 }
 
 const BACKEND_LABELS: Record<BackendId, string> = {
-  claude: "Claude Code",
   codex: "Codex",
   codebuddy: "CodeBuddy",
   fake: "Fake Agent",

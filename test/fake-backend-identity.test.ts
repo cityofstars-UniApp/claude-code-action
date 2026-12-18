@@ -41,11 +41,6 @@ describe("fake backend identity", () => {
       "npm",
       "node",
     ]);
-    expect(requiredManagedHostRuntimes("claude")).toEqual([
-      "bun",
-      "npm",
-      "node",
-    ]);
     expect(requiredManagedHostRuntimes("codebuddy")).toEqual([
       "bun",
       "npm",

@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import {
   agentCliArguments,
-  claudeCliPermissionMode,
   codeBuddyControlResponse,
   executeAgentCli,
   type AgentFlowCliOptions,
@@ -229,19 +228,6 @@ test("workspace context restricts every backend to the fixed MCP tools", () => {
     .at(-1)?.value;
   expect(finalAgentsEnabled).toBe("agents.enabled=false");
 
-  const claude = agentCliArguments("claude", {
-    model: "claude-test",
-    readOnly: true,
-    workspaceTools: context,
-  });
-  expect(claude[claude.indexOf("--permission-mode") + 1]).toBe("dontAsk");
-  expect(claude[claude.indexOf("--tools") + 1]).toBe("");
-  expect(claude[claude.indexOf("--mcp-config") + 1]).toBe(context.mcpConfig);
-  expect(claude[claude.indexOf("--allowedTools") + 1]).toContain(
-    "mcp__workspace__Read",
-  );
-  expect(claude).toContain("Agent,Task,EndConversation,ToolSearch");
-
   const codebuddy = agentCliArguments("codebuddy", {
     model: "deepseek-v4.1-flash",
     readOnly: true,
@@ -349,7 +335,6 @@ test("answers a CodeBuddy tool request while stdin remains open", async () => {
     },
     new AbortController().signal,
     undefined,
-    undefined,
     ["Bash"],
   );
 
@@ -422,8 +407,6 @@ test.each([
 });
 
 test("flow mode enables native tools, result MCP, and explicit resume", () => {
-  expect(claudeCliPermissionMode(true, false)).toBe("dontAsk");
-  expect(claudeCliPermissionMode(false, false)).toBe("auto");
   const flow = {
     tools: ["Read", "Glob", "Grep"],
     enableSubagents: true,
@@ -486,23 +469,6 @@ test("flow mode enables native tools, result MCP, and explicit resume", () => {
   );
   expect(codex).not.toContain("exec_command");
 
-  const claude = agentCliArguments("claude", {
-    model: "claude-test",
-    readOnly: true,
-    flow,
-  });
-  expect(claude).not.toContain("--no-session-persistence");
-  expect(claude[claude.indexOf("--permission-mode") + 1]).toBe("dontAsk");
-  expect(claude[claude.indexOf("--resume") + 1]).toBe("session-1");
-  expect(claude[claude.indexOf("--tools") + 1]).toContain("Agent");
-  expect(claude[claude.indexOf("--tools") + 1]).toContain("Skill");
-  expect(claude[claude.indexOf("--allowedTools") + 1]).toContain(
-    qualifiedResultToolNames(RESULT_MCP_SERVER_ID)[0]!,
-  );
-  expect(claude[claude.indexOf("--allowedTools") + 1]).toContain(
-    "mcp__workspace__Read",
-  );
-
   const codebuddy = agentCliArguments("codebuddy", {
     model: "buddy-test",
     readOnly: true,
@@ -559,9 +525,9 @@ test("minimal flow does not advertise disabled native features or Result MCP", (
   expect(codex.join("\n")).not.toContain("Agent");
   expect(codex.join("\n")).not.toContain("Skill");
 
-  for (const backend of ["claude", "codebuddy"] as const) {
+  for (const backend of ["codebuddy"] as const) {
     const args = agentCliArguments(backend, {
-      model: backend === "claude" ? "claude-test" : "buddy-test",
+      model: "buddy-test",
       readOnly: true,
       flow,
     });

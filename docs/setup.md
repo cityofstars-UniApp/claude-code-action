@@ -1,6 +1,6 @@
 # Setup Guide
 
-This fork runs managed Claude, Codex, and CodeBuddy agents on GitHub-hosted runners. Start with the [documentation index](./README.md), then use [Configuration](guides/configuration.md) to map repository variables and secrets.
+This fork runs managed Codex and CodeBuddy agents on GitHub-hosted runners. Start with the [documentation index](./README.md), then use [Configuration](guides/configuration.md) to map repository variables and secrets.
 
 ## Hosted runner requirements
 
@@ -11,17 +11,16 @@ This fork runs managed Claude, Codex, and CodeBuddy agents on GitHub-hosted runn
 
 ## Configure a backend
 
-Set `AGENT_BACKEND` to `codex`, `claude`, or `codebuddy`. An empty value defaults to `codex`.
+Set `AGENT_BACKEND` to `codex`, or `codebuddy`. An empty value defaults to `codex`.
 
 `AGENT_MAX_PARALLEL_NODES` is optional. It accepts an integer from `1` to `8`; the default `1` preserves serial execution. Values above `1` only overlap nodes whose dependencies are complete.
 
-Codex and Claude use strict `provider/model` references from [`src/providers/model-catalog.json`](../src/providers/model-catalog.json). Both main and subagent roles are required. The host chooses direct routing or the loopback gateway from the selected providers and role keys.
+Codex uses strict `provider/model` references from [`src/providers/model-catalog.json`](../src/providers/model-catalog.json). Both main and subagent roles are required. The host chooses direct routing or the loopback gateway from the selected providers and role keys.
 
-| Backend   | Repository variables                                | Repository secrets                               |
-| --------- | --------------------------------------------------- | ------------------------------------------------ |
-| Codex     | `CODEX_MAIN_MODEL`, `CODEX_SUBAGENT_MODEL`          | `CODEX_MAIN_API_KEY`, `CODEX_SUBAGENT_API_KEY`   |
-| Claude    | `CLAUDE_MAIN_MODEL`, `CLAUDE_SUBAGENT_MODEL`        | `CLAUDE_MAIN_API_KEY`, `CLAUDE_SUBAGENT_API_KEY` |
-| CodeBuddy | `CODEBUDDY_MODEL`, `CODEBUDDY_INTERNET_ENVIRONMENT` | `CODEBUDDY_API_KEY`                              |
+| Backend   | Repository variables                                | Repository secrets                             |
+| --------- | --------------------------------------------------- | ---------------------------------------------- |
+| Codex     | `CODEX_MAIN_MODEL`, `CODEX_SUBAGENT_MODEL`          | `CODEX_MAIN_API_KEY`, `CODEX_SUBAGENT_API_KEY` |
+| CodeBuddy | `CODEBUDDY_MODEL`, `CODEBUDDY_INTERNET_ENVIRONMENT` | `CODEBUDDY_API_KEY`                            |
 
 The reusable caller maps values explicitly. See [Reusable workflow inputs](workflows/agent-run.md) and [Configuration](guides/configuration.md).
 

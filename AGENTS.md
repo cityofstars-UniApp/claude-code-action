@@ -1,6 +1,6 @@
 # Repository instructions
 
-This fork runs managed Claude, Codex, and CodeBuddy on GitHub-hosted runners. Develop on `codex`; `main` is the upstream-aligned reference. For repository work, use one local worktree per change. Repository workflows use `@agent`.
+This fork runs managed Codex and CodeBuddy on GitHub-hosted runners. Develop on `codex`; `main` is the upstream-aligned reference. For repository work, use one local worktree per change. Repository workflows use `@agent`.
 
 ## Start here
 
@@ -13,7 +13,7 @@ This fork runs managed Claude, Codex, and CodeBuddy on GitHub-hosted runners. De
 
 `GitHub workflow -> root Action -> managed runner -> role-model routing/gateway -> normalized result -> host publication`
 
-All Agent entry points use the managed runner. `agent_backend` defaults to `codex`, and the trigger is `@agent`. There is no direct-provider Action fallback. `base-action/` is an internal shared TypeScript library, not a standalone GitHub Action. CodeBuddy is native and single-model; Claude and Codex use strict provider/model role pairs and loopback gateways when routing requires one.
+All Agent entry points use the managed runner. `agent_backend` defaults to `codex`, and the trigger is `@agent`. There is no direct-provider Action fallback. `base-action/` is an internal shared TypeScript library, not a standalone GitHub Action. CodeBuddy is native and single-model; Codex uses strict provider/model role pairs and loopback gateways when routing requires one. The Fake backend is available for local and integration tests.
 
 ## Project map
 
@@ -24,7 +24,7 @@ All Agent entry points use the managed runner. `agent_backend` defaults to `code
 | Current workflow design and contracts                  | `docs/design/README.md`, `docs/design/overview.md`, `docs/design/schemas/node-meta.schema.json`                          |
 | Root Action contract and lifecycle                     | `action.yml`, `src/entrypoints/run.ts`                                                                                   |
 | Managed installation, isolation, timeout, cancellation | `src/managed-agent.ts`, `base-action/src/run-agent.ts`, `base-action/src/runtime/`                                       |
-| Model catalog, role routing, gateways                  | `src/providers/model-routing.ts`, `src/providers/model-catalog.json`, `src/codex/`, `src/claude/`                        |
+| Model catalog, role routing, gateways                  | `src/providers/model-routing.ts`, `src/providers/model-catalog.json`, `src/codex/`                                       |
 | Diagnostics                                            | `src/diagnostics/`, [diagnostics reference](docs/base-action/diagnostics.md)                                             |
 | PR review, comments, tracking, legacy task changes     | `src/github/pr-agent-review.ts`, `src/entrypoints/update-comment-link.ts`, `src/github/operations/agent-task-changes.ts` |
 | Deterministic tests and CI                             | `test/`, `base-action/test/`, `.github/workflows/managed-agent-tests.yml`, `.github/workflows/ci.yml`                    |
@@ -45,7 +45,7 @@ All Agent entry points use the managed runner. `agent_backend` defaults to `code
 ## Workflow guardrails
 
 - Keep agent jobs on `ubuntu-24.04-firewall` and `.github/egress-firewall.yaml` in `mode: enforce` with exact hosts only. Grant minimal job permissions and never log secrets.
-- Managed steps use literal backend selections. Do not pass another backend's models or credentials to a step. Claude auto permission mode is enforced inside the managed runner, not through `claude_args`.
+- Managed steps use literal backend selections. Do not pass another backend's models or credentials to a step.
 - Pin external calls to reviewed commits. The hardening check reads pinned reusable workflows from local Git objects and follows local composite Actions at the referenced revision. Do not weaken the check, fetch missing objects during it, or bypass it with a wrapper. Check changes that the script cannot see by hand.
 - CI All is the only direct pull-request CI orchestrator; child CI workflows use `workflow_call`. `.github/workflows/agent-run.yml` and `examples/agent-run.yml` own their pins. Read the actual YAML rather than copying SHAs into instructions, and do not claim hosted acceptance based on local fixtures.
 

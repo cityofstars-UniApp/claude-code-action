@@ -11,7 +11,6 @@ on:
         options:
           - codex
           - codebuddy
-          - claude
         default: codex
       scenario:
         description: Connectivity or Codex native-subagent delegation
@@ -119,21 +118,6 @@ jobs:
           model: ${{ vars.CODEBUDDY_MODEL }}
           codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
           codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
-
-      - name: Run Claude smoke
-        id: claude
-        if: inputs.backend == 'claude' && inputs.scenario == 'connectivity'
-        uses: ./
-        with:
-          agent_backend: claude
-          prompt: "Return exactly SMOKE_OK. Do not use tools and do not edit files."
-          diagnostic_mode: ${{ inputs.diagnostic_mode }}
-          timeout_seconds: "600"
-          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
-          claude_main_model: ${{ vars.CLAUDE_MAIN_MODEL }}
-          claude_subagent_model: ${{ vars.CLAUDE_SUBAGENT_MODEL }}
-          claude_main_api_key: ${{ secrets.CLAUDE_MAIN_API_KEY }}
-          claude_subagent_api_key: ${{ secrets.CLAUDE_SUBAGENT_API_KEY }}
 
       - name: Upload smoke diagnostics
         if: always()

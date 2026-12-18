@@ -56,9 +56,9 @@ test("maps Codex command_execution fields", () => {
   ]);
 });
 
-test("pairs Claude tool_use and tool_result by id", () => {
+test("pairs CodeBuddy tool_use and tool_result by id", () => {
   const diagnostics = createCommandDiagnostics({
-    backend: "claude",
+    backend: "codebuddy",
     redact: identity,
   });
 
@@ -93,7 +93,7 @@ test("pairs Claude tool_use and tool_result by id", () => {
   expect(snapshot.records).toHaveLength(1);
   expect(snapshot.records[0]).toEqual(
     expect.objectContaining({
-      backend: "claude",
+      backend: "codebuddy",
       id: "tool-1",
       tool: "Bash",
       command: "bun test",
@@ -227,7 +227,7 @@ test("enforces record count and total serialized byte budgets", () => {
 
 test("finishes unmatched commands as incomplete and counts malformed lines", () => {
   const diagnostics = createCommandDiagnostics({
-    backend: "claude",
+    backend: "codebuddy",
     redact: identity,
   });
 

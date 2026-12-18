@@ -16,7 +16,6 @@ import {
   RUN_ERROR_CODES,
   absolutePathSchema,
   backendEventSchema,
-  claudeBackendOptionsSchema,
   codexBackendOptionsSchema,
   createTrustedHostContext,
   createTrustedHostContextAsync,
@@ -70,7 +69,7 @@ afterEach(() => {
 
 function makeRequest(cwd: string, requestFile: string): AgentRunRequest {
   return {
-    backend: "claude",
+    backend: "codex",
     cwd,
     prompt: { requestFile },
     installation: { policy: "preinstalled" },
@@ -121,7 +120,7 @@ function makeOutcome(
   return {
     schemaVersion: 1,
     runId: "run-1",
-    backend: "claude",
+    backend: "codex",
     status: "success",
     conclusion: "success",
     phase: "execute",
@@ -186,7 +185,7 @@ describe("parseAgentRunRequest", () => {
     const request = makeRequest(workspace, join(workspace, "request.txt"));
     const parsed = parseAgentRunRequest(request);
 
-    expect(parsed.backend).toBe("claude");
+    expect(parsed.backend).toBe("codex");
     expect(parsed.captureNativeOutput).toBe(false);
     expect(parsed.backendOptions).toEqual({});
     expect(parsed.policy.profile).toBe("workspace-write");
@@ -317,7 +316,7 @@ describe("parseAgentRunRequest", () => {
 
     const parsed = parseAgentRunRequest({
       ...base,
-      resume: { backend: "claude", id: "session-1" },
+      resume: { backend: "codex", id: "session-1" },
     });
     expect(parsed.resume?.id).toBe("session-1");
 
@@ -325,7 +324,7 @@ describe("parseAgentRunRequest", () => {
       () =>
         parseAgentRunRequest({
           ...base,
-          resume: { backend: "codex", id: "session-1" },
+          resume: { backend: "codebuddy", id: "session-1" },
         }),
       "INVALID_INPUT",
     );
@@ -333,7 +332,7 @@ describe("parseAgentRunRequest", () => {
       () =>
         parseAgentRunRequest({
           ...base,
-          resume: { backend: "claude", id: "" },
+          resume: { backend: "codex", id: "" },
         }),
       "INVALID_INPUT",
     );
@@ -395,7 +394,7 @@ describe("parseAgentRunRequest", () => {
       () =>
         parseAgentRunRequest({
           ...base,
-          backend: "claude",
+          backend: "codex",
           backendOptions: { unsupported: 1 },
         }),
       "INVALID_INPUT",
@@ -403,7 +402,7 @@ describe("parseAgentRunRequest", () => {
 
     expect(parseBackendOptions("codebuddy", {})).toEqual({});
     expectContractError(
-      () => parseBackendOptions("claude", { unsupported: 1 }),
+      () => parseBackendOptions("codex", { unsupported: 1 }),
       "INVALID_INPUT",
     );
   });
@@ -1546,7 +1545,7 @@ describe("parseAgentRunOutcome", () => {
       () =>
         parseAgentRunOutcome({
           ...makeOutcome(),
-          session: { backend: "codex", id: "s-1" },
+          session: { backend: "codebuddy", id: "s-1" },
         }),
       "INVALID_INPUT",
     );
@@ -1598,7 +1597,7 @@ describe("backend events", () => {
     const events = [
       {
         kind: "session.started",
-        data: { session: { backend: "claude", id: "s-1" } },
+        data: { session: { backend: "codex", id: "s-1" } },
       },
       {
         kind: "message",
@@ -1758,8 +1757,6 @@ describe("contract field formats", () => {
       codexBackendOptionsSchema.safeParse({ sandbox: "read-everything" })
         .success,
     ).toBe(false);
-    expect(claudeBackendOptionsSchema.safeParse({}).success).toBe(true);
-    expect(claudeBackendOptionsSchema.safeParse({ x: 1 }).success).toBe(false);
   });
 
   test("schema errors are recognized and wrapped without input values", () => {
@@ -1770,7 +1767,7 @@ describe("contract field formats", () => {
     }
 
     const error = expectContractError(
-      () => parseAgentRunRequest({ backend: "claude" }),
+      () => parseAgentRunRequest({ backend: "codex" }),
       "INVALID_INPUT",
     );
     expect(error.issues.length).toBeGreaterThan(0);
@@ -2020,4 +2017,16 @@ describe("contract field formats", () => {
     expect(unknownMcp.message).not.toContain("superSecretOption");
     expect(JSON.stringify(unknownMcp)).not.toContain("superSecretOption");
   });
+});
+
+test("rejects the removed backend on an otherwise valid request", () => {
+  const workspace = makeTempRoot("contracts-ws-");
+  expectContractError(
+    () =>
+      parseAgentRunRequest({
+        ...makeRequest(workspace, join(workspace, "request.txt")),
+        backend: "claude",
+      }),
+    "INVALID_INPUT",
+  );
 });

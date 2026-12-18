@@ -8,7 +8,7 @@
 
 ## 1. 目标
 
-本指南说明如何在 Linux/WSL 中运行生产 declarative workflow 的本地端到端测试，而不安装或调用真实 Codex、Claude、CodeBuddy CLI。
+本指南说明如何在 Linux/WSL 中运行生产 declarative workflow 的本地端到端测试，而不安装或调用真实 Codex、CodeBuddy CLI。
 
 Fake 路径替换：
 
