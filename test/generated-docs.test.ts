@@ -110,7 +110,7 @@ test("the variable table combines references into one numbered row per variable"
   expect(codexModel).toContain(
     "3, 4: [`.github/workflows/pr-review-multi.yml`]",
   );
-  expect(codexModel).toContain("5: [`examples/agent-run.yml`]");
+  expect(codexModel).toContain("[`.github/workflows/issue-implement.yml`]");
 });
 
 test("flow documentation matches the current Action routing surface", async () => {
@@ -179,37 +179,21 @@ test("workflow variable references identify model role values", async () => {
     use: "Value",
   });
 
-  expect(await variablesIn(".github/workflows/agent-run.yml")).toContainEqual({
-    variable: "AGENT_BACKEND",
-    destination: "agent-run / select · env.REPOSITORY_DEFAULT_BACKEND",
+  expect(review).toContainEqual({
+    variable: "AGENT_PR_CI_WORKFLOW_PATH",
+    destination: "resolve-ci / resolve · with.ci_workflow_path",
     use: "Value",
   });
 });
 
-test("the pinned caller maps main and subagent model roles", async () => {
-  const caller = await variablesIn("examples/agent-run.yml");
-  for (const [variable, field] of [
-    ["CODEX_MAIN_MODEL", "codex_main_model"],
-    ["CODEX_SUBAGENT_MODEL", "codex_subagent_model"],
-    ["CODEBUDDY_MODEL", "codebuddy_model"],
-  ] as const) {
-    expect(caller).toContainEqual({
-      variable,
-      destination: `agent · with.${field}`,
-      use: "Value",
-    });
-  }
-  for (const removed of [
-    "CODEX_MODEL",
-    "CLAUDE_MODEL",
-    "CLAUDE_MAIN_MODEL",
-    "CLAUDE_SUBAGENT_MODEL",
-    "CODEX_GATEWAY_ENABLED",
-    "CLAUDE_GATEWAY_ENABLED",
-    "CLAUDE_GATEWAY_MAIN_MODEL",
-  ]) {
-    expect(caller.some(({ variable }) => variable === removed)).toBe(false);
-  }
+test("the shared review acceptance caller maps CI and backend configuration", async () => {
+  expect(
+    await variablesIn(".github/workflows/agent-reusable-acceptance.yml"),
+  ).toContainEqual({
+    variable: "AGENT_PR_CI_WORKFLOW_NAME",
+    destination: "reusable-task · with.ci_workflow_name",
+    use: "Value",
+  });
 });
 
 test("variable extraction reads job and step env/with expressions only", () => {

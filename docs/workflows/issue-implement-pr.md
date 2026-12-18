@@ -8,9 +8,10 @@ The repository owner can comment `@agent implement-pr plan=<comment_id> [<reques
 
 <!-- BEGIN GENERATED: workflow-triggers -->
 
-| Event           | Activity types | Filters              |
-| --------------- | -------------- | -------------------- |
-| `issue_comment` | `created`      | All/default activity |
+| Event           | Activity types | Filters                    |
+| --------------- | -------------- | -------------------------- |
+| `workflow_call` | —              | Reusable workflow contract |
+| `issue_comment` | `created`      | All/default activity       |
 
 <!-- END GENERATED: workflow-triggers -->
 
@@ -22,23 +23,56 @@ The repository owner can comment `@agent implement-pr plan=<comment_id> [<reques
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
-| Job         | Runner                  | Needs       | Declared permissions                                                                      | Condition / reusable call                                                                                                                                                   |
-| ----------- | ----------------------- | ----------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `authorize` | `ubuntu-latest`         | —           | `contents`: `read`<br>`issues`: `read`                                                    | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event.issue.pull_request == null && contains(github.event.comment.body, '@agent')` |
-| `implement` | `ubuntu-24.04-firewall` | `authorize` | `contents`: `write`<br>`issues`: `write`<br>`pull-requests`: `write`<br>`actions`: `read` | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && needs.authorize.outputs.run == 'true'`                                                    |
+| Job         | Runner                  | Needs       | Declared permissions                                                                      | Condition / reusable call                                                                                                                                                                                                                               |
+| ----------- | ----------------------- | ----------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `authorize` | `ubuntu-latest`         | —           | `contents`: `read`<br>`issues`: `read`                                                    | if: `github.event_name == 'issue_comment' && github.event.action == 'created' && github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event.issue.pull_request == null && contains(github.event.comment.body, '@agent')` |
+| `implement` | `ubuntu-24.04-firewall` | `authorize` | `contents`: `write`<br>`issues`: `write`<br>`pull-requests`: `write`<br>`actions`: `read` | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && needs.authorize.outputs.run == 'true'`                                                                                                                                |
 
 **Action calls**
 
 | Job / step                                                               | Action reference                                                   | Declared condition                                     |
 | ------------------------------------------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------ |
-| `authorize` / Step 1                                                     | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`        | —                                                      |
-| `authorize` / Step 2                                                     | `oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6`       | —                                                      |
+| `authorize` / `authorize`<br>Authorize the Issue implementation          | `$/.github/actions/flow-preflight`                                 | —                                                      |
 | `implement` / Step 1                                                     | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`        | —                                                      |
-| `implement` / `artifact-session`<br>Prepare the Host PR artifact session | `./.github/actions/implementation-artifact-session`                | —                                                      |
-| `implement` / Run managed codex                                          | `./`                                                               | `steps.select.outputs.backend == 'codex'`              |
-| `implement` / Run managed codebuddy                                      | `./`                                                               | `steps.select.outputs.backend == 'codebuddy'`          |
+| `implement` / `artifact-session`<br>Prepare the Host PR artifact session | `$/.github/actions/implementation-artifact-session`                | —                                                      |
+| `implement` / Run managed codex                                          | `$/`                                                               | `steps.select.outputs.backend == 'codex'`              |
+| `implement` / Run managed codebuddy                                      | `$/`                                                               | `steps.select.outputs.backend == 'codebuddy'`          |
 | `implement` / Upload agent diagnostics                                   | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02` | `${{ always() && steps.select.outcome == 'success' }}` |
 
 <!-- END GENERATED: workflow-jobs -->
 
 The Host saves the validated PR title and body in a GitHub Actions artifact before publishing the branch. The tracking comment stores the artifact reference and digest. If PR creation fails, the Host retains the branch. A same-trigger retry uses the matching remote commit and the saved description while the artifact remains available.
+
+See [the caller setup](agent-run.md) for cross-repository use.
+
+<!-- BEGIN GENERATED: workflow-call-contract -->
+
+Generated from `on.workflow_call`.
+
+### Inputs
+
+| Input                            | Type     | Required | Default | Description                                                  |
+| -------------------------------- | -------- | -------- | ------- | ------------------------------------------------------------ |
+| `agent_backend`                  | `string` | No       | —       | Managed backend, codex or codebuddy.                         |
+| `diagnostic_mode`                | `string` | No       | —       | Summary or full diagnostics.                                 |
+| `timeout_seconds`                | `string` | No       | —       | Managed run timeout in seconds.                              |
+| `max_parallel_nodes`             | `string` | No       | —       | Maximum parallel managed nodes.                              |
+| `codex_main_model`               | `string` | No       | —       | Codex main provider/model reference.                         |
+| `codex_subagent_model`           | `string` | No       | —       | Codex subagent provider/model reference.                     |
+| `codebuddy_model`                | `string` | No       | —       | Native CodeBuddy model.                                      |
+| `codebuddy_internet_environment` | `string` | No       | —       | CodeBuddy network environment.                               |
+| `write_policy`                   | `string` | No       | —       | Repository Issue implementation policy, disabled when empty. |
+
+### Secrets
+
+| Secret                   | Required | Description |
+| ------------------------ | -------- | ----------- |
+| `CODEX_MAIN_API_KEY`     | No       | —           |
+| `CODEX_SUBAGENT_API_KEY` | No       | —           |
+| `CODEBUDDY_API_KEY`      | No       | —           |
+
+### Outputs
+
+_None declared._
+
+<!-- END GENERATED: workflow-call-contract -->

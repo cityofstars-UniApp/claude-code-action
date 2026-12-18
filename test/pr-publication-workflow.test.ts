@@ -43,11 +43,6 @@ const read = (name: string) =>
   Bun.YAML.parse(
     readFileSync(join(root, ".github/workflows", name), "utf8"),
   ) as Workflow;
-const readExample = (name: string) =>
-  Bun.YAML.parse(
-    readFileSync(join(root, "examples", name), "utf8"),
-  ) as Workflow;
-
 type PublicationEvent = "pull_request" | "issue_comment";
 
 function splitFormatArguments(value: string): string[] {
@@ -143,7 +138,16 @@ test("workflow_run CI success gates automatic review while review commands stay 
   const workflow = read("pr-review-multi.yml");
   const commandKey =
     "${{ format('github-pr-review:{0}#{1}:issue_comment:{2}', github.repository, github.event.issue.number, github.event.comment.id) }}";
+  expect(Object.keys(workflow.on ?? {}).sort()).toEqual([
+    "issue_comment",
+    "workflow_call",
+    "workflow_run",
+  ]);
   expect(workflow.on).toEqual({
+    workflow_call: expect.objectContaining({
+      inputs: expect.any(Object),
+      secrets: expect.any(Object),
+    }),
     workflow_run: {
       workflows: ["CI All"],
       types: ["completed"],
@@ -168,12 +172,24 @@ test("workflow_run CI success gates automatic review while review commands stay 
     "${{ steps.resolve.outputs.concurrency_key }}",
   );
   expect(
-    resolve?.steps?.some((step) =>
-      step.run?.includes("bun scripts/resolve-ci-success-review.ts"),
+    resolve?.steps?.some(
+      (step) =>
+        step.uses === "$/.github/actions/flow-preflight" &&
+        step.with?.operation === "resolve-ci",
     ),
   ).toBe(true);
 
   const opened = workflow.jobs?.["review-ci-success"];
+  const ciIdentity = {
+    ci_workflow_name:
+      "${{ inputs.ci_workflow_name || (job.workflow_ref == github.workflow_ref && vars.AGENT_PR_CI_WORKFLOW_NAME) || '' }}",
+    ci_workflow_path:
+      "${{ inputs.ci_workflow_path || (job.workflow_ref == github.workflow_ref && vars.AGENT_PR_CI_WORKFLOW_PATH) || '' }}",
+  };
+  expect(resolve?.steps?.find((step) => step.id === "resolve")?.with).toEqual({
+    operation: "resolve-ci",
+    ...ciIdentity,
+  });
   expect(opened?.needs).toBe("resolve-ci");
   expect(String(opened?.if)).toContain(
     "needs.resolve-ci.outputs.run == 'true'",
@@ -184,7 +200,8 @@ test("workflow_run CI success gates automatic review while review commands stay 
   });
   expect(opened?.steps?.find((step) => step.id === "recheck")).toMatchObject({
     if: "github.run_attempt > 1",
-    run: "bun scripts/resolve-ci-success-review.ts",
+    uses: "$/.github/actions/flow-preflight",
+    with: { operation: "resolve-ci", ...ciIdentity },
   });
   expect(opened?.steps?.find((step) => step.id === "select")?.if).toBe(
     "github.run_attempt == 1 || steps.recheck.outputs.run == 'true'",
@@ -214,16 +231,16 @@ test("workflow_run CI success gates automatic review while review commands stay 
       const action = workflow.jobs?.[job]?.steps?.find(
         (step) => step.id === backend,
       );
-      expect(action?.uses).toMatch(
-        /^cityofstars-UniApp\/claude-code-action@[0-9a-f]{40}$/,
-      );
+      expect(action?.uses).toBe("$/");
       expect(action?.with?.flow_id).toBe("pr-review");
+      if (job === "review-ci-success")
+        expect(action?.with).toMatchObject(ciIdentity);
       expect(action?.with?.publication_concurrency_key).toBe(expectedKey);
       expect(action?.with?.diagnostic_mode).toBe(
-        "${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}",
+        "${{ inputs.diagnostic_mode || (job.workflow_ref == github.workflow_ref && vars.AGENT_DIAGNOSTIC_MODE) || 'summary' }}",
       );
       expect(action?.with?.timeout_seconds).toBe(
-        "${{ vars.AGENT_TIMEOUT_SECONDS }}",
+        "${{ inputs.timeout_seconds || (job.workflow_ref == github.workflow_ref && vars.AGENT_TIMEOUT_SECONDS) || '' }}",
       );
     }
   }
@@ -267,36 +284,14 @@ test("CI All is the only direct pull-request CI workflow", () => {
   );
 });
 
-test("enabled reusable callers produce valid runtime keys and reuse them as Action inputs", () => {
-  const callers = [
-    {
-      name: "examples/agent-run.yml",
-      workflow: readExample("agent-run.yml"),
-      job: "agent",
-      events: ["pull_request", "issue_comment"] as const,
-    },
-    {
-      name: ".github/workflows/agent-reusable-acceptance.yml",
-      workflow: read("agent-reusable-acceptance.yml"),
-      job: "reusable-task",
-      events: ["pull_request"] as const,
-    },
-  ];
-
-  for (const caller of callers) {
-    const group = caller.workflow.concurrency?.group;
-    const actionInput =
-      caller.workflow.jobs?.[caller.job]?.with?.publication_concurrency_key;
-    expect(group, caller.name).toBeString();
-    expect(actionInput, caller.name).toBe(group);
-    for (const event of caller.events) {
-      const key = evaluateConcurrencyExpression(group!, event);
-      expect(
-        isGitHubPrReviewConcurrencyKey(key),
-        `${caller.name}:${event}`,
-      ).toBe(true);
-    }
-  }
+test("the acceptance caller delegates CI-gated serialization and publication", () => {
+  const acceptance = read("agent-reusable-acceptance.yml");
+  const job = acceptance.jobs?.["reusable-task"];
+  expect(job?.uses).toBe("$/.github/workflows/pr-review-multi.yml");
+  expect(job?.if).toContain("github.event_name == 'workflow_run'");
+  expect(acceptance.concurrency).toBeUndefined();
+  expect(job?.concurrency).toBeUndefined();
+  expect(job?.with?.publication_concurrency_key).toBeUndefined();
 });
 
 test("ordinary PR comments skip review-pr", () => {
@@ -318,22 +313,17 @@ test("ordinary PR comments skip review-pr", () => {
   }
 });
 
-test("pins every repository Action call to one full commit", () => {
+test("managed flow jobs run the root Action from the workflow revision", () => {
   for (const filename of [
     "claude.yml",
-    "agent-run.yml",
     "pr-review-multi.yml",
+    "issue-implement.yml",
+    "issue-implement-pr.yml",
   ]) {
-    const workflow = read(filename);
-    const refs = Object.values(workflow.jobs ?? {})
+    const agents = Object.values(read(filename).jobs ?? {})
       .flatMap((job) => job.steps ?? [])
-      .map((step) => step.uses ?? "")
-      .filter((value) =>
-        value.startsWith("cityofstars-UniApp/claude-code-action@"),
-      );
-    expect(refs.length).toBeGreaterThan(0);
-    const revisions = refs.map((value) => value.split("@").at(-1));
-    expect(new Set(revisions).size).toBe(1);
-    expect(revisions[0]).toMatch(/^[0-9a-f]{40}$/);
+      .filter((step) => step.with?.flow_id);
+    expect(agents.length).toBeGreaterThan(0);
+    for (const agent of agents) expect(agent.uses).toBe("$/");
   }
 });

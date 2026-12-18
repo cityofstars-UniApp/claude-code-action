@@ -17,6 +17,7 @@ from typing import NamedTuple
 
 FIREWALL_RUNNER = "ubuntu-24.04-firewall"
 WORKFLOW_DIR = pathlib.Path(".github/workflows")
+EXAMPLE_DIR = pathlib.Path("examples")
 POLICY_PATH = pathlib.Path(".github/egress-firewall.yaml")
 BACKEND_INPUT = "agent_backend"
 FORK_REPOSITORY = "cityofstars-uniapp/claude-code-action"
@@ -246,9 +247,11 @@ def local_action_dir(uses: str) -> tuple[pathlib.Path | None, str | None]:
     repository is a problem, so a local action cannot point this offline check at
     a file it may not read.
     """
-    if not uses.startswith("./"):
+    if not uses.startswith(("./", "$/")):
         return None, None
     root = pathlib.Path.cwd().resolve()
+    if uses.startswith("$/") and "@" in uses:
+        return None, f"self-repository action '{uses}' must use the running commit"
     try:
         action_dir = (root / uses[2:]).resolve()
         action_dir.relative_to(root)
@@ -507,7 +510,9 @@ def resolve_reusable_workflow(
         path_part, ref = reference, None
     root = pathlib.Path.cwd().resolve()
     workflow_root = (root / WORKFLOW_DIR).resolve()
-    if path_part.startswith("./"):
+    if path_part.startswith(("./", "$/")):
+        if ref is not None:
+            return None, f"calls local workflow '{reference}' with a ref instead of the running commit"
         relative = path_part[2:]
         target = (root / relative).resolve()
         try:
@@ -720,7 +725,13 @@ def main() -> int:
     errors: list[str] = []
     checked: set[tuple[tuple[str, str], str]] = set()
     visited: set[tuple[str, str]] = set()
-    for path in sorted([*WORKFLOW_DIR.glob("*.yml"), *WORKFLOW_DIR.glob("*.yaml")]):
+    sources = {
+        path
+        for directory in (WORKFLOW_DIR, EXAMPLE_DIR)
+        for suffix in WORKFLOW_SUFFIXES
+        for path in directory.glob(f"*{suffix}")
+    }
+    for path in sorted(sources):
         try:
             source = working_tree_source(path)
         except OSError:

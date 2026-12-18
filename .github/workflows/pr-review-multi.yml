@@ -1,6 +1,55 @@
 name: Multi Reviewer PR Review
 
 on:
+  workflow_call:
+    inputs:
+      agent_backend:
+        description: Managed backend, codex or codebuddy.
+        type: string
+        required: false
+      diagnostic_mode:
+        description: Summary or full diagnostics.
+        type: string
+        required: false
+      timeout_seconds:
+        description: Managed run timeout in seconds.
+        type: string
+        required: false
+      max_parallel_nodes:
+        description: Maximum parallel managed nodes.
+        type: string
+        required: false
+      codex_main_model:
+        description: Codex main provider/model reference.
+        type: string
+        required: false
+      codex_subagent_model:
+        description: Codex subagent provider/model reference.
+        type: string
+        required: false
+      codebuddy_model:
+        description: Native CodeBuddy model.
+        type: string
+        required: false
+      codebuddy_internet_environment:
+        description: CodeBuddy network environment.
+        type: string
+        required: false
+      ci_workflow_name:
+        description: Designated PR CI workflow name.
+        type: string
+        required: false
+      ci_workflow_path:
+        description: Designated PR CI workflow repository path.
+        type: string
+        required: false
+    secrets:
+      CODEX_MAIN_API_KEY:
+        required: false
+      CODEX_SUBAGENT_API_KEY:
+        required: false
+      CODEBUDDY_API_KEY:
+        required: false
   workflow_run:
     workflows: ["CI All"]
     types: [completed]
@@ -8,6 +57,8 @@ on:
     types: [created]
 
 # Serialize opening CI retries through resolution and publication.
+permissions: {}
+
 concurrency:
   group: ${{ github.event_name == 'workflow_run' && format('auto-pr-review:ci:{0}', github.event.workflow_run.id) || format('pr-review-command:run:{0}', github.run_id) }}
   cancel-in-progress: false
@@ -17,7 +68,8 @@ jobs:
     if: |
       github.actor_id == '147187107' &&
       github.triggering_actor == github.actor &&
-      github.event_name == 'issue_comment' &&
+      github.event_name == 'issue_comment' && github.event.action == 'created' &&
+      github.event.issue.pull_request != null &&
       contains(github.event.comment.body, '@agent') &&
       contains(github.event.comment.body, 'review-pr')
     runs-on: ubuntu-latest
@@ -32,15 +84,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.issue.pull_request && github.event.issue.number }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
         run: |
-          same_repo=true
-          if [ -n "$PR_NUMBER" ]; then
-            for attempt in 1 2 3; do
-              same_repo=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.repo.id == .base.repo.id') && break
-              [ "$attempt" -lt 3 ] || exit 1
-              sleep 5
-            done
+          if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ || ! "$COMMENT_BODY" =~ ^[[:space:]]*@agent[[:space:]]+review-pr([[:space:]]|$) ]]; then
+            exit 0
           fi
+          for attempt in 1 2 3; do
+            same_repo=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.head.repo.id == .base.repo.id') && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep 5
+          done
           if [ "$same_repo" = true ]; then
             echo "run-multi=true" >> "$GITHUB_OUTPUT"
           else
@@ -65,24 +118,13 @@ jobs:
       ci_run_attempt: ${{ steps.resolve.outputs.ci_run_attempt }}
       concurrency_key: ${{ steps.resolve.outputs.concurrency_key }}
     steps:
-      - name: Checkout the default branch
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          fetch-depth: 1
-          persist-credentials: false
-      - name: Install Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version: 1.4.4
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
       - name: Resolve successful opening CI review target
         id: resolve
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: bun scripts/resolve-ci-success-review.ts
+        uses: $/.github/actions/flow-preflight
+        with:
+          operation: resolve-ci
+          ci_workflow_name: ${{ inputs.ci_workflow_name || (job.workflow_ref == github.workflow_ref && vars.AGENT_PR_CI_WORKFLOW_NAME) || '' }}
+          ci_workflow_path: ${{ inputs.ci_workflow_path || (job.workflow_ref == github.workflow_ref && vars.AGENT_PR_CI_WORKFLOW_PATH) || '' }}
 
   review-ci-success:
     needs: resolve-ci
@@ -102,33 +144,26 @@ jobs:
       - name: Checkout the default branch
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.sha }}
           fetch-depth: 1
           persist-credentials: false
 
       # A partial rerun can reuse the previous resolve-ci outputs.
-      - name: Install Bun for review retries
-        if: github.run_attempt > 1
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version: 1.4.4
-      - name: Install dependencies for review retries
-        if: github.run_attempt > 1
-        run: bun install --frozen-lockfile
       - name: Revalidate an automatic review retry
         id: recheck
         if: github.run_attempt > 1
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: bun scripts/resolve-ci-success-review.ts
+        uses: $/.github/actions/flow-preflight
+        with:
+          operation: resolve-ci
+          ci_workflow_name: ${{ inputs.ci_workflow_name || (job.workflow_ref == github.workflow_ref && vars.AGENT_PR_CI_WORKFLOW_NAME) || '' }}
+          ci_workflow_path: ${{ inputs.ci_workflow_path || (job.workflow_ref == github.workflow_ref && vars.AGENT_PR_CI_WORKFLOW_PATH) || '' }}
 
       - name: Select the pull request backend
         id: select
         if: github.run_attempt == 1 || steps.recheck.outputs.run == 'true'
         shell: bash
         env:
-          AGENT_BACKEND: ${{ vars.AGENT_BACKEND }}
+          AGENT_BACKEND: ${{ inputs.agent_backend || (job.workflow_ref == github.workflow_ref && vars.AGENT_BACKEND) || '' }}
         run: |
           set -euo pipefail
           backend="${AGENT_BACKEND:-codex}"
@@ -144,33 +179,39 @@ jobs:
       - name: Run Codex
         id: codex
         if: steps.select.outputs.backend == 'codex'
-        uses: cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762
+        uses: $/
         with:
           flow_id: pr-review
           publication_concurrency_key: ${{ needs.resolve-ci.outputs.concurrency_key }}
+          ci_workflow_name: ${{ inputs.ci_workflow_name || (job.workflow_ref == github.workflow_ref && vars.AGENT_PR_CI_WORKFLOW_NAME) || '' }}
+          ci_workflow_path: ${{ inputs.ci_workflow_path || (job.workflow_ref == github.workflow_ref && vars.AGENT_PR_CI_WORKFLOW_PATH) || '' }}
+          require_egress_policy: "true"
           agent_backend: codex
-          diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
-          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
-          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
-          codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
-          codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
+          diagnostic_mode: ${{ inputs.diagnostic_mode || (job.workflow_ref == github.workflow_ref && vars.AGENT_DIAGNOSTIC_MODE) || 'summary' }}
+          timeout_seconds: ${{ inputs.timeout_seconds || (job.workflow_ref == github.workflow_ref && vars.AGENT_TIMEOUT_SECONDS) || '' }}
+          max_parallel_nodes: ${{ inputs.max_parallel_nodes || (job.workflow_ref == github.workflow_ref && vars.AGENT_MAX_PARALLEL_NODES) || '1' }}
+          codex_main_model: ${{ inputs.codex_main_model || (job.workflow_ref == github.workflow_ref && vars.CODEX_MAIN_MODEL) || '' }}
+          codex_subagent_model: ${{ inputs.codex_subagent_model || (job.workflow_ref == github.workflow_ref && vars.CODEX_SUBAGENT_MODEL) || '' }}
           codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
           codex_subagent_api_key: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
 
       - name: Run CodeBuddy
         id: codebuddy
         if: steps.select.outputs.backend == 'codebuddy'
-        uses: cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762
+        uses: $/
         with:
           flow_id: pr-review
           publication_concurrency_key: ${{ needs.resolve-ci.outputs.concurrency_key }}
+          ci_workflow_name: ${{ inputs.ci_workflow_name || (job.workflow_ref == github.workflow_ref && vars.AGENT_PR_CI_WORKFLOW_NAME) || '' }}
+          ci_workflow_path: ${{ inputs.ci_workflow_path || (job.workflow_ref == github.workflow_ref && vars.AGENT_PR_CI_WORKFLOW_PATH) || '' }}
+          require_egress_policy: "true"
           agent_backend: codebuddy
-          diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
-          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
-          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
-          model: ${{ vars.CODEBUDDY_MODEL }}
+          diagnostic_mode: ${{ inputs.diagnostic_mode || (job.workflow_ref == github.workflow_ref && vars.AGENT_DIAGNOSTIC_MODE) || 'summary' }}
+          timeout_seconds: ${{ inputs.timeout_seconds || (job.workflow_ref == github.workflow_ref && vars.AGENT_TIMEOUT_SECONDS) || '' }}
+          max_parallel_nodes: ${{ inputs.max_parallel_nodes || (job.workflow_ref == github.workflow_ref && vars.AGENT_MAX_PARALLEL_NODES) || '1' }}
+          model: ${{ inputs.codebuddy_model || (job.workflow_ref == github.workflow_ref && vars.CODEBUDDY_MODEL) || '' }}
           codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
-          codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
+          codebuddy_internet_environment: ${{ inputs.codebuddy_internet_environment || (job.workflow_ref == github.workflow_ref && vars.CODEBUDDY_INTERNET_ENVIRONMENT) || 'internal' }}
 
       - name: Upload agent diagnostics
         if: ${{ always() && steps.select.outcome == 'success' }}
@@ -184,7 +225,7 @@ jobs:
   review-command:
     needs: fork-check
     if: |
-      github.event_name == 'issue_comment' &&
+      github.event_name == 'issue_comment' && github.event.action == 'created' &&
       github.actor_id == '147187107' &&
       github.triggering_actor == github.actor &&
       needs.fork-check.outputs.run-multi == 'true'
@@ -200,7 +241,7 @@ jobs:
         id: select
         shell: bash
         env:
-          AGENT_BACKEND: ${{ vars.AGENT_BACKEND }}
+          AGENT_BACKEND: ${{ inputs.agent_backend || (job.workflow_ref == github.workflow_ref && vars.AGENT_BACKEND) || '' }}
         run: |
           set -euo pipefail
           backend="${AGENT_BACKEND:-codex}"
@@ -216,42 +257,44 @@ jobs:
       - name: Checkout the default branch
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.sha }}
           fetch-depth: 1
           persist-credentials: false
 
       - name: Run Codex
         id: codex
         if: steps.select.outputs.backend == 'codex'
-        uses: cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762
+        uses: $/
         with:
           flow_id: pr-review
           publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:issue_comment:{2}', github.repository, github.event.issue.number, github.event.comment.id) }}
+          require_egress_policy: "true"
           agent_backend: codex
           trigger_phrase: "@agent"
-          diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
-          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
-          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
-          codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
-          codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
+          diagnostic_mode: ${{ inputs.diagnostic_mode || (job.workflow_ref == github.workflow_ref && vars.AGENT_DIAGNOSTIC_MODE) || 'summary' }}
+          timeout_seconds: ${{ inputs.timeout_seconds || (job.workflow_ref == github.workflow_ref && vars.AGENT_TIMEOUT_SECONDS) || '' }}
+          max_parallel_nodes: ${{ inputs.max_parallel_nodes || (job.workflow_ref == github.workflow_ref && vars.AGENT_MAX_PARALLEL_NODES) || '1' }}
+          codex_main_model: ${{ inputs.codex_main_model || (job.workflow_ref == github.workflow_ref && vars.CODEX_MAIN_MODEL) || '' }}
+          codex_subagent_model: ${{ inputs.codex_subagent_model || (job.workflow_ref == github.workflow_ref && vars.CODEX_SUBAGENT_MODEL) || '' }}
           codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
           codex_subagent_api_key: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
 
       - name: Run CodeBuddy
         id: codebuddy
         if: steps.select.outputs.backend == 'codebuddy'
-        uses: cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762
+        uses: $/
         with:
           flow_id: pr-review
           publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:issue_comment:{2}', github.repository, github.event.issue.number, github.event.comment.id) }}
+          require_egress_policy: "true"
           agent_backend: codebuddy
           trigger_phrase: "@agent"
-          diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
-          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
-          max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
-          model: ${{ vars.CODEBUDDY_MODEL }}
+          diagnostic_mode: ${{ inputs.diagnostic_mode || (job.workflow_ref == github.workflow_ref && vars.AGENT_DIAGNOSTIC_MODE) || 'summary' }}
+          timeout_seconds: ${{ inputs.timeout_seconds || (job.workflow_ref == github.workflow_ref && vars.AGENT_TIMEOUT_SECONDS) || '' }}
+          max_parallel_nodes: ${{ inputs.max_parallel_nodes || (job.workflow_ref == github.workflow_ref && vars.AGENT_MAX_PARALLEL_NODES) || '1' }}
+          model: ${{ inputs.codebuddy_model || (job.workflow_ref == github.workflow_ref && vars.CODEBUDDY_MODEL) || '' }}
           codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
-          codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
+          codebuddy_internet_environment: ${{ inputs.codebuddy_internet_environment || (job.workflow_ref == github.workflow_ref && vars.CODEBUDDY_INTERNET_ENVIRONMENT) || 'internal' }}
 
       - name: Upload agent diagnostics
         if: ${{ always() && steps.select.outcome == 'success' }}

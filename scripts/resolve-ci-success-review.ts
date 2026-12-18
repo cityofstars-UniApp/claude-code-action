@@ -11,6 +11,7 @@ import {
 import { computeGitHubPrReviewConcurrencyKey } from "../src/flows/github-pr-review-publisher";
 import { deriveWorkflowTrigger } from "../src/flows/trigger-context";
 import {
+  configuredCiWorkflow,
   resolveWorkflowRunReviewContext,
   type WorkflowRunReviewSkipped,
 } from "../src/github/workflow-run-review";
@@ -50,6 +51,7 @@ async function main(): Promise<void> {
   const resolution = await resolveWorkflowRunReviewContext({
     context,
     octokit: octokit.rest,
+    workflow: configuredCiWorkflow(process.env),
   });
   if (resolution.status === "skipped") {
     output("run", "false");

@@ -1,56 +1,41 @@
-# Event-routed acceptance through the fork's final reusable Agent workflow.
-#
-# Call explicitly from a temporary acceptance workflow on `pull_request.opened`
-# for an accept-reusable/... branch. Update this pin with examples/agent-run.yml
-# after the reviewed reusable workflow lands in codex history.
+# Explicit hosted acceptance through the same CI-gated review workflow.
 name: Reusable agent acceptance
 
 on:
   workflow_call:
     secrets:
       CODEX_MAIN_API_KEY:
-        description: API key for the Codex main model
         required: false
       CODEX_SUBAGENT_API_KEY:
-        description: API key for the Codex subagent model
         required: false
       CODEBUDDY_API_KEY:
-        description: API key for the CodeBuddy model
         required: false
 
-concurrency:
-  group: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number, github.event_name, github.event.pull_request.head.sha) }}
-  cancel-in-progress: false
-
-permissions:
-  contents: read
-  issues: write
-  pull-requests: write
+permissions: {}
 
 jobs:
   reusable-task:
     if: |
       github.actor_id == '147187107' && github.triggering_actor == github.actor &&
-      github.event_name == 'pull_request' && github.event.action == 'opened' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      startsWith(github.head_ref, 'accept-reusable/')
+      github.event_name == 'workflow_run' &&
+      startsWith(github.event.workflow_run.head_branch, 'accept-reusable/')
     permissions:
+      actions: read
       contents: read
-      issues: write
       pull-requests: write
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@12e2e526c3b405731c17cf1cb4fbb5eb8be49538
+    uses: $/.github/workflows/pr-review-multi.yml
     with:
-      agent_backend: ${{ vars.AGENT_BACKEND || 'repository-default' }}
-      publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number, github.event_name, github.event.pull_request.head.sha) }}
-      repository_default_backend: ${{ vars.AGENT_BACKEND }}
+      agent_backend: ${{ vars.AGENT_BACKEND }}
+      diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE }}
+      timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+      max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES }}
       codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
       codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
       codebuddy_model: ${{ vars.CODEBUDDY_MODEL }}
-      codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
-      diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
-      max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
-      timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+      codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT }}
+      ci_workflow_name: ${{ vars.AGENT_PR_CI_WORKFLOW_NAME }}
+      ci_workflow_path: ${{ vars.AGENT_PR_CI_WORKFLOW_PATH }}
     secrets:
-      codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
-      codex_subagent_api_key: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
-      codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
+      CODEX_MAIN_API_KEY: ${{ secrets.CODEX_MAIN_API_KEY }}
+      CODEX_SUBAGENT_API_KEY: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
+      CODEBUDDY_API_KEY: ${{ secrets.CODEBUDDY_API_KEY }}

@@ -2,19 +2,21 @@
 
 Each page links to the checked-in YAML and describes the GitHub workflow wrapper: when it runs, which Action it calls, which permissions it grants, and what it uploads. The tables below are generated from `.github/workflows/*.yml`; the surrounding interpretation is maintained by hand. Wrapper documentation is distinct from the internal flow design in [the current flow map](../design/flows/README.md).
 
+See the [shared workflow contract](shared-agent-flows.md) for inputs, credentials, and caller permissions.
+
 <!-- BEGIN GENERATED: workflow-index -->
 
 ## Agent entry points
 
-| Workflow                                                  | YAML                                                                                                       | Events                          | Coverage                                                       |
-| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------- | -------------------------------------------------------------- |
-| [claude](claude.md)                                       | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)                                       | `issue_comment`                 | `@agent` on Issues and PRs                                     |
-| [issue-implement](issue-implement.md)                     | [`.github/workflows/issue-implement.yml`](../../.github/workflows/issue-implement.yml)                     | `issue_comment`                 | Owner-authorized Issue implementation and branch publication   |
-| [issue-implement-pr](issue-implement-pr.md)               | [`.github/workflows/issue-implement-pr.yml`](../../.github/workflows/issue-implement-pr.yml)               | `issue_comment`                 | Owner-authorized Issue implementation and draft PR publication |
-| [pr-review-multi](pr-review-multi.md)                     | [`.github/workflows/pr-review-multi.yml`](../../.github/workflows/pr-review-multi.yml)                     | `workflow_run`, `issue_comment` | One automatic review on opening plus explicit review commands  |
-| [agent-run](agent-run.md)                                 | [`.github/workflows/agent-run.yml`](../../.github/workflows/agent-run.yml)                                 | `workflow_call`                 | Reusable event-routed v2 Agent workflow                        |
-| [agent-smoke-test](agent-smoke-test.md)                   | [`.github/workflows/agent-smoke-test.yml`](../../.github/workflows/agent-smoke-test.yml)                   | `workflow_dispatch`             | Manual hosted backend connectivity smoke test                  |
-| [agent-reusable-acceptance](agent-reusable-acceptance.md) | [`.github/workflows/agent-reusable-acceptance.yml`](../../.github/workflows/agent-reusable-acceptance.yml) | `workflow_call`                 | Event-routed reusable PR review acceptance                     |
+| Workflow                                                  | YAML                                                                                                       | Events                                           | Coverage                                                       |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------- |
+| [claude](claude.md)                                       | [`.github/workflows/claude.yml`](../../.github/workflows/claude.yml)                                       | `workflow_call`, `issue_comment`                 | `@agent` on Issues and PRs                                     |
+| [issue-implement](issue-implement.md)                     | [`.github/workflows/issue-implement.yml`](../../.github/workflows/issue-implement.yml)                     | `workflow_call`, `issue_comment`                 | Owner-authorized Issue implementation and branch publication   |
+| [issue-implement-pr](issue-implement-pr.md)               | [`.github/workflows/issue-implement-pr.yml`](../../.github/workflows/issue-implement-pr.yml)               | `workflow_call`, `issue_comment`                 | Owner-authorized Issue implementation and draft PR publication |
+| [pr-review-multi](pr-review-multi.md)                     | [`.github/workflows/pr-review-multi.yml`](../../.github/workflows/pr-review-multi.yml)                     | `workflow_call`, `workflow_run`, `issue_comment` | One automatic review on opening plus explicit review commands  |
+| [agent-run](agent-run.md)                                 | [`.github/workflows/agent-run.yml`](../../.github/workflows/agent-run.yml)                                 | `workflow_call`                                  | Stable event-routed reusable workflow                          |
+| [agent-smoke-test](agent-smoke-test.md)                   | [`.github/workflows/agent-smoke-test.yml`](../../.github/workflows/agent-smoke-test.yml)                   | `workflow_dispatch`                              | Manual hosted backend connectivity smoke test                  |
+| [agent-reusable-acceptance](agent-reusable-acceptance.md) | [`.github/workflows/agent-reusable-acceptance.yml`](../../.github/workflows/agent-reusable-acceptance.yml) | `workflow_call`                                  | Event-routed reusable PR review acceptance                     |
 
 ## CI and validation
 

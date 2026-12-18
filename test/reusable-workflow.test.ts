@@ -1,436 +1,421 @@
-import { describe, expect, test } from "bun:test";
-import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { YAML } from "bun";
+import {
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { isEnforcePolicy } from "../scripts/check-caller-egress-policy";
 
 type Step = {
-  name?: string;
+  uses?: string;
+  with?: Record<string, string>;
+  env?: Record<string, string>;
   id?: string;
+  run?: string;
+};
+
+type Job = {
   if?: string;
   uses?: string;
-  env?: Record<string, unknown>;
-  run?: string;
-  with?: Record<string, unknown>;
+  steps?: Step[];
+  needs?: string;
+  with?: Record<string, string>;
+  secrets?: Record<string, string>;
+  permissions?: Record<string, string>;
+  "runs-on"?: string;
 };
+
 type Workflow = {
-  on?: Record<string, any>;
-  concurrency?: {
-    group?: string;
-    "cancel-in-progress"?: boolean;
+  on: {
+    issue_comment?: { types: string[] };
+    workflow_call?: {
+      inputs?: Record<string, { type: string }>;
+      secrets?: Record<string, unknown>;
+    };
   };
-  jobs?: Record<string, any>;
+  jobs: Record<string, Job>;
 };
 
-const root = join(import.meta.dir, "..");
-const bridgeRuntimePin = "1825af7fc22d099aed875ce4c423eedd80b24762";
-const finalCallerPin = "12e2e526c3b405731c17cf1cb4fbb5eb8be49538";
-const parse = (path: string): Workflow =>
-  YAML.parse(readFileSync(join(root, path), "utf8")) as Workflow;
+async function workflow(path: string): Promise<Workflow> {
+  return Bun.YAML.parse(
+    await Bun.file(join(import.meta.dir, "..", path)).text(),
+  ) as Workflow;
+}
 
-const reusable = parse(".github/workflows/agent-run.yml");
-const caller = parse("examples/agent-run.yml");
-const comment = parse(".github/workflows/claude.yml");
-const review = parse(".github/workflows/pr-review-multi.yml");
+const jobsByFlow = {
+  comment: ["claude.yml", "issue-comment", "pr-mention"],
+  "pr-review": ["pr-review-multi.yml", "review-ci-success", "review-command"],
+  implement: ["issue-implement.yml", "implement"],
+  "implement-pr": ["issue-implement-pr.yml", "implement"],
+} as const;
 
-const reusableInputs = reusable.on?.workflow_call?.inputs ?? {};
-const reusableSecrets = reusable.on?.workflow_call?.secrets ?? {};
-const reusableJob = reusable.jobs?.["agent-run"];
-const reusableSteps = (reusableJob?.steps ?? []) as Step[];
-const backendSteps = reusableSteps.filter((step) =>
-  ["codex", "codebuddy"].includes(step.id ?? ""),
+for (const [flow, [filename, ...jobIds]] of Object.entries(jobsByFlow)) {
+  test(`${flow} exposes its direct managed jobs to reusable callers`, async () => {
+    const shared = await workflow(`.github/workflows/${filename}`);
+    expect(shared.on.issue_comment).toEqual({ types: ["created"] });
+    expect(shared.on.workflow_call?.secrets).toBeDefined();
+    for (const id of jobIds) {
+      const job = shared.jobs[id]!;
+      expect(job.if).toContain("github.actor_id == '147187107'");
+      expect(job.if).toContain("github.triggering_actor == github.actor");
+      expect(job["runs-on"]).toBe("ubuntu-24.04-firewall");
+      const agents = job.steps?.filter((step) => step.uses === "$/") ?? [];
+      expect(agents.map((step) => step.with?.agent_backend)).toEqual([
+        "codex",
+        "codebuddy",
+      ]);
+      for (const agent of agents) {
+        expect(agent.with?.flow_id).toBe(flow);
+        expect(agent.with?.require_egress_policy).toBe("true");
+        const other =
+          agent.with?.agent_backend === "codex" ? "codebuddy" : "codex";
+        const supplied = { ...agent.with, ...agent.env };
+        for (const field of Object.keys(supplied))
+          expect(field.toLowerCase()).not.toStartWith(`${other}_`);
+      }
+    }
+  });
+}
+
+test("the copyable CI marker is the direct CI marker with the same opened-only guard", async () => {
+  const shared = await workflow(".github/workflows/ci-all.yml");
+  const example = await workflow("examples/ci-opening-marker.yml");
+  const marker = example.jobs["mark-pr-opened"]!;
+  expect(shared.jobs["mark-pr-opened"]).toEqual(marker);
+  expect(marker.permissions).toEqual({});
+  expect(marker.if?.trim().split(/\s+&&\s+/)).toEqual([
+    "github.event_name == 'pull_request'",
+    "github.event.action == 'opened'",
+    "github.actor_id == '147187107'",
+    "github.triggering_actor == github.actor",
+    "github.event.pull_request.head.repo.id == github.event.repository.id",
+  ]);
+});
+
+test.each([
+  undefined,
+  {},
+  { mode: "log", allow: ["api.github.com"] },
+  { mode: "enforce", allow: [] },
+  { mode: "enforce", allow: ["*.github.com"] },
+  { mode: "enforce", allow: ["https://github.com"] },
+])("rejects missing or invalid caller egress policy %j", (policy) => {
+  expect(isEnforcePolicy(policy)).toBe(false);
+});
+
+test("accepts a caller enforce policy with exact hostnames", () => {
+  expect(isEnforcePolicy({ mode: "enforce", allow: ["api.github.com"] })).toBe(
+    true,
+  );
+});
+
+const commonInputs = {
+  agent_backend: "AGENT_BACKEND",
+  diagnostic_mode: "AGENT_DIAGNOSTIC_MODE",
+  timeout_seconds: "AGENT_TIMEOUT_SECONDS",
+  max_parallel_nodes: "AGENT_MAX_PARALLEL_NODES",
+  codex_main_model: "CODEX_MAIN_MODEL",
+  codex_subagent_model: "CODEX_SUBAGENT_MODEL",
+  codebuddy_model: "CODEBUDDY_MODEL",
+  codebuddy_internet_environment: "CODEBUDDY_INTERNET_ENVIRONMENT",
+};
+const ciInputs = {
+  ci_workflow_name: "AGENT_PR_CI_WORKFLOW_NAME",
+  ci_workflow_path: "AGENT_PR_CI_WORKFLOW_PATH",
+};
+
+test("each shared job consumes the declared caller settings with a direct-event fallback", async () => {
+  const expression =
+    /inputs\.(\w+) \|\| \(job\.workflow_ref == github\.workflow_ref && vars\.(\w+)\)/g;
+  for (const [flow, [filename]] of Object.entries(jobsByFlow)) {
+    const shared = await workflow(`.github/workflows/${filename}`);
+    const expected = {
+      ...commonInputs,
+      ...(flow === "pr-review" ? ciInputs : {}),
+      ...(flow.startsWith("implement")
+        ? { write_policy: "AGENT_ISSUE_IMPLEMENTATION_POLICY" }
+        : {}),
+    };
+    expect(Object.keys(shared.on.workflow_call?.inputs ?? {}).sort()).toEqual(
+      Object.keys(expected).sort(),
+    );
+    for (const [name, declared] of Object.entries(
+      shared.on.workflow_call?.inputs ?? {},
+    ))
+      expect(declared.type, name).toBe("string");
+    for (const job of Object.values(shared.jobs)) {
+      const jobSource = JSON.stringify(job);
+      const verified = [...jobSource.matchAll(expression)];
+      expect(jobSource.match(/vars\./g)?.length ?? 0).toBe(verified.length);
+      for (const [, input, variable] of verified)
+        expect(expected[input as keyof typeof expected], filename).toBe(
+          variable,
+        );
+    }
+    const selectors = Object.values(shared.jobs)
+      .flatMap((job) => job.steps ?? [])
+      .filter((step) => step.id === "select");
+    for (const select of selectors)
+      expect(select.env?.AGENT_BACKEND).toContain("inputs.agent_backend");
+    if (!flow.startsWith("implement")) continue;
+    const authorize = shared.jobs.authorize!.steps!.find(
+      (step) => step.id === "authorize",
+    )!;
+    expect(authorize.uses).toBe("$/.github/actions/flow-preflight");
+    expect(authorize.with).toMatchObject({
+      operation: flow,
+      write_policy:
+        "${{ inputs.write_policy || (job.workflow_ref == github.workflow_ref && vars.AGENT_ISSUE_IMPLEMENTATION_POLICY) || '' }}",
+    });
+    expect(shared.jobs.implement!.needs).toBe("authorize");
+    for (const agent of shared.jobs.implement!.steps!.filter(
+      (step) => step.uses === "$/",
+    )) {
+      expect(agent.with?.write_policy).toBe(authorize.with?.write_policy);
+      expect(agent.env?.AGENT_IMPLEMENTATION_AUTHORIZATION).toBe(
+        "${{ needs.authorize.outputs.grant }}",
+      );
+    }
+  }
+});
+
+test("the same-repository acceptance caller explicitly maps every review input and secret", async () => {
+  const caller = await workflow(
+    ".github/workflows/agent-reusable-acceptance.yml",
+  );
+  const review = await workflow(".github/workflows/pr-review-multi.yml");
+  const job = caller.jobs["reusable-task"]!;
+  expect(job.uses).toBe("$/.github/workflows/pr-review-multi.yml");
+  expect(job.with).toEqual(
+    Object.fromEntries(
+      Object.entries({ ...commonInputs, ...ciInputs }).map(
+        ([input, variable]) => [input, `${"${{"} vars.${variable} }}`],
+      ),
+    ),
+  );
+  expect(job.secrets).toEqual(
+    Object.fromEntries(
+      Object.keys(review.on.workflow_call!.secrets!).map((key) => [
+        key,
+        `${"${{"} secrets.${key} }}`,
+      ]),
+    ),
+  );
+});
+
+test.skipIf(process.platform === "win32")(
+  "preflight dispatch uses the expected trusted entrypoints",
+  async () => {
+    const manifest = Bun.YAML.parse(
+      await Bun.file(
+        join(import.meta.dir, "../.github/actions/flow-preflight/action.yml"),
+      ).text(),
+    ) as {
+      runs: { steps: Step[] };
+    };
+    const dispatch = manifest.runs.steps.find(
+      (step) => step.id === "check",
+    )!.run!;
+    const directory = mkdtempSync(join(tmpdir(), "flow-preflight-"));
+    try {
+      writeFileSync(
+        join(directory, "bun"),
+        "#!/bin/bash\nprintf '%s\n' \"$@\"\n",
+        { mode: 0o755 },
+      );
+      for (const [operation, path] of [
+        ["implement", "src/entrypoints/authorize-issue-implementation.ts"],
+        ["implement-pr", "src/entrypoints/authorize-issue-implementation.ts"],
+        ["resolve-ci", "scripts/resolve-ci-success-review.ts"],
+        ["invalid", null],
+      ] as const) {
+        const result = Bun.spawnSync([Bun.which("bash")!, "-c", dispatch], {
+          env: { IMPLEMENTATION_FLOW: operation, PATH: directory },
+        });
+        if (path === null) {
+          expect(result.exitCode).toBe(1);
+          expect(result.stderr.toString()).toContain(
+            "Unsupported preflight operation",
+          );
+        } else {
+          expect(result.exitCode).toBe(0);
+          expect(result.stdout.toString().trim().split("\n")).toEqual([
+            "--no-env-file",
+            "run",
+            path,
+          ]);
+        }
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
 );
 
-function routeStep(): Step {
-  const value = reusableSteps.find((step) => step.id === "route");
-  if (value === undefined) throw new Error("missing reusable route step");
-  return value;
-}
-
-function routeScript(): string {
-  const run = routeStep().run ?? "";
-  const match = run.match(/node - <<'NODE'\n([\s\S]*?)\nNODE\s*$/);
-  if (match === null) throw new Error("missing inline Node route script");
-  return match[1]!;
-}
-
-function route(environment: Record<string, string>): Record<string, string> {
-  const directory = mkdtempSync(join(tmpdir(), "reusable-route-"));
-  const output = join(directory, "output");
-  writeFileSync(output, "", "utf8");
-  try {
-    execFileSync("node", ["-e", routeScript()], {
-      env: { ...process.env, ...environment, GITHUB_OUTPUT: output },
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    return Object.fromEntries(
-      readFileSync(output, "utf8")
-        .trim()
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => {
-          const separator = line.indexOf("=");
-          return [line.slice(0, separator), line.slice(separator + 1)];
-        }),
-    );
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-}
-
-const legacyInputs = [
-  "claude_main_model",
-  "claude_subagent_model",
-  "agent_config",
-  "install_policy",
-  "agent_args",
-  "managed_cli",
-  "claude_args",
-  ["anthropic", "api", "key"].join("_"),
-  ["claude", "code", "oauth", "token"].join("_"),
-];
-
-describe("reusable managed workflow", () => {
-  test("declares only the managed caller contract", () => {
-    for (const name of legacyInputs) {
-      expect(reusableInputs[name]).toBeUndefined();
-    }
-    for (const name of [
-      "agent_backend",
-      "prompt",
-      "flow_id",
-      "publication_concurrency_key",
-      "repository_default_backend",
-      "timeout_seconds",
-      "max_parallel_nodes",
-      "codex_main_model",
-      "codex_subagent_model",
-      "codebuddy_model",
-      "codebuddy_internet_environment",
-      "diagnostic_mode",
-    ]) {
-      expect(reusableInputs[name]).toBeDefined();
-    }
-    expect(reusableInputs.prompt).toMatchObject({
-      required: false,
-      default: "",
-    });
-  });
-
-  test("uses one literal Action step per backend and the bridge runtime pin", () => {
-    expect(backendSteps.map((step) => step.id)).toEqual(["codex", "codebuddy"]);
-    const pins = backendSteps.map((step) => step.uses);
-    expect(new Set(pins).size).toBe(1);
-    expect(pins[0]).toBe(
-      `cityofstars-UniApp/claude-code-action@${bridgeRuntimePin}`,
-    );
-    for (const step of backendSteps) {
-      expect(step.with?.agent_backend).toBe(step.id);
-      expect(step.if).toContain("steps.route.outputs.run == 'true'");
-      expect(step.with?.flow_id).toBe("${{ steps.route.outputs.flow }}");
-      expect(step.with?.publication_concurrency_key).toBe(
-        "${{ inputs.publication_concurrency_key }}",
-      );
-      expect(step.with?.max_parallel_nodes).toBe(
-        "${{ inputs.max_parallel_nodes }}",
-      );
-      expect(step.with?.prompt).toBeUndefined();
-      for (const name of legacyInputs) {
-        expect(step.with?.[name]).toBeUndefined();
-      }
-    }
-  });
-
-  test("maps role secrets explicitly", () => {
-    expect(Object.keys(reusableSecrets).sort()).toEqual([
-      "codebuddy_api_key",
-      "codex_main_api_key",
-      "codex_subagent_api_key",
-    ]);
-  });
-
-  test("keeps every backend step on the firewall runner", () => {
-    expect(reusableJob?.["runs-on"]).toBe("ubuntu-24.04-firewall");
-    expect(reusableJob?.permissions).toMatchObject({
-      contents: "read",
-      issues: "write",
-      "pull-requests": "write",
-    });
-  });
-
-  test("preserves the prompt input while event routing owns the actual prompt", () => {
-    const select = reusableSteps.find((step) => step.id === "select");
-    expect(routeStep().env?.PROMPT).toBeUndefined();
-    expect(select?.env?.PROMPT).toBeUndefined();
-    expect(select?.run).not.toContain("prompt is required");
-    for (const step of backendSteps) expect(step.with?.prompt).toBeUndefined();
-  });
-
-  test("routes PR-opened and leading comment events to their public flows", () => {
-    expect(
-      route({
-        EVENT_NAME: "pull_request",
-        EVENT_ACTION: "opened",
-        IS_PULL_REQUEST_COMMENT: "false",
-        COMMENT_BODY: "",
-        REQUESTED_FLOW_ID: "",
-        PUBLICATION_CONCURRENCY_KEY: "publication-key",
-      }),
-    ).toEqual({ run: "true", flow: "pr-review" });
-
-    expect(
-      route({
-        EVENT_NAME: "issue_comment",
-        EVENT_ACTION: "created",
-        IS_PULL_REQUEST_COMMENT: "false",
-        COMMENT_BODY: "  \n@agent explain this",
-        REQUESTED_FLOW_ID: "",
-        PUBLICATION_CONCURRENCY_KEY: "",
-      }),
-    ).toEqual({ run: "true", flow: "comment" });
-
-    expect(
-      route({
-        EVENT_NAME: "issue_comment",
-        EVENT_ACTION: "created",
-        IS_PULL_REQUEST_COMMENT: "true",
-        COMMENT_BODY: "@agent review-pr focus on security",
-        REQUESTED_FLOW_ID: "",
-        PUBLICATION_CONCURRENCY_KEY: "publication-key",
-      }),
-    ).toEqual({ run: "true", flow: "pr-review" });
-
-    expect(
-      route({
-        EVENT_NAME: "issue_comment",
-        EVENT_ACTION: "created",
-        IS_PULL_REQUEST_COMMENT: "true",
-        COMMENT_BODY: "please ask @agent",
-        REQUESTED_FLOW_ID: "",
-        PUBLICATION_CONCURRENCY_KEY: "",
-      }),
-    ).toEqual({ run: "false" });
-
-    for (const body of [
-      "@agentic explain",
-      "@Agent explain",
-      "`@agent explain`",
-    ]) {
-      expect(
-        route({
-          EVENT_NAME: "issue_comment",
-          EVENT_ACTION: "created",
-          IS_PULL_REQUEST_COMMENT: "true",
-          COMMENT_BODY: body,
-          REQUESTED_FLOW_ID: "",
-          PUBLICATION_CONCURRENCY_KEY: "",
-        }),
-      ).toEqual({ run: "false" });
-    }
-
-    for (const body of ["@agent review-pr maybe", "@agent /review-pr"]) {
-      expect(
-        route({
-          EVENT_NAME: "issue_comment",
-          EVENT_ACTION: "created",
-          IS_PULL_REQUEST_COMMENT: "false",
-          COMMENT_BODY: body,
-          REQUESTED_FLOW_ID: "",
-          PUBLICATION_CONCURRENCY_KEY: "",
-        }),
-      ).toEqual({ run: "true", flow: "comment" });
-    }
-
-    expect(
-      route({
-        EVENT_NAME: "workflow_dispatch",
-        EVENT_ACTION: "",
-        IS_PULL_REQUEST_COMMENT: "false",
-        COMMENT_BODY: "",
-        REQUESTED_FLOW_ID: "",
-        PUBLICATION_CONCURRENCY_KEY: "",
-      }),
-    ).toEqual({ run: "false" });
-  });
-
-  test("validates requested flow and PR-review publication concurrency", () => {
-    const base = {
-      EVENT_NAME: "issue_comment",
-      EVENT_ACTION: "created",
-      IS_PULL_REQUEST_COMMENT: "false",
-      COMMENT_BODY: "@agent explain this",
-      PUBLICATION_CONCURRENCY_KEY: "",
+test.skipIf(process.platform === "win32")(
+  "trusted Action checks the committed caller policy before isolation and ignores caller Bun configuration",
+  async () => {
+    const root = join(import.meta.dir, "..");
+    const manifest = Bun.YAML.parse(
+      await Bun.file(join(root, "action.yml")).text(),
+    ) as {
+      runs: {
+        steps: (Step & {
+          name: string;
+          if?: string;
+          "working-directory"?: string;
+        })[];
+      };
     };
-    expect(route({ ...base, REQUESTED_FLOW_ID: "comment" })).toEqual({
-      run: "true",
-      flow: "comment",
-    });
-    expect(() => route({ ...base, REQUESTED_FLOW_ID: "pr-review" })).toThrow();
-    expect(() => route({ ...base, REQUESTED_FLOW_ID: "legacy" })).toThrow();
-    expect(() =>
-      route({
-        ...base,
-        EVENT_NAME: "pull_request",
-        EVENT_ACTION: "opened",
-        REQUESTED_FLOW_ID: "",
-      }),
-    ).toThrow();
-  });
-});
-
-describe("repository Agent entry points", () => {
-  test("ordinary Issue comments have no legacy direct step", () => {
-    expect(comment.on?.issues).toBeUndefined();
-    const steps = (comment.jobs?.["issue-comment"]?.steps ?? []) as Step[];
-    expect(steps.some((step) => step.id === "claude-legacy")).toBe(false);
-    for (const step of steps) {
-      for (const name of legacyInputs) {
-        expect(step.with?.[name]).toBeUndefined();
-      }
-    }
-  });
-
-  test("PR review uses the read-only managed path", () => {
-    const steps = (review.jobs?.["review-ci-success"]?.steps ?? []) as Step[];
-    const agents = steps.filter((step) => step.with?.flow_id === "pr-review");
-    expect(agents.map((step) => step.with?.agent_backend)).toEqual([
-      "codex",
-      "codebuddy",
-    ]);
-    for (const agent of agents) {
-      expect(agent.with?.managed_cli).toBeUndefined();
-      expect(agent.with?.claude_args).toBeUndefined();
-    }
-  });
-});
-
-describe("caller example", () => {
-  test("uses the event-routed interface with matching publication concurrency", () => {
-    expect(caller.on).toMatchObject({
-      pull_request: { types: ["opened"] },
-      issue_comment: { types: ["created"] },
-    });
-    expect(caller.concurrency?.["cancel-in-progress"]).toBe(false);
-    const withValues = caller.jobs?.agent?.with ?? {};
-    expect(caller.jobs?.agent?.uses).toBe(
-      `cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@${finalCallerPin}`,
+    const steps = manifest.runs.steps;
+    const policyAt = steps.findIndex(
+      (step) => step.name === "Validate the calling repository's egress policy",
     );
-    expect(withValues.prompt).toBeUndefined();
-    expect(withValues.flow_id).toBeUndefined();
-    expect(withValues.publication_concurrency_key).toBe(
-      caller.concurrency?.group,
+    const policy = steps[policyAt]!;
+    expect(policyAt).toBeGreaterThan(
+      steps.findIndex((step) => step.name === "Install Dependencies"),
     );
-  });
+    expect(policyAt).toBeLessThan(
+      steps.findIndex((step) => step.name === "Prepare managed CLI isolation"),
+    );
+    expect(policy.if).toBe("inputs.require_egress_policy == 'true'");
+    expect(policy["working-directory"]).toBe("${{ github.action_path }}");
+    expect(policy.run).toContain(
+      '--config="${GITHUB_ACTION_PATH}/bunfig.toml"',
+    );
+    expect(policy.run).toContain(
+      '--tsconfig-override="${GITHUB_ACTION_PATH}/tsconfig.json"',
+    );
+    expect(policy.run).toContain("--no-env-file");
 
-  test("passes only managed inputs and secrets", () => {
-    const withValues = caller.jobs?.agent?.with ?? {};
-    for (const name of legacyInputs) {
-      expect(withValues[name]).toBeUndefined();
+    const workspace = mkdtempSync(join(tmpdir(), "caller-egress-"));
+    const policyFile = join(workspace, ".github/egress-firewall.yaml");
+    function git(...args: string[]): string {
+      const result = Bun.spawnSync(["git", "-C", workspace, ...args]);
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      return result.stdout.toString().trim();
     }
-    const secrets = caller.jobs?.agent?.secrets ?? {};
-    expect(Object.keys(secrets).sort()).toEqual([
-      "codebuddy_api_key",
-      "codex_main_api_key",
-      "codex_subagent_api_key",
-    ]);
-  });
-});
-
-function selectBackend(overrides: Partial<Record<string, string>>) {
-  const run = reusableSteps.find((step) => step.id === "select")?.run;
-  const python = run?.match(/python3 - <<'PY'\n([\s\S]*?)\nPY\s*$/)?.[1];
-  if (!python) throw new Error("missing inline Python backend selector");
-  const directory = mkdtempSync(join(tmpdir(), "reusable-backend-"));
-  const output = join(directory, "output");
-  writeFileSync(output, "", "utf8");
-  try {
-    const result = spawnSync(
-      process.platform === "win32" ? "python" : "python3",
-      ["-c", python],
-      {
+    function commit(): string {
+      git("add", ".");
+      git(
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "Fixture policy",
+      );
+      return git("rev-parse", "HEAD");
+    }
+    function check(sha: string, expected: number) {
+      const result = Bun.spawnSync(["bash", "-c", policy.run!], {
+        cwd: root,
         env: {
           ...process.env,
-          AGENT_BACKEND_CHOICE: "",
-          REPOSITORY_DEFAULT_BACKEND: "",
-          CODEX_MAIN_MODEL: "allin-ai/gpt-6.2-sol",
-          CODEX_SUBAGENT_MODEL: "opencode/deepseek-v4.1-flash",
-          CODEBUDDY_MODEL: "codebuddy-test",
-          CODEBUDDY_INTERNET_ENVIRONMENT: "external",
-          ...overrides,
-          GITHUB_OUTPUT: output,
+          GITHUB_ACTION_PATH: root,
+          GITHUB_WORKSPACE: workspace,
+          GITHUB_SHA: sha,
         },
-        encoding: "utf8",
-      },
-    );
-    expect(result.error).toBeUndefined();
-    const outputs = readFileSync(output, "utf8")
-      .trimEnd()
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => {
-        const separator = line.indexOf("=");
-        return [line.slice(0, separator), line.slice(separator + 1)];
       });
-    return {
-      status: result.status,
-      stderr: result.stderr,
-      outputs: Object.fromEntries(outputs),
-    };
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-}
+      expect(result.exitCode, result.stderr.toString()).toBe(expected);
+      if (expected !== 0)
+        expect(result.stderr.toString()).toContain(
+          "must include .github/egress-firewall.yaml",
+        );
+    }
 
-describe("reusable backend selection", () => {
-  const codexOutputs = {
-    backend: "codex",
-    model: "",
-    main_model: "allin-ai/gpt-6.2-sol",
-    subagent_model: "opencode/deepseek-v4.1-flash",
-  };
-  const codebuddyOutputs = {
-    backend: "codebuddy",
-    model: "codebuddy-test",
-    main_model: "",
-    subagent_model: "",
-    codebuddy_internet_environment: "external",
-  };
+    try {
+      git("init", "-q");
+      mkdirSync(join(workspace, ".github"));
+      writeFileSync(
+        join(workspace, "bunfig.toml"),
+        'preload = ["./preload.ts"]\n',
+      );
+      writeFileSync(join(workspace, "preload.ts"), "process.exit(0);\n");
+      writeFileSync(
+        join(workspace, "tsconfig.json"),
+        "{ malformed caller config",
+      );
+      const missing = commit();
+      writeFileSync(policyFile, "mode: enforce\nallow: [");
+      const malformed = commit();
+      rmSync(policyFile);
+      symlinkSync("../preload.ts", policyFile);
+      const symlink = commit();
+      rmSync(policyFile);
+      mkdirSync(policyFile);
+      writeFileSync(
+        join(policyFile, "nested"),
+        "mode: enforce\nallow: [api.github.com]\n",
+      );
+      const directory = commit();
+      rmSync(policyFile, { recursive: true });
+      writeFileSync(policyFile, "mode: enforce\nallow: [api.github.com]\n");
+      const valid = commit();
+      writeFileSync(policyFile, "mode: log\n"); // The checker uses the committed policy.
+      check(valid, 0);
+      for (const sha of [
+        missing,
+        malformed,
+        symlink,
+        directory,
+        "invalid",
+        "a".repeat(40),
+      ])
+        check(sha, 1);
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+    }
+  },
+);
 
-  test.each([
-    ["codex", "codebuddy", codexOutputs],
-    ["codebuddy", "codex", codebuddyOutputs],
-    ["repository-default", "codebuddy", codebuddyOutputs],
-    ["repository-default", "codex", codexOutputs],
-    ["repository-default", "", codexOutputs],
-    ["", "", codexOutputs],
-  ] as const)(
-    "accepts explicit %j and repository default %j",
-    (choice, defaultBackend, outputs) => {
-      const result = selectBackend({
-        AGENT_BACKEND_CHOICE: choice,
-        REPOSITORY_DEFAULT_BACKEND: defaultBackend,
-      });
-      expect(result).toEqual({ status: 0, stderr: "", outputs });
-    },
-  );
-
-  test.each(["claude", "fake"])(
-    "rejects %s as an explicit or repository default backend",
-    (backend) => {
-      for (const [choice, defaultBackend] of [
-        [backend, ""],
-        ["repository-default", backend],
-      ]) {
-        const result = selectBackend({
-          AGENT_BACKEND_CHOICE: choice,
-          REPOSITORY_DEFAULT_BACKEND: defaultBackend,
-        });
-        expect(result.status).toBe(1);
-        expect(result.stderr).toContain("codex, codebuddy");
-        expect(result.outputs).toEqual({});
+test.skipIf(process.platform === "win32")(
+  "manual review gates the PR target and leading command before lookup",
+  async () => {
+    const review = await workflow(".github/workflows/pr-review-multi.yml");
+    const gate = review.jobs["fork-check"]!;
+    expect(gate.if).toContain("github.event.issue.pull_request != null");
+    const script = gate.steps!.find((step) => step.id === "check")!.run!;
+    const directory = mkdtempSync(join(tmpdir(), "review-command-"));
+    const output = join(directory, "output");
+    try {
+      for (const [pr, body, expected] of [
+        ["", "@agent review-pr", false],
+        ["42", "@agent please review-pr", false],
+        ["42", "please @agent review-pr", false],
+        ["42", "@agent review-pr-later", false],
+        ["42", "@AGENT review-pr", false],
+        ["42", "  @agent review-pr\nPlease focus on correctness", true],
+      ] as const) {
+        writeFileSync(output, "");
+        const result = Bun.spawnSync(
+          ["bash", "-c", 'gh() { printf "true\\n"; };\n' + script],
+          {
+            cwd: directory,
+            env: {
+              ...process.env,
+              PR_NUMBER: pr,
+              COMMENT_BODY: body,
+              GITHUB_OUTPUT: output,
+            },
+          },
+        );
+        expect(result.exitCode, result.stderr.toString()).toBe(0);
+        expect(
+          (await Bun.file(output).text()).includes("run-multi=true"),
+          body,
+        ).toBe(expected);
       }
-    },
-  );
-});
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);

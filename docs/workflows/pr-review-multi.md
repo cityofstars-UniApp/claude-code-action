@@ -2,47 +2,47 @@
 
 [Workflow YAML](../../.github/workflows/pr-review-multi.yml)
 
-This page documents the GitHub workflow wrapper for automatic CI-gated reviews and explicit `@agent review-pr` commands. The internal Router-to-publisher graph is documented in [the PR review flow design](../design/flows/pr-review.md). This repository-specific workflow invokes the managed `flow_id: pr-review` v2 graph. Its root Action steps pin accepted runtime merge `1825af7fc22d099aed875ce4c423eedd80b24762` through full `uses:` references rather than a local `./` Action.
+This page documents the GitHub workflow wrapper for automatic CI-gated reviews and explicit `@agent review-pr` commands. The internal Router-to-publisher graph is documented in [the PR review flow design](../design/flows/pr-review.md). The direct and reusable workflow invoke the managed `flow_id: pr-review` graph using the Action from the same revision as this workflow.
 
 ## Trigger and runner
 
 <!-- BEGIN GENERATED: workflow-triggers -->
 
-| Event           | Activity types | Filters               |
-| --------------- | -------------- | --------------------- |
-| `workflow_run`  | `completed`    | `workflows`: `CI All` |
-| `issue_comment` | `created`      | All/default activity  |
+| Event           | Activity types | Filters                    |
+| --------------- | -------------- | -------------------------- |
+| `workflow_call` | —              | Reusable workflow contract |
+| `workflow_run`  | `completed`    | `workflows`: `CI All`      |
+| `issue_comment` | `created`      | All/default activity       |
 
 <!-- END GENERATED: workflow-triggers -->
 
 <!-- BEGIN GENERATED: workflow-jobs -->
 
-**Workflow-level permissions:** Not declared
+**Workflow-level permissions:** None (explicit)
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
-| Job                 | Runner                  | Needs        | Declared permissions                                                | Condition / reusable call                                                                                                                                                                                                    |
-| ------------------- | ----------------------- | ------------ | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fork-check`        | `ubuntu-latest`         | —            | `pull-requests`: `read`                                             | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event_name == 'issue_comment' && contains(github.event.comment.body, '@agent') && contains(github.event.comment.body, 'review-pr')` |
-| `resolve-ci`        | `ubuntu-latest`         | —            | `actions`: `read`<br>`contents`: `read`<br>`pull-requests`: `read`  | if: `github.event_name == 'workflow_run' && github.actor_id == '147187107' && github.triggering_actor == github.actor`                                                                                                       |
-| `review-ci-success` | `ubuntu-24.04-firewall` | `resolve-ci` | `actions`: `read`<br>`contents`: `read`<br>`pull-requests`: `write` | if: `needs.resolve-ci.outputs.run == 'true' && github.actor_id == '147187107' && github.triggering_actor == github.actor`                                                                                                    |
-| `review-command`    | `ubuntu-24.04-firewall` | `fork-check` | `contents`: `read`<br>`pull-requests`: `write`                      | if: `github.event_name == 'issue_comment' && github.actor_id == '147187107' && github.triggering_actor == github.actor && needs.fork-check.outputs.run-multi == 'true'`                                                      |
+| Job                 | Runner                  | Needs        | Declared permissions                                                | Condition / reusable call                                                                                                                                                                                                                                                                                   |
+| ------------------- | ----------------------- | ------------ | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fork-check`        | `ubuntu-latest`         | —            | `pull-requests`: `read`                                             | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request != null && contains(github.event.comment.body, '@agent') && contains(github.event.comment.body, 'review-pr')` |
+| `resolve-ci`        | `ubuntu-latest`         | —            | `actions`: `read`<br>`contents`: `read`<br>`pull-requests`: `read`  | if: `github.event_name == 'workflow_run' && github.actor_id == '147187107' && github.triggering_actor == github.actor`                                                                                                                                                                                      |
+| `review-ci-success` | `ubuntu-24.04-firewall` | `resolve-ci` | `actions`: `read`<br>`contents`: `read`<br>`pull-requests`: `write` | if: `needs.resolve-ci.outputs.run == 'true' && github.actor_id == '147187107' && github.triggering_actor == github.actor`                                                                                                                                                                                   |
+| `review-command`    | `ubuntu-24.04-firewall` | `fork-check` | `contents`: `read`<br>`pull-requests`: `write`                      | if: `github.event_name == 'issue_comment' && github.event.action == 'created' && github.actor_id == '147187107' && github.triggering_actor == github.actor && needs.fork-check.outputs.run-multi == 'true'`                                                                                                 |
 
 **Action calls**
 
-| Job / step                                           | Action reference                                                                 | Declared condition                                     |
-| ---------------------------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `resolve-ci` / Checkout the default branch           | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                      |
-| `resolve-ci` / Install Bun                           | `oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6`                     | —                                                      |
-| `review-ci-success` / Checkout the default branch    | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                      |
-| `review-ci-success` / Install Bun for review retries | `oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6`                     | `github.run_attempt > 1`                               |
-| `review-ci-success` / `codex`<br>Run Codex           | `cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762` | `steps.select.outputs.backend == 'codex'`              |
-| `review-ci-success` / `codebuddy`<br>Run CodeBuddy   | `cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762` | `steps.select.outputs.backend == 'codebuddy'`          |
-| `review-ci-success` / Upload agent diagnostics       | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}` |
-| `review-command` / Checkout the default branch       | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                      |
-| `review-command` / `codex`<br>Run Codex              | `cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762` | `steps.select.outputs.backend == 'codex'`              |
-| `review-command` / `codebuddy`<br>Run CodeBuddy      | `cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762` | `steps.select.outputs.backend == 'codebuddy'`          |
-| `review-command` / Upload agent diagnostics          | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}` |
+| Job / step                                                              | Action reference                                                   | Declared condition                                     |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------ |
+| `resolve-ci` / `resolve`<br>Resolve successful opening CI review target | `$/.github/actions/flow-preflight`                                 | —                                                      |
+| `review-ci-success` / Checkout the default branch                       | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`        | —                                                      |
+| `review-ci-success` / `recheck`<br>Revalidate an automatic review retry | `$/.github/actions/flow-preflight`                                 | `github.run_attempt > 1`                               |
+| `review-ci-success` / `codex`<br>Run Codex                              | `$/`                                                               | `steps.select.outputs.backend == 'codex'`              |
+| `review-ci-success` / `codebuddy`<br>Run CodeBuddy                      | `$/`                                                               | `steps.select.outputs.backend == 'codebuddy'`          |
+| `review-ci-success` / Upload agent diagnostics                          | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02` | `${{ always() && steps.select.outcome == 'success' }}` |
+| `review-command` / Checkout the default branch                          | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`        | —                                                      |
+| `review-command` / `codex`<br>Run Codex                                 | `$/`                                                               | `steps.select.outputs.backend == 'codex'`              |
+| `review-command` / `codebuddy`<br>Run CodeBuddy                         | `$/`                                                               | `steps.select.outputs.backend == 'codebuddy'`          |
+| `review-command` / Upload agent diagnostics                             | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02` | `${{ always() && steps.select.outcome == 'success' }}` |
 
 <!-- END GENERATED: workflow-jobs -->
 
@@ -63,3 +63,38 @@ The managed CLI's per-attempt runtime files are temporary and are removed with a
 ## Hosted acceptance
 
 Historical Issue #16 hosted acceptance is recorded in [Hosted acceptance: Issue #16 CI-gated automatic PR review](../guides/hosted-acceptance-issue-16.md): it covers the successful, failed, stale-head, and duplicate-event workflow_run paths, the immediate explicit `@agent review-pr` command, ordinary PR comment routing, diagnostics, redaction, and seven-day artifact retention. The earlier declarative baseline remains in [Hosted acceptance: Issue #101 declarative workflows](../guides/hosted-acceptance-issue-101.md).
+
+See [the caller setup](agent-run.md) for cross-repository use.
+
+<!-- BEGIN GENERATED: workflow-call-contract -->
+
+Generated from `on.workflow_call`.
+
+### Inputs
+
+| Input                            | Type     | Required | Default | Description                                |
+| -------------------------------- | -------- | -------- | ------- | ------------------------------------------ |
+| `agent_backend`                  | `string` | No       | —       | Managed backend, codex or codebuddy.       |
+| `diagnostic_mode`                | `string` | No       | —       | Summary or full diagnostics.               |
+| `timeout_seconds`                | `string` | No       | —       | Managed run timeout in seconds.            |
+| `max_parallel_nodes`             | `string` | No       | —       | Maximum parallel managed nodes.            |
+| `codex_main_model`               | `string` | No       | —       | Codex main provider/model reference.       |
+| `codex_subagent_model`           | `string` | No       | —       | Codex subagent provider/model reference.   |
+| `codebuddy_model`                | `string` | No       | —       | Native CodeBuddy model.                    |
+| `codebuddy_internet_environment` | `string` | No       | —       | CodeBuddy network environment.             |
+| `ci_workflow_name`               | `string` | No       | —       | Designated PR CI workflow name.            |
+| `ci_workflow_path`               | `string` | No       | —       | Designated PR CI workflow repository path. |
+
+### Secrets
+
+| Secret                   | Required | Description |
+| ------------------------ | -------- | ----------- |
+| `CODEX_MAIN_API_KEY`     | No       | —           |
+| `CODEX_SUBAGENT_API_KEY` | No       | —           |
+| `CODEBUDDY_API_KEY`      | No       | —           |
+
+### Outputs
+
+_None declared._
+
+<!-- END GENERATED: workflow-call-contract -->

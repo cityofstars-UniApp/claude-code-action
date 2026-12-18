@@ -22,11 +22,11 @@ Codex uses strict `provider/model` references from [`src/providers/model-catalog
 | Codex     | `CODEX_MAIN_MODEL`, `CODEX_SUBAGENT_MODEL`          | `CODEX_MAIN_API_KEY`, `CODEX_SUBAGENT_API_KEY` |
 | CodeBuddy | `CODEBUDDY_MODEL`, `CODEBUDDY_INTERNET_ENVIRONMENT` | `CODEBUDDY_API_KEY`                            |
 
-The reusable caller maps values explicitly. See [Reusable workflow inputs](workflows/agent-run.md) and [Configuration](guides/configuration.md).
+The [four shared workflows](workflows/shared-agent-flows.md) accept caller settings as explicit `workflow_call` inputs. A caller maps its repository variables in `with:` and its backend keys in `secrets:`. Use `issue_comment.created` for commands and `workflow_run.completed` with the designated PR CI for automatic review. The [stable legacy caller](workflows/agent-run.md) remains available during the first rollout stage.
 
 ## Declarative flows
 
-The repository workflows select `flow_id: comment` for ordinary comments and `flow_id: pr-review` for automatic or explicit PR reviews. These are the only public v2 flows. Each checked-in flow configuration declares its node graph, read-only scope, prompts, resources, output contracts, transforms, and publisher. Repository variables continue to select the backend, model roles, deadline, diagnostics, and bounded node parallelism. See [Flow declarations](../config/README.md).
+The repository workflows select `flow_id: comment` for ordinary comments and `flow_id: pr-review` for automatic or explicit PR reviews. Authorized Issue commands use `flow_id: implement` or `flow_id: implement-pr` according to the repository write policy. Each configuration declares its graph, scope, prompts, resources, output contracts, transforms, and publisher. Repository variables continue to select the backend, model roles, deadline, diagnostics, and bounded node parallelism. See [Flow declarations](../config/README.md).
 
 The `comment` flow is head-only and publishes one validated Issue, PR, or review-thread reply. It does not create or push a task branch. Use the separate [Issue implementation workflows](guides/usage.md#repository-workflows) to authorize a writable checkout.
 
