@@ -27,6 +27,7 @@ import type {
   ParsedGitHubContext,
 } from "../github/context";
 import {
+  configuredCiWorkflow,
   isWorkflowRunReviewCandidate,
   resolveWorkflowRunReviewContext,
   type WorkflowRunReviewSkipped,
@@ -300,7 +301,8 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     assertAgentNotCancelled();
 
     if (isWorkflowRunEvent(parsedContext)) {
-      if (!isWorkflowRunReviewCandidate(parsedContext)) {
+      const workflow = configuredCiWorkflow(actionInputs);
+      if (!isWorkflowRunReviewCandidate(parsedContext, workflow)) {
         console.log(
           "No comment or pull_request workflow trigger is available.",
         );
@@ -318,6 +320,7 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       )({
         context: parsedContext,
         octokit: octokit.rest,
+        workflow,
       });
       if (resolution.status === "skipped") {
         await appendWorkflowRunReviewSkipSummary(resolution);

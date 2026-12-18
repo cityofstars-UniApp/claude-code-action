@@ -27,7 +27,15 @@ const agentWorkflows = [
   },
   {
     path: ".github/workflows/pr-review-multi.yml",
-    jobs: ["fork-check", "review-ci-success", "review-command"],
+    jobs: ["fork-check", "resolve-ci", "review-ci-success", "review-command"],
+  },
+  {
+    path: ".github/workflows/issue-implement.yml",
+    jobs: ["authorize", "implement"],
+  },
+  {
+    path: ".github/workflows/issue-implement-pr.yml",
+    jobs: ["authorize", "implement"],
   },
   {
     path: ".github/workflows/agent-run.yml",
@@ -70,9 +78,7 @@ test("no workflow or example exposes an ungated Agent job", () => {
         serialized.includes("agent_backend") ||
         serialized.includes("managed_pr") ||
         serialized.includes("claude-code-action@") ||
-        serialized.includes(
-          "claude-code-action/.github/workflows/agent-run.yml@",
-        ) ||
+        serialized.includes("claude-code-action/.github/workflows/") ||
         serialized.includes("_api_key");
       if (mayRunAgent) {
         expect(String(job.if), `${path}:${jobName}`).toContain(actorGate);

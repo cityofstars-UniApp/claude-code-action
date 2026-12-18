@@ -209,6 +209,52 @@ describe("workflow_run CI-success review resolution", () => {
     });
   });
 
+  test("requires both configured CI workflow identity fields before using opening evidence", async () => {
+    const workflow = {
+      name: "PR checks",
+      path: ".github/workflows/pull-checks.yml",
+    };
+    const valid = workflowRunEvent({
+      name: workflow.name,
+      path: workflow.path,
+    });
+    for (const event of [
+      workflowRunEvent({ name: workflow.name }),
+      workflowRunEvent({ path: workflow.path }),
+      workflowRunEvent(),
+    ]) {
+      const fake = fakeOctokit({});
+      expect(
+        await resolveWorkflowRunReviewContext({
+          context: automationContext(event),
+          octokit: fake.octokit,
+          workflow,
+        }),
+      ).toMatchObject({ status: "skipped", reason: "untrusted-workflow" });
+      expect(fake.pulled).toEqual([]);
+    }
+    expect(
+      await resolveWorkflowRunReviewContext({
+        context: automationContext(valid),
+        octokit: fakeOctokit({}).octokit,
+        workflow,
+      }),
+    ).toMatchObject({
+      status: "ready",
+      context: {
+        payload: {
+          ci: { workflowName: workflow.name, workflowPath: workflow.path },
+        },
+      },
+    });
+    expect(
+      await resolveWorkflowRunReviewContext({
+        context: automationContext(valid),
+        octokit: fakeOctokit({}).octokit,
+      }),
+    ).toMatchObject({ status: "skipped", reason: "untrusted-workflow" });
+  });
+
   test("finds the opening marker from an earlier attempt after retrying only failed jobs", async () => {
     const fake = fakeOctokit({
       jobPages: [

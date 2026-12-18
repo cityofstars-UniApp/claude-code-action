@@ -1,5 +1,7 @@
 # Reusable agent run
 
+This page documents the stable caller during the first rollout stage. The [new shared contract](shared-agent-flows.md) covers all four flows and the CI completion path.
+
 [Workflow YAML](../../.github/workflows/agent-run.yml) · [Caller template](../../examples/agent-run.yml)
 
 ## Trigger and permissions

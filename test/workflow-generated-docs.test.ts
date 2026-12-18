@@ -58,20 +58,8 @@ test("generated job and Action tables preserve runners, permissions, and pins", 
   const aggregate = await renderWorkflowJobs(repositoryRoot, "ci-all");
   expect(aggregate).toMatch(/`mark-pr-opened`[^\n]*None \(explicit\)/);
 
-  const reusable = await renderWorkflowJobs(repositoryRoot, "agent-run");
-  const source = await readFile(
-    join(repositoryRoot, ".github/workflows/agent-run.yml"),
-    "utf8",
-  );
-  const pins = [
-    ...source.matchAll(
-      /cityofstars-UniApp\/claude-code-action@([0-9a-f]{40})/g,
-    ),
-  ].map((match) => match[1]);
-  expect(pins).toHaveLength(2);
-  expect(new Set(pins).size).toBe(1);
-  const pin = pins[0]!;
-  expect(reusable.match(new RegExp(pin, "g"))).toHaveLength(2);
+  const reusable = await renderWorkflowJobs(repositoryRoot, "claude");
+  expect(reusable).toContain("`$/`");
   expect(reusable).toContain(
     "`actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`",
   );
@@ -79,32 +67,24 @@ test("generated job and Action tables preserve runners, permissions, and pins", 
 });
 
 test("the generated reusable contract covers every workflow_call port", async () => {
-  const yaml = Bun.YAML.parse(
-    await readFile(
-      join(repositoryRoot, ".github/workflows/agent-run.yml"),
-      "utf8",
-    ),
-  ) as {
-    on: {
-      workflow_call: {
-        inputs: Record<string, unknown>;
-        secrets: Record<string, unknown>;
-        outputs: Record<string, unknown>;
-      };
-    };
-  };
-  const contract = await renderWorkflowCallContract(
-    repositoryRoot,
-    "agent-run",
-  );
-  for (const section of ["inputs", "secrets", "outputs"] as const) {
-    for (const name of Object.keys(yaml.on.workflow_call[section])) {
+  for (const slug of [
+    "claude",
+    "pr-review-multi",
+    "issue-implement",
+    "issue-implement-pr",
+  ]) {
+    const yaml = Bun.YAML.parse(
+      await readFile(
+        join(repositoryRoot, `.github/workflows/${slug}.yml`),
+        "utf8",
+      ),
+    ) as { on: { workflow_call: { secrets: Record<string, unknown> } } };
+    const contract = await renderWorkflowCallContract(repositoryRoot, slug);
+    expect(Object.keys(yaml.on.workflow_call.secrets)).toHaveLength(3);
+    for (const name of Object.keys(yaml.on.workflow_call.secrets)) {
       expect(contract).toContain(`| \`${name}\` |`);
     }
   }
-  expect(contract).toContain(
-    "Legacy root Action compatibility output; read-only reusable tasks leave it empty.",
-  );
 });
 
 test("the generated workflow index links every registered page", async () => {

@@ -1,4 +1,8 @@
 import type { Octokit } from "@octokit/rest";
+import {
+  readActionInput,
+  type ActionInputs,
+} from "../../base-action/src/action-inputs";
 import type {
   PullRequestEvent,
   WorkflowRunEvent,
@@ -14,6 +18,24 @@ import { isPublishedOpeningReview } from "../flows/github-pr-review-publisher";
 
 export const TRUSTED_CI_WORKFLOW_NAME = "CI All" as const;
 export const TRUSTED_CI_WORKFLOW_PATH = ".github/workflows/ci-all.yml" as const;
+
+export interface CiWorkflowIdentity {
+  readonly name: string;
+  readonly path: string;
+}
+
+export function configuredCiWorkflow(
+  inputs: ActionInputs = {},
+): CiWorkflowIdentity {
+  return {
+    name:
+      readActionInput(inputs, "ci_workflow_name").value ??
+      TRUSTED_CI_WORKFLOW_NAME,
+    path:
+      readActionInput(inputs, "ci_workflow_path").value ??
+      TRUSTED_CI_WORKFLOW_PATH,
+  };
+}
 
 export type WorkflowRunReviewSkipReason =
   | "event-not-completed"
@@ -57,6 +79,7 @@ export type WorkflowRunReviewResolution =
 export interface ResolveWorkflowRunReviewInput {
   readonly context: AutomationContext & { readonly payload: WorkflowRunEvent };
   readonly octokit: Octokit;
+  readonly workflow?: CiWorkflowIdentity;
 }
 
 const FULL_SHA = /^[0-9a-f]{40}$/i;
@@ -107,6 +130,7 @@ function skip(
 
 export function isWorkflowRunReviewCandidate(
   context: AutomationContext & { readonly payload: WorkflowRunEvent },
+  workflow = configuredCiWorkflow(),
 ): boolean {
   const run = context.payload.workflow_run;
   return (
@@ -114,8 +138,8 @@ export function isWorkflowRunReviewCandidate(
     context.eventAction === "completed" &&
     run.event === "pull_request" &&
     run.conclusion === "success" &&
-    run.name === TRUSTED_CI_WORKFLOW_NAME &&
-    run.path === TRUSTED_CI_WORKFLOW_PATH &&
+    run.name === workflow.name &&
+    run.path === workflow.path &&
     sameRepository(run.repository?.full_name, context.repository.full_name) &&
     sameRepository(
       run.head_repository?.full_name,
@@ -130,6 +154,7 @@ export async function resolveWorkflowRunReviewContext(
   input: ResolveWorkflowRunReviewInput,
 ): Promise<WorkflowRunReviewResolution> {
   const run = input.context.payload.workflow_run;
+  const workflow = input.workflow ?? configuredCiWorkflow();
   if (
     input.context.payload.action !== "completed" ||
     input.context.eventAction !== "completed"
@@ -149,10 +174,7 @@ export async function resolveWorkflowRunReviewContext(
   ) {
     return skip(input, "missing-workflow-run-id");
   }
-  if (
-    run.name !== TRUSTED_CI_WORKFLOW_NAME ||
-    run.path !== TRUSTED_CI_WORKFLOW_PATH
-  ) {
+  if (run.name !== workflow.name || run.path !== workflow.path) {
     return skip(input, "untrusted-workflow");
   }
   if (
@@ -346,8 +368,8 @@ export async function resolveWorkflowRunReviewContext(
       run.run_attempt > 0
         ? run.run_attempt
         : 1,
-    workflowName: run.name ?? TRUSTED_CI_WORKFLOW_NAME,
-    workflowPath: run.path ?? TRUSTED_CI_WORKFLOW_PATH,
+    workflowName: workflow.name,
+    workflowPath: workflow.path,
     conclusion: "success",
     testedHeadSha,
   });

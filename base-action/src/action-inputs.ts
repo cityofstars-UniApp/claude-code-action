@@ -7,6 +7,8 @@ export const MANAGED_INPUT_NAMES: readonly string[] = Object.freeze([
   "write_policy",
   "base_branch",
   "publication_concurrency_key",
+  "ci_workflow_name",
+  "ci_workflow_path",
   "agent_backend",
   "managed_pr",
   "managed_pr_context",

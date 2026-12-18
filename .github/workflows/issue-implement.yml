@@ -1,6 +1,51 @@
 name: Issue Implementation
 
 on:
+  workflow_call:
+    inputs:
+      agent_backend:
+        description: Managed backend, codex or codebuddy.
+        type: string
+        required: false
+      diagnostic_mode:
+        description: Summary or full diagnostics.
+        type: string
+        required: false
+      timeout_seconds:
+        description: Managed run timeout in seconds.
+        type: string
+        required: false
+      max_parallel_nodes:
+        description: Maximum parallel managed nodes.
+        type: string
+        required: false
+      codex_main_model:
+        description: Codex main provider/model reference.
+        type: string
+        required: false
+      codex_subagent_model:
+        description: Codex subagent provider/model reference.
+        type: string
+        required: false
+      codebuddy_model:
+        description: Native CodeBuddy model.
+        type: string
+        required: false
+      codebuddy_internet_environment:
+        description: CodeBuddy network environment.
+        type: string
+        required: false
+      write_policy:
+        description: Repository Issue implementation policy, disabled when empty.
+        type: string
+        required: false
+    secrets:
+      CODEX_MAIN_API_KEY:
+        required: false
+      CODEX_SUBAGENT_API_KEY:
+        required: false
+      CODEBUDDY_API_KEY:
+        required: false
   issue_comment:
     types: [created]
 
@@ -9,6 +54,7 @@ permissions: {}
 jobs:
   authorize:
     if: |
+      github.event_name == 'issue_comment' && github.event.action == 'created' &&
       github.actor_id == '147187107' &&
       github.triggering_actor == github.actor &&
       github.event.issue.pull_request == null &&
@@ -21,21 +67,12 @@ jobs:
       run: ${{ steps.authorize.outputs.run }}
       grant: ${{ steps.authorize.outputs.grant }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
-        with:
-          ref: ${{ github.workflow_sha }}
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version: 1.4.4
-      - run: bun install --frozen-lockfile
       - name: Authorize the Issue implementation
         id: authorize
-        env:
-          DEFAULT_WORKFLOW_TOKEN: ${{ github.token }}
-          INPUT_WRITE_POLICY: ${{ vars.AGENT_ISSUE_IMPLEMENTATION_POLICY }}
-          IMPLEMENTATION_FLOW: implement
-        run: bun src/entrypoints/authorize-issue-implementation.ts
+        uses: $/.github/actions/flow-preflight
+        with:
+          operation: implement
+          write_policy: ${{ inputs.write_policy || (job.workflow_ref == github.workflow_ref && vars.AGENT_ISSUE_IMPLEMENTATION_POLICY) || '' }}
 
   implement:
     needs: authorize
@@ -53,14 +90,14 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
-          ref: ${{ github.workflow_sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Select the Issue backend
         id: select
         shell: bash
         env:
-          AGENT_BACKEND: ${{ vars.AGENT_BACKEND }}
+          AGENT_BACKEND: ${{ inputs.agent_backend || (job.workflow_ref == github.workflow_ref && vars.AGENT_BACKEND) || '' }}
         run: |
           set -euo pipefail
           backend="${AGENT_BACKEND:-codex}"
@@ -71,34 +108,38 @@ jobs:
 
       - name: Run managed codex
         if: steps.select.outputs.backend == 'codex'
-        uses: ./
+        uses: $/
         env:
           AGENT_IMPLEMENTATION_AUTHORIZATION: ${{ needs.authorize.outputs.grant }}
         with:
           flow_id: implement
-          write_policy: ${{ vars.AGENT_ISSUE_IMPLEMENTATION_POLICY }}
+          write_policy: ${{ inputs.write_policy || (job.workflow_ref == github.workflow_ref && vars.AGENT_ISSUE_IMPLEMENTATION_POLICY) || '' }}
+          require_egress_policy: "true"
           agent_backend: codex
-          diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
-          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
-          codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
+          diagnostic_mode: ${{ inputs.diagnostic_mode || (job.workflow_ref == github.workflow_ref && vars.AGENT_DIAGNOSTIC_MODE) || 'summary' }}
+          timeout_seconds: ${{ inputs.timeout_seconds || (job.workflow_ref == github.workflow_ref && vars.AGENT_TIMEOUT_SECONDS) || '' }}
+          max_parallel_nodes: ${{ inputs.max_parallel_nodes || (job.workflow_ref == github.workflow_ref && vars.AGENT_MAX_PARALLEL_NODES) || '1' }}
+          codex_main_model: ${{ inputs.codex_main_model || (job.workflow_ref == github.workflow_ref && vars.CODEX_MAIN_MODEL) || '' }}
           codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
-          codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
+          codex_subagent_model: ${{ inputs.codex_subagent_model || (job.workflow_ref == github.workflow_ref && vars.CODEX_SUBAGENT_MODEL) || '' }}
           codex_subagent_api_key: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
 
       - name: Run managed codebuddy
         if: steps.select.outputs.backend == 'codebuddy'
-        uses: ./
+        uses: $/
         env:
           AGENT_IMPLEMENTATION_AUTHORIZATION: ${{ needs.authorize.outputs.grant }}
         with:
           flow_id: implement
-          write_policy: ${{ vars.AGENT_ISSUE_IMPLEMENTATION_POLICY }}
+          write_policy: ${{ inputs.write_policy || (job.workflow_ref == github.workflow_ref && vars.AGENT_ISSUE_IMPLEMENTATION_POLICY) || '' }}
+          require_egress_policy: "true"
           agent_backend: codebuddy
-          diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
-          timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
-          model: ${{ vars.CODEBUDDY_MODEL }}
+          diagnostic_mode: ${{ inputs.diagnostic_mode || (job.workflow_ref == github.workflow_ref && vars.AGENT_DIAGNOSTIC_MODE) || 'summary' }}
+          timeout_seconds: ${{ inputs.timeout_seconds || (job.workflow_ref == github.workflow_ref && vars.AGENT_TIMEOUT_SECONDS) || '' }}
+          max_parallel_nodes: ${{ inputs.max_parallel_nodes || (job.workflow_ref == github.workflow_ref && vars.AGENT_MAX_PARALLEL_NODES) || '1' }}
+          model: ${{ inputs.codebuddy_model || (job.workflow_ref == github.workflow_ref && vars.CODEBUDDY_MODEL) || '' }}
           codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
-          codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
+          codebuddy_internet_environment: ${{ inputs.codebuddy_internet_environment || (job.workflow_ref == github.workflow_ref && vars.CODEBUDDY_INTERNET_ENVIRONMENT) || 'internal' }}
 
       - name: Upload agent diagnostics
         if: ${{ always() && steps.select.outcome == 'success' }}

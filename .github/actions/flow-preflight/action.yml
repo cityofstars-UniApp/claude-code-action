@@ -1,0 +1,67 @@
+name: Managed flow preflight
+description: Resolve an opening CI run or authorize an implementation using the job token.
+inputs:
+  operation:
+    description: "One of resolve-ci, implement or implement-pr."
+    required: true
+  write_policy:
+    description: "Repository Issue implementation policy."
+    required: false
+  ci_workflow_name:
+    description: "Designated PR CI workflow name."
+    required: false
+  ci_workflow_path:
+    description: "Designated PR CI workflow path."
+    required: false
+outputs:
+  run:
+    description: "Whether the managed flow is eligible to run."
+    value: ${{ steps.check.outputs.run }}
+  grant:
+    description: "Frozen Issue implementation grant."
+    value: ${{ steps.check.outputs.grant }}
+  pr_number:
+    description: "Resolved opening pull request number."
+    value: ${{ steps.check.outputs.pr_number }}
+  head_sha:
+    description: "Exact tested PR head."
+    value: ${{ steps.check.outputs.head_sha }}
+  ci_run_id:
+    description: "Designated CI run ID."
+    value: ${{ steps.check.outputs.ci_run_id }}
+  ci_run_attempt:
+    description: "Designated CI run attempt."
+    value: ${{ steps.check.outputs.ci_run_attempt }}
+  concurrency_key:
+    description: "Host-derived PR review publication concurrency key."
+    value: ${{ steps.check.outputs.concurrency_key }}
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      with:
+        bun-version: 1.4.4
+        token: ${{ github.token }}
+        no-cache: true
+    - name: Install shared preflight dependencies
+      shell: bash
+      working-directory: ${{ github.action_path }}/../../..
+      run: bun install --production --frozen-lockfile --ignore-scripts --omit optional
+    - name: Check flow eligibility
+      id: check
+      shell: bash
+      working-directory: ${{ github.action_path }}/../../..
+      env:
+        IMPLEMENTATION_FLOW: ${{ inputs.operation }}
+        INPUT_WRITE_POLICY: ${{ inputs.write_policy }}
+        INPUT_CI_WORKFLOW_NAME: ${{ inputs.ci_workflow_name }}
+        INPUT_CI_WORKFLOW_PATH: ${{ inputs.ci_workflow_path }}
+        DEFAULT_WORKFLOW_TOKEN: ${{ github.token }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        case "$IMPLEMENTATION_FLOW" in
+          implement|implement-pr) exec bun --no-env-file run src/entrypoints/authorize-issue-implementation.ts ;;
+          resolve-ci) exec bun --no-env-file run scripts/resolve-ci-success-review.ts ;;
+          *) echo "::error::Unsupported preflight operation." >&2; exit 1 ;;
+        esac

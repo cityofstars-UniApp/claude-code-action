@@ -97,7 +97,6 @@ test("repository workflows expose only the production backends", () => {
   expect(existsSync(join(root, "examples/claude.yml"))).toBe(false);
   for (const file of [
     "claude.yml",
-    "agent-run.yml",
     "agent-reusable-acceptance.yml",
     "agent-smoke-test.yml",
     "issue-implement.yml",

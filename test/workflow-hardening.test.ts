@@ -29,10 +29,7 @@ test("root Action has no legacy provider inputs", () => {
 });
 
 test("repository workflows do not call the standalone base Action", () => {
-  for (const file of [
-    ".github/workflows/claude.yml",
-    ".github/workflows/agent-run.yml",
-  ]) {
+  for (const file of [".github/workflows/claude.yml"]) {
     expect(readFileSync(join(root, file), "utf8")).not.toContain(
       "./base-action",
     );
@@ -170,9 +167,13 @@ function checkFixture({
   jobEnvironment,
   workflowEnvironment,
   dispatch,
+  runner = "ubuntu-24.04-firewall",
+  includePolicy = true,
 }: {
   step: ManagedStep;
   jobEnvironment?: Record<string, string>;
+  runner?: string | null;
+  includePolicy?: boolean;
   workflowEnvironment?: Record<string, string>;
   dispatch?: Partial<Record<"backend" | "agent_backend", DispatchInput>>;
 }) {
@@ -181,11 +182,12 @@ function checkFixture({
     const github = join(fixture, ".github");
     const workflows = join(github, "workflows");
     mkdirSync(workflows, { recursive: true });
-    writeFileSync(
-      join(github, "egress-firewall.yaml"),
-      "mode: enforce\nallow:\n  - api.github.com\n",
-    );
-    if (step.uses === localManagedAction) {
+    if (includePolicy)
+      writeFileSync(
+        join(github, "egress-firewall.yaml"),
+        "mode: enforce\nallow:\n  - api.github.com\n",
+      );
+    if (step.uses === localManagedAction || step.uses === "$/actions/agent") {
       const localAction = join(fixture, localManagedAction);
       mkdirSync(localAction, { recursive: true });
       writeFileSync(
@@ -214,7 +216,7 @@ function checkFixture({
         env: workflowEnvironment,
         jobs: {
           agent: {
-            "runs-on": "ubuntu-24.04-firewall",
+            ...(runner === null ? {} : { "runs-on": runner }),
             env: jobEnvironment,
             steps: [step],
           },
@@ -405,3 +407,34 @@ test.each(["workflow", "job", "step"])(
     expect(result.stdout).not.toContain("test-sentinel");
   },
 );
+
+test.each([null, "ubuntu-latest"])(
+  "self-repository Action rejects runner %j",
+  (runner) => {
+    const result = checkFixture({
+      step: managedStep("codex", "$/actions/agent"),
+      runner,
+    });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain(
+      "must have 'runs-on: ubuntu-24.04-firewall'",
+    );
+  },
+);
+
+test("self-repository Action requires enforce policy evidence", () => {
+  const result = checkFixture({
+    step: managedStep("codex", "$/actions/agent"),
+    includePolicy: false,
+  });
+  expect(result.status).toBe(1);
+  expect(result.stdout).toContain(".github/egress-firewall.yaml is missing");
+});
+
+test("self-repository Action cannot override the workflow revision", () => {
+  const result = checkFixture({
+    step: managedStep("codex", "$/actions/agent@main"),
+  });
+  expect(result.status).toBe(1);
+  expect(result.stdout).toContain("must use the running commit");
+});

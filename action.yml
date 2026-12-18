@@ -63,6 +63,18 @@ inputs:
     description: "Host-workflow-derived key for PR review publication; must match the reviewed job concurrency group."
     required: false
     default: ""
+  ci_workflow_name:
+    description: "Designated PR CI workflow name for automatic opening review."
+    required: false
+    default: ""
+  ci_workflow_path:
+    description: "Designated PR CI workflow path for automatic opening review."
+    required: false
+    default: ""
+  require_egress_policy:
+    description: "Require the caller workflow commit to include an enforce-mode exact-host egress policy."
+    required: false
+    default: "false"
   use_sticky_comment:
     description: "Reuse a single managed tracking comment."
     required: false
@@ -201,9 +213,18 @@ runs:
 
     - name: Install Dependencies
       shell: bash
+      working-directory: ${{ github.action_path }}
+      run: bun install --production --frozen-lockfile --ignore-scripts --omit optional
+
+    - name: Validate the calling repository's egress policy
+      if: inputs.require_egress_policy == 'true'
+      shell: bash
+      working-directory: ${{ github.action_path }}
       run: |
-        cd ${GITHUB_ACTION_PATH}
-        bun install --production --frozen-lockfile --ignore-scripts --omit optional
+        exec bun --no-env-file \
+          --config="${GITHUB_ACTION_PATH}/bunfig.toml" \
+          --tsconfig-override="${GITHUB_ACTION_PATH}/tsconfig.json" \
+          run "${GITHUB_ACTION_PATH}/scripts/check-caller-egress-policy.ts"
 
     - name: Prepare managed CLI isolation
       if: runner.os == 'Linux'
@@ -248,6 +269,8 @@ runs:
         INPUT_WRITE_POLICY: ${{ inputs.write_policy }}
         INPUT_BASE_BRANCH: ${{ inputs.base_branch }}
         INPUT_PUBLICATION_CONCURRENCY_KEY: ${{ inputs.publication_concurrency_key }}
+        INPUT_CI_WORKFLOW_NAME: ${{ inputs.ci_workflow_name }}
+        INPUT_CI_WORKFLOW_PATH: ${{ inputs.ci_workflow_path }}
         PUBLICATION_CONCURRENCY_MODE: github-actions-workflow-concurrency
         INPUT_AGENT_BACKEND: ${{ inputs.agent_backend }}
         INPUT_DIAGNOSTIC_MODE: ${{ inputs.diagnostic_mode }}

@@ -219,6 +219,8 @@ describe("managed v2 entrypoint", () => {
           RUNNER_TEMP: tempRoot(),
           INPUT_AGENT_BACKEND: "codex",
           INPUT_FLOW_ID: "pr-review",
+          INPUT_CI_WORKFLOW_NAME: "PR checks",
+          INPUT_CI_WORKFLOW_PATH: ".github/workflows/pr-checks.yml",
         },
         context: {
           eventName: "workflow_run",
@@ -227,8 +229,8 @@ describe("managed v2 entrypoint", () => {
             workflow_run: {
               id: 9001,
               run_attempt: 1,
-              name: "CI All",
-              path: ".github/workflows/ci-all.yml",
+              name: "PR checks",
+              path: ".github/workflows/pr-checks.yml",
               event: "pull_request",
               status: "completed",
               conclusion: "success",
@@ -248,6 +250,10 @@ describe("managed v2 entrypoint", () => {
         resolveWorkflowRunReview: async (input) => {
           resolverCalls += 1;
           expect(input.context.eventName).toBe("workflow_run");
+          expect(input.workflow).toEqual({
+            name: "PR checks",
+            path: ".github/workflows/pr-checks.yml",
+          });
           return {
             status: "skipped" as const,
             reason: "missing-opened-marker",

@@ -44,7 +44,7 @@ const workflowGroups: readonly {
       },
       {
         slug: "agent-run",
-        description: "Reusable event-routed v2 Agent workflow",
+        description: "Stable event-routed reusable workflow",
       },
       {
         slug: "agent-smoke-test",
@@ -458,7 +458,14 @@ export const workflowDocsPages: readonly WorkflowDocsPage[] = [
     blocks: {
       "workflow-triggers": (root: string) => renderWorkflowTriggers(root, slug),
       "workflow-jobs": (root: string) => renderWorkflowJobs(root, slug),
-      ...(slug === "agent-run" || slug === "agent-reusable-acceptance"
+      ...([
+        "claude",
+        "pr-review-multi",
+        "issue-implement",
+        "issue-implement-pr",
+        "agent-reusable-acceptance",
+        "agent-run",
+      ].includes(slug)
         ? {
             "workflow-call-contract": (root: string) =>
               renderWorkflowCallContract(root, slug),

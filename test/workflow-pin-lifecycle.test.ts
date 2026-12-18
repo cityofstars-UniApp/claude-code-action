@@ -8,19 +8,14 @@ const root = join(import.meta.dir, "..");
 const configuredBaseRef = process.env.PIN_LIFECYCLE_BASE_REF?.trim();
 const githubBaseRef = process.env.GITHUB_BASE_REF?.trim();
 const finalRuntimePin: string = "1825af7fc22d099aed875ce4c423eedd80b24762";
-const finalCallerPin: string = "12e2e526c3b405731c17cf1cb4fbb5eb8be49538";
 const runtimePinWithoutJudgeWrapper =
   "2446890604425b151fe1c112f77602dd54af2735";
-const requiredActionWorkflows = [".github/workflows/claude.yml"] as const;
 const repositoryReference = "cityofstars-UniApp/claude-code-action";
 const repositoryReferenceLower = repositoryReference.toLowerCase();
 const actionRefPattern =
   /^cityofstars-UniApp\/claude-code-action@([0-9a-f]{40})$/i;
 const callerRefPattern =
   /^cityofstars-UniApp\/claude-code-action\/(\.github\/workflows\/[^@\s]+)@([0-9a-f]{40})$/i;
-const repositoryPinPattern =
-  /cityofstars-UniApp\/claude-code-action(?:@|\/\.github\/workflows\/[^@\s`|]+@)([0-9a-f]{40})/gi;
-
 interface PinReference {
   readonly kind: "action" | "caller";
   readonly pin: string;
@@ -169,30 +164,6 @@ function pinReferences(source: string): PinReference[] {
     .map(classifyReference);
 }
 
-function actionPins(source: string): string[] {
-  const refs = pinReferences(source).filter(({ kind }) => kind === "action");
-  expect(refs.length).toBeGreaterThan(0);
-  return refs.map(({ pin }) => pin);
-}
-
-function onePin(kind: PinReference["kind"]): string {
-  const files =
-    kind === "action"
-      ? [".github/workflows/claude.yml", ".github/workflows/agent-run.yml"]
-      : [
-          ".github/workflows/agent-reusable-acceptance.yml",
-          "examples/agent-run.yml",
-        ];
-  const all = files.flatMap((file) =>
-    pinReferences(read(file))
-      .filter((reference) => reference.kind === kind)
-      .map(({ pin }) => pin),
-  );
-  expect(all.length).toBeGreaterThan(0);
-  expect(new Set(all.map((pin) => pin.toLowerCase())).size).toBe(1);
-  return all[0]!.toLowerCase();
-}
-
 function callerReferences(source: string): PinReference[] {
   return pinReferences(source).filter(({ kind }) => kind === "caller");
 }
@@ -305,57 +276,6 @@ test("rejects case-insensitive mixed SHA, branch, and tag references", () => {
   ).toThrow("mutable or invalid same-repository reference");
 });
 
-test("direct Action callers and reusable internals use the final runtime pin", () => {
-  const runtimePin = onePin("action");
-  expect(runtimePin).toBe(finalRuntimePin);
-  for (const file of requiredActionWorkflows) {
-    expect(actionPins(read(file)), file).not.toHaveLength(0);
-    expect(
-      new Set(actionPins(read(file)).map((pin) => pin.toLowerCase())),
-    ).toEqual(new Set([finalRuntimePin]));
-  }
-  expect(new Set(actionPins(read(".github/workflows/agent-run.yml")))).toEqual(
-    new Set([finalRuntimePin]),
-  );
-  expect(
-    new Set(actionPins(read(".github/workflows/pr-review-multi.yml"))),
-  ).toEqual(new Set([finalRuntimePin]));
-  const caller = callerReferences(read("examples/agent-run.yml"))[0];
-  expect(caller?.pin).toBe(finalCallerPin);
-  expect(caller?.workflowPath).toBe(".github/workflows/agent-run.yml");
-  const acceptanceCaller = callerReferences(
-    read(".github/workflows/agent-reusable-acceptance.yml"),
-  )[0];
-  expect(acceptanceCaller?.pin).toBe(finalCallerPin);
-  expect(acceptanceCaller?.workflowPath).toBe(
-    ".github/workflows/agent-run.yml",
-  );
-  expectPinnedCommit(finalRuntimePin, "final runtime pin");
-  expectJudgeResultMcpWrapper(finalRuntimePin, "final runtime pin");
-  expectPinnedCommit(finalCallerPin, "final caller pin");
-  const reusablePath = ".github/workflows/agent-run.yml";
-  expect(git(["show", finalCallerPin + ":" + reusablePath])).toBe(
-    read(reusablePath).replaceAll("\r\n", "\n"),
-  );
-  expectJudgeResultMcpWrapper(finalCallerPin, "final caller pin");
-  expect(runtimePin).toMatch(/^[0-9a-f]{40}$/);
-  expectPinnedCommit(runtimePin, "runtime pin");
-  for (const required of [
-    "action.yml",
-    "src/entrypoints/run.ts",
-    "src/managed-agent.ts",
-    "config/flows/comment.yml",
-    "config/flows/pr-review.yml",
-    "config/prompts/comment/comment-agent.md",
-    "config/prompts/pr-review/router.md",
-    "config/prompts/pr-review/judge.md",
-  ]) {
-    expect(() =>
-      git(["cat-file", "-e", `${runtimePin}:${required}`]),
-    ).not.toThrow();
-  }
-});
-
 test("rejects an existing ancestor runtime pin without the Judge Result MCP wrapper", () => {
   expectPinnedCommit(
     runtimePinWithoutJudgeWrapper,
@@ -367,150 +287,6 @@ test("rejects an existing ancestor runtime pin without the Judge Result MCP wrap
       "legacy runtime pin without Judge wrapper",
     ),
   ).toThrow("`submit_result.item` is exactly");
-});
-
-test("pinned reusable contract and event-routed caller are compatible", () => {
-  const caller = callerReferences(read("examples/agent-run.yml"))[0];
-  expect(caller?.pin).toBe(finalCallerPin);
-  const acceptanceCaller = callerReferences(
-    read(".github/workflows/agent-reusable-acceptance.yml"),
-  )[0];
-  expect(acceptanceCaller).toEqual(caller);
-  const targetText = git(["show", `${finalCallerPin}:${caller!.workflowPath}`]);
-  const target = YAML.parse(targetText) as {
-    readonly on?: {
-      readonly workflow_call?: {
-        readonly inputs?: Record<string, unknown>;
-        readonly secrets?: Record<string, unknown>;
-      };
-    };
-    readonly jobs?: Record<
-      string,
-      {
-        readonly permissions?: Record<string, unknown>;
-        readonly steps?: readonly {
-          readonly uses?: string;
-          readonly with?: Record<string, unknown>;
-        }[];
-      }
-    >;
-  };
-  const callerJob = YAML.parse(read("examples/agent-run.yml")) as {
-    readonly on?: Record<string, unknown>;
-    readonly permissions?: Record<string, unknown>;
-    readonly concurrency?: {
-      readonly group?: string;
-      readonly "cancel-in-progress"?: boolean;
-    };
-    readonly jobs?: Record<
-      string,
-      {
-        readonly if?: unknown;
-        readonly uses?: string;
-        readonly with?: Record<string, unknown>;
-        readonly permissions?: Record<string, unknown>;
-        readonly secrets?: Record<string, string>;
-      }
-    >;
-  };
-  const acceptance = YAML.parse(
-    read(".github/workflows/agent-reusable-acceptance.yml"),
-  ) as typeof callerJob;
-  const callerInputs = Object.keys(callerJob.jobs?.agent?.with ?? {});
-  const targetInputs = Object.keys(target.on?.workflow_call?.inputs ?? {});
-  for (const input of callerInputs) expect(targetInputs).toContain(input);
-  for (const input of Object.keys(
-    acceptance.jobs?.["reusable-task"]?.with ?? {},
-  )) {
-    expect(targetInputs).toContain(input);
-  }
-  expect(targetInputs).toEqual(
-    expect.arrayContaining([
-      "prompt",
-      "flow_id",
-      "publication_concurrency_key",
-    ]),
-  );
-  expect(target.on?.workflow_call?.inputs?.prompt).toMatchObject({
-    required: false,
-    default: "",
-  });
-  expect(target.on?.workflow_call?.inputs?.flow_id).toMatchObject({
-    required: false,
-    default: "",
-  });
-  expect(
-    target.on?.workflow_call?.inputs?.publication_concurrency_key,
-  ).toMatchObject({ required: false, default: "" });
-  expect(target.jobs?.["agent-run"]?.permissions).toMatchObject({
-    contents: "read",
-    issues: "write",
-    "pull-requests": "write",
-  });
-  if (isAncestor(finalRuntimePin, finalCallerPin)) {
-    expect(new Set(actionPins(targetText))).toEqual(new Set([finalRuntimePin]));
-  }
-  expect(new Set(actionPins(read(".github/workflows/agent-run.yml")))).toEqual(
-    new Set([finalRuntimePin]),
-  );
-
-  expect(callerJob.on).toMatchObject({
-    pull_request: { types: ["opened"] },
-    issue_comment: { types: ["created"] },
-  });
-  expect(callerJob.jobs?.agent?.permissions).toMatchObject({
-    contents: "read",
-    issues: "write",
-    "pull-requests": "write",
-  });
-  expect(callerJob.concurrency?.["cancel-in-progress"]).toBe(false);
-  expect(callerJob.jobs?.agent?.with?.publication_concurrency_key).toBe(
-    callerJob.concurrency?.group,
-  );
-  expect(callerJob.jobs?.agent?.with?.prompt).toBeUndefined();
-  expect(callerJob.jobs?.agent?.with?.flow_id).toBeUndefined();
-
-  expect(Object.keys(acceptance.on ?? {})).toEqual(["workflow_call"]);
-  const acceptanceContract = acceptance.on?.workflow_call as {
-    secrets: Record<string, { required: boolean }>;
-  };
-  const forwardedSecrets = acceptance.jobs?.["reusable-task"]?.secrets ?? {};
-  const providerSecrets = [
-    "CODEX_MAIN_API_KEY",
-    "CODEX_SUBAGENT_API_KEY",
-    "CODEBUDDY_API_KEY",
-  ];
-  expect(Object.keys(acceptanceContract.secrets).sort()).toEqual(
-    [...providerSecrets].sort(),
-  );
-  expect(Object.keys(forwardedSecrets).sort()).toEqual(
-    providerSecrets.map((secret) => secret.toLowerCase()).sort(),
-  );
-  for (const secret of providerSecrets) {
-    const nestedName = secret.toLowerCase();
-    expect(acceptanceContract.secrets[secret]?.required).toBe(false);
-    expect(forwardedSecrets[nestedName]).toBe(`\${{ secrets.${secret} }}`);
-    expect(target.on?.workflow_call?.secrets).toHaveProperty(nestedName);
-  }
-  const acceptancePermissions = {
-    contents: "read",
-    issues: "write",
-    "pull-requests": "write",
-  };
-  expect(acceptance.permissions).toMatchObject(acceptancePermissions);
-  expect(acceptance.jobs?.["reusable-task"]?.permissions).toMatchObject(
-    acceptancePermissions,
-  );
-  expect(acceptance.concurrency?.["cancel-in-progress"]).toBe(false);
-  expect(
-    acceptance.jobs?.["reusable-task"]?.with?.publication_concurrency_key,
-  ).toBe(acceptance.concurrency?.group);
-  expect(String(acceptance.jobs?.["reusable-task"]?.if)).toContain(
-    "accept-reusable/",
-  );
-  expect(String(acceptance.jobs?.["reusable-task"]?.if)).toContain(
-    "github.event_name == 'pull_request' && github.event.action == 'opened'",
-  );
 });
 
 const permissionLevels = { none: 0, read: 1, write: 2 } as const;
@@ -545,31 +321,37 @@ function insufficientPermissions(
   return insufficient;
 }
 
-test("reusable callers grant the permissions requested by the pinned called workflow", () => {
-  const workflowPath = ".github/workflows/agent-run.yml";
-  const called = YAML.parse(
-    git(["show", `${finalCallerPin}:${workflowPath}`]),
-  ) as PermissionWorkflow;
-  const reference =
-    `${repositoryReference}/${workflowPath}@${finalCallerPin}`.toLowerCase();
-  const callerFiles = trackedYamlFiles().filter(
-    (file) =>
-      file.startsWith(".github/workflows/") || file.startsWith("examples/"),
+test("the stable external caller keeps the reviewed codex workflow and runtime pins", () => {
+  const source = read("examples/agent-run.yml");
+  const caller = YAML.parse(source) as PermissionWorkflow;
+  const [reference, ...extras] = callerReferences(source);
+  expect(extras).toEqual([]);
+  expect(reference?.pin).toBe("12e2e526c3b405731c17cf1cb4fbb5eb8be49538");
+  expect(reference?.workflowPath).toBe(".github/workflows/agent-run.yml");
+  expectPinnedCommit(reference!.pin, "stable caller pin");
+  expectPinnedCommit(finalRuntimePin, "stable runtime pin");
+  const pinned = git(["show", `${reference!.pin}:${reference!.workflowPath}`]);
+  expect(pinned).toBe(
+    read(".github/workflows/agent-run.yml").replaceAll("\r\n", "\n"),
   );
-  const matchedJobs = new Set<string>();
-  for (const file of callerFiles) {
-    const caller = YAML.parse(read(file)) as PermissionWorkflow;
-    for (const [jobName, job] of Object.entries(caller?.jobs ?? {})) {
-      if (job.uses?.toLowerCase() !== reference) continue;
-      const label = `${file}:${jobName}`;
-      matchedJobs.add(label);
-      expect(insufficientPermissions(caller, job, called), label).toEqual([]);
-    }
+  validateReusableCallers(
+    source,
+    finalRuntimePin,
+    (revision, path) => git(["show", `${revision}:${path}`]),
+    read,
+  );
+  expectJudgeResultMcpWrapper(finalRuntimePin, "stable runtime pin");
+  const target = YAML.parse(pinned) as PermissionWorkflow;
+  expect(insufficientPermissions(caller, caller.jobs.agent!, target)).toEqual(
+    [],
+  );
+  for (const scope of Object.keys(caller.jobs.agent!.permissions ?? {})) {
+    const grant = { ...caller.jobs.agent!.permissions };
+    delete grant[scope];
+    expect(
+      insufficientPermissions(caller, { permissions: grant }, target),
+    ).not.toEqual([]);
   }
-  expect(matchedJobs).toContain("examples/agent-run.yml:agent");
-  expect(matchedJobs).toContain(
-    ".github/workflows/agent-reusable-acceptance.yml:reusable-task",
-  );
 });
 
 test("missing, downgraded, or overridden caller permissions fail the contract", () => {
@@ -616,99 +398,14 @@ test("new permissions requested by a called job require a matching caller grant"
   ]);
 });
 
-test("current documentation and callers contain no stale pin variants", () => {
-  const runtimePin = onePin("action");
-  expect(runtimePin).toBe(finalRuntimePin);
-  expect(onePin("caller")).toBe(finalCallerPin);
-  const staleCallerReference = `${repositoryReference}/.github/workflows/agent-run.yml@${finalRuntimePin}`;
-  const stalePins = [
-    "e6fefdc5e25c6e61cfe498387931612515946676",
-    "2446890604425b151fe1c112f77602dd54af2735",
-    "fe6c59d555943b8ce5d9c822fc356fd9cbf44c78",
-    "ab3332da663ac7f9c584a32b87936fef53ff662e",
-    "b70f06a1",
-    "cb87d67788bfdca3adb9b3558772abff2b589f1c",
-    "ae067eac2d10b0a95116798d9f85f250efa9def4",
-    "72b9760b632243a805129a132894abf62246d1dc",
-    ...(finalCallerPin === finalRuntimePin ? [] : [staleCallerReference]),
-  ] as const;
-
-  for (const file of [
-    ".github/workflows/claude.yml",
-    "config/README.md",
-    "docs/workflows/claude.md",
-    "docs/workflows/pr-review-multi.md",
-    "docs/workflows/agent-run.md",
-    "docs/workflows/agent-reusable-acceptance.md",
-    "examples/agent-run.yml",
-    ".github/workflows/agent-reusable-acceptance.yml",
-  ]) {
+test("current workflows and examples reject moving self-repository pins", () => {
+  for (const file of trackedYamlFiles()) {
     const source = read(file);
     expect(source, file).not.toMatch(/flow_id:\s*pr-review-multi\b/);
-    for (const stale of stalePins) {
-      expect(source, `${file} contains stale pin ${stale}`).not.toContain(
-        stale,
-      );
-    }
-    expect(source, `${file} contains stale caller pin`).not.toContain(
-      staleCallerReference,
-    );
-  }
-  for (const file of trackedYamlFiles()) {
-    expect(read(file), file).not.toMatch(/flow_id:\s*pr-review-multi\b/);
-  }
-
-  type CallerStep = {
-    readonly uses?: string;
-    readonly with?: Record<string, unknown>;
-  };
-  type CallerJob = {
-    readonly if?: unknown;
-    readonly concurrency?: {
-      readonly group?: string;
-      readonly "cancel-in-progress"?: boolean;
-    };
-    readonly steps?: readonly CallerStep[];
-  };
-  const workflowFiles = trackedYamlFiles().filter((file) =>
-    file.startsWith(".github/workflows/"),
-  );
-  for (const file of workflowFiles) {
-    const workflow = YAML.parse(read(file)) as {
-      readonly concurrency?: CallerJob["concurrency"];
-      readonly jobs?: Record<string, CallerJob>;
-    };
-    for (const [jobName, job] of Object.entries(workflow.jobs ?? {})) {
-      const concurrency = job.concurrency ?? workflow.concurrency;
-      for (const step of job.steps ?? []) {
-        if (step.with?.flow_id !== "pr-review") continue;
-        expect(
-          step.with.publication_concurrency_key,
-          `${file}:${jobName}`,
-        ).toBe(concurrency?.group);
-        expect(concurrency?.["cancel-in-progress"], `${file}:${jobName}`).toBe(
-          false,
-        );
-      }
+    if (file.startsWith(".github/workflows/") || file.startsWith("examples/")) {
+      expect(() => pinReferences(source), file).not.toThrow();
     }
   }
-
-  for (const path of [
-    "docs/workflows/claude.md",
-    "docs/workflows/pr-review-multi.md",
-  ]) {
-    const pins = [...read(path).matchAll(repositoryPinPattern)].map((match) =>
-      match[1]!.toLowerCase(),
-    );
-    if (pins.length > 0)
-      expect(new Set(pins), path).toEqual(new Set([runtimePin]));
-  }
-  const reusableDocsPins = [
-    ...read("docs/workflows/agent-run.md").matchAll(repositoryPinPattern),
-  ].map((match) => match[1]!.toLowerCase());
-  expect(new Set(reusableDocsPins)).toEqual(
-    new Set([finalCallerPin, finalRuntimePin]),
-  );
 });
 
 test("rejects a commit that is not in the accepted codex lineage", () => {
@@ -738,7 +435,7 @@ test("rejects a commit that is not in the accepted codex lineage", () => {
 });
 
 test("recursively rejects a stale Action pin in another reusable workflow", () => {
-  const runtimePin = onePin("action");
+  const runtimePin = finalRuntimePin;
   const caller = [
     "on:",
     "  workflow_call:",
@@ -766,7 +463,7 @@ test("recursively rejects a stale Action pin in another reusable workflow", () =
 });
 
 test("accepts every equivalent workflow_call on form", () => {
-  const runtimePin = onePin("action");
+  const runtimePin = finalRuntimePin;
   const caller = [
     "on:",
     "  workflow_call:",
@@ -827,7 +524,7 @@ test("matches YAML extensions case-insensitively", () => {
 });
 
 test("rejects reusable workflow cycles explicitly", () => {
-  const runtimePin = onePin("action");
+  const runtimePin = finalRuntimePin;
   const a = [
     "on:",
     "  workflow_call:",
@@ -853,7 +550,7 @@ test("rejects reusable workflow cycles explicitly", () => {
 });
 
 test("recursively validates local reusable workflow references", () => {
-  const runtimePin = onePin("action");
+  const runtimePin = finalRuntimePin;
   const caller = [
     "on:",
     "  workflow_call:",

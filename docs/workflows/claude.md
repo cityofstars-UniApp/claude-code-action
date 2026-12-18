@@ -6,9 +6,10 @@
 
 <!-- BEGIN GENERATED: workflow-triggers -->
 
-| Event           | Activity types | Filters              |
-| --------------- | -------------- | -------------------- |
-| `issue_comment` | `created`      | All/default activity |
+| Event           | Activity types | Filters                    |
+| --------------- | -------------- | -------------------------- |
+| `workflow_call` | —              | Reusable workflow contract |
+| `issue_comment` | `created`      | All/default activity       |
 
 <!-- END GENERATED: workflow-triggers -->
 
@@ -20,28 +21,28 @@ The read-only `fork-check` job runs on `ubuntu-latest` to resolve PR identity. A
 
 <!-- BEGIN GENERATED: workflow-jobs -->
 
-**Workflow-level permissions:** Not declared
+**Workflow-level permissions:** None (explicit)
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
 | Job             | Runner                  | Needs        | Declared permissions                           | Condition / reusable call                                                                                                                                                                                           |
 | --------------- | ----------------------- | ------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fork-check`    | `ubuntu-latest`         | —            | `pull-requests`: `read`                        | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event_name == 'issue_comment' && contains(github.event.comment.body, '@agent')`                                            |
+| `fork-check`    | `ubuntu-latest`         | —            | `pull-requests`: `read`                        | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event_name == 'issue_comment' && github.event.action == 'created' && contains(github.event.comment.body, '@agent')`        |
 | `issue-comment` | `ubuntu-24.04-firewall` | `fork-check` | `contents`: `read`<br>`issues`: `write`        | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && needs.fork-check.outputs.run-agent == 'true' && github.event.pull_request == null && github.event.issue.pull_request == null`     |
 | `pr-mention`    | `ubuntu-24.04-firewall` | `fork-check` | `contents`: `read`<br>`pull-requests`: `write` | if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && needs.fork-check.outputs.run-agent == 'true' && (github.event.pull_request != null \|\| github.event.issue.pull_request != null)` |
 
 **Action calls**
 
-| Job / step                                     | Action reference                                                                 | Declared condition                                                                                                               |
-| ---------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `issue-comment` / Checkout repository          | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                                                                                                |
-| `issue-comment` / `codex`<br>Run Codex         | `./`                                                                             | `github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'codex'`     |
-| `issue-comment` / `codebuddy`<br>Run CodeBuddy | `./`                                                                             | `github.event_name == 'issue_comment' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'codebuddy'` |
-| `issue-comment` / Upload agent diagnostics     | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}`                                                                           |
-| `pr-mention` / Checkout the default branch     | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`                      | —                                                                                                                                |
-| `pr-mention` / `codex`<br>Run Codex            | `cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762` | `steps.select.outputs.is_review_command != 'true' && steps.select.outputs.backend == 'codex'`                                    |
-| `pr-mention` / `codebuddy`<br>Run CodeBuddy    | `cityofstars-UniApp/claude-code-action@1825af7fc22d099aed875ce4c423eedd80b24762` | `steps.select.outputs.is_review_command != 'true' && steps.select.outputs.backend == 'codebuddy'`                                |
-| `pr-mention` / Upload agent diagnostics        | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02`               | `${{ always() && steps.select.outcome == 'success' }}`                                                                           |
+| Job / step                                     | Action reference                                                   | Declared condition                                                                                                                                                   |
+| ---------------------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `issue-comment` / Checkout repository          | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`        | —                                                                                                                                                                    |
+| `issue-comment` / `codex`<br>Run Codex         | `$/`                                                               | `github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'codex'`     |
+| `issue-comment` / `codebuddy`<br>Run CodeBuddy | `$/`                                                               | `github.event_name == 'issue_comment' && github.event.action == 'created' && github.event.issue.pull_request == null && steps.select.outputs.backend == 'codebuddy'` |
+| `issue-comment` / Upload agent diagnostics     | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02` | `${{ always() && steps.select.outcome == 'success' }}`                                                                                                               |
+| `pr-mention` / Checkout the default branch     | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`        | —                                                                                                                                                                    |
+| `pr-mention` / `codex`<br>Run Codex            | `$/`                                                               | `steps.select.outputs.is_review_command != 'true' && steps.select.outputs.backend == 'codex'`                                                                        |
+| `pr-mention` / `codebuddy`<br>Run CodeBuddy    | `$/`                                                               | `steps.select.outputs.is_review_command != 'true' && steps.select.outputs.backend == 'codebuddy'`                                                                    |
+| `pr-mention` / Upload agent diagnostics        | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02` | `${{ always() && steps.select.outcome == 'success' }}`                                                                                                               |
 
 <!-- END GENERATED: workflow-jobs -->
 
@@ -68,3 +69,36 @@ The Issue job loads the local Action from the checked-out workflow commit so its
 For a PR conversation mention, the host publishes one validated reply to the original PR conversation. The comment flow reads a read-only head snapshot and cannot write files. Failed, cancelled, invalid, or stale results are not published. The host rechecks PR freshness immediately before its single write; GitHub lacks an atomic compare-and-write operation, so a narrow check-to-write race remains.
 
 Deterministic local and Linux checks cover the v2 declarative comment and review paths. Final Issue #101 hosted and WSL evidence for the review path is recorded in [Hosted acceptance: Issue #101 declarative workflows](../guides/hosted-acceptance-issue-101.md).
+
+See [the caller setup](agent-run.md) for cross-repository use.
+
+<!-- BEGIN GENERATED: workflow-call-contract -->
+
+Generated from `on.workflow_call`.
+
+### Inputs
+
+| Input                            | Type     | Required | Default | Description                              |
+| -------------------------------- | -------- | -------- | ------- | ---------------------------------------- |
+| `agent_backend`                  | `string` | No       | —       | Managed backend, codex or codebuddy.     |
+| `diagnostic_mode`                | `string` | No       | —       | Summary or full diagnostics.             |
+| `timeout_seconds`                | `string` | No       | —       | Managed run timeout in seconds.          |
+| `max_parallel_nodes`             | `string` | No       | —       | Maximum parallel managed nodes.          |
+| `codex_main_model`               | `string` | No       | —       | Codex main provider/model reference.     |
+| `codex_subagent_model`           | `string` | No       | —       | Codex subagent provider/model reference. |
+| `codebuddy_model`                | `string` | No       | —       | Native CodeBuddy model.                  |
+| `codebuddy_internet_environment` | `string` | No       | —       | CodeBuddy network environment.           |
+
+### Secrets
+
+| Secret                   | Required | Description |
+| ------------------------ | -------- | ----------- |
+| `CODEX_MAIN_API_KEY`     | No       | —           |
+| `CODEX_SUBAGENT_API_KEY` | No       | —           |
+| `CODEBUDDY_API_KEY`      | No       | —           |
+
+### Outputs
+
+_None declared._
+
+<!-- END GENERATED: workflow-call-contract -->
