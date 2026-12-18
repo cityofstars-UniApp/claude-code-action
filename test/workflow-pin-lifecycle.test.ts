@@ -7,7 +7,7 @@ import { YAML } from "bun";
 const root = join(import.meta.dir, "..");
 const configuredBaseRef = process.env.PIN_LIFECYCLE_BASE_REF?.trim();
 const githubBaseRef = process.env.GITHUB_BASE_REF?.trim();
-const finalCallerPin = "a88b7dbb0a0371c78953698494784c914c397a39";
+const finalCallerPin = "043cb3be4992d8ad6a7d30a6295db84341aa9fa2";
 const finalRuntimePin: string = "1825af7fc22d099aed875ce4c423eedd80b24762";
 const runtimePinWithoutJudgeWrapper =
   "2446890604425b151fe1c112f77602dd54af2735";
@@ -305,6 +305,7 @@ type PermissionWorkflow = {
     readonly workflow_call?: {
       readonly inputs?: Record<string, { type: string }>;
       readonly secrets?: Record<string, unknown>;
+      readonly outputs?: Record<string, { value: string }>;
     };
   };
 };
@@ -369,6 +370,16 @@ test("all external jobs pin their shared workflow in accepted codex history", ()
     expect(Object.keys(job.secrets ?? {}).sort(), name).toEqual(
       Object.keys(contract?.secrets ?? {}).sort(),
     );
+    expect(
+      Object.keys(contract?.outputs ?? {}).sort(),
+      `needs.${name}.outputs`,
+    ).toEqual([
+      "backend",
+      "branch_name",
+      "conclusion",
+      "run_status",
+      "session_id",
+    ]);
     expect(insufficientPermissions(caller, job, target), name).toEqual([]);
     for (const [scope, access] of Object.entries(job.permissions ?? {})) {
       const permissions = { ...job.permissions };
@@ -432,7 +443,7 @@ test("current workflows and examples reject moving self-repository pins", () => 
     if (file.startsWith(".github/workflows/") || file.startsWith("examples/")) {
       expect(() => pinReferences(source), file).not.toThrow();
       expect(source, file).not.toMatch(
-        /(?:12e2e52|bdf759e|\.github\/workflows\/agent-run\.yml@)/i,
+        /(?:12e2e52|a88b7db|bdf759e|\.github\/workflows\/agent-run\.yml@)/i,
       );
     }
   }
