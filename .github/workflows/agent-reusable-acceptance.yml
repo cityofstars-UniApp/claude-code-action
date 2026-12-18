@@ -23,7 +23,7 @@ jobs:
       actions: read
       contents: read
       pull-requests: write
-    uses: $/.github/workflows/pr-review-multi.yml
+    uses: $/.github/workflows/pr-review.yml
     with:
       agent_backend: ${{ vars.AGENT_BACKEND }}
       diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE }}

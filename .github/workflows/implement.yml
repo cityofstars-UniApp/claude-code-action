@@ -1,4 +1,4 @@
-name: Issue Implementation Draft PR
+name: implement
 
 on:
   workflow_call:
@@ -87,7 +87,7 @@ jobs:
         id: authorize
         uses: $/.github/actions/flow-preflight
         with:
-          operation: implement-pr
+          operation: implement
           write_policy: ${{ inputs.write_policy || (job.workflow_ref == github.workflow_ref && vars.AGENT_ISSUE_IMPLEMENTATION_POLICY) || '' }}
 
   implement:
@@ -103,8 +103,6 @@ jobs:
     permissions:
       contents: write
       issues: write
-      pull-requests: write
-      actions: read
     outputs:
       backend: ${{ steps.codex.outputs.backend || steps.codebuddy.outputs.backend }}
       conclusion: ${{ steps.codex.outputs.conclusion || steps.codebuddy.outputs.conclusion }}
@@ -130,19 +128,14 @@ jobs:
             *) echo "::error::Unsupported AGENT_BACKEND." >&2; exit 1 ;;
           esac
 
-      - name: Prepare the Host PR artifact session
-        id: artifact-session
-        uses: $/.github/actions/implementation-artifact-session
-
       - name: Run managed codex
         id: codex
         if: steps.select.outputs.backend == 'codex'
         uses: $/
         env:
           AGENT_IMPLEMENTATION_AUTHORIZATION: ${{ needs.authorize.outputs.grant }}
-          AGENT_ARTIFACT_SESSION: ${{ steps.artifact-session.outputs.path }}
         with:
-          flow_id: implement-pr
+          flow_id: implement
           write_policy: ${{ inputs.write_policy || (job.workflow_ref == github.workflow_ref && vars.AGENT_ISSUE_IMPLEMENTATION_POLICY) || '' }}
           require_egress_policy: "true"
           agent_backend: codex
@@ -160,9 +153,8 @@ jobs:
         uses: $/
         env:
           AGENT_IMPLEMENTATION_AUTHORIZATION: ${{ needs.authorize.outputs.grant }}
-          AGENT_ARTIFACT_SESSION: ${{ steps.artifact-session.outputs.path }}
         with:
-          flow_id: implement-pr
+          flow_id: implement
           write_policy: ${{ inputs.write_policy || (job.workflow_ref == github.workflow_ref && vars.AGENT_ISSUE_IMPLEMENTATION_POLICY) || '' }}
           require_egress_policy: "true"
           agent_backend: codebuddy

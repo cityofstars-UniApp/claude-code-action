@@ -1,4 +1,4 @@
-name: Multi Reviewer PR Review
+name: pr-review
 
 on:
   workflow_call:
