@@ -43,10 +43,6 @@ const workflowGroups: readonly {
           "One automatic review on opening plus explicit review commands",
       },
       {
-        slug: "agent-run",
-        description: "Stable event-routed reusable workflow",
-      },
-      {
         slug: "agent-smoke-test",
         description: "Manual hosted backend connectivity smoke test",
       },
@@ -460,7 +456,6 @@ export const workflowDocsPages: readonly WorkflowDocsPage[] = [
         "issue-implement",
         "issue-implement-pr",
         "agent-reusable-acceptance",
-        "agent-run",
       ].includes(slug)
         ? {
             "workflow-call-contract": (root: string) =>

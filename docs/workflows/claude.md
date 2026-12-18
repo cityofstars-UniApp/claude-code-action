@@ -70,7 +70,7 @@ For a PR conversation mention, the host publishes one validated reply to the ori
 
 Deterministic local and Linux checks cover the v2 declarative comment and review paths. Final Issue #101 hosted and WSL evidence for the review path is recorded in [Hosted acceptance: Issue #101 declarative workflows](../guides/hosted-acceptance-issue-101.md).
 
-See [the caller setup](agent-run.md) for cross-repository use.
+See [the caller setup](shared-agent-flows.md) for cross-repository use.
 
 <!-- BEGIN GENERATED: workflow-call-contract -->
 

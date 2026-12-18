@@ -38,16 +38,12 @@ const agentWorkflows = [
     jobs: ["authorize", "implement"],
   },
   {
-    path: ".github/workflows/agent-run.yml",
-    jobs: ["agent-run"],
-  },
-  {
     path: ".github/workflows/agent-smoke-test.yml",
     jobs: ["smoke"],
   },
   {
     path: "examples/agent-run.yml",
-    jobs: ["agent"],
+    jobs: ["comment", "pr-review", "implement", "implement-pr"],
   },
 ] as const;
 

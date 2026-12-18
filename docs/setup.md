@@ -22,7 +22,7 @@ Codex uses strict `provider/model` references from [`src/providers/model-catalog
 | Codex     | `CODEX_MAIN_MODEL`, `CODEX_SUBAGENT_MODEL`          | `CODEX_MAIN_API_KEY`, `CODEX_SUBAGENT_API_KEY` |
 | CodeBuddy | `CODEBUDDY_MODEL`, `CODEBUDDY_INTERNET_ENVIRONMENT` | `CODEBUDDY_API_KEY`                            |
 
-The [four shared workflows](workflows/shared-agent-flows.md) accept caller settings as explicit `workflow_call` inputs. A caller maps its repository variables in `with:` and its backend keys in `secrets:`. Use `issue_comment.created` for commands and `workflow_run.completed` with the designated PR CI for automatic review. The [stable legacy caller](workflows/agent-run.md) remains available during the first rollout stage.
+The [four shared workflows](workflows/shared-agent-flows.md) accept caller settings as explicit `workflow_call` inputs. A caller maps its repository variables in `with:` and its backend keys in `secrets:`. Use `issue_comment.created` for commands and `workflow_run.completed` with the designated PR CI for automatic review. Copy [the pinned caller template](../examples/agent-run.yml) into the target repository to enable the shared workflows.
 
 ## Declarative flows
 

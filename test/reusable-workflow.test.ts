@@ -30,8 +30,10 @@ type Job = {
 };
 
 type Workflow = {
+  permissions?: Record<string, string>;
   on: {
     issue_comment?: { types: string[] };
+    workflow_run?: { types: string[]; workflows: string[] };
     workflow_call?: {
       inputs?: Record<string, { type: string }>;
       secrets?: Record<string, unknown>;
@@ -127,6 +129,67 @@ const ciInputs = {
   ci_workflow_name: "AGENT_PR_CI_WORKFLOW_NAME",
   ci_workflow_path: "AGENT_PR_CI_WORKFLOW_PATH",
 };
+
+test("the four-flow caller routes only comments and designated CI completions", async () => {
+  const caller = await workflow("examples/agent-run.yml");
+  expect(caller.on).toEqual({
+    issue_comment: { types: ["created"] },
+    workflow_run: { workflows: ["CI All"], types: ["completed"] },
+  });
+  expect(caller.permissions).toEqual({});
+  expect(Object.keys(caller.jobs).sort()).toEqual(
+    Object.keys(jobsByFlow).sort(),
+  );
+  expect(caller.jobs["pr-review"]?.if?.replace(/\s+/g, " ").trim()).toBe(
+    "github.actor_id == '147187107' && github.triggering_actor == github.actor && " +
+      "(github.event_name == 'workflow_run' || " +
+      "(github.event_name == 'issue_comment' && github.event.issue.pull_request != null))",
+  );
+  for (const flow of ["comment", "implement", "implement-pr"] as const) {
+    const gate = caller.jobs[flow]?.if?.replace(/\s+/g, " ").trim();
+    const eventGate =
+      flow === "comment" ? "" : " && github.event.issue.pull_request == null";
+    expect(gate, flow).toBe(
+      "github.actor_id == '147187107' && github.triggering_actor == github.actor && " +
+        "github.event_name == 'issue_comment'" +
+        eventGate,
+    );
+  }
+});
+
+test("each thin caller job forwards the settings and model secrets by name", async () => {
+  const caller = await workflow("examples/agent-run.yml");
+  for (const flow of Object.keys(jobsByFlow)) {
+    const job = caller.jobs[flow]!;
+    const expectedInputs = {
+      ...commonInputs,
+      ...(flow === "pr-review" ? ciInputs : {}),
+      ...(flow.startsWith("implement")
+        ? { write_policy: "AGENT_ISSUE_IMPLEMENTATION_POLICY" }
+        : {}),
+    };
+    expect(Object.keys(job).sort(), flow).toEqual([
+      "if",
+      "permissions",
+      "secrets",
+      "uses",
+      "with",
+    ]);
+    expect(job.with, flow).toEqual(
+      Object.fromEntries(
+        Object.entries(expectedInputs).map(([input, variable]) => [
+          input,
+          `${"${{"} vars.${variable} }}`,
+        ]),
+      ),
+    );
+    expect(job.secrets, flow).toEqual({
+      CODEX_MAIN_API_KEY: "${{ secrets.CODEX_MAIN_API_KEY }}",
+      CODEX_SUBAGENT_API_KEY: "${{ secrets.CODEX_SUBAGENT_API_KEY }}",
+      CODEBUDDY_API_KEY: "${{ secrets.CODEBUDDY_API_KEY }}",
+    });
+  }
+});
 
 test("each shared job consumes the declared caller settings with a direct-event fallback", async () => {
   const expression =

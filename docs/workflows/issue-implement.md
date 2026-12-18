@@ -44,7 +44,7 @@ The read-only authorization job freezes the approved plan, trigger, and base com
 
 The implementation node may run one configured correction turn in its existing session and worktree. The Host seals and checks the checkout before finalizing the structured result, and checks it again after a correction. Pending changes must be committed or removed by the agent before publication.
 
-See [the caller setup](agent-run.md) for cross-repository use.
+See [the caller setup](shared-agent-flows.md) for cross-repository use.
 
 <!-- BEGIN GENERATED: workflow-call-contract -->
 

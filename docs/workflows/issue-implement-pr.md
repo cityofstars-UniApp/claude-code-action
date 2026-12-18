@@ -43,7 +43,7 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 The Host saves the validated PR title and body in a GitHub Actions artifact before publishing the branch. The tracking comment stores the artifact reference and digest. If PR creation fails, the Host retains the branch. A same-trigger retry uses the matching remote commit and the saved description while the artifact remains available.
 
-See [the caller setup](agent-run.md) for cross-repository use.
+See [the caller setup](shared-agent-flows.md) for cross-repository use.
 
 <!-- BEGIN GENERATED: workflow-call-contract -->
 

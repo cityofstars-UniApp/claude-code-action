@@ -7,6 +7,7 @@ import { YAML } from "bun";
 const root = join(import.meta.dir, "..");
 const configuredBaseRef = process.env.PIN_LIFECYCLE_BASE_REF?.trim();
 const githubBaseRef = process.env.GITHUB_BASE_REF?.trim();
+const finalCallerPin = "a88b7dbb0a0371c78953698494784c914c397a39";
 const finalRuntimePin: string = "1825af7fc22d099aed875ce4c423eedd80b24762";
 const runtimePinWithoutJudgeWrapper =
   "2446890604425b151fe1c112f77602dd54af2735";
@@ -170,7 +171,7 @@ function callerReferences(source: string): PinReference[] {
 
 function localWorkflowReferences(source: string): string[] {
   return usesValues(YAML.parse(source)).filter((value) =>
-    /^\.\/\.github\/workflows\/[^@\s]+$/.test(value),
+    /^(?:\.|\$)\/\.github\/workflows\/[^@\s]+$/.test(value),
   );
 }
 
@@ -293,11 +294,19 @@ const permissionLevels = { none: 0, read: 1, write: 2 } as const;
 type Permissions = Readonly<Record<string, keyof typeof permissionLevels>>;
 type PermissionJob = {
   readonly uses?: string;
+  readonly with?: Readonly<Record<string, string>>;
+  readonly secrets?: Readonly<Record<string, string>>;
   readonly permissions?: Permissions;
 };
 type PermissionWorkflow = {
   readonly permissions?: Permissions;
   readonly jobs: Readonly<Record<string, PermissionJob>>;
+  readonly on?: {
+    readonly workflow_call?: {
+      readonly inputs?: Record<string, { type: string }>;
+      readonly secrets?: Record<string, unknown>;
+    };
+  };
 };
 
 function insufficientPermissions(
@@ -321,36 +330,54 @@ function insufficientPermissions(
   return insufficient;
 }
 
-test("the stable external caller keeps the reviewed codex workflow and runtime pins", () => {
+test("all external jobs pin their shared workflow in accepted codex history", () => {
+  const workflows = {
+    comment: "claude.yml",
+    "pr-review": "pr-review-multi.yml",
+    implement: "issue-implement.yml",
+    "implement-pr": "issue-implement-pr.yml",
+  };
   const source = read("examples/agent-run.yml");
   const caller = YAML.parse(source) as PermissionWorkflow;
-  const [reference, ...extras] = callerReferences(source);
-  expect(extras).toEqual([]);
-  expect(reference?.pin).toBe("12e2e526c3b405731c17cf1cb4fbb5eb8be49538");
-  expect(reference?.workflowPath).toBe(".github/workflows/agent-run.yml");
-  expectPinnedCommit(reference!.pin, "stable caller pin");
-  expectPinnedCommit(finalRuntimePin, "stable runtime pin");
-  const pinned = git(["show", `${reference!.pin}:${reference!.workflowPath}`]);
-  expect(pinned).toBe(
-    read(".github/workflows/agent-run.yml").replaceAll("\r\n", "\n"),
+  expect(callerReferences(source)).toHaveLength(Object.keys(workflows).length);
+  expect(Object.keys(caller.jobs).sort()).toEqual(
+    Object.keys(workflows).sort(),
   );
+  expectPinnedCommit(finalCallerPin, "shared caller pin");
+  expectJudgeResultMcpWrapper(finalCallerPin, "shared implementation pin");
   validateReusableCallers(
     source,
-    finalRuntimePin,
+    finalCallerPin,
     (revision, path) => git(["show", `${revision}:${path}`]),
     read,
   );
-  expectJudgeResultMcpWrapper(finalRuntimePin, "stable runtime pin");
-  const target = YAML.parse(pinned) as PermissionWorkflow;
-  expect(insufficientPermissions(caller, caller.jobs.agent!, target)).toEqual(
-    [],
-  );
-  for (const scope of Object.keys(caller.jobs.agent!.permissions ?? {})) {
-    const grant = { ...caller.jobs.agent!.permissions };
-    delete grant[scope];
-    expect(
-      insufficientPermissions(caller, { permissions: grant }, target),
-    ).not.toEqual([]);
+
+  for (const [name, filename] of Object.entries(workflows)) {
+    const job = caller.jobs[name]!;
+    const workflowPath = `.github/workflows/${filename}`;
+    expect(job.uses, name).toBe(
+      `${repositoryReference}/${workflowPath}@${finalCallerPin}`,
+    );
+    const pinned = git(["show", `${finalCallerPin}:${workflowPath}`]);
+    expect(pinned, name).toBe(read(workflowPath).replaceAll("\r\n", "\n"));
+    const target = YAML.parse(pinned) as PermissionWorkflow;
+    const contract = target.on?.workflow_call;
+    expect(contract, name).toBeDefined();
+    expect(Object.keys(job.with ?? {}).sort(), name).toEqual(
+      Object.keys(contract?.inputs ?? {}).sort(),
+    );
+    expect(Object.keys(job.secrets ?? {}).sort(), name).toEqual(
+      Object.keys(contract?.secrets ?? {}).sort(),
+    );
+    expect(insufficientPermissions(caller, job, target), name).toEqual([]);
+    for (const [scope, access] of Object.entries(job.permissions ?? {})) {
+      const permissions = { ...job.permissions };
+      permissions[scope] = access === "write" ? "read" : "none";
+      expect(
+        insufficientPermissions(caller, { permissions }, target),
+        `${name} / ${scope}`,
+      ).not.toEqual([]);
+    }
   }
 });
 
@@ -404,6 +431,9 @@ test("current workflows and examples reject moving self-repository pins", () => 
     expect(source, file).not.toMatch(/flow_id:\s*pr-review-multi\b/);
     if (file.startsWith(".github/workflows/") || file.startsWith("examples/")) {
       expect(() => pinReferences(source), file).not.toThrow();
+      expect(source, file).not.toMatch(
+        /(?:12e2e52|bdf759e|\.github\/workflows\/agent-run\.yml@)/i,
+      );
     }
   }
 });
