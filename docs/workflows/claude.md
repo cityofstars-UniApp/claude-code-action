@@ -99,6 +99,12 @@ Generated from `on.workflow_call`.
 
 ### Outputs
 
-_None declared._
+| Output        | Description                                                                    | Value                                                                                    |
+| ------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `backend`     | Managed backend reported by the Action, or empty when the Action reports none. | `${{ jobs.issue-comment.outputs.backend \|\| jobs.pr-mention.outputs.backend }}`         |
+| `conclusion`  | Host conclusion, or empty when the Action reports none.                        | `${{ jobs.issue-comment.outputs.conclusion \|\| jobs.pr-mention.outputs.conclusion }}`   |
+| `run_status`  | Normalized run status reported by the Action, or empty when unavailable.       | `${{ jobs.issue-comment.outputs.run_status \|\| jobs.pr-mention.outputs.run_status }}`   |
+| `session_id`  | Provider session ID, or empty when the backend reports none.                   | `${{ jobs.issue-comment.outputs.session_id \|\| jobs.pr-mention.outputs.session_id }}`   |
+| `branch_name` | Empty for this read-only flow.                                                 | `${{ jobs.issue-comment.outputs.branch_name \|\| jobs.pr-mention.outputs.branch_name }}` |
 
 <!-- END GENERATED: workflow-call-contract -->

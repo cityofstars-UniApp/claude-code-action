@@ -42,6 +42,22 @@ on:
         required: false
       CODEBUDDY_API_KEY:
         required: false
+    outputs:
+      backend:
+        description: Managed backend reported by the Action, or empty when the Action reports none.
+        value: ${{ jobs.issue-comment.outputs.backend || jobs.pr-mention.outputs.backend }}
+      conclusion:
+        description: Host conclusion, or empty when the Action reports none.
+        value: ${{ jobs.issue-comment.outputs.conclusion || jobs.pr-mention.outputs.conclusion }}
+      run_status:
+        description: Normalized run status reported by the Action, or empty when unavailable.
+        value: ${{ jobs.issue-comment.outputs.run_status || jobs.pr-mention.outputs.run_status }}
+      session_id:
+        description: Provider session ID, or empty when the backend reports none.
+        value: ${{ jobs.issue-comment.outputs.session_id || jobs.pr-mention.outputs.session_id }}
+      branch_name:
+        description: Empty for this read-only flow.
+        value: ${{ jobs.issue-comment.outputs.branch_name || jobs.pr-mention.outputs.branch_name }}
   issue_comment:
     types: [created]
 
@@ -104,6 +120,12 @@ jobs:
     permissions:
       contents: read
       issues: write
+    outputs:
+      backend: ${{ steps.codex.outputs.backend || steps.codebuddy.outputs.backend }}
+      conclusion: ${{ steps.codex.outputs.conclusion || steps.codebuddy.outputs.conclusion }}
+      run_status: ${{ steps.codex.outputs.run_status || steps.codebuddy.outputs.run_status }}
+      session_id: ${{ steps.codex.outputs.session_id || steps.codebuddy.outputs.session_id }}
+      branch_name: ${{ steps.codex.outputs.branch_name || steps.codebuddy.outputs.branch_name }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -183,6 +205,12 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+    outputs:
+      backend: ${{ steps.codex.outputs.backend || steps.codebuddy.outputs.backend }}
+      conclusion: ${{ steps.codex.outputs.conclusion || steps.codebuddy.outputs.conclusion }}
+      run_status: ${{ steps.codex.outputs.run_status || steps.codebuddy.outputs.run_status }}
+      session_id: ${{ steps.codex.outputs.session_id || steps.codebuddy.outputs.session_id }}
+      branch_name: ${{ steps.codex.outputs.branch_name || steps.codebuddy.outputs.branch_name }}
     steps:
       - name: Select the pull request backend
         id: select

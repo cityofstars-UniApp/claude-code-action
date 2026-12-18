@@ -33,6 +33,29 @@ An empty write policy disables writes. `issue-branch@1` permits `implement`. `is
 
 Pass `CODEX_MAIN_API_KEY`, `CODEX_SUBAGENT_API_KEY`, and `CODEBUDDY_API_KEY` in the reusable job's `secrets:` mapping. Each literal backend step receives its own credentials. Jobs use the built-in token for the caller repository.
 
+## Caller outputs
+
+When the caller pins a revision that exposes these outputs, a downstream job can read them through `needs` after declaring the corresponding caller job as a dependency. For example, use `needs.pr-review.outputs.conclusion` for review and `needs.implement-pr.outputs.branch_name` for a draft PR implementation.
+
+| Caller job     | Output context               |
+| -------------- | ---------------------------- |
+| `comment`      | `needs.comment.outputs`      |
+| `pr-review`    | `needs.pr-review.outputs`    |
+| `implement`    | `needs.implement.outputs`    |
+| `implement-pr` | `needs.implement-pr.outputs` |
+
+Each workflow exposes the same output names as the former event-routed caller. The selected managed Action step supplies the values. A field is empty when the step is skipped or the Action does not emit it.
+
+| Output        | Meaning                                                                                                                                                          |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `backend`     | The backend reported by the Action, `codex` or `codebuddy`.                                                                                                      |
+| `conclusion`  | The Host's conclusion, such as `success`, `neutral`, or `failure`.                                                                                               |
+| `run_status`  | The normalized status reported by the Action.                                                                                                                    |
+| `session_id`  | The provider session ID when available.                                                                                                                          |
+| `branch_name` | The implementation branch reported by the Host. This field is always empty for `comment` and `pr-review`, and is empty for a write flow with no reported branch. |
+
+Use `needs.<job>.result` for GitHub's own job result, including a job that failed before the Action could emit an output.
+
 ## Automatic review and firewall
 
 Manual review requires a leading `@agent review-pr` command on a same-repository PR. Automatic review receives a successful `workflow_run` completion for the designated CI. Set the caller's literal `workflow_run.workflows` filter to the same name as `ci_workflow_name`. The default identity is `CI All` and `.github/workflows/ci-all.yml`.

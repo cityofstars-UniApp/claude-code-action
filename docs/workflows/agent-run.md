@@ -93,13 +93,13 @@ Generated from `on.workflow_call`.
 
 ### Outputs
 
-| Output        | Description                                                                                                                    | Value                                       |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------- |
-| `backend`     | Backend the run selected: 'codex' or 'codebuddy'.                                                                              | `${{ jobs.agent-run.outputs.backend }}`     |
-| `conclusion`  | Conclusion of the selected backend's step: 'success' or 'failure'.                                                             | `${{ jobs.agent-run.outputs.conclusion }}`  |
-| `run_status`  | Normalized run status when the backend contract reports one: 'success', 'failure', 'cancelled' or 'timed_out'.                 | `${{ jobs.agent-run.outputs.run_status }}`  |
-| `session_id`  | Session ID for the run, when the backend reports one.                                                                          | `${{ jobs.agent-run.outputs.session_id }}`  |
-| `branch_name` | Branch the run created, when it created one. Legacy root Action compatibility output; read-only reusable tasks leave it empty. | `${{ jobs.agent-run.outputs.branch_name }}` |
+| Output        | Description                                                                                                    | Value                                       |
+| ------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `backend`     | Backend the run selected: 'codex' or 'codebuddy'.                                                              | `${{ jobs.agent-run.outputs.backend }}`     |
+| `conclusion`  | Conclusion of the selected backend's step: 'success' or 'failure'.                                             | `${{ jobs.agent-run.outputs.conclusion }}`  |
+| `run_status`  | Normalized run status when the backend contract reports one: 'success', 'failure', 'cancelled' or 'timed_out'. | `${{ jobs.agent-run.outputs.run_status }}`  |
+| `session_id`  | Session ID for the run, when the backend reports one.                                                          | `${{ jobs.agent-run.outputs.session_id }}`  |
+| `branch_name` | Branch the run created, when it created one.                                                                   | `${{ jobs.agent-run.outputs.branch_name }}` |
 
 <!-- END GENERATED: workflow-call-contract -->
 

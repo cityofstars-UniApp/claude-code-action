@@ -78,11 +78,29 @@ test("the generated reusable contract covers every workflow_call port", async ()
         join(repositoryRoot, `.github/workflows/${slug}.yml`),
         "utf8",
       ),
-    ) as { on: { workflow_call: { secrets: Record<string, unknown> } } };
+    ) as {
+      on: {
+        workflow_call: {
+          inputs: Record<string, unknown>;
+          secrets: Record<string, unknown>;
+          outputs: Record<string, { value: string; description: string }>;
+        };
+      };
+    };
     const contract = await renderWorkflowCallContract(repositoryRoot, slug);
     expect(Object.keys(yaml.on.workflow_call.secrets)).toHaveLength(3);
     for (const name of Object.keys(yaml.on.workflow_call.secrets)) {
       expect(contract).toContain(`| \`${name}\` |`);
+    }
+    for (const name of Object.keys(yaml.on.workflow_call.inputs)) {
+      expect(contract).toContain(`| \`${name}\` |`);
+    }
+    expect(Object.keys(yaml.on.workflow_call.outputs)).toHaveLength(5);
+    for (const [name, output] of Object.entries(
+      yaml.on.workflow_call.outputs,
+    )) {
+      expect(contract).toContain(`| \`${name}\` | ${output.description} |`);
+      expect(contract).toContain(output.value.replaceAll("|", "\\|"));
     }
   }
 });

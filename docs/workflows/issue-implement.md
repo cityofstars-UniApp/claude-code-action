@@ -34,8 +34,8 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 | --------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------ |
 | `authorize` / `authorize`<br>Authorize the Issue implementation | `$/.github/actions/flow-preflight`                                 | —                                                      |
 | `implement` / Step 1                                            | `actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`        | —                                                      |
-| `implement` / Run managed codex                                 | `$/`                                                               | `steps.select.outputs.backend == 'codex'`              |
-| `implement` / Run managed codebuddy                             | `$/`                                                               | `steps.select.outputs.backend == 'codebuddy'`          |
+| `implement` / `codex`<br>Run managed codex                      | `$/`                                                               | `steps.select.outputs.backend == 'codex'`              |
+| `implement` / `codebuddy`<br>Run managed codebuddy              | `$/`                                                               | `steps.select.outputs.backend == 'codebuddy'`          |
 | `implement` / Upload agent diagnostics                          | `actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02` | `${{ always() && steps.select.outcome == 'success' }}` |
 
 <!-- END GENERATED: workflow-jobs -->
@@ -74,6 +74,12 @@ Generated from `on.workflow_call`.
 
 ### Outputs
 
-_None declared._
+| Output        | Description                                                                    | Value                                       |
+| ------------- | ------------------------------------------------------------------------------ | ------------------------------------------- |
+| `backend`     | Managed backend reported by the Action, or empty when the Action reports none. | `${{ jobs.implement.outputs.backend }}`     |
+| `conclusion`  | Host conclusion, or empty when the Action reports none.                        | `${{ jobs.implement.outputs.conclusion }}`  |
+| `run_status`  | Normalized run status reported by the Action, or empty when unavailable.       | `${{ jobs.implement.outputs.run_status }}`  |
+| `session_id`  | Provider session ID, or empty when the backend reports none.                   | `${{ jobs.implement.outputs.session_id }}`  |
+| `branch_name` | Published implementation branch, or empty when the Host reports no branch.     | `${{ jobs.implement.outputs.branch_name }}` |
 
 <!-- END GENERATED: workflow-call-contract -->

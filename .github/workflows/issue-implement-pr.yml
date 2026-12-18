@@ -46,6 +46,22 @@ on:
         required: false
       CODEBUDDY_API_KEY:
         required: false
+    outputs:
+      backend:
+        description: Managed backend reported by the Action, or empty when the Action reports none.
+        value: ${{ jobs.implement.outputs.backend }}
+      conclusion:
+        description: Host conclusion, or empty when the Action reports none.
+        value: ${{ jobs.implement.outputs.conclusion }}
+      run_status:
+        description: Normalized run status reported by the Action, or empty when unavailable.
+        value: ${{ jobs.implement.outputs.run_status }}
+      session_id:
+        description: Provider session ID, or empty when the backend reports none.
+        value: ${{ jobs.implement.outputs.session_id }}
+      branch_name:
+        description: Published implementation branch, or empty when the Host reports no branch.
+        value: ${{ jobs.implement.outputs.branch_name }}
   issue_comment:
     types: [created]
 
@@ -89,6 +105,12 @@ jobs:
       issues: write
       pull-requests: write
       actions: read
+    outputs:
+      backend: ${{ steps.codex.outputs.backend || steps.codebuddy.outputs.backend }}
+      conclusion: ${{ steps.codex.outputs.conclusion || steps.codebuddy.outputs.conclusion }}
+      run_status: ${{ steps.codex.outputs.run_status || steps.codebuddy.outputs.run_status }}
+      session_id: ${{ steps.codex.outputs.session_id || steps.codebuddy.outputs.session_id }}
+      branch_name: ${{ steps.codex.outputs.branch_name || steps.codebuddy.outputs.branch_name }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
@@ -113,6 +135,7 @@ jobs:
         uses: $/.github/actions/implementation-artifact-session
 
       - name: Run managed codex
+        id: codex
         if: steps.select.outputs.backend == 'codex'
         uses: $/
         env:
@@ -132,6 +155,7 @@ jobs:
           codex_subagent_api_key: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
 
       - name: Run managed codebuddy
+        id: codebuddy
         if: steps.select.outputs.backend == 'codebuddy'
         uses: $/
         env:
