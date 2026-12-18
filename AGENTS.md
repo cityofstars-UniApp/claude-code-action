@@ -19,7 +19,7 @@ All Agent entry points use the managed runner. `agent_backend` defaults to `code
 
 | Area                                                   | First files to read                                                                                                      |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| Issue, PR, review, and reusable entry points           | `.github/workflows/comment.yml`, `ci-all.yml`, `pr-review.yml`, `examples/agent-run.yml`                                 |
+| Issue, PR, review, and reusable entry points           | `.github/workflows/comment.yml`, `ci-all.yml`, `pr-review.yml`, `examples/flows/`                                        |
 | Flow configuration and Agent resources                 | `config/README.md`, `config/flows/`, `config/prompts/`, `config/skills/`                                                 |
 | Current workflow design and contracts                  | `docs/design/README.md`, `docs/design/overview.md`, `docs/design/schemas/node-meta.schema.json`                          |
 | Root Action contract and lifecycle                     | `action.yml`, `src/entrypoints/run.ts`                                                                                   |
@@ -47,7 +47,7 @@ All Agent entry points use the managed runner. `agent_backend` defaults to `code
 - Keep agent jobs on `ubuntu-24.04-firewall` and `.github/egress-firewall.yaml` in `mode: enforce` with exact hosts only. Grant minimal job permissions and never log secrets.
 - Managed steps use literal backend selections. Do not pass another backend's models or credentials to a step.
 - Pin external calls to reviewed commits. The hardening check reads pinned reusable workflows from local Git objects and follows local composite Actions at the referenced revision. Do not weaken the check, fetch missing objects during it, or bypass it with a wrapper. Check changes that the script cannot see by hand.
-- CI All is the only direct pull-request CI orchestrator; child CI workflows use `workflow_call`. `examples/agent-run.yml` pins all four shared workflows to one reviewed commit. Those workflows resolve their own Actions at the same commit. Read the actual YAML rather than copying SHAs into instructions, and do not claim hosted acceptance based on local fixtures.
+- CI All is the only direct pull-request CI orchestrator; child CI workflows use `workflow_call`. The templates in `examples/flows/` pin all four shared workflows to one reviewed commit. Those workflows resolve their own Actions at the same commit. Read the actual YAML rather than copying SHAs into instructions, and do not claim hosted acceptance based on local fixtures.
 
 ## Verification
 

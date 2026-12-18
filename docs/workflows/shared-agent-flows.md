@@ -1,6 +1,6 @@
 # Shared Agent workflow contract
 
-Copy the [pinned caller template](../../examples/agent-run.yml) to `.github/workflows/agent-run.yml` on the default branch of an eligible personal or organization repository. The four reusable workflows also serve this repository's direct events. Both paths require owner actor ID `147187107` and the same actor on rerun.
+Use the [Agent rollout guide](../guides/agent-rollout.md) to install the selected `agent-<flow>.yml` callers under `.github/workflows/` in an eligible personal or organization repository. The four reusable workflows also serve this repository's direct events. Both paths require owner actor ID `147187107` and the same actor on rerun.
 
 ## Repository setup
 
@@ -32,8 +32,8 @@ Direct events use repository variables. Personal and organization callers pass t
 | `diagnostic_mode`                | `AGENT_DIAGNOSTIC_MODE`             | All flows            |
 | `timeout_seconds`                | `AGENT_TIMEOUT_SECONDS`             | All flows            |
 | `max_parallel_nodes`             | `AGENT_MAX_PARALLEL_NODES`          | All flows            |
-| `ci_workflow_name`               | `AGENT_PR_CI_WORKFLOW_NAME`         | PR review            |
-| `ci_workflow_path`               | `AGENT_PR_CI_WORKFLOW_PATH`         | PR review            |
+| `ci_workflow_name`               | `CI All`                            | PR review            |
+| `ci_workflow_path`               | `.github/workflows/ci-all.yml`      | PR review            |
 | `write_policy`                   | `AGENT_ISSUE_IMPLEMENTATION_POLICY` | Issue implementation |
 
 Empty inputs retain the shared defaults. The backend defaults to `codex`, diagnostics to `summary`, maximum parallel nodes to `1`, and the CodeBuddy network environment to `internal`. See [configuration](../guides/configuration.md) for model roles and timeouts.
@@ -46,7 +46,7 @@ Pass `CODEX_MAIN_API_KEY`, `CODEX_SUBAGENT_API_KEY`, and `CODEBUDDY_API_KEY` in 
 
 ## Caller outputs
 
-The template pins all four shared workflows at `50654dfda756a67033cd4cd9d862e1c8b63c6646`, which exposes the five outputs below. In a downstream job, declare the caller job in `needs` and read `needs.<job>.outputs.<name>`. For example, use `needs.pr-review.outputs.conclusion` for review and `needs.implement-pr.outputs.branch_name` for a draft PR implementation.
+The templates pin all four shared workflows at `50654dfda756a67033cd4cd9d862e1c8b63c6646`, which exposes the five outputs below. In a downstream job, declare the caller job in `needs` and read `needs.<job>.outputs.<name>`. For example, use `needs.pr-review.outputs.conclusion` for review and `needs.implement-pr.outputs.branch_name` for a draft PR implementation.
 
 | Caller job     | Output context               |
 | -------------- | ---------------------------- |

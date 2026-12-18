@@ -687,7 +687,7 @@ def check_workflow(
 def check_policy() -> list[str]:
     if not POLICY_PATH.is_file():
         return [
-            f"{POLICY_PATH} is missing. Jobs on the egress-firewall runner need it "
+            f"{POLICY_PATH.as_posix()} is missing. Jobs on the egress-firewall runner need it "
             f"to limit outbound network access. {HELP}"
         ]
     policy = load_yaml(POLICY_PATH)
@@ -727,7 +727,7 @@ def main() -> int:
     visited: set[tuple[str, str]] = set()
     sources = {
         path
-        for directory in (WORKFLOW_DIR, EXAMPLE_DIR)
+        for directory in (WORKFLOW_DIR, EXAMPLE_DIR, EXAMPLE_DIR / "flows")
         for suffix in WORKFLOW_SUFFIXES
         for path in directory.glob(f"*{suffix}")
     }

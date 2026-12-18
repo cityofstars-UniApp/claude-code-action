@@ -1,0 +1,33 @@
+name: Agent implement-pr
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  implement-pr:
+    if: |
+      github.actor_id == '147187107' && github.triggering_actor == github.actor &&
+      github.event_name == 'issue_comment' && github.event.issue.pull_request == null
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/implement-pr.yml@50654dfda756a67033cd4cd9d862e1c8b63c6646
+    permissions:
+      actions: read
+      contents: write
+      issues: write
+      pull-requests: write
+    with:
+      agent_backend: ${{ vars.AGENT_BACKEND }}
+      diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE }}
+      timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+      max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES }}
+      codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
+      codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
+      codebuddy_model: ${{ vars.CODEBUDDY_MODEL }}
+      codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT }}
+      write_policy: ${{ vars.AGENT_ISSUE_IMPLEMENTATION_POLICY }}
+    secrets:
+      CODEX_MAIN_API_KEY: ${{ secrets.CODEX_MAIN_API_KEY }}
+      CODEX_SUBAGENT_API_KEY: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
+      CODEBUDDY_API_KEY: ${{ secrets.CODEBUDDY_API_KEY }}

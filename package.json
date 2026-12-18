@@ -6,6 +6,8 @@
     "docs:generate": "bun scripts/generate-docs.ts",
     "docs:check": "bun scripts/generate-docs.ts check",
     "vars:configure": "bun scripts/configure-github-variables.ts",
+    "agents:provision": "bun scripts/agent-rollout.ts provision",
+    "agents:sync": "bun scripts/agent-rollout.ts sync",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "install-hooks": "bun run scripts/install-hooks.sh",

@@ -477,13 +477,13 @@ export function renderInteractivePage(
   return html.replace("__STATE_JSON__", stateJson).replace("__TOKEN__", token);
 }
 
-function authorized(request: Request, token: string): boolean {
+export function authorized(request: Request, token: string): boolean {
   if (request.headers.get("authorization") !== "Bearer " + token) return false;
   const origin = request.headers.get("origin");
   return origin !== null && origin === new URL(request.url).origin;
 }
 
-function launchBrowser(url: string): boolean {
+export function launchBrowser(url: string): boolean {
   try {
     let command: string;
     let args: string[];

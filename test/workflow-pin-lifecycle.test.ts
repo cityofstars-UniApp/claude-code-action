@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { YAML } from "bun";
+import { templatePath, flows } from "../scripts/agent-caller-paths";
 
 const root = join(import.meta.dir, "..");
 const configuredBaseRef = process.env.PIN_LIFECYCLE_BASE_REF?.trim();
@@ -332,28 +333,20 @@ function insufficientPermissions(
 }
 
 test("all external jobs pin their shared workflow in accepted codex history", () => {
-  const workflows = {
-    comment: "comment.yml",
-    "pr-review": "pr-review.yml",
-    implement: "implement.yml",
-    "implement-pr": "implement-pr.yml",
-  };
-  const source = read("examples/agent-run.yml");
-  const caller = YAML.parse(source) as PermissionWorkflow;
-  expect(callerReferences(source)).toHaveLength(Object.keys(workflows).length);
-  expect(Object.keys(caller.jobs).sort()).toEqual(
-    Object.keys(workflows).sort(),
-  );
   expectPinnedCommit(finalCallerPin, "shared caller pin");
   expectJudgeResultMcpWrapper(finalCallerPin, "shared implementation pin");
-  validateReusableCallers(
-    source,
-    finalCallerPin,
-    (revision, path) => git(["show", `${revision}:${path}`]),
-    read,
-  );
-
-  for (const [name, filename] of Object.entries(workflows)) {
+  for (const name of flows) {
+    const filename = name + ".yml";
+    const source = read(templatePath(name));
+    const caller = YAML.parse(source) as PermissionWorkflow;
+    expect(callerReferences(source)).toHaveLength(1);
+    expect(Object.keys(caller.jobs)).toEqual([name]);
+    validateReusableCallers(
+      source,
+      finalCallerPin,
+      (revision, path) => git(["show", `${revision}:${path}`]),
+      read,
+    );
     const job = caller.jobs[name]!;
     const workflowPath = `.github/workflows/${filename}`;
     expect(job.uses, name).toBe(
