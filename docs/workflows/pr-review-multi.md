@@ -95,6 +95,12 @@ Generated from `on.workflow_call`.
 
 ### Outputs
 
-_None declared._
+| Output        | Description                                                                    | Value                                                                                            |
+| ------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `backend`     | Managed backend reported by the Action, or empty when the Action reports none. | `${{ jobs.review-ci-success.outputs.backend \|\| jobs.review-command.outputs.backend }}`         |
+| `conclusion`  | Host conclusion, or empty when the Action reports none.                        | `${{ jobs.review-ci-success.outputs.conclusion \|\| jobs.review-command.outputs.conclusion }}`   |
+| `run_status`  | Normalized run status reported by the Action, or empty when unavailable.       | `${{ jobs.review-ci-success.outputs.run_status \|\| jobs.review-command.outputs.run_status }}`   |
+| `session_id`  | Provider session ID, or empty when the backend reports none.                   | `${{ jobs.review-ci-success.outputs.session_id \|\| jobs.review-command.outputs.session_id }}`   |
+| `branch_name` | Empty for this read-only flow.                                                 | `${{ jobs.review-ci-success.outputs.branch_name \|\| jobs.review-command.outputs.branch_name }}` |
 
 <!-- END GENERATED: workflow-call-contract -->
