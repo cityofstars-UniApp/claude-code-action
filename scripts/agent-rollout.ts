@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { flows, templatePath } from "./agent-caller-paths";
+import { actionRepository, flows, templatePath } from "./agent-caller-paths";
 import { github } from "./agent-rollout-github";
 import {
   fullSha,
@@ -118,7 +118,9 @@ function help(mode: "provision" | "sync") {
       "  -i, --interactive       Choose repositories and flows in a local browser.",
       "      --no-open           Print the interactive URL without opening it automatically.",
       "      --flows <list>      Comma-separated flow IDs (default: comment,pr-review,implement,implement-pr).",
-      "      --sha <full-sha>    Reviewed commit (default: current origin/codex commit).",
+      "      --sha <full-sha>    Reviewed commit (default: live codex head in " +
+        actionRepository +
+        ").",
       "      --dry-run           Print the proposed changes (default).",
       "      --create-pr         Create one branch and draft PR per repository with changes.",
       "  -h, --help              Show this help.",

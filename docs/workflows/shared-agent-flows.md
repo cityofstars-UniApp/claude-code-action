@@ -77,7 +77,7 @@ The Host checks that the caller workflow's commit contains an enforce-mode firew
 
 ## Upgrading the caller
 
-Replace the former event-routed caller with the four-job template. Remove any direct `pull_request.opened` review trigger from the old caller so automatic review enters through the CI completion path. Keep the CI workflow's own pull request triggers.
+Use `agents:provision` to install the per-flow templates for the flows you want to keep. Add removal of the old combined `.github/workflows/agent-run.yml` to the same PR to avoid duplicate runs. Review any other legacy caller workflows for direct `pull_request.opened` review triggers and remove those triggers so automatic review enters through the CI completion path. Keep the CI workflow's own pull request triggers. [Agent rollout guide](../guides/agent-rollout.md)
 
 Update all four workflow pins together using a reviewed full commit from `codex`. Each shared workflow loads its Action and helpers from that revision through `$/`. Review the pinned input, secret, and output contracts when upgrading.
 

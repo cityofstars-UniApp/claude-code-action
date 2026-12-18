@@ -23,7 +23,10 @@ import {
   renderSelection,
   validateSelection,
 } from "../scripts/interactive-agent-rollout";
-import { discoverWorkflowVariables } from "../scripts/configure-github-variables";
+import {
+  buildVariableDefinitions,
+  discoverWorkflowVariables,
+} from "../scripts/configure-github-variables";
 
 const root = join(import.meta.dir, "..");
 const read = (path: string) =>
@@ -46,6 +49,22 @@ const setup = {
 };
 const ci = read(ciPath);
 
+test.each(["provision", "sync"])(
+  "agents:%s help describes the live canonical SHA default",
+  (mode) => {
+    const result = Bun.spawnSync([
+      process.execPath,
+      join(root, "scripts/agent-rollout.ts"),
+      mode,
+      "--help",
+    ]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString()).toContain(
+      "live codex head in cityofstars-UniApp/claude-code-action",
+    );
+  },
+);
+
 test("canonical and target filenames are exact", () => {
   const names = [
     "agent-comment.yml",
@@ -59,12 +78,19 @@ test("canonical and target filenames are exact", () => {
   );
 });
 
-test("external variable discovery includes settings from split callers", async () => {
+test("external variable discovery includes split settings and optional legacy CI identity", async () => {
   const variables = await discoverWorkflowVariables(root, true);
   expect(variables).toContain("AGENT_ISSUE_IMPLEMENTATION_POLICY");
   expect(variables).toContain("AGENT_MAX_PARALLEL_NODES");
-  expect(variables).not.toContain("AGENT_PR_CI_WORKFLOW_NAME");
-  expect(variables).not.toContain("AGENT_PR_CI_WORKFLOW_PATH");
+  for (const name of [
+    "AGENT_PR_CI_WORKFLOW_NAME",
+    "AGENT_PR_CI_WORKFLOW_PATH",
+  ]) {
+    expect(variables).toContain(name);
+    const [definition] = buildVariableDefinitions([name]);
+    expect(definition?.description).toContain("former combined caller");
+    expect(definition?.suggestedValue).toBeUndefined();
+  }
 });
 
 test("selects personal and organization repositories within the owner boundary", () => {
