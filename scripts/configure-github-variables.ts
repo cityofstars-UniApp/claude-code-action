@@ -3,7 +3,11 @@ import { resolve } from "node:path";
 import { stdin as input, stdout as output } from "node:process";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { collectWorkflowVariables } from "./workflow-variables";
+import {
+  callerVariablePaths,
+  collectWorkflowVariables,
+} from "./workflow-variables";
+import { actionRepository } from "./agent-caller-paths";
 import {
   buildInteractiveDefinitions,
   runInteractiveConfiguration,
@@ -81,15 +85,22 @@ const variableHelp: Record<string, Omit<VariableDefinition, "name">> = {
 
 export async function discoverWorkflowVariables(
   root = resolve(import.meta.dir, ".."),
+  callersOnly = false,
 ): Promise<string[]> {
   const directory = resolve(root, ".github/workflows");
-  const files = (await readdir(directory, { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && /\.ya?ml$/i.test(entry.name))
-    .map((entry) => entry.name)
-    .sort();
+  const files = callersOnly
+    ? []
+    : (await readdir(directory, { withFileTypes: true }))
+        .filter((entry) => entry.isFile() && /\.ya?ml$/i.test(entry.name))
+        .map((entry) => entry.name)
+        .sort()
+        .map((file) => resolve(directory, file));
   const variables = new Set<string>();
-  for (const file of files) {
-    const yaml = await readFile(resolve(directory, file), "utf8");
+  for (const file of [
+    ...files,
+    ...callerVariablePaths.map((path) => resolve(root, path)),
+  ]) {
+    const yaml = await readFile(file, "utf8");
     for (const reference of collectWorkflowVariables(yaml)) {
       variables.add(reference.variable);
     }
@@ -450,7 +461,13 @@ async function main(): Promise<void> {
     return;
   }
 
-  const allNames = await discoverWorkflowVariables();
+  const callersOnly = Boolean(
+    values.org ||
+      values.interactive ||
+      (values.repo &&
+        values.repo.toLowerCase() !== actionRepository.toLowerCase()),
+  );
+  const allNames = await discoverWorkflowVariables(undefined, callersOnly);
   const definitions = selectDefinitions(
     buildVariableDefinitions(allNames),
     values.only,

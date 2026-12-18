@@ -1,5 +1,6 @@
 # Guides
 
+- Provision, configure and update Agent workflow callers in owner-controlled repositories. [Agent rollout](agent-rollout.md)
 - Choose how to run a read-only Issue/PR reply, reusable task, or local worktree. [Usage](usage.md)
 - Set GitHub variables and secrets and trace how the workflow passes them to the managed CLI. [Configuration](configuration.md)
 - Review CI-gated automatic review acceptance and hosted diagnostics. [Hosted acceptance: Issue #16](hosted-acceptance-issue-16.md)

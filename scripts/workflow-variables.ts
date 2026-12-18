@@ -1,5 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { flows, templatePath } from "./agent-caller-paths";
+
+export const callerVariablePaths = flows.map(templatePath);
 
 type Mapping = Record<string, unknown>;
 
@@ -80,7 +83,7 @@ const workflowPaths = [
   ".github/workflows/implement.yml",
   ".github/workflows/implement-pr.yml",
   ".github/workflows/agent-reusable-acceptance.yml",
-  "examples/agent-run.yml",
+  ...callerVariablePaths,
 ];
 
 function numberedGroups(values: string[]): string {

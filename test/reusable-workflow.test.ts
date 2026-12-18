@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { isEnforcePolicy } from "../scripts/check-caller-egress-policy";
+import { flows, templatePath } from "../scripts/agent-caller-paths";
 
 type Step = {
   uses?: string;
@@ -130,22 +131,26 @@ const ciInputs = {
   ci_workflow_path: "AGENT_PR_CI_WORKFLOW_PATH",
 };
 
-test("the four-flow caller routes only comments and designated CI completions", async () => {
-  const caller = await workflow("examples/agent-run.yml");
-  expect(caller.on).toEqual({
-    issue_comment: { types: ["created"] },
-    workflow_run: { workflows: ["CI All"], types: ["completed"] },
-  });
-  expect(caller.permissions).toEqual({});
-  expect(Object.keys(caller.jobs).sort()).toEqual(
-    Object.keys(jobsByFlow).sort(),
-  );
+test("only the review caller routes designated CI completions", async () => {
+  for (const flow of flows) {
+    const caller = await workflow(templatePath(flow));
+    expect(caller.on).toEqual({
+      issue_comment: { types: ["created"] },
+      ...(flow === "pr-review"
+        ? { workflow_run: { workflows: ["CI All"], types: ["completed"] } }
+        : {}),
+    });
+    expect(caller.permissions).toEqual({});
+    expect(Object.keys(caller.jobs)).toEqual([flow]);
+  }
+  const caller = await workflow(templatePath("pr-review"));
   expect(caller.jobs["pr-review"]?.if?.replace(/\s+/g, " ").trim()).toBe(
     "github.actor_id == '147187107' && github.triggering_actor == github.actor && " +
       "(github.event_name == 'workflow_run' || " +
       "(github.event_name == 'issue_comment' && github.event.issue.pull_request != null))",
   );
   for (const flow of ["comment", "implement", "implement-pr"] as const) {
+    const caller = await workflow(templatePath(flow));
     const gate = caller.jobs[flow]?.if?.replace(/\s+/g, " ").trim();
     const eventGate =
       flow === "comment" ? "" : " && github.event.issue.pull_request == null";
@@ -158,12 +163,28 @@ test("the four-flow caller routes only comments and designated CI completions", 
 });
 
 test("each thin caller job forwards the settings and model secrets by name", async () => {
-  const caller = await workflow("examples/agent-run.yml");
-  for (const flow of Object.keys(jobsByFlow)) {
+  const permissions = {
+    comment: { contents: "read", issues: "write", "pull-requests": "write" },
+    "pr-review": {
+      actions: "read",
+      contents: "read",
+      "pull-requests": "write",
+    },
+    implement: { contents: "write", issues: "write" },
+    "implement-pr": {
+      actions: "read",
+      contents: "write",
+      issues: "write",
+      "pull-requests": "write",
+    },
+  };
+  for (const flow of flows) {
+    const caller = await workflow(templatePath(flow));
     const job = caller.jobs[flow]!;
+    expect(job.permissions, flow).toEqual(permissions[flow]);
     const expectedInputs = {
       ...commonInputs,
-      ...(flow === "pr-review" ? ciInputs : {}),
+
       ...(flow.startsWith("implement")
         ? { write_policy: "AGENT_ISSUE_IMPLEMENTATION_POLICY" }
         : {}),
@@ -175,14 +196,20 @@ test("each thin caller job forwards the settings and model secrets by name", asy
       "uses",
       "with",
     ]);
-    expect(job.with, flow).toEqual(
-      Object.fromEntries(
+    expect(job.with, flow).toEqual({
+      ...Object.fromEntries(
         Object.entries(expectedInputs).map(([input, variable]) => [
           input,
           `${"${{"} vars.${variable} }}`,
         ]),
       ),
-    );
+      ...(flow === "pr-review"
+        ? {
+            ci_workflow_name: "CI All",
+            ci_workflow_path: ".github/workflows/ci-all.yml",
+          }
+        : {}),
+    });
     expect(job.secrets, flow).toEqual({
       CODEX_MAIN_API_KEY: "${{ secrets.CODEX_MAIN_API_KEY }}",
       CODEX_SUBAGENT_API_KEY: "${{ secrets.CODEX_SUBAGENT_API_KEY }}",

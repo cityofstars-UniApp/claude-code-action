@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { YAML } from "bun";
+import { flows, templatePath } from "../scripts/agent-caller-paths";
 
 type Job = {
   readonly if?: unknown;
@@ -41,10 +42,7 @@ const agentWorkflows = [
     path: ".github/workflows/agent-smoke-test.yml",
     jobs: ["smoke"],
   },
-  {
-    path: "examples/agent-run.yml",
-    jobs: ["comment", "pr-review", "implement", "implement-pr"],
-  },
+  ...flows.map((flow) => ({ path: templatePath(flow), jobs: [flow] })),
 ] as const;
 
 for (const entry of agentWorkflows) {
@@ -60,10 +58,11 @@ for (const entry of agentWorkflows) {
 }
 
 test("no workflow or example exposes an ungated Agent job", () => {
-  const paths = [".github/workflows", "examples"].flatMap((directory) =>
-    readdirSync(join(root, directory))
-      .filter((file) => /\.ya?ml$/i.test(file))
-      .map((file) => join(directory, file)),
+  const paths = [".github/workflows", "examples", "examples/flows"].flatMap(
+    (directory) =>
+      readdirSync(join(root, directory))
+        .filter((file) => /\.ya?ml$/i.test(file))
+        .map((file) => join(directory, file)),
   );
   for (const path of paths) {
     const workflow = readWorkflow(path);

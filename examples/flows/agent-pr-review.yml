@@ -1,0 +1,37 @@
+name: Agent pr-review
+
+on:
+  issue_comment:
+    types: [created]
+  workflow_run:
+    workflows: ["CI All"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  pr-review:
+    if: |
+      github.actor_id == '147187107' && github.triggering_actor == github.actor &&
+      (github.event_name == 'workflow_run' ||
+       (github.event_name == 'issue_comment' && github.event.issue.pull_request != null))
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/pr-review.yml@50654dfda756a67033cd4cd9d862e1c8b63c6646
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    with:
+      agent_backend: ${{ vars.AGENT_BACKEND }}
+      diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE }}
+      timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+      max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES }}
+      codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
+      codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
+      codebuddy_model: ${{ vars.CODEBUDDY_MODEL }}
+      codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT }}
+      ci_workflow_name: CI All
+      ci_workflow_path: .github/workflows/ci-all.yml
+    secrets:
+      CODEX_MAIN_API_KEY: ${{ secrets.CODEX_MAIN_API_KEY }}
+      CODEX_SUBAGENT_API_KEY: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
+      CODEBUDDY_API_KEY: ${{ secrets.CODEBUDDY_API_KEY }}
