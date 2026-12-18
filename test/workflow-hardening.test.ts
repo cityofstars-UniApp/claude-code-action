@@ -29,7 +29,7 @@ test("root Action has no legacy provider inputs", () => {
 });
 
 test("repository workflows do not call the standalone base Action", () => {
-  for (const file of [".github/workflows/claude.yml"]) {
+  for (const file of [".github/workflows/comment.yml"]) {
     expect(readFileSync(join(root, file), "utf8")).not.toContain(
       "./base-action",
     );
@@ -38,7 +38,7 @@ test("repository workflows do not call the standalone base Action", () => {
 
 test("ordinary Issue comments keep the Issue-comment job least-privilege", () => {
   const workflow = YAML.parse(
-    readFileSync(join(root, ".github/workflows/claude.yml"), "utf8"),
+    readFileSync(join(root, ".github/workflows/comment.yml"), "utf8"),
   ) as {
     jobs?: Record<string, { permissions?: Record<string, string> }>;
   };
@@ -62,7 +62,7 @@ test("ordinary Issue comments keep the Issue-comment job least-privilege", () =>
 
 test("the comment workflow reserves implementation verbs only on Issues", () => {
   const workflow = readFileSync(
-    join(root, ".github/workflows/claude.yml"),
+    join(root, ".github/workflows/comment.yml"),
     "utf8",
   );
   expect(workflow).toContain(
@@ -86,8 +86,8 @@ test("Issue implementation workflows isolate the secret-free authorization and d
         };
       };
     };
-  const branch = readImplementationWorkflow("issue-implement");
-  const draft = readImplementationWorkflow("issue-implement-pr");
+  const branch = readImplementationWorkflow("implement");
+  const draft = readImplementationWorkflow("implement-pr");
   for (const workflow of [branch, draft]) {
     expect(workflow.jobs.authorize.permissions).toEqual({
       contents: "read",

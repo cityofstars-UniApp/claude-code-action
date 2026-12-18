@@ -645,7 +645,7 @@ test/e2e/prompts/pr-review/one-finding/<agent-node-id>.txt
 
 | 层次                   | 示例                                           | 作用                          |
 | ---------------------- | ---------------------------------------------- | ----------------------------- |
-| GitHub Actions wrapper | `.github/workflows/pr-review-multi.yml`        | 接收 GitHub 事件并调用 Action |
+| GitHub Actions wrapper | `.github/workflows/pr-review.yml`              | 接收 GitHub 事件并调用 Action |
 | 生产声明式 Flow        | `comment`、`pr-review`                         | 唯一节点图和生产行为          |
 | 本地 E2E Scenario      | `test/e2e/scenarios/pr-review/one-finding.ts`  | Flow、case、事件和断言        |
 | 生产 Prompt            | `config/prompts/<flow>/<node-id>.md`           | 真实 Agent prompt             |

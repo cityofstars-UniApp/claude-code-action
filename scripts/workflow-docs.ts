@@ -26,19 +26,19 @@ const workflowGroups: readonly {
   {
     title: "Agent entry points",
     workflows: [
-      { slug: "claude", description: "`@agent` on Issues and PRs" },
+      { slug: "comment", description: "`@agent` on Issues and PRs" },
       {
-        slug: "issue-implement",
+        slug: "implement",
         description:
           "Owner-authorized Issue implementation and branch publication",
       },
       {
-        slug: "issue-implement-pr",
+        slug: "implement-pr",
         description:
           "Owner-authorized Issue implementation and draft PR publication",
       },
       {
-        slug: "pr-review-multi",
+        slug: "pr-review",
         description:
           "One automatic review on opening plus explicit review commands",
       },
@@ -451,10 +451,10 @@ export const workflowDocsPages: readonly WorkflowDocsPage[] = [
       "workflow-triggers": (root: string) => renderWorkflowTriggers(root, slug),
       "workflow-jobs": (root: string) => renderWorkflowJobs(root, slug),
       ...([
-        "claude",
-        "pr-review-multi",
-        "issue-implement",
-        "issue-implement-pr",
+        "comment",
+        "pr-review",
+        "implement",
+        "implement-pr",
         "agent-reusable-acceptance",
       ].includes(slug)
         ? {

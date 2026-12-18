@@ -19,7 +19,7 @@ All Agent entry points use the managed runner. `agent_backend` defaults to `code
 
 | Area                                                   | First files to read                                                                                                      |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| Issue, PR, review, and reusable entry points           | `.github/workflows/claude.yml`, `ci-all.yml`, `pr-review-multi.yml`, `examples/agent-run.yml`                            |
+| Issue, PR, review, and reusable entry points           | `.github/workflows/comment.yml`, `ci-all.yml`, `pr-review.yml`, `examples/agent-run.yml`                                 |
 | Flow configuration and Agent resources                 | `config/README.md`, `config/flows/`, `config/prompts/`, `config/skills/`                                                 |
 | Current workflow design and contracts                  | `docs/design/README.md`, `docs/design/overview.md`, `docs/design/schemas/node-meta.schema.json`                          |
 | Root Action contract and lifecycle                     | `action.yml`, `src/entrypoints/run.ts`                                                                                   |

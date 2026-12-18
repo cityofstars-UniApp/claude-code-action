@@ -14,27 +14,27 @@ import { YAML } from "bun";
 const root = join(import.meta.dir, "..");
 const selectors = [
   [
-    "claude.yml",
+    "comment.yml",
     "issue-comment",
     "AGENT_BACKEND must be empty or one of codex or codebuddy.",
   ],
   [
-    "claude.yml",
+    "comment.yml",
     "pr-mention",
     "AGENT_BACKEND must be empty or one of codex or codebuddy.",
   ],
   [
-    "pr-review-multi.yml",
+    "pr-review.yml",
     "review-ci-success",
     "AGENT_BACKEND must be empty or one of codex or codebuddy.",
   ],
   [
-    "pr-review-multi.yml",
+    "pr-review.yml",
     "review-command",
     "AGENT_BACKEND must be empty or one of codex or codebuddy.",
   ],
-  ["issue-implement.yml", "implement", "Unsupported AGENT_BACKEND."],
-  ["issue-implement-pr.yml", "implement", "Unsupported AGENT_BACKEND."],
+  ["implement.yml", "implement", "Unsupported AGENT_BACKEND."],
+  ["implement-pr.yml", "implement", "Unsupported AGENT_BACKEND."],
 ] as const;
 
 function workflowSource(file: string): string {
@@ -96,12 +96,12 @@ test("repository workflows expose only the production backends", () => {
   );
   expect(existsSync(join(root, "examples/claude.yml"))).toBe(false);
   for (const file of [
-    "claude.yml",
+    "comment.yml",
     "agent-reusable-acceptance.yml",
     "agent-smoke-test.yml",
-    "issue-implement.yml",
-    "issue-implement-pr.yml",
-    "pr-review-multi.yml",
+    "implement.yml",
+    "implement-pr.yml",
+    "pr-review.yml",
   ]) {
     const source = workflowSource(file);
     expect(source).not.toMatch(/\b(?:CLAUDE|ANTHROPIC)_[A-Z_]+/iu);

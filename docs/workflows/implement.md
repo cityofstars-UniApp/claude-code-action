@@ -1,6 +1,6 @@
 # Issue Implementation
 
-[Workflow YAML](../../.github/workflows/issue-implement.yml)
+[Workflow YAML](../../.github/workflows/implement.yml)
 
 The repository owner can comment `@agent implement plan=<comment_id> [<request>]` on an open Issue to publish a task branch. Set `AGENT_ISSUE_IMPLEMENTATION_POLICY` to `issue-branch@1` or `issue-draft-pr@1` to enable it.
 

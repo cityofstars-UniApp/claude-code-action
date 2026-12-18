@@ -50,4 +50,4 @@ The generated declarations are the complete workflow permissions. The caller dec
 
 ## Process and result
 
-The four called workflows run in parallel on opens, synchronizations, and reopens. On an owner-opened same-repository PR, `mark-pr-opened` also runs with empty token permissions and a single no-op step. GitHub records its completed job name with the PR ID and opening head SHA. `pr-review-multi.yml` checks all attempts of the triggering run for that record and revalidates the live PR head. A retry of only failed jobs can reuse the marker from an earlier attempt. The marker job has no checkout, secrets, or artifact upload.
+The four called workflows run in parallel on opens, synchronizations, and reopens. On an owner-opened same-repository PR, `mark-pr-opened` also runs with empty token permissions and a single no-op step. GitHub records its completed job name with the PR ID and opening head SHA. `pr-review.yml` checks all attempts of the triggering run for that record and revalidates the live PR head. A retry of only failed jobs can reuse the marker from an earlier attempt. The marker job has no checkout, secrets, or artifact upload.

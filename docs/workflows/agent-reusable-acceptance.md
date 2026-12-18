@@ -18,9 +18,9 @@
 
 The job table records declarations in the YAML. `Not declared` leaves GitHub's inheritance or repository defaults in effect.
 
-| Job             | Runner                       | Needs | Declared permissions                                                | Condition / reusable call                                                                                                                                                                                                                              |
-| --------------- | ---------------------------- | ----- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `reusable-task` | Delegated to called workflow | —     | `actions`: `read`<br>`contents`: `read`<br>`pull-requests`: `write` | Reusable: `$/.github/workflows/pr-review-multi.yml`<br>if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.head_branch, 'accept-reusable/')` |
+| Job             | Runner                       | Needs | Declared permissions                                                | Condition / reusable call                                                                                                                                                                                                                        |
+| --------------- | ---------------------------- | ----- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `reusable-task` | Delegated to called workflow | —     | `actions`: `read`<br>`contents`: `read`<br>`pull-requests`: `write` | Reusable: `$/.github/workflows/pr-review.yml`<br>if: `github.actor_id == '147187107' && github.triggering_actor == github.actor && github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.head_branch, 'accept-reusable/')` |
 
 **Action calls**
 
@@ -28,7 +28,7 @@ _No step-level Action calls._
 
 <!-- END GENERATED: workflow-jobs -->
 
-This explicit harness delegates successful CI completion events for the acceptance branch namespace to the shared [opening review workflow](pr-review-multi.md). Use an isolated acceptance repository or disable its ordinary review caller to exercise a single publication path.
+This explicit harness delegates successful CI completion events for the acceptance branch namespace to the shared [opening review workflow](pr-review.md). Use an isolated acceptance repository or disable its ordinary review caller to exercise a single publication path.
 
 <!-- BEGIN GENERATED: workflow-call-contract -->
 

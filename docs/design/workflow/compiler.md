@@ -102,7 +102,7 @@ test/workflow-schema.test.ts
 
 固定为 `2`，并采用原地 breaking migration：
 
-- `config/flows/comment.yml` 和新的 `pr-review.yml` 升级到 `schemaVersion: 2`；`pr-review.yml` 承载唯一 multi-review graph，不保留 `pr-review-multi.yml`；
+- `config/flows/comment.yml` 和新的 `pr-review.yml` 升级到 `schemaVersion: 2`；`pr-review.yml` 承载唯一 multi-review graph，不保留 `pr-review.yml`；
 - 不新增并行的 `workflows-v2/`、`flows-next/` 或第二套 flow 源文件；
 - cutover 后 loader/compiler 只接受 v2，不保留 v1 runtime 分支或 fallback；
 - flow ID、文件名和入口语义保持不变，内部 graph、node、output 和 execution contract 一次性重构。

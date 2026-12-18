@@ -1,6 +1,6 @@
 # Agent workflow for Issue and PR mentions
 
-[Workflow YAML](../../.github/workflows/claude.yml)
+[Workflow YAML](../../.github/workflows/comment.yml)
 
 ## Triggers and gates
 
@@ -46,9 +46,9 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 <!-- END GENERATED: workflow-jobs -->
 
-The `issue-comment` job handles ordinary Issue comments with `flow_id: comment` and has only `contents: read` plus `issues: write`. Checkout and the head-only read access use `contents: read`; the single validated Issue reply uses `issues: write`. The job has no repository or pull-request write permission and does not request Actions-data access. The pr-mention job keeps ordinary PR comments on `flow_id: comment`; explicit `@agent review-pr` commands are handled by the separate `pr-review-multi` workflow. The Action answers the original Issue or PR conversation after the result MCP validates one reply. PR tasks recheck freshness before publication. No branch is pushed.
+The `issue-comment` job handles ordinary Issue comments with `flow_id: comment` and has only `contents: read` plus `issues: write`. Checkout and the head-only read access use `contents: read`; the single validated Issue reply uses `issues: write`. The job has no repository or pull-request write permission and does not request Actions-data access. The pr-mention job keeps ordinary PR comments on `flow_id: comment`; explicit `@agent review-pr` commands are handled by the separate `pr-review` workflow. The Action answers the original Issue or PR conversation after the result MCP validates one reply. PR tasks recheck freshness before publication. No branch is pushed.
 
-Ordinary PR `@agent` comments continue to use `comment`. Explicit `@agent review-pr` requests are skipped by this workflow and run through `pr-review-multi.yml`.
+Ordinary PR `@agent` comments continue to use `comment`. Explicit `@agent review-pr` requests are skipped by this workflow and run through `pr-review.yml`.
 
 ## Settings and Action calls
 
@@ -56,7 +56,7 @@ For ordinary Issue comments, the selector accepts `codex`, and `codebuddy`. An i
 
 Codex accepts provider/model role references. Both main and subagent roles are required. The host chooses direct or loopback gateway routing from the catalog provider and effective role keys. There is no gateway switch.
 
-Ordinary comment steps pass `flow_id: comment`; explicit review-pr commands and automatic review run through `pr-review-multi.yml` with `flow_id: pr-review`. Repository variables select only backend, model roles, deadline, and diagnostics.
+Ordinary comment steps pass `flow_id: comment`; explicit review-pr commands and automatic review run through `pr-review.yml` with `flow_id: pr-review`. Repository variables select only backend, model roles, deadline, and diagnostics.
 
 Workspace `Read` is UTF-8 text-only and exposes only `file_path`, `offset`, `limit`, and `allow_large`. PDF, image, and notebook support is tracked by Issue #71.
 

@@ -7,7 +7,7 @@ import { YAML } from "bun";
 const root = join(import.meta.dir, "..");
 const configuredBaseRef = process.env.PIN_LIFECYCLE_BASE_REF?.trim();
 const githubBaseRef = process.env.GITHUB_BASE_REF?.trim();
-const finalCallerPin = "043cb3be4992d8ad6a7d30a6295db84341aa9fa2";
+const finalCallerPin = "50654dfda756a67033cd4cd9d862e1c8b63c6646";
 const finalRuntimePin: string = "1825af7fc22d099aed875ce4c423eedd80b24762";
 const runtimePinWithoutJudgeWrapper =
   "2446890604425b151fe1c112f77602dd54af2735";
@@ -333,10 +333,10 @@ function insufficientPermissions(
 
 test("all external jobs pin their shared workflow in accepted codex history", () => {
   const workflows = {
-    comment: "claude.yml",
-    "pr-review": "pr-review-multi.yml",
-    implement: "issue-implement.yml",
-    "implement-pr": "issue-implement-pr.yml",
+    comment: "comment.yml",
+    "pr-review": "pr-review.yml",
+    implement: "implement.yml",
+    "implement-pr": "implement-pr.yml",
   };
   const source = read("examples/agent-run.yml");
   const caller = YAML.parse(source) as PermissionWorkflow;

@@ -29,7 +29,7 @@ See the [guide index](guides/README.md) for operator tasks and the [configuratio
 
 ## Verification status
 
-Automatic review now runs once for the PR's initial head after its opening `CI All` succeeds. An owner can request a review of the current same-repository head with `@agent review-pr`. See [the review workflow](workflows/pr-review-multi.md). Historical CI-gated automatic review acceptance is recorded in [Hosted acceptance: Issue #16 CI-gated automatic PR review](guides/hosted-acceptance-issue-16.md). It covers the hosted successful, failed, stale-head, and duplicate-event paths, manual review and ordinary PR mention behavior, diagnostics, redaction, and seven-day artifact retention.
+Automatic review now runs once for the PR's initial head after its opening `CI All` succeeds. An owner can request a review of the current same-repository head with `@agent review-pr`. See [the review workflow](workflows/pr-review.md). Historical CI-gated automatic review acceptance is recorded in [Hosted acceptance: Issue #16 CI-gated automatic PR review](guides/hosted-acceptance-issue-16.md). It covers the hosted successful, failed, stale-head, and duplicate-event paths, manual review and ordinary PR mention behavior, diagnostics, redaction, and seven-day artifact retention.
 
 The [historical Issue #101 acceptance record](guides/hosted-acceptance-issue-101.md) covers Codex-hosted comments and reviews, publication and diagnostics checks, and CodeBuddy hosted explicit review and WSL execution. Its automatic-review samples predate the opening-marker requirement.
 

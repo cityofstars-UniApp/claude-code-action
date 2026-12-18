@@ -42,7 +42,7 @@ describe("managed trigger validation", () => {
   it("uses @agent in the repository workflow and Action input", async () => {
     const workflow = Bun.YAML.parse(
       await Bun.file(
-        new URL("../.github/workflows/claude.yml", import.meta.url),
+        new URL("../.github/workflows/comment.yml", import.meta.url),
       ).text(),
     ) as {
       jobs: {

@@ -48,12 +48,12 @@ test("current Issue and PR review flows retain their declared read-only scopes",
     (review.nodes as Array<Record<string, any>>).at(-1)?.publish?.handler,
   ).toBe("github-pr-review");
 
-  const issueWorkflow = await read("docs/workflows/claude.md");
+  const issueWorkflow = await read("docs/workflows/comment.md");
   expect(issueWorkflow).toContain(
     "It does not create, commit, or push a task branch.",
   );
 
-  const reviewWorkflow = await read("docs/workflows/pr-review-multi.md");
+  const reviewWorkflow = await read("docs/workflows/pr-review.md");
   expect(reviewWorkflow).toContain("read-only");
   expect(reviewWorkflow).toContain("Result MCP");
   expect(reviewWorkflow).toContain("COMMENT");
@@ -119,7 +119,7 @@ test("top-level tool summaries distinguish backend access modes", async () => {
 test("diagnostic layout docs match the current Result MCP, Context, and upload paths", async () => {
   const architecture = await read("docs/architecture.md");
   const diagnostics = await read("docs/base-action/diagnostics.md");
-  const workflow = await read("docs/workflows/pr-review-multi.md");
+  const workflow = await read("docs/workflows/pr-review.md");
   const prReviewFlow = await read("docs/design/flows/pr-review.md");
   const diagnosticsDesign = await read("docs/design/workflow/diagnostics.md");
   const nodeState = await read("docs/design/workflow/node-state.md");

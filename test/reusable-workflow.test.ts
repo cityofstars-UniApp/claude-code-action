@@ -49,10 +49,10 @@ async function workflow(path: string): Promise<Workflow> {
 }
 
 const jobsByFlow = {
-  comment: ["claude.yml", "issue-comment", "pr-mention"],
-  "pr-review": ["pr-review-multi.yml", "review-ci-success", "review-command"],
-  implement: ["issue-implement.yml", "implement"],
-  "implement-pr": ["issue-implement-pr.yml", "implement"],
+  comment: ["comment.yml", "issue-comment", "pr-mention"],
+  "pr-review": ["pr-review.yml", "review-ci-success", "review-command"],
+  implement: ["implement.yml", "implement"],
+  "implement-pr": ["implement-pr.yml", "implement"],
 } as const;
 
 for (const [flow, [filename, ...jobIds]] of Object.entries(jobsByFlow)) {
@@ -250,9 +250,9 @@ test("the same-repository acceptance caller explicitly maps every review input a
   const caller = await workflow(
     ".github/workflows/agent-reusable-acceptance.yml",
   );
-  const review = await workflow(".github/workflows/pr-review-multi.yml");
+  const review = await workflow(".github/workflows/pr-review.yml");
   const job = caller.jobs["reusable-task"]!;
-  expect(job.uses).toBe("$/.github/workflows/pr-review-multi.yml");
+  expect(job.uses).toBe("$/.github/workflows/pr-review.yml");
   expect(job.with).toEqual(
     Object.fromEntries(
       Object.entries({ ...commonInputs, ...ciInputs }).map(
@@ -443,7 +443,7 @@ test.skipIf(process.platform === "win32")(
 test.skipIf(process.platform === "win32")(
   "manual review gates the PR target and leading command before lookup",
   async () => {
-    const review = await workflow(".github/workflows/pr-review-multi.yml");
+    const review = await workflow(".github/workflows/pr-review.yml");
     const gate = review.jobs["fork-check"]!;
     expect(gate.if).toContain("github.event.issue.pull_request != null");
     const script = gate.steps!.find((step) => step.id === "check")!.run!;

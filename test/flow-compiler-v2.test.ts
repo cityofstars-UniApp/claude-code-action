@@ -492,7 +492,7 @@ describe("registered v2 workflows", () => {
     expect(runSource).not.toContain("pr-review-multi");
 
     const reviewWorkflow = readFileSync(
-      resolve(repositoryRoot, ".github/workflows/pr-review-multi.yml"),
+      resolve(repositoryRoot, ".github/workflows/pr-review.yml"),
       "utf8",
     );
     expect(reviewWorkflow).toContain("flow_id: pr-review");

@@ -19,7 +19,7 @@ jobs:
     if: |
       github.actor_id == '147187107' && github.triggering_actor == github.actor &&
       github.event_name == 'issue_comment'
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/claude.yml@043cb3be4992d8ad6a7d30a6295db84341aa9fa2
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/comment.yml@50654dfda756a67033cd4cd9d862e1c8b63c6646
     permissions:
       contents: read
       issues: write
@@ -43,7 +43,7 @@ jobs:
       github.actor_id == '147187107' && github.triggering_actor == github.actor &&
       (github.event_name == 'workflow_run' ||
        (github.event_name == 'issue_comment' && github.event.issue.pull_request != null))
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/pr-review-multi.yml@043cb3be4992d8ad6a7d30a6295db84341aa9fa2
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/pr-review.yml@50654dfda756a67033cd4cd9d862e1c8b63c6646
     permissions:
       actions: read
       contents: read
@@ -68,7 +68,7 @@ jobs:
     if: |
       github.actor_id == '147187107' && github.triggering_actor == github.actor &&
       github.event_name == 'issue_comment' && github.event.issue.pull_request == null
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/issue-implement.yml@043cb3be4992d8ad6a7d30a6295db84341aa9fa2
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/implement.yml@50654dfda756a67033cd4cd9d862e1c8b63c6646
     permissions:
       contents: write
       issues: write
@@ -91,7 +91,7 @@ jobs:
     if: |
       github.actor_id == '147187107' && github.triggering_actor == github.actor &&
       github.event_name == 'issue_comment' && github.event.issue.pull_request == null
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/issue-implement-pr.yml@043cb3be4992d8ad6a7d30a6295db84341aa9fa2
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/implement-pr.yml@50654dfda756a67033cd4cd9d862e1c8b63c6646
     permissions:
       actions: read
       contents: write

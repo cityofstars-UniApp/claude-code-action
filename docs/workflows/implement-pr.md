@@ -1,6 +1,6 @@
 # Issue Implementation Draft PR
 
-[Workflow YAML](../../.github/workflows/issue-implement-pr.yml)
+[Workflow YAML](../../.github/workflows/implement-pr.yml)
 
 The repository owner can comment `@agent implement-pr plan=<comment_id> [<request>]` on an open Issue to publish a task branch and draft PR. Set `AGENT_ISSUE_IMPLEMENTATION_POLICY` to `issue-draft-pr@1` and enable **Allow GitHub Actions to create and approve pull requests** in repository settings before hosted use.
 

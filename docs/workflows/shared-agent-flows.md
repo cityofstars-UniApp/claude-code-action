@@ -13,12 +13,12 @@ The target repository supplies its caller, CI marker, firewall policy, and setti
 
 ## Workflow call contract
 
-| Flow           | Shared workflow                                        | Caller events                                     | Caller job permissions                                                      |
-| -------------- | ------------------------------------------------------ | ------------------------------------------------- | --------------------------------------------------------------------------- |
-| `comment`      | [Issue and PR comments](claude.md)                     | `issue_comment.created`                           | `contents: read`, `issues: write`, `pull-requests: write`                   |
-| `pr-review`    | [PR review](pr-review-multi.md)                        | `issue_comment.created`, `workflow_run.completed` | `actions: read`, `contents: read`, `pull-requests: write`                   |
-| `implement`    | [Issue branch implementation](issue-implement.md)      | `issue_comment.created`                           | `contents: write`, `issues: write`                                          |
-| `implement-pr` | [Issue draft PR implementation](issue-implement-pr.md) | `issue_comment.created`                           | `actions: read`, `contents: write`, `issues: write`, `pull-requests: write` |
+| Flow           | Shared workflow                                  | Caller events                                     | Caller job permissions                                                      |
+| -------------- | ------------------------------------------------ | ------------------------------------------------- | --------------------------------------------------------------------------- |
+| `comment`      | [Issue and PR comments](comment.md)              | `issue_comment.created`                           | `contents: read`, `issues: write`, `pull-requests: write`                   |
+| `pr-review`    | [PR review](pr-review.md)                        | `issue_comment.created`, `workflow_run.completed` | `actions: read`, `contents: read`, `pull-requests: write`                   |
+| `implement`    | [Issue branch implementation](implement.md)      | `issue_comment.created`                           | `contents: write`, `issues: write`                                          |
+| `implement-pr` | [Issue draft PR implementation](implement-pr.md) | `issue_comment.created`                           | `actions: read`, `contents: write`, `issues: write`, `pull-requests: write` |
 
 Direct events use repository variables. Personal and organization callers pass their own repository settings explicitly in `with:`.
 
@@ -46,7 +46,7 @@ Pass `CODEX_MAIN_API_KEY`, `CODEX_SUBAGENT_API_KEY`, and `CODEBUDDY_API_KEY` in 
 
 ## Caller outputs
 
-The template pins all four shared workflows at `043cb3be4992d8ad6a7d30a6295db84341aa9fa2`, which exposes the five outputs below. In a downstream job, declare the caller job in `needs` and read `needs.<job>.outputs.<name>`. For example, use `needs.pr-review.outputs.conclusion` for review and `needs.implement-pr.outputs.branch_name` for a draft PR implementation.
+The template pins all four shared workflows at `50654dfda756a67033cd4cd9d862e1c8b63c6646`, which exposes the five outputs below. In a downstream job, declare the caller job in `needs` and read `needs.<job>.outputs.<name>`. For example, use `needs.pr-review.outputs.conclusion` for review and `needs.implement-pr.outputs.branch_name` for a draft PR implementation.
 
 | Caller job     | Output context               |
 | -------------- | ---------------------------- |

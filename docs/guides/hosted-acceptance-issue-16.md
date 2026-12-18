@@ -2,7 +2,7 @@
 
 > Historical evidence from before the current backend contract. See [the current backend index](../base-action/backend/README.md) for supported execution paths.
 
-> Historical acceptance. [Issue #153](https://github.com/cityofstars-UniApp/claude-code-action/issues/153) supersedes automatic review after pushes and rebases. Current automatic review requires successful CI for the PR's initial opening head. See [the current review workflow](../workflows/pr-review-multi.md).
+> Historical acceptance. [Issue #153](https://github.com/cityofstars-UniApp/claude-code-action/issues/153) supersedes automatic review after pushes and rebases. Current automatic review requires successful CI for the PR's initial opening head. See [the current review workflow](../workflows/pr-review.md).
 
 This page records GitHub-hosted acceptance for Issue #16. It covers the successful, failed, stale-head, and duplicate-event automatic review paths, plus the manual review command and ordinary PR mention paths. Temporary acceptance PRs were closed without merge; their runs, comments, reviews, and artifacts remain as audit records.
 

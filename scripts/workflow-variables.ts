@@ -75,10 +75,10 @@ export function collectWorkflowVariables(yaml: string): VariableReference[] {
 }
 
 const workflowPaths = [
-  ".github/workflows/claude.yml",
-  ".github/workflows/pr-review-multi.yml",
-  ".github/workflows/issue-implement.yml",
-  ".github/workflows/issue-implement-pr.yml",
+  ".github/workflows/comment.yml",
+  ".github/workflows/pr-review.yml",
+  ".github/workflows/implement.yml",
+  ".github/workflows/implement-pr.yml",
   ".github/workflows/agent-reusable-acceptance.yml",
   "examples/agent-run.yml",
 ];

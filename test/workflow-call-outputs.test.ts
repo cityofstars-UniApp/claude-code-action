@@ -10,10 +10,10 @@ const outputNames = [
 ] as const;
 
 const flows = {
-  comment: ["claude.yml", "issue-comment", "pr-mention"],
-  "pr-review": ["pr-review-multi.yml", "review-ci-success", "review-command"],
-  implement: ["issue-implement.yml", "implement"],
-  "implement-pr": ["issue-implement-pr.yml", "implement"],
+  comment: ["comment.yml", "issue-comment", "pr-mention"],
+  "pr-review": ["pr-review.yml", "review-ci-success", "review-command"],
+  implement: ["implement.yml", "implement"],
+  "implement-pr": ["implement-pr.yml", "implement"],
 } as const;
 
 type ExpressionOutputs = Record<string, string>;

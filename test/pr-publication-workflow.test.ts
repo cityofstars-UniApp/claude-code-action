@@ -135,7 +135,7 @@ function expectUpload(step: Step): void {
 }
 
 test("workflow_run CI success gates automatic review while review commands stay immediate", () => {
-  const workflow = read("pr-review-multi.yml");
+  const workflow = read("pr-review.yml");
   const commandKey =
     "${{ format('github-pr-review:{0}#{1}:issue_comment:{2}', github.repository, github.event.issue.number, github.event.comment.id) }}";
   expect(Object.keys(workflow.on ?? {}).sort()).toEqual([
@@ -287,7 +287,7 @@ test("CI All is the only direct pull-request CI workflow", () => {
 test("the acceptance caller delegates CI-gated serialization and publication", () => {
   const acceptance = read("agent-reusable-acceptance.yml");
   const job = acceptance.jobs?.["reusable-task"];
-  expect(job?.uses).toBe("$/.github/workflows/pr-review-multi.yml");
+  expect(job?.uses).toBe("$/.github/workflows/pr-review.yml");
   expect(job?.if).toContain("github.event_name == 'workflow_run'");
   expect(acceptance.concurrency).toBeUndefined();
   expect(job?.concurrency).toBeUndefined();
@@ -295,7 +295,7 @@ test("the acceptance caller delegates CI-gated serialization and publication", (
 });
 
 test("ordinary PR comments skip review-pr", () => {
-  const workflow = read("claude.yml");
+  const workflow = read("comment.yml");
   const select = workflow.jobs?.["pr-mention"]?.steps?.find(
     (step) => step.id === "select",
   );
@@ -315,10 +315,10 @@ test("ordinary PR comments skip review-pr", () => {
 
 test("managed flow jobs run the root Action from the workflow revision", () => {
   for (const filename of [
-    "claude.yml",
-    "pr-review-multi.yml",
-    "issue-implement.yml",
-    "issue-implement-pr.yml",
+    "comment.yml",
+    "pr-review.yml",
+    "implement.yml",
+    "implement-pr.yml",
   ]) {
     const agents = Object.values(read(filename).jobs ?? {})
       .flatMap((job) => job.steps ?? [])

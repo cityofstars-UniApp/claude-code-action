@@ -4,13 +4,13 @@ GitHub workflow 负责事件、权限和 Action 版本。`config/flows/*.yml` �
 
 ## Trigger 到 flow
 
-| 事件                                           | GitHub workflow wrapper                                                 | Flow                                                | 发布                     |
-| ---------------------------------------------- | ----------------------------------------------------------------------- | --------------------------------------------------- | ------------------------ |
-| Issue conversation 评论以 `@agent` 开始        | [`claude.yml`](../../../.github/workflows/claude.yml)                   | `comment`                                           | Issue conversation reply |
-| PR conversation 评论以普通 `@agent` 开始       | [`claude.yml`](../../../.github/workflows/claude.yml)                   | `comment`                                           | PR conversation reply    |
-| PR conversation 评论以 `@agent review-pr` 开始 | [`pr-review-multi.yml`](../../../.github/workflows/pr-review-multi.yml) | `pr-review`                                         | 正式 `COMMENT` review    |
-| Same-repository PR `opened`                    | [`pr-review-multi.yml`](../../../.github/workflows/pr-review-multi.yml) | `pr-review`                                         | 正式 `COMMENT` review    |
-| Event-routed reusable caller                   | [Shared workflow contract](../../workflows/shared-agent-flows.md)       | `comment`、`pr-review`、`implement`、`implement-pr` | 对应 publisher           |
+| 事件                                           | GitHub workflow wrapper                                           | Flow                                                | 发布                     |
+| ---------------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------- | ------------------------ |
+| Issue conversation 评论以 `@agent` 开始        | [`comment.yml`](../../../.github/workflows/comment.yml)           | `comment`                                           | Issue conversation reply |
+| PR conversation 评论以普通 `@agent` 开始       | [`comment.yml`](../../../.github/workflows/comment.yml)           | `comment`                                           | PR conversation reply    |
+| PR conversation 评论以 `@agent review-pr` 开始 | [`pr-review.yml`](../../../.github/workflows/pr-review.yml)       | `pr-review`                                         | 正式 `COMMENT` review    |
+| Same-repository PR `opened`                    | [`pr-review.yml`](../../../.github/workflows/pr-review.yml)       | `pr-review`                                         | 正式 `COMMENT` review    |
+| Event-routed reusable caller                   | [Shared workflow contract](../../workflows/shared-agent-flows.md) | `comment`、`pr-review`、`implement`、`implement-pr` | 对应 publisher           |
 
 评论必须在第一个非空位置以 `@agent` 开始。Issue/PR body、Review body、inline review comment 和 `issues.opened` 不触发 Agent flow。
 

@@ -22,19 +22,19 @@ function readWorkflow(path: string): Workflow {
 
 const agentWorkflows = [
   {
-    path: ".github/workflows/claude.yml",
+    path: ".github/workflows/comment.yml",
     jobs: ["fork-check", "issue-comment", "pr-mention"],
   },
   {
-    path: ".github/workflows/pr-review-multi.yml",
+    path: ".github/workflows/pr-review.yml",
     jobs: ["fork-check", "resolve-ci", "review-ci-success", "review-command"],
   },
   {
-    path: ".github/workflows/issue-implement.yml",
+    path: ".github/workflows/implement.yml",
     jobs: ["authorize", "implement"],
   },
   {
-    path: ".github/workflows/issue-implement-pr.yml",
+    path: ".github/workflows/implement-pr.yml",
     jobs: ["authorize", "implement"],
   },
   {

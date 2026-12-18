@@ -31,8 +31,8 @@ test("flow documentation preserves complete flow IDs and repaired structure", as
     "docs/architecture.md",
     "docs/guides/usage.md",
     "docs/setup.md",
-    "docs/workflows/claude.md",
-    "docs/workflows/pr-review-multi.md",
+    "docs/workflows/comment.md",
+    "docs/workflows/pr-review.md",
     "docs/actions/root-action.md",
   ];
   const pages = new Map(
@@ -55,8 +55,8 @@ test("flow documentation preserves complete flow IDs and repaired structure", as
     ["docs/architecture.md", ["comment", "pr-review"]],
     ["docs/guides/usage.md", ["comment", "pr-review"]],
     ["docs/setup.md", ["comment", "pr-review"]],
-    ["docs/workflows/claude.md", ["comment", "pr-review"]],
-    ["docs/workflows/pr-review-multi.md", ["pr-review"]],
+    ["docs/workflows/comment.md", ["comment", "pr-review"]],
+    ["docs/workflows/pr-review.md", ["pr-review"]],
   ] as const) {
     for (const value of values) {
       expect(pages.get(file)).toContain(`flow_id: ${value}`);
@@ -97,8 +97,8 @@ test("the variable table combines references into one numbered row per variable"
   const backend = rows.find(
     ([, variable]) => variable === "AGENT_BACKEND",
   )?.[0];
-  expect(backend).toContain("1, 2: [`.github/workflows/claude.yml`]");
-  expect(backend).toContain("3, 4: [`.github/workflows/pr-review-multi.yml`]");
+  expect(backend).toContain("1, 2: [`.github/workflows/comment.yml`]");
+  expect(backend).toContain("3, 4: [`.github/workflows/pr-review.yml`]");
   expect(backend).toContain(
     "1. `issue-comment / select · env.AGENT_BACKEND`<br>2. `pr-mention / select · env.AGENT_BACKEND`<br>3. `review-ci-success / select · env.AGENT_BACKEND`<br>4. `review-command / select · env.AGENT_BACKEND`",
   );
@@ -106,11 +106,9 @@ test("the variable table combines references into one numbered row per variable"
   const codexModel = rows.find(
     ([, variable]) => variable === "CODEX_MAIN_MODEL",
   )?.[0];
-  expect(codexModel).toContain("1, 2: [`.github/workflows/claude.yml`]");
-  expect(codexModel).toContain(
-    "3, 4: [`.github/workflows/pr-review-multi.yml`]",
-  );
-  expect(codexModel).toContain("[`.github/workflows/issue-implement.yml`]");
+  expect(codexModel).toContain("1, 2: [`.github/workflows/comment.yml`]");
+  expect(codexModel).toContain("3, 4: [`.github/workflows/pr-review.yml`]");
+  expect(codexModel).toContain("[`.github/workflows/implement.yml`]");
 });
 
 test("flow documentation matches the current Action routing surface", async () => {
@@ -141,7 +139,7 @@ async function variablesIn(file: string) {
 }
 
 test("workflow variable references identify model role values", async () => {
-  const issue = await variablesIn(".github/workflows/claude.yml");
+  const issue = await variablesIn(".github/workflows/comment.yml");
   expect(issue).toContainEqual({
     variable: "CODEX_MAIN_MODEL",
     destination: "issue-comment / codex · with.codex_main_model",
@@ -164,7 +162,7 @@ test("workflow variable references identify model role values", async () => {
     expect(issue.some(({ variable }) => variable === removed)).toBe(false);
   }
 
-  const review = await variablesIn(".github/workflows/pr-review-multi.yml");
+  const review = await variablesIn(".github/workflows/pr-review.yml");
   expect(review.some(({ variable }) => variable.startsWith("ANTHROPIC_"))).toBe(
     false,
   );

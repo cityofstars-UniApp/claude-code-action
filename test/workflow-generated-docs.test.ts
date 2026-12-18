@@ -37,10 +37,7 @@ test("every workflow YAML has exactly one registered documentation page", async 
 });
 
 test("generated trigger tables preserve event activity types and filters", async () => {
-  const review = await renderWorkflowTriggers(
-    repositoryRoot,
-    "pr-review-multi",
-  );
+  const review = await renderWorkflowTriggers(repositoryRoot, "pr-review");
   expect(review).toContain(
     "| `workflow_run` | `completed` | `workflows`: `CI All` |",
   );
@@ -58,7 +55,7 @@ test("generated job and Action tables preserve runners, permissions, and pins", 
   const aggregate = await renderWorkflowJobs(repositoryRoot, "ci-all");
   expect(aggregate).toMatch(/`mark-pr-opened`[^\n]*None \(explicit\)/);
 
-  const reusable = await renderWorkflowJobs(repositoryRoot, "claude");
+  const reusable = await renderWorkflowJobs(repositoryRoot, "comment");
   expect(reusable).toContain("`$/`");
   expect(reusable).toContain(
     "`actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd`",
@@ -67,12 +64,7 @@ test("generated job and Action tables preserve runners, permissions, and pins", 
 });
 
 test("the generated reusable contract covers every workflow_call port", async () => {
-  for (const slug of [
-    "claude",
-    "pr-review-multi",
-    "issue-implement",
-    "issue-implement-pr",
-  ]) {
+  for (const slug of ["comment", "pr-review", "implement", "implement-pr"]) {
     const yaml = Bun.YAML.parse(
       await readFile(
         join(repositoryRoot, `.github/workflows/${slug}.yml`),
