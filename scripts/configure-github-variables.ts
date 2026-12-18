@@ -42,7 +42,19 @@ export interface VariableTargetOptions {
   repos?: string;
 }
 
+const legacyCiVariables = {
+  AGENT_PR_CI_WORKFLOW_NAME: {
+    description:
+      "Optional CI workflow name for direct review or the former combined caller. Split callers already use CI All.",
+  },
+  AGENT_PR_CI_WORKFLOW_PATH: {
+    description:
+      "Optional CI workflow path for direct review or the former combined caller. Split callers already use .github/workflows/ci-all.yml.",
+  },
+};
+
 const variableHelp: Record<string, Omit<VariableDefinition, "name">> = {
+  ...legacyCiVariables,
   AGENT_BACKEND: {
     description:
       "Backend selector: Default (empty, currently Codex), codex or codebuddy.",
@@ -95,7 +107,7 @@ export async function discoverWorkflowVariables(
         .map((entry) => entry.name)
         .sort()
         .map((file) => resolve(directory, file));
-  const variables = new Set<string>();
+  const variables = new Set(callersOnly ? Object.keys(legacyCiVariables) : []);
   for (const file of [
     ...files,
     ...callerVariablePaths.map((path) => resolve(root, path)),

@@ -57,7 +57,7 @@ PR review workflows must provide a stable repository/PR/trigger/head publication
 
 ### Set variables with the helper
 
-Run `bun run vars:configure` from the repository root after authenticating GitHub CLI with `gh auth login`. The helper discovers repository variables referenced by the workflow definitions and caller templates, shows their purpose and current values, and writes the values you confirm with `gh variable set`. When selecting a downstream target with `--repo`, `--org` or `--interactive`, it uses the caller templates to discover settings.
+Run `bun run vars:configure` from the repository root after authenticating GitHub CLI with `gh auth login`. The helper discovers repository variables referenced by the workflow definitions and caller templates, shows their purpose and current values, and writes the values you confirm with `gh variable set`. When selecting a downstream target with `--repo`, `--org` or `--interactive`, it discovers settings from the caller templates and retains the optional CI identity variables for existing combined callers.
 
 - Press Enter to keep an existing value, accept a displayed suggestion, or skip a variable without a suggestion.
 - Enter `:skip` to leave a variable unchanged or `:empty` to set an empty value.

@@ -22,12 +22,6 @@ function checked(result: GhResult, operation: string): string {
   return result.output.trim();
 }
 
-function api<T>(path: string, data?: unknown): T {
-  const args = ["api", "--hostname", "github.com", path];
-  if (data !== undefined) args.push("--method", "POST", "--input", "-");
-  return JSON.parse(checked(gh(args, data), path)) as T;
-}
-
 interface Repository {
   full_name: string;
   owner: { login: string; type: string };
@@ -61,9 +55,15 @@ export function validateRepository(
 
 const encode = encodeURIComponent;
 
-export function github() {
+export function github(runGh = gh) {
+  function api<T>(path: string, data?: unknown): T {
+    const args = ["api", "--hostname", "github.com", path];
+    if (data !== undefined) args.push("--method", "POST", "--input", "-");
+    return JSON.parse(checked(runGh(args, data), path)) as T;
+  }
+
   const auth = checked(
-    gh(["api", "--hostname", "github.com", "--include", "user"]),
+    runGh(["api", "--hostname", "github.com", "--include", "user"]),
     "Authenticate with gh auth login",
   );
   const viewer = (
@@ -161,7 +161,7 @@ export function github() {
         ? "orgs/" + encode(owner) + "/repos?type=all"
         : "user/repos?affiliation=owner";
       const result = checked(
-        gh([
+        runGh([
           "api",
           "--hostname",
           "github.com",
@@ -261,20 +261,85 @@ export function github() {
         ref: "refs/heads/" + branch,
         sha: commit.sha,
       });
+      const pulls = prefix + "/pulls";
+      let result: GhResult | undefined;
       try {
-        return api<{ html_url: string }>(prefix + "/pulls", {
-          title,
-          head: branch,
-          base: repo.default_branch,
-          draft: true,
-          body: "Review the workflow changes and pinned action-repository commit before merging.",
-        }).html_url;
+        result = runGh(
+          [
+            "api",
+            "--hostname",
+            "github.com",
+            "--include",
+            pulls,
+            "--method",
+            "POST",
+            "--input",
+            "-",
+          ],
+          {
+            title,
+            head: branch,
+            base: repo.default_branch,
+            draft: true,
+            body: "Review the workflow changes and pinned action-repository commit before merging.",
+          },
+        );
+        const response = checked(result, pulls).split(/\r?\n\r?\n/, 2)[1];
+        const { html_url: url } = JSON.parse(response!) as {
+          html_url?: string;
+        };
+        if (!url) throw new Error("GitHub returned no pull request URL.");
+        return url;
       } catch (error) {
-        throw new Error(
+        const failure =
           "Draft PR creation failed for " +
-            branch +
-            ". Check Pull requests write access. " +
-            (error instanceof Error ? error.message : String(error)),
+          branch +
+          ". " +
+          (error instanceof Error ? error.message : String(error));
+        try {
+          // A rejected credential may also lack permission to list PRs. For a
+          // lost or ambiguous response, check whether GitHub created the PR.
+          if (!/^HTTP\/\S+ (?:401|403|404)\b/.test(result?.output ?? "")) {
+            const existing = api<{ html_url: string }[]>(
+              pulls +
+                "?state=all&head=" +
+                encode(repo.owner.login + ":" + branch),
+            );
+            if (existing[0]) return existing[0].html_url;
+          }
+          const ref = "heads/" + branch;
+          const current = api<{ object: { sha: string } }>(
+            prefix + "/git/ref/" + ref,
+          );
+          if (current.object.sha !== commit.sha) {
+            throw new Error("The rollout branch moved after it was created.");
+          }
+          checked(
+            runGh([
+              "api",
+              "--hostname",
+              "github.com",
+              prefix + "/git/refs/" + ref,
+              "--method",
+              "DELETE",
+            ]),
+            "Delete rollout branch",
+          );
+        } catch (cleanupError) {
+          throw new Error(
+            failure +
+              " Check branch " +
+              branch +
+              " before retrying. Cleanup failed: " +
+              (cleanupError instanceof Error
+                ? cleanupError.message
+                : String(cleanupError)),
+            { cause: error },
+          );
+        }
+        throw new Error(
+          failure +
+            " Deleted the rollout branch. Check Pull requests write access before retrying.",
           { cause: error },
         );
       }
