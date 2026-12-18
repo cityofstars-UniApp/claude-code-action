@@ -46,7 +46,7 @@ Pass `CODEX_MAIN_API_KEY`, `CODEX_SUBAGENT_API_KEY`, and `CODEBUDDY_API_KEY` in 
 
 ## Caller outputs
 
-When the caller pins a revision that exposes these outputs, a downstream job can read them through `needs` after declaring the corresponding caller job as a dependency. For example, use `needs.pr-review.outputs.conclusion` for review and `needs.implement-pr.outputs.branch_name` for a draft PR implementation.
+The template pins all four shared workflows at `043cb3be4992d8ad6a7d30a6295db84341aa9fa2`, which exposes the five outputs below. In a downstream job, declare the caller job in `needs` and read `needs.<job>.outputs.<name>`. For example, use `needs.pr-review.outputs.conclusion` for review and `needs.implement-pr.outputs.branch_name` for a draft PR implementation.
 
 | Caller job     | Output context               |
 | -------------- | ---------------------------- |
@@ -79,6 +79,6 @@ The Host checks that the caller workflow's commit contains an enforce-mode firew
 
 Replace the former event-routed caller with the four-job template. Remove any direct `pull_request.opened` review trigger from the old caller so automatic review enters through the CI completion path. Keep the CI workflow's own pull request triggers.
 
-Update all four workflow pins together using a reviewed full commit from `codex`. Each shared workflow loads its Action and helpers from that revision through `$/`. Review the pinned input and secret contracts when upgrading.
+Update all four workflow pins together using a reviewed full commit from `codex`. Each shared workflow loads its Action and helpers from that revision through `$/`. Review the pinned input, secret, and output contracts when upgrading.
 
 Local tests and Fake E2E exercise the contracts with fixtures. Hosted cross-repository acceptance is tracked separately.

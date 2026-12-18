@@ -1,7 +1,8 @@
 # Copy to .github/workflows/agent-run.yml in a personal or organization repository.
 # For automatic review, install the opening marker in your designated CI workflow.
 # If you customize its name, update workflows below and AGENT_PR_CI_WORKFLOW_NAME.
-# See docs/workflows/shared-agent-flows.md in the Action repository.
+# Downstream jobs can declare needs: <job> and read needs.<job>.outputs.<name>.
+# See the Caller outputs section of docs/workflows/shared-agent-flows.md.
 name: Managed Agent flows
 
 on:
@@ -18,7 +19,7 @@ jobs:
     if: |
       github.actor_id == '147187107' && github.triggering_actor == github.actor &&
       github.event_name == 'issue_comment'
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/claude.yml@a88b7dbb0a0371c78953698494784c914c397a39
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/claude.yml@043cb3be4992d8ad6a7d30a6295db84341aa9fa2
     permissions:
       contents: read
       issues: write
@@ -42,7 +43,7 @@ jobs:
       github.actor_id == '147187107' && github.triggering_actor == github.actor &&
       (github.event_name == 'workflow_run' ||
        (github.event_name == 'issue_comment' && github.event.issue.pull_request != null))
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/pr-review-multi.yml@a88b7dbb0a0371c78953698494784c914c397a39
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/pr-review-multi.yml@043cb3be4992d8ad6a7d30a6295db84341aa9fa2
     permissions:
       actions: read
       contents: read
@@ -67,7 +68,7 @@ jobs:
     if: |
       github.actor_id == '147187107' && github.triggering_actor == github.actor &&
       github.event_name == 'issue_comment' && github.event.issue.pull_request == null
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/issue-implement.yml@a88b7dbb0a0371c78953698494784c914c397a39
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/issue-implement.yml@043cb3be4992d8ad6a7d30a6295db84341aa9fa2
     permissions:
       contents: write
       issues: write
@@ -90,7 +91,7 @@ jobs:
     if: |
       github.actor_id == '147187107' && github.triggering_actor == github.actor &&
       github.event_name == 'issue_comment' && github.event.issue.pull_request == null
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/issue-implement-pr.yml@a88b7dbb0a0371c78953698494784c914c397a39
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/issue-implement-pr.yml@043cb3be4992d8ad6a7d30a6295db84341aa9fa2
     permissions:
       actions: read
       contents: write
