@@ -8,7 +8,7 @@ const root = join(import.meta.dir, "..");
 const configuredBaseRef = process.env.PIN_LIFECYCLE_BASE_REF?.trim();
 const githubBaseRef = process.env.GITHUB_BASE_REF?.trim();
 const finalRuntimePin: string = "1825af7fc22d099aed875ce4c423eedd80b24762";
-const finalCallerPin: string = "e6fefdc5e25c6e61cfe498387931612515946676";
+const finalCallerPin: string = "12e2e526c3b405731c17cf1cb4fbb5eb8be49538";
 const runtimePinWithoutJudgeWrapper =
   "2446890604425b151fe1c112f77602dd54af2735";
 const requiredActionWorkflows = [".github/workflows/claude.yml"] as const;
@@ -333,6 +333,10 @@ test("direct Action callers and reusable internals use the final runtime pin", (
   expectPinnedCommit(finalRuntimePin, "final runtime pin");
   expectJudgeResultMcpWrapper(finalRuntimePin, "final runtime pin");
   expectPinnedCommit(finalCallerPin, "final caller pin");
+  const reusablePath = ".github/workflows/agent-run.yml";
+  expect(git(["show", finalCallerPin + ":" + reusablePath])).toBe(
+    read(reusablePath).replaceAll("\r\n", "\n"),
+  );
   expectJudgeResultMcpWrapper(finalCallerPin, "final caller pin");
   expect(runtimePin).toMatch(/^[0-9a-f]{40}$/);
   expectPinnedCommit(runtimePin, "runtime pin");
@@ -618,6 +622,7 @@ test("current documentation and callers contain no stale pin variants", () => {
   expect(onePin("caller")).toBe(finalCallerPin);
   const staleCallerReference = `${repositoryReference}/.github/workflows/agent-run.yml@${finalRuntimePin}`;
   const stalePins = [
+    "e6fefdc5e25c6e61cfe498387931612515946676",
     "2446890604425b151fe1c112f77602dd54af2735",
     "fe6c59d555943b8ce5d9c822fc356fd9cbf44c78",
     "ab3332da663ac7f9c584a32b87936fef53ff662e",
