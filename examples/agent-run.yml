@@ -1,67 +1,112 @@
-# Example caller for this fork's reusable event-routed Agent workflow.
-#
-# Copy this file to .github/workflows/agent-run.yml in a business repository.
-# The reusable workflow derives `comment` or `pr-review`, the target and the
-# prompt from the caller's GitHub event. A caller-supplied flow_id is optional,
-# but when present it must match that derived flow.
-#
-# Pin the reviewed reusable workflow to an exact commit already in codex history.
-#
-# Repository variables:
-#   AGENT_BACKEND              default backend: codex or codebuddy (empty means codex)
-#   CODEX_MAIN_MODEL           provider/model reference for the Codex main agent
-#   CODEX_SUBAGENT_MODEL       required provider/model reference for Codex subagents
-#   CODEBUDDY_MODEL            native CodeBuddy model ID
-#   CODEBUDDY_INTERNET_ENVIRONMENT  CodeBuddy network environment (default: internal)
-#   AGENT_TIMEOUT_SECONDS      optional managed task timeout
-#   AGENT_DIAGNOSTIC_MODE      managed diagnostics: summary or full (default: summary)
-#   AGENT_MAX_PARALLEL_NODES   maximum simultaneous workflow nodes, 1..8 (default: 1)
-#
-# Repository secrets:
-#   CODEX_MAIN_API_KEY, CODEX_SUBAGENT_API_KEY, CODEBUDDY_API_KEY
-#
-# The called workflow supplies ubuntu-24.04-firewall. The calling repository's
-# .github/egress-firewall.yaml must allow the selected model and package hosts.
-name: Agent run
+# Copy to .github/workflows/agent-run.yml in a personal or organization repository.
+# For automatic review, install the opening marker in your designated CI workflow.
+# If you customize its name, update workflows below and AGENT_PR_CI_WORKFLOW_NAME.
+# See docs/workflows/shared-agent-flows.md in the Action repository.
+name: Managed Agent flows
 
 on:
-  pull_request:
-    types: [opened]
   issue_comment:
     types: [created]
+  workflow_run:
+    workflows: ["CI All"]
+    types: [completed]
 
-# This same value is passed as publication_concurrency_key. GitHub Actions
-# concurrency groups are shared across workflows for the same repository.
-concurrency:
-  group: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.head.sha || github.event.comment.id) }}
-  cancel-in-progress: false
-
-permissions:
-  contents: read
-  issues: write
-  pull-requests: write
+permissions: {}
 
 jobs:
-  agent:
-    name: Reusable event-routed Agent
-    if: github.actor_id == '147187107' && github.triggering_actor == github.actor
+  comment:
+    if: |
+      github.actor_id == '147187107' && github.triggering_actor == github.actor &&
+      github.event_name == 'issue_comment'
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/claude.yml@a88b7dbb0a0371c78953698494784c914c397a39
     permissions:
       contents: read
       issues: write
       pull-requests: write
-    uses: cityofstars-UniApp/claude-code-action/.github/workflows/agent-run.yml@12e2e526c3b405731c17cf1cb4fbb5eb8be49538
     with:
-      agent_backend: ${{ vars.AGENT_BACKEND || 'repository-default' }}
-      publication_concurrency_key: ${{ format('github-pr-review:{0}#{1}:{2}:{3}', github.repository, github.event.pull_request.number || github.event.issue.number, github.event_name, github.event.pull_request.head.sha || github.event.comment.id) }}
-      repository_default_backend: ${{ vars.AGENT_BACKEND }}
+      agent_backend: ${{ vars.AGENT_BACKEND }}
+      diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE }}
+      timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+      max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES }}
       codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
       codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
       codebuddy_model: ${{ vars.CODEBUDDY_MODEL }}
-      diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE || 'summary' }}
-      codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT || 'internal' }}
-      max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES || '1' }}
-      timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+      codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT }}
     secrets:
-      codex_main_api_key: ${{ secrets.CODEX_MAIN_API_KEY }}
-      codex_subagent_api_key: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
-      codebuddy_api_key: ${{ secrets.CODEBUDDY_API_KEY }}
+      CODEX_MAIN_API_KEY: ${{ secrets.CODEX_MAIN_API_KEY }}
+      CODEX_SUBAGENT_API_KEY: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
+      CODEBUDDY_API_KEY: ${{ secrets.CODEBUDDY_API_KEY }}
+
+  pr-review:
+    if: |
+      github.actor_id == '147187107' && github.triggering_actor == github.actor &&
+      (github.event_name == 'workflow_run' ||
+       (github.event_name == 'issue_comment' && github.event.issue.pull_request != null))
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/pr-review-multi.yml@a88b7dbb0a0371c78953698494784c914c397a39
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    with:
+      agent_backend: ${{ vars.AGENT_BACKEND }}
+      diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE }}
+      timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+      max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES }}
+      codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
+      codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
+      codebuddy_model: ${{ vars.CODEBUDDY_MODEL }}
+      codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT }}
+      ci_workflow_name: ${{ vars.AGENT_PR_CI_WORKFLOW_NAME }}
+      ci_workflow_path: ${{ vars.AGENT_PR_CI_WORKFLOW_PATH }}
+    secrets:
+      CODEX_MAIN_API_KEY: ${{ secrets.CODEX_MAIN_API_KEY }}
+      CODEX_SUBAGENT_API_KEY: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
+      CODEBUDDY_API_KEY: ${{ secrets.CODEBUDDY_API_KEY }}
+
+  implement:
+    if: |
+      github.actor_id == '147187107' && github.triggering_actor == github.actor &&
+      github.event_name == 'issue_comment' && github.event.issue.pull_request == null
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/issue-implement.yml@a88b7dbb0a0371c78953698494784c914c397a39
+    permissions:
+      contents: write
+      issues: write
+    with:
+      agent_backend: ${{ vars.AGENT_BACKEND }}
+      diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE }}
+      timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+      max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES }}
+      codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
+      codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
+      codebuddy_model: ${{ vars.CODEBUDDY_MODEL }}
+      codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT }}
+      write_policy: ${{ vars.AGENT_ISSUE_IMPLEMENTATION_POLICY }}
+    secrets:
+      CODEX_MAIN_API_KEY: ${{ secrets.CODEX_MAIN_API_KEY }}
+      CODEX_SUBAGENT_API_KEY: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
+      CODEBUDDY_API_KEY: ${{ secrets.CODEBUDDY_API_KEY }}
+
+  implement-pr:
+    if: |
+      github.actor_id == '147187107' && github.triggering_actor == github.actor &&
+      github.event_name == 'issue_comment' && github.event.issue.pull_request == null
+    uses: cityofstars-UniApp/claude-code-action/.github/workflows/issue-implement-pr.yml@a88b7dbb0a0371c78953698494784c914c397a39
+    permissions:
+      actions: read
+      contents: write
+      issues: write
+      pull-requests: write
+    with:
+      agent_backend: ${{ vars.AGENT_BACKEND }}
+      diagnostic_mode: ${{ vars.AGENT_DIAGNOSTIC_MODE }}
+      timeout_seconds: ${{ vars.AGENT_TIMEOUT_SECONDS }}
+      max_parallel_nodes: ${{ vars.AGENT_MAX_PARALLEL_NODES }}
+      codex_main_model: ${{ vars.CODEX_MAIN_MODEL }}
+      codex_subagent_model: ${{ vars.CODEX_SUBAGENT_MODEL }}
+      codebuddy_model: ${{ vars.CODEBUDDY_MODEL }}
+      codebuddy_internet_environment: ${{ vars.CODEBUDDY_INTERNET_ENVIRONMENT }}
+      write_policy: ${{ vars.AGENT_ISSUE_IMPLEMENTATION_POLICY }}
+    secrets:
+      CODEX_MAIN_API_KEY: ${{ secrets.CODEX_MAIN_API_KEY }}
+      CODEX_SUBAGENT_API_KEY: ${{ secrets.CODEX_SUBAGENT_API_KEY }}
+      CODEBUDDY_API_KEY: ${{ secrets.CODEBUDDY_API_KEY }}

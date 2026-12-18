@@ -1,6 +1,15 @@
 # Shared Agent workflow contract
 
-The four workflow files serve both direct repository events and reusable calls. Stage 1 lands this shared implementation. The stable [legacy caller](../../examples/agent-run.yml) keeps its existing pin during this stage. Stage 2 will publish the replacement caller once the reviewed implementation has a stable full SHA on `codex`.
+Copy the [pinned caller template](../../examples/agent-run.yml) to `.github/workflows/agent-run.yml` on the default branch of an eligible personal or organization repository. The four reusable workflows also serve this repository's direct events. Both paths require owner actor ID `147187107` and the same actor on rerun.
+
+## Repository setup
+
+1. Keep the caller jobs for the flows you want. The template declares the grants needed by each reusable workflow, and the shared workflow grants each child job only the permissions it uses.
+2. Set repository variables and secrets under **Settings > Secrets and variables > Actions**. Organization settings may provide the same values when their access policy includes the caller repository.
+3. For automatic review, add the [opening marker job](../../examples/ci-opening-marker.yml) to your existing PR CI workflow. Keep the caller's workflow name filter and CI identity inputs aligned with that workflow.
+4. Commit an enforce-mode `.github/egress-firewall.yaml` and ensure the repository has access to `ubuntu-24.04-firewall`. Use the [repository policy](../../.github/egress-firewall.yaml) as a starting point and allow the exact hosts needed by your selected backend and runtime.
+
+The target repository supplies its caller, CI marker, firewall policy, and settings. The pinned workflows provide the managed implementation, model catalog, flow definitions, prompts, and Host helpers.
 
 ## Workflow call contract
 
@@ -27,7 +36,9 @@ Direct events use repository variables. Personal and organization callers pass t
 | `ci_workflow_path`               | `AGENT_PR_CI_WORKFLOW_PATH`         | PR review            |
 | `write_policy`                   | `AGENT_ISSUE_IMPLEMENTATION_POLICY` | Issue implementation |
 
-An empty write policy disables writes. `issue-branch@1` permits `implement`. `issue-draft-pr@1` permits both write flows. Allow GitHub Actions to create pull requests for draft publication. Repository rulesets still apply to the job token and implementation branch.
+Empty inputs retain the shared defaults. The backend defaults to `codex`, diagnostics to `summary`, maximum parallel nodes to `1`, and the CodeBuddy network environment to `internal`. See [configuration](../guides/configuration.md) for model roles and timeouts.
+
+An empty write policy disables writes. `issue-branch@1` permits `implement`. `issue-draft-pr@1` permits both write flows. Enable **Allow GitHub Actions to create and approve pull requests** for draft publication. Repository rulesets and branch protections still apply to the job token and implementation branch. GitHub applies its normal event and approval rules to subsequent runs for a PR created with the job token.
 
 ## Credential routing
 
@@ -62,4 +73,12 @@ Manual review requires a leading `@agent review-pr` command on a same-repository
 
 The designated CI workflow and its [zero-permission opening marker](../../examples/ci-opening-marker.yml) are trusted repository code. The marker is emitted only on owner-triggered, same-repository PR openings. The Host binds the marker to the run, PR, and tested head and checks all attempts of that run. It checks the current open PR, the head, and the absence of an existing opening review.
 
-The caller needs access to the `ubuntu-24.04-firewall` runner and a committed `.github/egress-firewall.yaml` with `mode: enforce` and an exact-host allow list. Each workflow loads its actions through `$/` from its own pinned revision. Local tests and Fake E2E exercise the contracts with fixtures. Hosted cross-repository acceptance is tracked separately.
+The Host checks that the caller workflow's commit contains an enforce-mode firewall policy before starting the managed backend. A caller can enable manual review without an opening marker. Automatic review requires the marker even when the CI result is successful.
+
+## Upgrading the caller
+
+Replace the former event-routed caller with the four-job template. Remove any direct `pull_request.opened` review trigger from the old caller so automatic review enters through the CI completion path. Keep the CI workflow's own pull request triggers.
+
+Update all four workflow pins together using a reviewed full commit from `codex`. Each shared workflow loads its Action and helpers from that revision through `$/`. Review the pinned input and secret contracts when upgrading.
+
+Local tests and Fake E2E exercise the contracts with fixtures. Hosted cross-repository acceptance is tracked separately.

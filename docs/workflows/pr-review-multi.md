@@ -64,7 +64,7 @@ The managed CLI's per-attempt runtime files are temporary and are removed with a
 
 Historical Issue #16 hosted acceptance is recorded in [Hosted acceptance: Issue #16 CI-gated automatic PR review](../guides/hosted-acceptance-issue-16.md): it covers the successful, failed, stale-head, and duplicate-event workflow_run paths, the immediate explicit `@agent review-pr` command, ordinary PR comment routing, diagnostics, redaction, and seven-day artifact retention. The earlier declarative baseline remains in [Hosted acceptance: Issue #101 declarative workflows](../guides/hosted-acceptance-issue-101.md).
 
-See [the caller setup](agent-run.md) for cross-repository use.
+See [the caller setup](shared-agent-flows.md) for cross-repository use.
 
 <!-- BEGIN GENERATED: workflow-call-contract -->
 

@@ -2,7 +2,7 @@
 
 ## Current implementation
 
-Repository workflows and the root Action have separate defaults. Ordinary Issue `@agent` comments, PR `@agent` mentions, automatic PR reviews, and Issue implementation jobs use `AGENT_BACKEND` on direct events. Reusable callers pass the `agent_backend` input. An empty value means `codex`. Codex and CodeBuddy are selectable peers. All Agent entry points use the managed runner. See [workflow routing](workflows/README.md) and [configuration](guides/configuration.md).
+Repository workflows and the root Action have separate defaults. Ordinary Issue `@agent` comments, PR `@agent` mentions, automatic PR reviews, and Issue implementation jobs use `AGENT_BACKEND` on direct events. The [pinned caller template](../examples/agent-run.yml) passes `agent_backend` and the flow-specific settings as explicit inputs. An empty value means `codex`. Codex and CodeBuddy are selectable peers. All Agent entry points use the managed runner. See [workflow routing](workflows/README.md) and [configuration](guides/configuration.md).
 
 | Layer           | Responsibility                                                                                                                                                                                                                       |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

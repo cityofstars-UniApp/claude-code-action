@@ -43,4 +43,4 @@ Local Linux verification also covers the v2 `pr-review` Router, independent spec
 
 Managed structured output, custom settings, and user-configurable MCP support are not implemented yet; they are tracked in Issue #10. The fixed internal workspace tools server, where used by Codex or legacy repository mode, is not part of that public interface. The catalog contains `allin-ai/gpt-6.2-sol` for Responses and `opencode/deepseek-v4.1-flash` for Responses.
 
-The [shared workflow contract](workflows/shared-agent-flows.md) covers all four flows. The [stable legacy caller](../examples/agent-run.yml) retains its existing pin until the shared revision lands on `codex`.
+The [shared workflow contract](workflows/shared-agent-flows.md) covers all four flows. The [caller template](../examples/agent-run.yml) maps all four flows to the reviewed shared revision on `codex`.

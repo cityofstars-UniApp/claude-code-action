@@ -14,7 +14,7 @@ The repository trigger is `@agent`. `agent_backend` defaults to `codex`. The roo
 | Shared reusable flows   | `issue_comment.created` or completion of the designated PR CI via `workflow_run`                            | The caller passes repository settings in `with:` | `comment`, `pr-review`, `implement`, or `implement-pr`, with the shared flow's authorization and publication rules. |
 | Local worktree          | A developer starts a task locally                                                                           | Developer-selected                               | The developer edits, tests, commits, and pushes a branch for a PR.                                                  |
 
-The [shared workflow contract](../workflows/shared-agent-flows.md) describes the four direct and reusable entry points. The [stable legacy caller](../../examples/agent-run.yml) remains on its current pin during the first rollout stage. Keep cross-repository references pinned to reviewed full commits.
+The [shared workflow contract](../workflows/shared-agent-flows.md) describes the four direct and reusable entry points. Copy [the caller template](../../examples/agent-run.yml) to enable the same flows in an eligible owner repository. Keep cross-repository references pinned to reviewed full commits.
 
 For a focused Issue or PR question, post a comment such as `@agent Explain why the parser regression in #42 happens and suggest the smallest fix`. The comment flow reads a head snapshot and publishes a Host-validated reply.
 

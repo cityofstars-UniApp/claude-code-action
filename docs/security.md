@@ -28,6 +28,7 @@ A direct route gives the CLI only the selected provider key. A gateway route kee
 
 ## Execution isolation
 
+- External repositories use the [pinned caller template](workflows/shared-agent-flows.md). The caller grants permissions and passes settings for each flow. The shared workflow resolves its Action and helpers at its own revision. The Host reads the caller's committed firewall policy using its own runtime configuration.
 - Agent jobs run on `ubuntu-24.04-firewall` with `.github/egress-firewall.yaml` in `mode: enforce`.
 - Managed execution requires Linux x64, Bubblewrap, and the fixed CLI package pin.
 - Automatic PR review accepts a successful completion from the designated PR CI (default `CI All`) for the initial opening only. GitHub's run-scoped job record must prove that the owner opened that PR at the tested head. The resolver uses read-only Actions access to check the marker and verifies the workflow name and path, owner, open same-repository PR, and live head SHA. The designated CI and its zero-permission marker job are trusted repository code for direct and reusable calls. Completions without the marker and failed, cancelled, ambiguous, fork, closed, or stale-head completions stop before model execution.
