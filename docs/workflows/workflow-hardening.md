@@ -50,6 +50,8 @@ The generated declarations are complete. The job uses the default checkout token
 
 The script follows local composite actions and reusable workflows to the jobs that invoke an Agent. It reads a pinned reusable workflow and its local actions from the exact commit in local Git objects. A missing object, unreadable action, or unsafe reference fails the audit.
 
+The audit rejects upstream Anthropic Actions, including calls from local composite actions.
+
 Agent jobs use the `ubuntu-24.04-firewall` runner. Each Agent Action step selects a literal `codex` or `codebuddy` backend. Manual backend choices use those same values. Each invocation is checked for inputs and environment belonging to the other backend, including environment inherited from the workflow, job, or a local composite action.
 
 The egress policy must be present, non-empty, in `mode: enforce`, and use exact hosts. Any reported error makes the job exit nonzero.

@@ -147,12 +147,20 @@ type ManagedStep = {
   env?: Record<string, string>;
 };
 
-const managedAction = "cityofstars-UniApp/claude-code-action@" + "a".repeat(40);
+const revision = "a".repeat(40);
+const managedAction = "cityofstars-UniApp/claude-code-action@" + revision;
+const localManagedAction = "./actions/agent";
 
-function managedStep(backend: unknown): ManagedStep {
+type DispatchInput = {
+  type: string;
+  options: readonly string[];
+  default: string;
+};
+
+function managedStep(backend: unknown, uses = managedAction): ManagedStep {
   return {
     name: "Run Agent",
-    uses: managedAction,
+    uses,
     with: { agent_backend: backend },
   };
 }
@@ -166,7 +174,7 @@ function checkFixture({
   step: ManagedStep;
   jobEnvironment?: Record<string, string>;
   workflowEnvironment?: Record<string, string>;
-  dispatch?: { options: string[]; default: string };
+  dispatch?: Partial<Record<"backend" | "agent_backend", DispatchInput>>;
 }) {
   const fixture = mkdtempSync(join(tmpdir(), "workflow-hardening-"));
   try {
@@ -177,13 +185,29 @@ function checkFixture({
       join(github, "egress-firewall.yaml"),
       "mode: enforce\nallow:\n  - api.github.com\n",
     );
+    if (step.uses === localManagedAction) {
+      const localAction = join(fixture, localManagedAction);
+      mkdirSync(localAction, { recursive: true });
+      writeFileSync(
+        join(localAction, "action.yml"),
+        YAML.stringify({
+          name: "Local Agent fixture",
+          inputs: { agent_backend: { description: "Managed backend" } },
+          runs: {
+            using: "composite",
+            steps: [{ shell: "bash", run: "echo fixture" }],
+          },
+        }),
+      );
+    }
+
     writeFileSync(
       join(workflows, "fixture.yml"),
       YAML.stringify({
         on: dispatch
           ? {
               workflow_dispatch: {
-                inputs: { backend: { type: "choice", ...dispatch } },
+                inputs: dispatch,
               },
             }
           : "workflow_dispatch",
@@ -222,7 +246,13 @@ test.each(["codex", "codebuddy"])(
     const result = checkFixture({
       step,
       jobEnvironment: { [backend.toUpperCase() + "_API_KEY"]: "test-sentinel" },
-      dispatch: { options: ["codex", "codebuddy"], default: backend },
+      dispatch: {
+        backend: {
+          type: "choice",
+          options: ["codex", "codebuddy"],
+          default: backend,
+        },
+      },
     });
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("checked 1 job(s)");
@@ -244,19 +274,98 @@ test.each([
   );
 });
 
-test.each(["claude", "fake"])(
-  "hardening rejects %s in workflow dispatch choices",
+test.each([
+  "anthropics/claude-code-action",
+  "anthropics/claude-code-action/base-action",
+  "anthropics/claude-code-base-action",
+])("hardening rejects unsupported upstream Action %s", (repository) => {
+  const step = managedStep("codex", repository + "@" + revision);
+  step.with = {
+    ...step.with,
+    claude_args: "legacy-argument-sentinel",
+    anthropic_api_key: "legacy-credential-sentinel",
+  };
+  const result = checkFixture({ step });
+  expect(result.status).toBe(1);
+  expect(result.stdout).toContain(
+    "unsupported upstream Anthropic Action '" + repository + "'",
+  );
+});
+
+test.each(["codex", "codebuddy"])(
+  "hardening accepts a local composite Action with %s",
   (backend) => {
     const result = checkFixture({
-      step: managedStep("codex"),
-      dispatch: { options: ["codex", backend], default: "codex" },
+      step: managedStep(backend, localManagedAction),
+    });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("checked 1 job(s)");
+  },
+);
+
+test.each([
+  ["missing", undefined],
+  ["test-only", "fake"],
+])(
+  "hardening rejects a local composite Action with a %s backend",
+  (_label, backend) => {
+    const result = checkFixture({
+      step: managedStep(backend, localManagedAction),
     });
     expect(result.status).toBe(1);
     expect(result.stdout).toContain(
-      "workflow_dispatch input 'backend' must offer literal codex or codebuddy",
+      "set one literal 'agent_backend' to codex or codebuddy",
     );
   },
 );
+
+const validDispatch: DispatchInput = {
+  type: "choice",
+  options: ["codex", "codebuddy"],
+  default: "codex",
+};
+const invalidDispatches = [
+  [
+    "a removed backend option",
+    { ...validDispatch, options: ["codex", "claude"] },
+  ],
+  [
+    "a test-only backend option",
+    { ...validDispatch, options: ["codex", "fake"] },
+  ],
+  ["a non-choice type", { ...validDispatch, type: "string" }],
+  ["empty options", { ...validDispatch, options: [] }],
+  [
+    "a default outside the options",
+    { ...validDispatch, options: ["codebuddy"] },
+  ],
+] as const;
+
+for (const name of ["backend", "agent_backend"] as const) {
+  test("hardening accepts valid dispatch choices for " + name, () => {
+    const result = checkFixture({
+      step: managedStep("codex"),
+      dispatch: { [name]: validDispatch },
+    });
+    expect(result.status).toBe(0);
+  });
+
+  test.each(invalidDispatches)(
+    "hardening rejects " + name + " dispatch with %s",
+    (_label, declaration) => {
+      const result = checkFixture({
+        step: managedStep("codex"),
+        dispatch: { [name]: declaration },
+      });
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain(
+        "workflow_dispatch input '" +
+          name +
+          "' must offer literal codex or codebuddy choices with a default from those choices",
+      );
+    },
+  );
+}
 
 test.each([
   ["codex", "codebuddy_api_key", "codebuddy"],
