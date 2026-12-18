@@ -462,7 +462,7 @@ export const workflowDocsPages: readonly WorkflowDocsPage[] = [
     blocks: {
       "workflow-triggers": (root: string) => renderWorkflowTriggers(root, slug),
       "workflow-jobs": (root: string) => renderWorkflowJobs(root, slug),
-      ...(slug === "agent-run"
+      ...(slug === "agent-run" || slug === "agent-reusable-acceptance"
         ? {
             "workflow-call-contract": (root: string) =>
               renderWorkflowCallContract(root, slug),

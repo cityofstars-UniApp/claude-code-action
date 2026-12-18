@@ -24,7 +24,7 @@ Yes. It is obsolete and is not read by active workflows. Flow scope comes only f
 
 ### What hosted acceptance is complete?
 
-The final Issue #101 record is [Hosted acceptance: Issue #101 declarative workflows](guides/hosted-acceptance-issue-101.md). It covers Codex-hosted automatic and explicit `pr-review` paths, no-finding publication, hosted idempotency and stale-head zero-write behavior, diagnostics/redaction, CodeBuddy hosted explicit-review publication, and the real CodeBuddy WSL harness. Claude coverage remains unit/integration only. Local fixtures and prior component runs are not hosted acceptance for the current runtime.
+The [historical Issue #101 record](guides/hosted-acceptance-issue-101.md) covers Codex-hosted automatic and explicit `pr-review`, publication and diagnostics checks, and CodeBuddy hosted explicit review and WSL execution. Its automatic-review samples predate the opening-marker requirement. The record documents unit and integration coverage for Claude. See [verification status](README.md#verification-status) for current coverage.
 
 ## Authentication and permissions
 

@@ -283,27 +283,29 @@ export async function resolveWorkflowRunReviewContext(
     });
   }
 
-  // The marker is GitHub job metadata, not an artifact written by CI code.
-  // The latest job executions include successful jobs retained on a partial rerun.
-  const {
-    data: { jobs },
-  } = await input.octokit.actions.listJobsForWorkflowRun({
-    owner: repository.owner,
-    repo: repository.repo,
-    run_id: run.id,
-    filter: "latest",
-    per_page: 100,
-  });
+  // A failed-jobs rerun can retain the successful marker from an earlier attempt.
   const markerName = `PR opened ${pull.id} at ${testedHeadSha}`;
-  if (
-    !jobs.some(
+  let hasOpeningMarker = false;
+  for await (const { data: jobs } of input.octokit.paginate.iterator(
+    input.octokit.actions.listJobsForWorkflowRun,
+    {
+      owner: repository.owner,
+      repo: repository.repo,
+      run_id: run.id,
+      filter: "all",
+      per_page: 100,
+    },
+  )) {
+    hasOpeningMarker = jobs.some(
       (job) =>
         job.run_id === run.id &&
         job.name === markerName &&
         job.status === "completed" &&
         job.conclusion === "success",
-    )
-  ) {
+    );
+    if (hasOpeningMarker) break;
+  }
+  if (!hasOpeningMarker) {
     return skip(input, "missing-opened-marker", {
       currentHeadSha,
       pullRequestNumber,
