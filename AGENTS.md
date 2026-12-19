@@ -13,7 +13,7 @@ This fork runs managed Codex and CodeBuddy on GitHub-hosted runners. Develop on 
 
 `GitHub workflow -> root Action -> managed runner -> role-model routing/gateway -> normalized result -> host publication`
 
-All Agent entry points use the managed runner. `agent_backend` defaults to `codex`, and the trigger is `@agent`. There is no direct-provider Action fallback. `base-action/` is an internal shared TypeScript library, not a standalone GitHub Action. CodeBuddy is native and single-model; Codex uses strict provider/model role pairs and loopback gateways when routing requires one. The Fake backend is available for local and integration tests.
+All Agent entry points use the managed runner. `agent_backend` defaults to `codex`, and the trigger is `@agent`. There is no direct-provider Action fallback. `base-action/` is an internal shared TypeScript library, not a standalone GitHub Action. CodeBuddy is native and single-model; Codex uses strict provider/model role pairs and one loopback gateway per workflow invocation. The Fake backend is available for local and integration tests.
 
 ## Project map
 

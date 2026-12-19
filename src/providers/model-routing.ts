@@ -28,11 +28,7 @@ export interface ResolvedModelPair {
   readonly single: boolean;
 }
 
-export type ModelRoutingMode = "single" | "direct-dual" | "gateway";
-
-export interface ModelRoutingDecision {
-  readonly mode: ModelRoutingMode;
-  readonly gateway: boolean;
+export interface ModelRoleKeys {
   readonly mainKey: string;
   readonly subKey: string;
 }
@@ -302,11 +298,11 @@ function normalizeKey(value: string | null | undefined): string {
   return value?.trim() ?? "";
 }
 
-export function decideModelRouting(
+export function resolveModelRoleKeys(
   pair: ResolvedModelPair,
   mainKeyInput?: string | null,
   subKeyInput?: string | null,
-): ModelRoutingDecision {
+): ModelRoleKeys {
   const mainInput = normalizeKey(mainKeyInput);
   const subInput = normalizeKey(subKeyInput);
   if (pair.single) {
@@ -317,10 +313,7 @@ export function decideModelRouting(
     }
     const key = mainInput || subInput;
     if (!key) throw new Error("At least one API key is required");
-    if (pair.main.sessionHeader !== undefined) {
-      return { mode: "gateway", gateway: true, mainKey: key, subKey: key };
-    }
-    return { mode: "single", gateway: false, mainKey: key, subKey: key };
+    return { mainKey: key, subKey: key };
   }
 
   if (pair.main.provider !== pair.sub.provider) {
@@ -329,29 +322,13 @@ export function decideModelRouting(
         "Models from different providers require both main and subagent API keys",
       );
     }
-    return {
-      mode: "gateway",
-      gateway: true,
-      mainKey: mainInput,
-      subKey: subInput,
-    };
+    return { mainKey: mainInput, subKey: subInput };
   }
 
   const mainKey = mainInput || subInput;
   const subKey = subInput || mainInput;
   if (!mainKey) throw new Error("At least one API key is required");
-  if (mainInput && subInput && mainInput !== subInput) {
-    return {
-      mode: "gateway",
-      gateway: true,
-      mainKey,
-      subKey,
-    };
-  }
-  if (pair.main.sessionHeader !== undefined) {
-    return { mode: "gateway", gateway: true, mainKey, subKey };
-  }
-  return { mode: "direct-dual", gateway: false, mainKey, subKey };
+  return { mainKey, subKey };
 }
 
 export interface CodexToolPolicy {

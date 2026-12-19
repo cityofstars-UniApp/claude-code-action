@@ -1,3 +1,4 @@
+import type { GatewaySummary } from "../codex/responses-gateway";
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -166,6 +167,7 @@ export interface WorkflowDiagnosticsBuildInput {
   readonly resultReader: Pick<NodeResultStore, "readResult">;
   readonly manifest: WorkflowDiagnosticsManifestContext;
   readonly sources?: readonly WorkflowAttemptDiagnosticSource[];
+  readonly gatewaySummary?: GatewaySummary;
   readonly secrets?: readonly string[];
   readonly limits?: Partial<WorkflowDiagnosticsLimits>;
   readonly clock?: { now(): Date };
@@ -1631,6 +1633,9 @@ export async function writeWorkflowDiagnosticsArtifact(
       "workflow.json",
       workflowManifest(input, now.toISOString()),
     );
+    if (input.gatewaySummary !== undefined) {
+      await writer.writeJson("gateway-summary.json", input.gatewaySummary);
+    }
     const entries = await buildNodeEntries({
       writer,
       plan: input.plan,

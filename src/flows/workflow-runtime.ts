@@ -252,6 +252,7 @@ export interface WorkflowRuntimeOptions {
   readonly runtimeHooks?: WorkflowRuntimeHooks;
   /** Repository timeout override, always clamped by the registered workflow cap. */
   readonly workflowTimeoutSeconds?: number;
+  readonly onInvocationAbort?: () => void;
   /** Maximum simultaneously running nodes. Defaults to one for compatibility. */
   readonly maxParallelNodes?: number;
 }
@@ -1009,6 +1010,14 @@ class RuntimeExecution {
       () => this.#deadlineController.abort(WORKFLOW_DEADLINE_EXPIRED),
       Math.max(0, this.#workflowDeadlineAt - this.#clock.now()),
     );
+    const onInvocationAbort = this.#options.onInvocationAbort;
+    if (onInvocationAbort) {
+      if (this.#signal.aborted) onInvocationAbort();
+      else
+        this.#signal.addEventListener("abort", onInvocationAbort, {
+          once: true,
+        });
+    }
     const pending = new Set(plan.evaluationOrder);
     const active = new Map<string, Promise<NodeTaskCompletion>>();
     try {
@@ -1083,6 +1092,8 @@ class RuntimeExecution {
       }
     } finally {
       timer.cancel();
+      if (onInvocationAbort)
+        this.#signal.removeEventListener("abort", onInvocationAbort);
     }
     if (this.#contextManifest !== null) {
       try {

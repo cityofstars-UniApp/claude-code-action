@@ -1,3 +1,4 @@
+import type { GatewayAttemptDiagnostic } from "../codex/responses-gateway";
 import {
   appendFileSync,
   lstatSync,
@@ -32,7 +33,8 @@ export type DiagnosticStatus =
 
 export type DiagnosticGatewayRole = "main" | "subagent";
 
-export interface GatewayRequestDiagnostic {
+export interface GatewayRequestDiagnostic
+  extends Partial<GatewayAttemptDiagnostic> {
   readonly role: DiagnosticGatewayRole;
   readonly provider: string;
   readonly model: string;
@@ -506,7 +508,21 @@ class Session implements DiagnosticSession {
       method: request.method,
       path: request.path,
       status: request.status,
-      ok: request.status >= 200 && request.status < 300,
+      ok:
+        request.outcome === undefined
+          ? request.status >= 200 && request.status < 300
+          : request.outcome === "success",
+      stageId: request.stageId,
+      agentName: request.agentName,
+      attemptIndex: request.attemptIndex,
+      turnKind: request.turnKind,
+      attempt: request.attempt,
+      maxAttempts: request.maxAttempts,
+      queueWaitMs: request.queueWaitMs,
+      cooldownWaitMs: request.cooldownWaitMs,
+      backoffMs: request.backoffMs,
+      retryable: request.retryable,
+      outcome: request.outcome,
     };
     const bytes = Buffer.byteLength(JSON.stringify(record), "utf8") + 1;
     if (

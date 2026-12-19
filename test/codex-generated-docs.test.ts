@@ -20,11 +20,11 @@ test("Codex examples preserve launch order, sandbox, models, and routes", () => 
     "opencode/deepseek-v4.1-flash",
   );
   const singleOverrides = gatewayCliOptions({
-    baseUrl: single.main.endpoint,
+    baseUrl: "http://127.0.0.1:<port>/nodes/<execution-id>/v1",
     catalogPath: "/<runtime-dir>/codex-model-catalog.json",
   });
   const dualOverrides = gatewayCliOptions({
-    baseUrl: "http://127.0.0.1:<port>/v1",
+    baseUrl: "http://127.0.0.1:<port>/nodes/<execution-id>/v1",
     catalogPath: "/<runtime-dir>/codex-model-catalog.json",
     subagentModel: pair.sub.metadata,
   });
@@ -107,7 +107,7 @@ test("Codex examples preserve launch order, sandbox, models, and routes", () => 
     readOnly: true,
     model: single.main.model,
     codexConfigOverrides: gatewayCliOptions({
-      baseUrl: single.main.endpoint,
+      baseUrl: "http://127.0.0.1:<port>/nodes/<execution-id>/v1",
       catalogPath: "/<runtime-dir>/codex-model-catalog.json",
     }),
     flow: commentFlow,
@@ -164,7 +164,7 @@ test("gateway tables include both configured routes and every CLI override", () 
   ).flat();
   expect(assignments).toEqual(
     gatewayCliOptions({
-      baseUrl: "http://127.0.0.1:<port>/v1",
+      baseUrl: "http://127.0.0.1:<port>/nodes/<execution-id>/v1",
       catalogPath: "/<runtime-dir>/codex-model-catalog.json",
       subagentModel: pair.sub.metadata,
     }),
