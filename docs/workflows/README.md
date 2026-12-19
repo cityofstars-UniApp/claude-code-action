@@ -19,13 +19,13 @@ See the [shared workflow contract](shared-agent-flows.md) for inputs, credential
 
 ## CI and validation
 
-| Workflow                                          | YAML                                                                                               | Events                                      | Coverage                                                |
-| ------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------- |
-| [ci-all](ci-all.md)                               | [`.github/workflows/ci-all.yml`](../../.github/workflows/ci-all.yml)                               | `push`, `pull_request`, `workflow_dispatch` | Orchestrates the deterministic CI workflows             |
-| [ci](ci.md)                                       | [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)                                       | `workflow_call`                             | Bun tests, formatting, and TypeScript                   |
-| [non-write-users-check](non-write-users-check.md) | [`.github/workflows/non-write-users-check.yml`](../../.github/workflows/non-write-users-check.yml) | `workflow_call`                             | Warns on changes to `allowed_non_write_users`           |
-| [managed-agent-tests](managed-agent-tests.md)     | [`.github/workflows/managed-agent-tests.yml`](../../.github/workflows/managed-agent-tests.yml)     | `workflow_call`, `workflow_dispatch`        | Deterministic managed Agent contracts and gateway tests |
-| [workflow-hardening](workflow-hardening.md)       | [`.github/workflows/workflow-hardening.yml`](../../.github/workflows/workflow-hardening.yml)       | `workflow_call`, `push`                     | Runner, egress, and Action input checks                 |
+| Workflow                                          | YAML                                                                                               | Events                               | Coverage                                                |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------- |
+| [ci-all](ci-all.md)                               | [`.github/workflows/ci-all.yml`](../../.github/workflows/ci-all.yml)                               | `pull_request`, `workflow_dispatch`  | Orchestrates the deterministic CI workflows             |
+| [ci](ci.md)                                       | [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)                                       | `workflow_call`                      | Bun tests, formatting, and TypeScript                   |
+| [non-write-users-check](non-write-users-check.md) | [`.github/workflows/non-write-users-check.yml`](../../.github/workflows/non-write-users-check.yml) | `workflow_call`                      | Warns on changes to `allowed_non_write_users`           |
+| [managed-agent-tests](managed-agent-tests.md)     | [`.github/workflows/managed-agent-tests.yml`](../../.github/workflows/managed-agent-tests.yml)     | `workflow_call`, `workflow_dispatch` | Deterministic managed Agent contracts and gateway tests |
+| [workflow-hardening](workflow-hardening.md)       | [`.github/workflows/workflow-hardening.yml`](../../.github/workflows/workflow-hardening.yml)       | `workflow_call`, `push`              | Runner, egress, and Action input checks                 |
 
 <!-- END GENERATED: workflow-index -->
 

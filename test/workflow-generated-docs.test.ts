@@ -46,7 +46,7 @@ test("generated trigger tables preserve event activity types and filters", async
   );
 
   const aggregate = await renderWorkflowTriggers(repositoryRoot, "ci-all");
-  expect(aggregate).toContain("| `push` | — | `branches`: `main` |");
+  expect(aggregate).not.toContain("| `push` |");
   expect(aggregate).toContain("| `pull_request` | — | All/default activity |");
   expect(aggregate).toContain("| `workflow_dispatch` | — | Manual dispatch |");
 });

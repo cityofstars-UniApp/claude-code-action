@@ -12,13 +12,12 @@ Run the repository's complete deterministic PR validation through one workflow, 
 
 | Event               | Activity types | Filters              |
 | ------------------- | -------------- | -------------------- |
-| `push`              | —              | `branches`: `main`   |
 | `pull_request`      | —              | All/default activity |
 | `workflow_dispatch` | —              | Manual dispatch      |
 
 <!-- END GENERATED: workflow-triggers -->
 
-The push filter is branch-only. Pull requests have no path filter, so every review runs the complete aggregation.
+CI All does not subscribe to pushes. Pull requests have no path filter, so every PR runs the complete aggregation.
 
 ## Runner and jobs
 
