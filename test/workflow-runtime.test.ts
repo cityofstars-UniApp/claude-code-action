@@ -550,6 +550,7 @@ function runtimeOptions(input: {
   readonly cleanupContext?: WorkflowRuntimeOptions["cleanupContext"];
   readonly environmentSourceRoots?: WorkflowRuntimeOptions["environmentSourceRoots"];
   readonly runtimeHooks?: WorkflowRuntimeOptions["runtimeHooks"];
+  readonly onInvocationAbort?: WorkflowRuntimeOptions["onInvocationAbort"];
   readonly store?: WorkflowRuntimeOptions["store"];
 }): WorkflowRuntimeOptions {
   const transports = input.transports ?? memoryTransports();
@@ -570,6 +571,7 @@ function runtimeOptions(input: {
     resolveAgentResult:
       input.resolveAgentResult ?? resolverFor(input.contracts),
     agentExecutor: input.agentExecutor,
+    onInvocationAbort: input.onInvocationAbort,
     ...(input.reduceExecutor === undefined
       ? {}
       : { reduceExecutor: input.reduceExecutor }),
@@ -2466,6 +2468,7 @@ describe("declarative workflow runtime", () => {
     ]);
     const controller = new AbortController();
     const started: string[] = [];
+    let hookCalls = 0;
     const result = await runDeclarativeWorkflow(
       plan,
       runtimeOptions({
@@ -2477,6 +2480,9 @@ describe("declarative workflow runtime", () => {
         },
         maxParallelNodes: 2,
         signal: controller.signal,
+        onInvocationAbort: () => {
+          hookCalls++;
+        },
         agentExecutor: {
           async execute(input) {
             started.push(input.node.id);
@@ -2495,6 +2501,7 @@ describe("declarative workflow runtime", () => {
         },
       }),
     );
+    expect(hookCalls).toBe(1);
     expect(result.status).toBe("cancelled");
     expect(result.failure?.code).toBe("WORKFLOW_CANCELLED");
     expect([...started].sort()).toEqual(["first", "second"]);
@@ -2602,6 +2609,7 @@ describe("declarative workflow runtime", () => {
       },
     } as never);
     const clock = new FakeClock();
+    let hookCalls = 0;
     const result = await runDeclarativeWorkflow(
       plan,
       runtimeOptions({
@@ -2609,6 +2617,9 @@ describe("declarative workflow runtime", () => {
         plan,
         contracts: { [contract.id]: cloneContract(contract) },
         clock,
+        onInvocationAbort: () => {
+          hookCalls++;
+        },
         agentExecutor: {
           async execute(input) {
             await new Promise<void>((_resolve, reject) => {
@@ -2624,6 +2635,7 @@ describe("declarative workflow runtime", () => {
         },
       }),
     );
+    expect(hookCalls).toBe(1);
     expect(result.status).toBe("failed");
     expect(result.nodes[0]?.error?.code).toBe("WORKFLOW_TIMEOUT");
   });

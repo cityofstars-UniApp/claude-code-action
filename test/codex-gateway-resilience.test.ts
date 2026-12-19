@@ -97,6 +97,32 @@ function fixture(
   return { gateway, clock, records, register, lifetime };
 }
 
+function registerDual(f: ReturnType<typeof fixture>, stageId = "review") {
+  return f.gateway.register({
+    routes: [
+      {
+        role: "main",
+        provider: "fixture",
+        baseUrl: "https://upstream.test/v1",
+        model: "main",
+        apiKey: "secret-key",
+      },
+      {
+        role: "subagent",
+        provider: "fixture",
+        baseUrl: "https://upstream.test/v1",
+        model: "alternate",
+        apiKey: "secret-key",
+      },
+    ],
+    signal: new AbortController().signal,
+    stageId,
+    attemptIndex: 1,
+    turnKind: "initial",
+    onRequest: (record) => f.records.push(record),
+  });
+}
+
 function send(
   execution: ResponsesGatewayExecution,
   model = "main",
@@ -529,4 +555,175 @@ test("Codex duplicate failure markers collapse to one backend error", () => {
   expect(
     reduceCodexEvent(completed, { type: "turn.failed" }).state.protocolError,
   ).toBe(true);
+});
+
+test.each(["single", "dual"] as const)(
+  "gateway returns local 503 for %s-route full and expired queues",
+  async (mode) => {
+    const f = fixture({
+      policy: { concurrency: 1, queueCapacity: 1, queueWaitMs: 100 },
+      // A single-route full queue must reject even when parsing would overrun
+      // the body budget. The dual-route case gets as far as bucket admission.
+      maxBufferedRequestBytes:
+        mode === "single"
+          ? 2 *
+            Buffer.byteLength(
+              JSON.stringify({ model: "main", input: "secret-prompt" }),
+            )
+          : undefined,
+      fetchUpstream: async (_url, init) =>
+        new Promise<Response>((_, reject) => {
+          init.signal?.addEventListener(
+            "abort",
+            () => reject(init.signal?.reason),
+            { once: true },
+          );
+        }),
+    });
+    const active = f.register("active");
+    const inflight = send(active).catch(() => undefined);
+    await until(() => f.gateway.summary().upstreamAttempts === 1);
+
+    const waiter = send(f.register("waiter"));
+    await until(() => f.gateway.summary().queued === 1);
+    const full = await send(
+      mode === "single" ? f.register("full") : registerDual(f, "full"),
+    );
+    expect(full.status).toBe(503);
+    expect(await full.json()).toEqual({
+      error: { message: "Responses gateway: queue_full" },
+    });
+    f.clock.tick(100);
+    const timedOut = await waiter;
+    expect(timedOut.status).toBe(503);
+    expect(await timedOut.json()).toEqual({
+      error: { message: "Responses gateway: queue_timeout" },
+    });
+    expect(f.gateway.summary()).toMatchObject({
+      upstreamAttempts: 1,
+      retries: 0,
+      queueFull: 1,
+      queueTimeout: 1,
+      bodyBudgetRejected: 0,
+    });
+    expect(f.records).toMatchObject([
+      {
+        stageId: "full",
+        status: 503,
+        attempt: 1,
+        retryable: false,
+        outcome: "queue_full",
+        queueWaitMs: 0,
+      },
+      {
+        stageId: "waiter",
+        status: 503,
+        attempt: 1,
+        retryable: false,
+        outcome: "queue_timeout",
+        queueWaitMs: 100,
+      },
+    ]);
+    active.revoke();
+    await inflight;
+    expect(f.clock.timers.size).toBe(0);
+  },
+);
+
+test("a retry queued behind another execution's cooldown can exhaust its remaining budget", async () => {
+  let calls = 0;
+  const f = fixture({
+    policy: { retryBudgetMs: 1500 },
+    fetchUpstream: async () =>
+      ++calls === 1
+        ? new Response(null, { status: 500 })
+        : new Response(null, { status: 429, headers: { "retry-after": "10" } }),
+  });
+  const retrying = send(f.register("retrying"));
+  await until(() => f.clock.timers.size === 1);
+  f.clock.tick(250);
+  const limited = await send(f.register("limited"));
+  expect(limited.status).toBe(429);
+  await limited.text();
+  f.clock.tick(1000);
+  await until(() => f.gateway.summary().queued === 1);
+  f.clock.tick(1500);
+  const exhausted = await retrying;
+  expect(exhausted.status).toBe(500);
+  expect(await exhausted.json()).toEqual({
+    error: { message: "Responses upstream rejected the request" },
+  });
+  expect(f.records.at(-1)).toMatchObject({
+    stageId: "retrying",
+    attempt: 2,
+    status: 500,
+    outcome: "exhausted",
+    queueWaitMs: 500,
+    cooldownWaitMs: 500,
+    retryable: true,
+  });
+  expect(f.gateway.summary()).toMatchObject({
+    upstreamAttempts: 2,
+    retries: 0,
+    queueTimeout: 0,
+  });
+  expect(f.clock.timers.size).toBe(0);
+});
+
+test("the shared body budget limits dual-route waiters and releases storage on cancellation", async () => {
+  const requestText = '{ "model": "main", "input": "multibyte é漢" }';
+  const expectedBytes = new TextEncoder().encode(requestText);
+  const f = fixture({
+    maxBufferedRequestBytes: expectedBytes.byteLength,
+    policy: { concurrency: 1, spacingMs: 0 },
+    fetchUpstream: async (_url, init) => {
+      const bytes = new Uint8Array(await new Response(init.body).arrayBuffer());
+      expect([...bytes]).toEqual([...expectedBytes]);
+      return new Response(
+        new ReadableStream({
+          start(stream) {
+            stream.enqueue(new Uint8Array([65]));
+          },
+        }),
+      );
+    },
+  });
+  function post(execution: ResponsesGatewayExecution) {
+    return fetch(execution.baseUrl + "/responses", {
+      method: "POST",
+      headers: { authorization: "Bearer " + execution.token },
+      body: expectedBytes,
+    });
+  }
+
+  const active = registerDual(f);
+  const live = (await post(active)).body!.getReader();
+  expect((await live.read()).value).toEqual(new Uint8Array([65]));
+
+  const waiter = registerDual(f);
+  const waiting = post(waiter);
+  await until(() => f.gateway.summary().queued === 1);
+  const overBudget = await post(registerDual(f));
+  expect(overBudget.status).toBe(503);
+  expect(await overBudget.json()).toEqual({
+    error: { message: "Responses gateway request buffer is full" },
+  });
+  expect(f.gateway.summary()).toMatchObject({
+    bodyBudgetRejected: 1,
+    queueFull: 0,
+    upstreamAttempts: 1,
+  });
+  waiter.revoke();
+  expect((await waiting).status).toBe(499);
+  const next = post(registerDual(f));
+  await until(() => f.gateway.summary().queued === 2);
+  active.revoke();
+  await live.read().catch(() => undefined);
+  const nextStream = (await next).body!.getReader();
+  expect((await nextStream.read()).value).toEqual(new Uint8Array([65]));
+  await nextStream.cancel();
+  expect(f.gateway.summary()).toMatchObject({
+    upstreamAttempts: 2,
+    retries: 0,
+  });
 });

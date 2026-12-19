@@ -164,6 +164,8 @@ The host writes the generated model catalog into the isolated runtime directory 
 
 <!-- END GENERATED: codex-gateway-overrides -->
 
+The gateway rejects a full single-route queue before buffering the body. A 16 MiB per-request limit and a shared 64 MiB payload buffer budget bound storage for uploads, queued calls, and retries across both single- and multi-route executions. Local buffer exhaustion returns HTTP 503.
+
 The Codex process receives the run-scoped `CODEX_GATEWAY_TOKEN`. The host retains upstream keys. Models sharing a provider, upstream origin, and Responses path share a FIFO queue, pacing limits, and HTTP 429 cooldown. The gateway retries qualifying failures before a response is committed and holds each successful stream permit through completion or cancellation. See [Gateway pacing and retry design](../../design/codex-gateway-resilience.md) for policy values and lifecycle details.
 
 The calling repository's enforced allowlist must contain the selected catalog hosts. The current Codex routes use `allincode.top` and `opencode.ai`. Standard managed Codex does not use `api.openai.com` or `CODEX_API_KEY` unless a catalog entry for that provider is added.

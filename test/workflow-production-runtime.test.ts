@@ -1,3 +1,7 @@
+import {
+  startResponsesGateway,
+  type ResponsesGatewayExecution,
+} from "../src/codex/responses-gateway";
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Octokit } from "@octokit/rest";
 import type { IssueCommentEvent } from "@octokit/webhooks-types";
@@ -1738,6 +1742,113 @@ cat >/dev/null
     expect(agentCalls).toBe(0);
     expect(result?.publicationStatus).toBe("skipped");
     expect(github.reviews).toHaveLength(0);
+  });
+
+  test("a workflow deadline closes the gateway while an upstream retry is backing off", async () => {
+    const root = await tempRoot();
+    const github = fakeGitHub();
+    let active: ResponsesGatewayExecution | undefined;
+    let request: Promise<Response | null> | undefined;
+    let listenerClosedOnAbort = false;
+    let upstreamAttempts = 0;
+    let clearBackoff = false;
+    const result = await runWorkflowEntrypoint(
+      prepareOptions(commentContext(), github.octokit, root, "comment"),
+      {
+        settings: {
+          ...settings(),
+          backend: "codex",
+          mainModel: "allin-ai/gpt-6.2-sol",
+          subagentModel: "allin-ai/gpt-6.2-sol",
+          timeoutSeconds: 1,
+        },
+        prepareSnapshot: ({ root: runRoot }) =>
+          prepareSnapshot({ root: runRoot, review: false }),
+        startGateway: (options) =>
+          startResponsesGateway({
+            ...options,
+            // Hold retry backoff until shutdown, independently of the workflow timer.
+            clock: {
+              now: () => 0,
+              wallNow: () => 0,
+              schedule() {
+                return () => {
+                  clearBackoff = true;
+                };
+              },
+            },
+            fetchUpstream: async () => {
+              upstreamAttempts++;
+              return new Response(null, { status: 500 });
+            },
+          }),
+        runManaged: async (options) => {
+          const gateway = options.responsesGateway!;
+          const registration = {
+            routes: [
+              {
+                role: "main" as const,
+                provider: "fixture",
+                model: "fixture-model",
+                baseUrl: "https://upstream.example.test/v1",
+                apiKey: "fixture-key",
+              },
+            ],
+            // Keep this registration independent of the attempt signal so only
+            // invocation shutdown can stop its retry timer.
+            signal: new AbortController().signal,
+            attemptIndex: 1,
+            turnKind: "initial" as const,
+          };
+          active = gateway.register(registration);
+          request = fetch(active.baseUrl + "/responses", {
+            method: "POST",
+            headers: { authorization: "Bearer " + active.token },
+            body: '{"model":"fixture-model"}',
+          }).catch(() => null);
+          options.onRuntimeReady?.();
+          await new Promise<void>((resolve) => {
+            options.signal.addEventListener(
+              "abort",
+              () => {
+                try {
+                  gateway.register(registration).revoke();
+                } catch {
+                  listenerClosedOnAbort = true;
+                }
+                resolve();
+              },
+              { once: true },
+            );
+          });
+          return {
+            ...managedOutcome("failure", options.backend),
+            status: "cancelled",
+          };
+        },
+        agentTransportFactory: () => new MemoryTransport(),
+      },
+    );
+    expect(result?.run.failure?.code).toBe("WORKFLOW_TIMEOUT");
+    expect(upstreamAttempts).toBe(1);
+    expect(clearBackoff).toBe(true);
+    expect(listenerClosedOnAbort).toBe(true);
+    expect((await request)?.status ?? 499).toBe(499);
+    await expect(fetch(active!.baseUrl + "/responses")).rejects.toThrow();
+    const summary = JSON.parse(
+      await readFile(
+        join(
+          result!.diagnostics.artifact!.diagnosticDir,
+          "gateway-summary.json",
+        ),
+        "utf8",
+      ),
+    );
+    expect(summary).toMatchObject({
+      upstreamAttempts: 1,
+      cancelled: 1,
+      retries: 0,
+    });
   });
 
   test("fails a timed-out agent attempt without publication or secret leakage", async () => {

@@ -1,5 +1,11 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import {
+  MAX_BUFFERED_RESPONSES_BYTES,
+  MAX_RESPONSES_BODY_BYTES,
+  ResponsesBodyBudget,
+  ResponsesBodyError,
+} from "./responses-body";
+import {
   gatewayClock,
   gatewayCounts,
   RESPONSES_POLICY,
@@ -18,6 +24,8 @@ export interface ResponsesRoute {
   readonly apiKey: string;
   readonly sessionHeader?: "opencode";
 }
+
+type UpstreamRoute = ResponsesRoute & { endpoint: URL; bucketKey: string };
 
 export interface GatewayAttemptDiagnostic {
   readonly stageId?: string;
@@ -67,6 +75,7 @@ interface GatewayOptions {
   readonly clock?: GatewayClock;
   readonly random?: () => number;
   readonly policy?: Partial<ResponsesPolicy>;
+  readonly maxBufferedRequestBytes?: number;
 }
 
 export interface ResponsesGatewayExecution {
@@ -178,6 +187,30 @@ function forwardResponse(
   return new Response(body, { status: upstream.status, headers });
 }
 
+function recordAttempt(
+  execution: GatewayExecutionOptions,
+  route: UpstreamRoute,
+  record: Omit<
+    GatewayAttemptDiagnostic,
+    "stageId" | "agentName" | "attemptIndex" | "turnKind"
+  > & { status: number },
+): void {
+  const { stageId, agentName, attemptIndex, turnKind, onRequest } = execution;
+  onRequest?.({
+    stageId,
+    agentName,
+    attemptIndex,
+    turnKind,
+    role: route.role,
+    provider: route.provider,
+    model: route.model,
+    host: route.endpoint.hostname,
+    method: "POST",
+    path: "/v1/responses",
+    ...record,
+  });
+}
+
 const RETRYABLE = new Set([429, 500, 502, 503, 504]);
 
 export function startResponsesGateway({
@@ -186,6 +219,7 @@ export function startResponsesGateway({
   clock = gatewayClock,
   random = Math.random,
   policy: overrides,
+  maxBufferedRequestBytes = MAX_BUFFERED_RESPONSES_BYTES,
 }: GatewayOptions): ResponsesGateway {
   signal.throwIfAborted();
   const policy = { ...RESPONSES_POLICY, ...overrides };
@@ -193,6 +227,8 @@ export function startResponsesGateway({
   const token = randomBytes(32).toString("hex");
   const expectedAuth = Buffer.from(`Bearer ${token}`);
   const totals = gatewayCounts();
+  const bodyBudget = new ResponsesBodyBudget(maxBufferedRequestBytes);
+  const decoder = new TextDecoder("utf-8", { fatal: true });
   let active = 0;
   let queued = 0;
   const buckets = new Map<
@@ -211,17 +247,20 @@ export function startResponsesGateway({
     ) {
       throw new Error("Responses gateway needs one or two distinct models");
     }
-    return new Map(
+    return new Map<string, UpstreamRoute>(
       routes.map((route) => {
         if (!route.model.trim() || !/^[!-~]+$/.test(route.apiKey)) {
           throw new Error(
             "Responses gateway route requires a model and API key",
           );
         }
-        return [
-          route.model,
-          { ...route, endpoint: responsesEndpoint(route.baseUrl) },
-        ];
+        const endpoint = responsesEndpoint(route.baseUrl);
+        const bucketKey = JSON.stringify([
+          route.provider,
+          endpoint.origin,
+          endpoint.pathname,
+        ]);
+        return [route.model, { ...route, endpoint, bucketKey }];
       }),
     );
   };
@@ -229,6 +268,7 @@ export function startResponsesGateway({
     string,
     {
       routes: ReturnType<typeof routesFor>;
+      knownRoute?: UpstreamRoute;
       options: GatewayExecutionOptions;
       signal: AbortSignal;
       revoke: () => void;
@@ -237,7 +277,7 @@ export function startResponsesGateway({
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    maxRequestBodySize: 16 * 1024 * 1024,
+    maxRequestBodySize: MAX_RESPONSES_BODY_BYTES,
     async fetch(request, server) {
       const url = new URL(request.url);
       const execution = executions.get(url.pathname);
@@ -257,190 +297,222 @@ export function startResponsesGateway({
       const requestSignal = AbortSignal.any([request.signal, execution.signal]);
       server.timeout(request, 0);
 
-      let body: string;
-      let model: unknown;
+      const known = execution.knownRoute;
+      const knownBucket = known && buckets.get(known.bucketKey);
+      if (known && knownBucket?.bucket.wouldRejectBeforeReading()) {
+        knownBucket.counts.logicalRequests++;
+        knownBucket.counts.queueFull++;
+        recordAttempt(execution.options, known, {
+          status: 503,
+          attempt: 1,
+          maxAttempts: policy.maxAttempts,
+          outcome: "queue_full",
+          queueWaitMs: 0,
+          cooldownWaitMs: 0,
+          backoffMs: 0,
+          retryable: false,
+        });
+        return gatewayError(503, "Responses gateway: queue_full");
+      }
+
+      let buffered: Awaited<ReturnType<ResponsesBodyBudget["read"]>>;
       try {
-        body = await request.text();
-        model = JSON.parse(body)?.model;
-      } catch {
-        return gatewayError(400, "Invalid Responses request JSON");
-      }
-      const route =
-        typeof model === "string" ? execution.routes.get(model) : undefined;
-      if (!route) return gatewayError(400, "Unknown gateway model");
-
-      const headers = new Headers({
-        authorization: `Bearer ${route.apiKey}`,
-        "content-type": "application/json",
-        accept: "text/event-stream, application/json",
-      });
-      if (route.sessionHeader === "opencode") {
-        const sessionId = request.headers.get("session-id");
-        if (!sessionId || !/^[a-zA-Z0-9_.:-]{1,128}$/.test(sessionId)) {
-          return gatewayError(
-            400,
-            "OpenCode Go requires a valid Codex session ID",
-          );
+        buffered = await bodyBudget.read(request, requestSignal);
+      } catch (error) {
+        if (requestSignal.aborted)
+          return gatewayError(499, "Responses request cancelled");
+        if (error instanceof ResponsesBodyError) {
+          if (error.status === 503) totals.bodyBudgetRejected++;
+          return gatewayError(error.status, error.message);
         }
-        headers.set("x-opencode-session", sessionId);
-        headers.set("user-agent", "claude-code-action-codex-gateway/1.0");
+        return gatewayError(400, "Invalid Responses request body");
       }
-
-      const { endpoint, provider } = route;
-      const identity = {
-        provider,
-        origin: endpoint.origin,
-        path: endpoint.pathname,
-      };
-      const key = JSON.stringify(identity);
-      let entry = buckets.get(key);
-      if (entry === undefined) {
-        const counts = gatewayCounts();
-        const bucket = new ResponsesBucket(
-          policy,
-          clock,
-          counts,
-          (change) => {
-            active += change;
-            totals.peakConcurrency = Math.max(totals.peakConcurrency, active);
-          },
-          (change) => {
-            queued += change;
-            totals.peakQueueDepth = Math.max(totals.peakQueueDepth, queued);
-          },
-        );
-        entry = { bucket, counts, identity };
-        buckets.set(key, entry);
-      }
-      const { bucket, counts } = entry;
-      counts.logicalRequests++;
-      let budget = policy.retryBudgetMs;
-      let lastStatus = 502;
-      for (let attempt = 1; attempt <= policy.maxAttempts; attempt++) {
-        const admission = await bucket.acquire(
+      try {
+        let model: unknown;
+        try {
+          model = JSON.parse(decoder.decode(buffered.bytes))?.model;
+        } catch {
+          return gatewayError(400, "Invalid Responses request JSON");
+        }
+        const route =
+          typeof model === "string" ? execution.routes.get(model) : undefined;
+        if (!route) return gatewayError(400, "Unknown gateway model");
+        return await forwardRequest(
+          route,
+          execution.options,
+          request,
           requestSignal,
-          attempt === 1 ? Infinity : budget,
+          buffered.bytes,
         );
-        const { queueWaitMs, cooldownWaitMs } = admission;
-        if (attempt > 1) budget -= cooldownWaitMs;
-        const observe = (
-          status: number,
-          outcome: GatewayAttemptDiagnostic["outcome"],
-          retryable = false,
-          backoffMs = 0,
-        ) => {
-          if (outcome === "cancelled") counts.cancelled++;
-          const { stageId, agentName, attemptIndex, turnKind, onRequest } =
-            execution.options;
-          onRequest?.({
-            stageId,
-            agentName,
-            attemptIndex,
-            turnKind,
-            role: route.role,
-            provider,
-            model: route.model,
-            host: endpoint.hostname,
-            method: "POST",
-            path: "/v1/responses",
-            status,
-            attempt,
-            maxAttempts: policy.maxAttempts,
-            queueWaitMs,
-            cooldownWaitMs,
-            backoffMs,
-            retryable,
-            outcome,
-          });
-        };
-        if (admission.outcome !== "admitted") {
-          const outcome = admission.outcome;
-          if (outcome === "exhausted") {
-            observe(lastStatus, outcome, true);
-            return finalFailure(lastStatus);
-          }
-          const status = outcome === "cancelled" ? 499 : 503;
-          observe(status, outcome);
-          return gatewayError(status, `Responses gateway: ${outcome}`);
-        }
-
-        const { release } = admission;
-        if (requestSignal.aborted) {
-          release();
-          observe(499, "cancelled");
-          return gatewayError(499, "Responses request cancelled");
-        }
-        counts.upstreamAttempts++;
-        if (attempt > 1) counts.retries++;
-        let upstream: Response | undefined;
-        try {
-          upstream = await fetchUpstream(endpoint, {
-            method: "POST",
-            redirect: "manual",
-            signal: requestSignal,
-            headers,
-            body,
-          });
-        } catch {
-          if (!requestSignal.aborted) counts.networkFailures++;
-        }
-        if (requestSignal.aborted) {
-          void upstream?.body?.cancel().catch(() => {});
-          release();
-          observe(upstream?.status ?? 499, "cancelled");
-          return gatewayError(499, "Responses request cancelled");
-        }
-        if (upstream?.ok) {
-          return forwardResponse(upstream, requestSignal, (outcome) => {
-            release();
-            observe(upstream.status, outcome);
-          });
-        }
-        void upstream?.body?.cancel().catch(() => {});
-        lastStatus = upstream?.status ?? 502;
-        if (upstream && lastStatus >= 500) counts.upstream5xx++;
-        const rateLimited = lastStatus === 429;
-        const retryable = RETRYABLE.has(lastStatus);
-        let delay = 0;
-        if (retryable) {
-          const base = rateLimited
-            ? policy.rateLimitBaseMs
-            : policy.transientBaseMs;
-          const cap = rateLimited
-            ? policy.rateLimitCapMs
-            : policy.transientCapMs;
-          const computed = Math.min(
-            cap,
-            Math.ceil(base * 2 ** (attempt - 1) * (1 + random())),
-          );
-          delay = rateLimited
-            ? (retryAfterMs(
-                upstream?.headers.get("retry-after") ?? null,
-                clock.wallNow(),
-              ) ?? computed)
-            : computed;
-          if (rateLimited) {
-            counts.rateLimited++;
-            bucket.coolDown(Math.min(delay, policy.retryBudgetMs));
-          }
-        }
-        release();
-        if (!retryable || attempt === policy.maxAttempts || delay > budget) {
-          observe(lastStatus, retryable ? "exhausted" : "rejected", retryable);
-          return finalFailure(lastStatus);
-        }
-        try {
-          await waitForRetry(clock, delay, requestSignal);
-        } catch {
-          observe(lastStatus, "cancelled", true, delay);
-          return gatewayError(499, "Responses request cancelled");
-        }
-        observe(lastStatus, "retry", true, delay);
-        budget -= delay;
+      } finally {
+        buffered.release();
       }
-      return finalFailure(lastStatus);
     },
   });
+
+  async function forwardRequest(
+    route: UpstreamRoute,
+    execution: GatewayExecutionOptions,
+    request: Request,
+    requestSignal: AbortSignal,
+    body: Uint8Array<ArrayBuffer>,
+  ): Promise<Response> {
+    const headers = new Headers({
+      authorization: `Bearer ${route.apiKey}`,
+      "content-type": "application/json",
+      accept: "text/event-stream, application/json",
+    });
+    if (route.sessionHeader === "opencode") {
+      const sessionId = request.headers.get("session-id");
+      if (!sessionId || !/^[a-zA-Z0-9_.:-]{1,128}$/.test(sessionId)) {
+        return gatewayError(
+          400,
+          "OpenCode Go requires a valid Codex session ID",
+        );
+      }
+      headers.set("x-opencode-session", sessionId);
+      headers.set("user-agent", "claude-code-action-codex-gateway/1.0");
+    }
+
+    const { endpoint, provider } = route;
+    const identity = {
+      provider,
+      origin: endpoint.origin,
+      path: endpoint.pathname,
+    };
+    let entry = buckets.get(route.bucketKey);
+    if (entry === undefined) {
+      const counts = gatewayCounts();
+      const bucket = new ResponsesBucket(
+        policy,
+        clock,
+        counts,
+        (change) => {
+          active += change;
+          totals.peakConcurrency = Math.max(totals.peakConcurrency, active);
+        },
+        (change) => {
+          queued += change;
+          totals.peakQueueDepth = Math.max(totals.peakQueueDepth, queued);
+        },
+      );
+      entry = { bucket, counts, identity };
+      buckets.set(route.bucketKey, entry);
+    }
+    const { bucket, counts } = entry;
+    counts.logicalRequests++;
+    let budget = policy.retryBudgetMs;
+    let lastStatus = 502;
+    for (let attempt = 1; attempt <= policy.maxAttempts; attempt++) {
+      const admission = await bucket.acquire(
+        requestSignal,
+        attempt === 1 ? Infinity : budget,
+      );
+      const { queueWaitMs, cooldownWaitMs } = admission;
+      if (attempt > 1) budget -= cooldownWaitMs;
+      const observe = (
+        status: number,
+        outcome: GatewayAttemptDiagnostic["outcome"],
+        retryable = false,
+        backoffMs = 0,
+      ) => {
+        if (outcome === "cancelled") counts.cancelled++;
+        recordAttempt(execution, route, {
+          status,
+          attempt,
+          maxAttempts: policy.maxAttempts,
+          queueWaitMs,
+          cooldownWaitMs,
+          backoffMs,
+          retryable,
+          outcome,
+        });
+      };
+      if (admission.outcome !== "admitted") {
+        const outcome = admission.outcome;
+        if (outcome === "exhausted") {
+          observe(lastStatus, outcome, true);
+          return finalFailure(lastStatus);
+        }
+        const status = outcome === "cancelled" ? 499 : 503;
+        observe(status, outcome);
+        return gatewayError(status, `Responses gateway: ${outcome}`);
+      }
+
+      const { release } = admission;
+      if (requestSignal.aborted) {
+        release();
+        observe(499, "cancelled");
+        return gatewayError(499, "Responses request cancelled");
+      }
+      counts.upstreamAttempts++;
+      if (attempt > 1) counts.retries++;
+      let upstream: Response | undefined;
+      try {
+        upstream = await fetchUpstream(endpoint, {
+          method: "POST",
+          redirect: "manual",
+          signal: requestSignal,
+          headers,
+          body,
+        });
+      } catch {
+        if (!requestSignal.aborted) counts.networkFailures++;
+      }
+      if (requestSignal.aborted) {
+        void upstream?.body?.cancel().catch(() => {});
+        release();
+        observe(upstream?.status ?? 499, "cancelled");
+        return gatewayError(499, "Responses request cancelled");
+      }
+      if (upstream?.ok) {
+        return forwardResponse(upstream, requestSignal, (outcome) => {
+          release();
+          observe(upstream.status, outcome);
+        });
+      }
+      void upstream?.body?.cancel().catch(() => {});
+      lastStatus = upstream?.status ?? 502;
+      if (upstream && lastStatus >= 500) counts.upstream5xx++;
+      const rateLimited = lastStatus === 429;
+      const retryable = RETRYABLE.has(lastStatus);
+      let delay = 0;
+      if (retryable) {
+        const base = rateLimited
+          ? policy.rateLimitBaseMs
+          : policy.transientBaseMs;
+        const cap = rateLimited ? policy.rateLimitCapMs : policy.transientCapMs;
+        const computed = Math.min(
+          cap,
+          Math.ceil(base * 2 ** (attempt - 1) * (1 + random())),
+        );
+        delay = rateLimited
+          ? (retryAfterMs(
+              upstream?.headers.get("retry-after") ?? null,
+              clock.wallNow(),
+            ) ?? computed)
+          : computed;
+        if (rateLimited) {
+          counts.rateLimited++;
+          bucket.coolDown(Math.min(delay, policy.retryBudgetMs));
+        }
+      }
+      release();
+      if (!retryable || attempt === policy.maxAttempts || delay > budget) {
+        observe(lastStatus, retryable ? "exhausted" : "rejected", retryable);
+        return finalFailure(lastStatus);
+      }
+      try {
+        await waitForRetry(clock, delay, requestSignal);
+      } catch {
+        observe(lastStatus, "cancelled", true, delay);
+        return gatewayError(499, "Responses request cancelled");
+      }
+      observe(lastStatus, "retry", true, delay);
+      budget -= delay;
+    }
+    return finalFailure(lastStatus);
+  }
 
   let stopped: Promise<void> | undefined;
   const stop = () => {
@@ -467,6 +539,8 @@ export function startResponsesGateway({
       };
       executions.set(endpoint, {
         routes,
+        knownRoute:
+          routes.size === 1 ? routes.values().next().value : undefined,
         options,
         signal: controller.signal,
         revoke,
