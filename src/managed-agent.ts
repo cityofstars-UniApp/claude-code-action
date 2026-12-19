@@ -339,6 +339,7 @@ export function workspaceToolsMcpArguments(input: {
   readonly contextPath?: string;
   readonly statePath: string;
   readonly ripgrepPath?: string;
+  readonly dependencySearchExcluded?: boolean;
 }): string[] {
   return [
     "--no-env-file",
@@ -354,6 +355,9 @@ export function workspaceToolsMcpArguments(input: {
     input.contextPath ?? "",
     input.statePath,
     input.ripgrepPath ?? "",
+    ...(input.dependencySearchExcluded
+      ? ["exclude-installed-dependencies"]
+      : []),
   ];
 }
 
@@ -1867,7 +1871,12 @@ function createManagedBackend(
       try {
         const requiredRuntimes = requiredManagedHostRuntimes(pin.backend);
         bunPath = await resolveHostExecutable(
-          ["bun", process.execPath, "/usr/local/bin/bun", "/usr/bin/bun"],
+          [
+            ...(process.versions.bun === undefined ? [] : [process.execPath]),
+            "bun",
+            "/usr/local/bin/bun",
+            "/usr/bin/bun",
+          ],
           request.cwd,
           "bun",
         );
@@ -2040,6 +2049,9 @@ function createManagedBackend(
                 : undefined,
           contextPath: workspaceContextPathForMountTargets(mountedTargets),
           statePath,
+          dependencySearchExcluded: flow?.mounts.some(
+            ({ scope }) => scope === "dependency-tools",
+          ),
           ...(bundledRipgrepPath === undefined
             ? {}
             : { ripgrepPath: bundledRipgrepPath }),
@@ -2286,6 +2298,11 @@ function createManagedBackend(
             let cli: IsolatedCliProcess;
             try {
               cli = spawnIsolatedCli({
+                ...(flow.mounts.some(
+                  ({ scope }) => scope === "dependency-tools",
+                )
+                  ? { offline: true as const }
+                  : {}),
                 taskRoot: flow.taskRoot,
                 mounts: flow.mounts,
                 ...(flow.sharedRoots === undefined

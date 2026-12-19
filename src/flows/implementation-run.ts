@@ -16,6 +16,10 @@ import {
   ImplementationGitError,
 } from "./implementation-git";
 import {
+  prepareImplementationDependencies,
+  type DependencyPreparationEvidence,
+} from "./implementation-dependencies";
+import {
   createActionsPrDescriptionStorage,
   type PrDescriptionStorage,
 } from "./implementation-pr-storage";
@@ -29,6 +33,7 @@ import {
 } from "./implementation-result";
 import { loadImplementationPrSkill } from "./implementation-skill";
 import { IMPLEMENTATION_PUBLICATION_CONTRACT_ID } from "./registry";
+import type { AgentBackend } from "./schema";
 import {
   WorkflowRuntimeError,
   type WorkflowAgentResultResolver,
@@ -49,6 +54,7 @@ export async function prepareImplementationRun(input: {
   readonly storage?: PrDescriptionStorage;
   readonly fetchSkill?: typeof fetch;
   readonly frozen?: FrozenIssueAuthorization;
+  readonly fetchDependencyTarball?: typeof fetch;
 }) {
   const credentials = [
     input.token,
@@ -155,6 +161,7 @@ export async function prepareImplementationRun(input: {
   let workspace: string | undefined;
   let candidate: Awaited<ReturnType<typeof git.seal>> | undefined;
   let receipt: ImplementationPublicationReceipt | undefined;
+  let dependencyPreparation: DependencyPreparationEvidence | undefined;
   const id = publisher.grant.issueNumber;
   const contract = implementationResultContract(id, credentials);
   const resolveResult: WorkflowAgentResultResolver = () => ({
@@ -214,8 +221,23 @@ export async function prepareImplementationRun(input: {
     decision,
     factory: resolveResult,
     publishExecutor,
-    prepareWorktree: async (path: string, signal: AbortSignal) => {
+    dependencyPreparation: () => dependencyPreparation,
+    prepareWorktree: async (
+      path: string,
+      signal: AbortSignal,
+      backend: AgentBackend,
+    ) => {
       await git.checkout(path, signal);
+      if (backend === "codex" || backend === "fake") {
+        await prepareImplementationDependencies({
+          workspace: path,
+          workflowSignal: signal,
+          record: (evidence) => {
+            dependencyPreparation = evidence;
+          },
+          fetchTarball: input.fetchDependencyTarball,
+        });
+      }
       workspace = path;
       candidate = undefined;
     },

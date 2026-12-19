@@ -23,6 +23,7 @@ const MOUNT_SCOPES = [
   "base",
   "review",
   "worktree",
+  "dependency-tools",
   CONTEXT_MOUNT_SCOPE,
   RESULT_IPC_SCOPE,
 ] as const;
@@ -282,6 +283,7 @@ export function resolveMountPlan(
       mounts.some(
         (mount) =>
           mount.scope !== "worktree" &&
+          mount.scope !== "dependency-tools" &&
           mount.scope !== RESULT_IPC_SCOPE &&
           mount.scope !== CONTEXT_MOUNT_SCOPE,
       )
@@ -291,6 +293,18 @@ export function resolveMountPlan(
   } else if (!scopes.has("head")) {
     invalidMountPlan();
   }
+
+  const dependencyTools = mounts.find(
+    ({ scope }) => scope === "dependency-tools",
+  );
+  if (
+    dependencyTools !== undefined &&
+    (!scopes.has("worktree") ||
+      dependencyTools.kind !== "directory" ||
+      dependencyTools.source !== join(taskRoot, "dependency-tools") ||
+      dependencyTools.target !== "/agent/dependency-tools")
+  )
+    invalidMountPlan();
 
   const ipcMount = mounts.find((mount) => mount.scope === RESULT_IPC_SCOPE);
   if (

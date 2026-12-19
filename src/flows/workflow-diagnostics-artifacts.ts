@@ -168,6 +168,7 @@ export interface WorkflowDiagnosticsBuildInput {
   readonly manifest: WorkflowDiagnosticsManifestContext;
   readonly sources?: readonly WorkflowAttemptDiagnosticSource[];
   readonly gatewaySummary?: GatewaySummary;
+  readonly dependencyPreparation?: import("./implementation-dependencies").DependencyPreparationEvidence;
   readonly secrets?: readonly string[];
   readonly limits?: Partial<WorkflowDiagnosticsLimits>;
   readonly clock?: { now(): Date };
@@ -1635,6 +1636,13 @@ export async function writeWorkflowDiagnosticsArtifact(
     );
     if (input.gatewaySummary !== undefined) {
       await writer.writeJson("gateway-summary.json", input.gatewaySummary);
+    }
+    if (input.dependencyPreparation !== undefined) {
+      await writer.writeRequiredJson(
+        "dependency-preparation.json",
+        input.dependencyPreparation,
+        limits.maxFileBytes,
+      );
     }
     const entries = await buildNodeEntries({
       writer,

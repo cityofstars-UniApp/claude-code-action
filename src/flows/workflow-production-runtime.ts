@@ -195,6 +195,7 @@ export interface WorkflowEntrypointDependencies {
   readonly cleanupRunRoot?: boolean;
   readonly now?: () => Date;
   readonly implementationRemote?: ImplementationGitRemote;
+  readonly fetchDependencyTarball?: typeof fetch;
   readonly implementationStorage?: PrDescriptionStorage;
   readonly fetchImplementationSkill?: typeof fetch;
   readonly implementationAuthorization?: FrozenIssueAuthorization;
@@ -632,6 +633,16 @@ function contextMounts(
             target: "/agent/workspace",
             readOnly: false,
           },
+          ...(environment.backend === "codex" || environment.backend === "fake"
+            ? [
+                {
+                  scope: "dependency-tools" as const,
+                  source: join(environment.stageRoot, "dependency-tools"),
+                  target: "/agent/dependency-tools",
+                  readOnly: true,
+                },
+              ]
+            : []),
         ]
       : []),
     ...environment.context.mounts.map((mount) => ({
@@ -1139,7 +1150,11 @@ function makeEnvironmentFactory(input: {
         ? {}
         : {
             prepareWorktree: (path: string) =>
-              input.implementation!.prepareWorktree(path, request.signal),
+              input.implementation!.prepareWorktree(
+                path,
+                request.signal,
+                request.backend,
+              ),
           }),
     });
     if (prepared.status !== "ready") {
@@ -1380,6 +1395,7 @@ export async function runWorkflowEntrypoint(
             remote: dependencies.implementationRemote,
             storage: dependencies.implementationStorage,
             fetchSkill: dependencies.fetchImplementationSkill,
+            fetchDependencyTarball: dependencies.fetchDependencyTarball,
             frozen,
           });
     const snapshot =
@@ -1609,6 +1625,7 @@ export async function runWorkflowEntrypoint(
       manifest: manifestContext({ routed, snapshot, route }),
       sources: collector.sources(),
       gatewaySummary: responsesGateway?.summary(),
+      dependencyPreparation: implementation?.dependencyPreparation(),
       secrets: Object.freeze(
         [
           options.githubToken,
