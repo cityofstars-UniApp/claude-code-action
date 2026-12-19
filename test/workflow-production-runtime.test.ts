@@ -867,15 +867,21 @@ describe("production v2 workflow runtime", () => {
       { stageId: "retry", reuseRuntime: false },
     ]);
   });
-  test("a router and dependent specialist share the production runtime install", async () => {
+  test("a router and dependent specialist share the production runtime install and invocation gateway", async () => {
     const root = await tempRoot();
     const github = fakeGitHub();
     const calls: Array<{ stageId: string | undefined; reuseRuntime: boolean }> =
       [];
+    const connections: { baseUrl: string; token: string }[] = [];
     const result = await runWorkflowEntrypoint(
       prepareOptions(openedContextWithId(), github.octokit, root, "pr-review"),
       {
-        settings: settings(),
+        settings: {
+          ...settings(),
+          backend: "codex",
+          mainModel: "allin-ai/gpt-6.2-sol",
+          subagentModel: "allin-ai/gpt-6.2-sol",
+        },
         prepareSnapshot: async ({ root: runRoot }) =>
           await prepareSnapshot({ root: runRoot, review: true }),
         runManaged: async (options) => {
@@ -883,6 +889,34 @@ describe("production v2 workflow runtime", () => {
             stageId: options.stageId,
             reuseRuntime: options.flow!.reuseRuntime,
           });
+          expect(options.responsesGateway).toBeDefined();
+          const execution = options.responsesGateway!.register({
+            routes: [
+              {
+                role: "main",
+                provider: "test",
+                model: "unreachable",
+                baseUrl: "https://upstream.example.test/v1",
+                apiKey: "fixture",
+              },
+            ],
+            signal: options.signal,
+            stageId: options.stageId,
+            attemptIndex: options.attemptIndex!,
+            turnKind: "initial",
+          });
+          connections.push(execution);
+          try {
+            const response = await fetch(execution.baseUrl + "/responses", {
+              method: "POST",
+              headers: { authorization: "Bearer " + execution.token },
+              body: JSON.stringify({ model: "invalid" }),
+            });
+            expect(response.status).toBe(400);
+            await response.text();
+          } finally {
+            execution.revoke();
+          }
           options.onRuntimeReady?.();
           return managedOutcome("success", options.backend);
         },
@@ -908,6 +942,27 @@ describe("production v2 workflow runtime", () => {
       { stageId: "judge", reuseRuntime: true },
     ]);
     expect(github.reviews).toHaveLength(1);
+    expect(new Set(connections.map(({ baseUrl }) => baseUrl)).size).toBe(3);
+    expect(
+      new Set(connections.map(({ baseUrl }) => new URL(baseUrl).origin)).size,
+    ).toBe(1);
+    expect(new Set(connections.map(({ token }) => token)).size).toBe(1);
+    await expect(
+      fetch(connections[0]!.baseUrl + "/responses"),
+    ).rejects.toThrow();
+    const artifact = result?.diagnostics.artifact;
+    expect(artifact?.diagnosticDir).toBeDefined();
+    const summary = JSON.parse(
+      await readFile(
+        join(artifact!.diagnosticDir, "gateway-summary.json"),
+        "utf8",
+      ),
+    );
+    expect(summary).toMatchObject({
+      logicalRequests: 0,
+      upstreamAttempts: 0,
+      buckets: [],
+    });
   });
 
   test.skipIf(process.platform !== "linux" || !existsSync("/usr/bin/bwrap"))(
@@ -1054,6 +1109,10 @@ cat >/dev/null
               `${JSON.stringify({ kind: "tool.finished", data: { status: "success" } })}\n`,
             ),
             writeFile(
+              join(stageDiagnostics, "gateway.jsonl"),
+              '{"status":429,"outcome":"exhausted"}\n',
+            ),
+            writeFile(
               join(stageDiagnostics, "result.json"),
               JSON.stringify({ status: "success" }),
             ),
@@ -1092,6 +1151,7 @@ cat >/dev/null
           commands: `${JSON.stringify({ command: "bun test" })}\n`,
           events: `${JSON.stringify({ kind: "tool.finished", data: { status: "success" } })}\n`,
           result: { status: "success" },
+          gateway: '{"status":429,"outcome":"exhausted"}\n',
         }),
       ]),
     );

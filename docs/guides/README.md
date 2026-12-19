@@ -9,8 +9,8 @@
 - Check which operations each workflow supports. [Capabilities and limitations](capabilities-and-limitations.md)
 - Configure the local toolchain and platform boundaries. [Development environment](development-environment.md)
 - Run the production comment/review graphs against deterministic model and GitHub boundaries under Linux Bubblewrap. [Local Fake backend WSL E2E](local-fake-e2e-wsl.md)
-- Set up authentication or troubleshoot a run. [Setup](../setup.md) · [FAQ](../faq.md)
+- Set up authentication or troubleshoot a run. [Setup](../setup.md) 路 [FAQ](../faq.md)
 
 ## Managed backend model
 
-All repository Agent entry points use managed Codex or CodeBuddy. There is no direct provider Action path. Codex uses role model pairs and loopback gateways when routing requires one; CodeBuddy remains native and single-model. See the [backend index](../base-action/backend/README.md).
+All repository Agent entry points use managed Codex or CodeBuddy. There is no direct provider Action path. Codex uses role model pairs and one loopback gateway per workflow invocation; CodeBuddy remains native and single-model. See the [backend index](../base-action/backend/README.md).

@@ -1,3 +1,7 @@
+import {
+  startResponsesGateway,
+  type ResponsesGateway,
+} from "../codex/responses-gateway";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
@@ -206,6 +210,7 @@ interface DiagnosticEntry extends TurnDiagnosticEvidence {
   readonly runtime?: WorkflowAttemptDiagnosticSource["runtime"];
   readonly hostLog?: readonly string[];
   readonly events?: readonly unknown[] | string;
+  readonly gateway?: string;
   readonly result?: unknown;
   readonly resume?: TurnDiagnosticEvidence;
   readonly publication?: unknown;
@@ -248,25 +253,31 @@ class DiagnosticCollector {
           ? join(diagnosticDirectory, "events.jsonl")
           : undefined))
       : undefined;
-    const [events, commands, hostLog, resultText, native] = await Promise.all([
-      readOptionalText(eventsFile),
-      readOptionalText(
-        diagnosticDirectory
-          ? join(diagnosticDirectory, "commands.jsonl")
-          : undefined,
-      ),
-      readOptionalText(
-        includeAgentDetails && diagnosticDirectory
-          ? join(diagnosticDirectory, "host.log")
-          : undefined,
-      ),
-      readOptionalText(
-        includeAgentDetails && diagnosticDirectory
-          ? join(diagnosticDirectory, "result.json")
-          : undefined,
-      ),
-      readOptionalText(outcome.diagnostics?.nativeFile),
-    ]);
+    const [events, commands, hostLog, resultText, native, gateway] =
+      await Promise.all([
+        readOptionalText(eventsFile),
+        readOptionalText(
+          diagnosticDirectory
+            ? join(diagnosticDirectory, "commands.jsonl")
+            : undefined,
+        ),
+        readOptionalText(
+          includeAgentDetails && diagnosticDirectory
+            ? join(diagnosticDirectory, "host.log")
+            : undefined,
+        ),
+        readOptionalText(
+          includeAgentDetails && diagnosticDirectory
+            ? join(diagnosticDirectory, "result.json")
+            : undefined,
+        ),
+        readOptionalText(outcome.diagnostics?.nativeFile),
+        readOptionalText(
+          diagnosticDirectory
+            ? join(diagnosticDirectory, "gateway.jsonl")
+            : undefined,
+        ),
+      ]);
     const turnEvidence: TurnDiagnosticEvidence = { commands, native };
     let result: unknown;
     if (resultText !== undefined) {
@@ -297,6 +308,8 @@ class DiagnosticCollector {
           }
         : { commands, native: native ?? previous?.native }),
       ...(events === undefined ? {} : { events }),
+      gateway:
+        [previous?.gateway, gateway].filter(Boolean).join("\n") || undefined,
       ...(result === undefined ? {} : { result }),
       ...(previous?.publication === undefined
         ? {}
@@ -334,6 +347,7 @@ class DiagnosticCollector {
           ...(entry.hostLog === undefined ? {} : { hostLog: entry.hostLog }),
           ...(entry.commands === undefined ? {} : { commands: entry.commands }),
           ...(entry.events === undefined ? {} : { events: entry.events }),
+          ...(entry.gateway === undefined ? {} : { gateway: entry.gateway }),
           ...(entry.result === undefined ? {} : { result: entry.result }),
           ...(entry.native === undefined ? {} : { native: entry.native }),
           ...(entry.resume === undefined ? {} : { resume: entry.resume }),
@@ -556,14 +570,9 @@ function routeForSettings(settings: RepositorySettings): ResolvedWorkflowRoute {
     settings.mainModel,
     settings.subagentModel,
   );
-  const gateway =
-    pair.main.provider !== pair.sub.provider ||
-    pair.main.endpoint !== pair.sub.endpoint ||
-    pair.main.sessionHeader !== undefined ||
-    pair.sub.sessionHeader !== undefined;
   return Object.freeze({
     run: Object.freeze({ backend: settings.backend, model: pair.main.model }),
-    kind: gateway ? "gateway" : "direct",
+    kind: "gateway",
     mainModel: pair.main.model,
     subagentModel: pair.sub.model,
   });
@@ -902,6 +911,7 @@ function makeAgentExecutor(input: {
   readonly snapshot: PreparedWorkflowSnapshot;
   readonly route: WorkflowRunRoute;
   readonly routeKind: "direct" | "gateway";
+  readonly responsesGateway?: ResponsesGateway;
   readonly runManaged: typeof runManagedAgent;
   readonly diagnostics: DiagnosticCollector;
   readonly contextRoot: string;
@@ -977,6 +987,8 @@ function makeAgentExecutor(input: {
             : request.environment.worktreeRoot,
         agentName: request.node.agent.agentName,
         stageId: request.node.id,
+        attemptIndex: request.attemptIndex,
+        responsesGateway: input.responsesGateway,
         diagnosticsRoot: request.environment.diagnosticsDirectory,
         tempRoot: request.environment.tempRoot,
         prompt,
@@ -1328,6 +1340,7 @@ export async function runWorkflowEntrypoint(
   ).value;
   const collector = new DiagnosticCollector();
   const now = dependencies.now ?? (() => new Date());
+  let responsesGateway: ResponsesGateway | undefined;
 
   try {
     const writeFlow =
@@ -1484,7 +1497,18 @@ export async function runWorkflowEntrypoint(
         return values;
       },
     };
+    const gatewayLifetime = new AbortController();
+    if (
+      route.run.backend === "codex" &&
+      !options.signal.aborted &&
+      (implementation === undefined || implementation.decision === "run-agent")
+    ) {
+      responsesGateway = startResponsesGateway({
+        signal: AbortSignal.any([options.signal, gatewayLifetime.signal]),
+      });
+    }
     const managedAgentExecutor = makeAgentExecutor({
+      responsesGateway,
       root: options.root,
       runOptions: options,
       routed,
@@ -1550,6 +1574,7 @@ export async function runWorkflowEntrypoint(
               ? {}
               : { agentTransportFactory: dependencies.agentTransportFactory }),
             environmentSourceRoots: Object.freeze([snapshot.snapshotRoot]),
+            onInvocationAbort: () => gatewayLifetime.abort(),
             workflowTimeoutSeconds: settings.timeoutSeconds,
             maxParallelNodes: settings.maxParallelNodes,
             diffLineIndex:
@@ -1558,6 +1583,7 @@ export async function runWorkflowEntrypoint(
                 : buildReviewDiffContext(snapshot.reviewSnapshot.lineRanges)
                     .diffLineIndex,
           });
+    await responsesGateway?.stop();
     if (implementation !== undefined && run.status !== "succeeded") {
       await implementation.failCapture().catch(() => {});
     }
@@ -1581,6 +1607,7 @@ export async function runWorkflowEntrypoint(
       resultReader: store,
       manifest: manifestContext({ routed, snapshot, route }),
       sources: collector.sources(),
+      gatewaySummary: responsesGateway?.summary(),
       secrets: Object.freeze(
         [
           options.githubToken,
@@ -1609,6 +1636,7 @@ export async function runWorkflowEntrypoint(
         : { agentOutcome: collector.lastOutcome }),
     });
   } finally {
+    await responsesGateway?.stop();
     if (dependencies.cleanupRunRoot !== false) {
       await rm(runRoot, { recursive: true, force: true }).catch(() => {});
     }

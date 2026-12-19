@@ -1,13 +1,13 @@
 # Backends
 
-| Backend                   | Managed routing                                                                 | Additional internal code                       |
-| ------------------------- | ------------------------------------------------------------------------------- | ---------------------------------------------- |
-| [Codex](codex.md)         | Catalog role models, direct single/dual provider, or loopback Responses gateway | Closed SDK candidate; not a public Action path |
-| [CodeBuddy](codebuddy.md) | Native single-model CLI                                                         | Closed SDK candidate; not a public Action path |
+| Backend                   | Managed routing                                                 | Additional internal code                       |
+| ------------------------- | --------------------------------------------------------------- | ---------------------------------------------- |
+| [Codex](codex.md)         | Catalog role models through a shared loopback Responses gateway | Closed SDK candidate; not a public Action path |
+| [CodeBuddy](codebuddy.md) | Native single-model CLI                                         | Closed SDK candidate; not a public Action path |
 
 The built-in Fake backend is reserved for local and integration tests. Repository workflow selectors offer Codex and CodeBuddy.
 
-Codex role models are strict `provider/model` references from [`src/providers/model-catalog.json`](../../../src/providers/model-catalog.json). Both roles are required. Equal models use a single-model route unless the provider requires a session header. Same-provider models use the provider directly when they share an effective key and need no custom header. Different providers, different same-provider keys, or session-header providers use a loopback gateway. CodeBuddy remains native and single-model.
+Codex role models are strict `provider/model` references from [`src/providers/model-catalog.json`](../../../src/providers/model-catalog.json). Both roles are required. Equal models share one route. The invocation-scoped loopback gateway handles every managed Codex request. CodeBuddy remains native and single-model.
 
 ## Current declarative flow access
 

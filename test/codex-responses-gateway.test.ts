@@ -1,8 +1,21 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { startResponsesGateway } from "../src/codex/responses-gateway";
+import {
+  startResponsesGateway,
+  type GatewayExecutionOptions,
+  type ResponsesRoute,
+} from "../src/codex/responses-gateway";
 
 type GatewayOptions = Parameters<typeof startResponsesGateway>[0];
 type Gateway = ReturnType<typeof startResponsesGateway>;
+type RegisterFixture = {
+  routes: readonly Omit<ResponsesRoute, "role" | "provider">[];
+  onRequest?: (
+    info: Pick<
+      Parameters<NonNullable<GatewayExecutionOptions["onRequest"]>>[0],
+      "model" | "host" | "method" | "status" | "path"
+    > & { ok: boolean },
+  ) => void;
+};
 
 const activeGateways = new Set<Gateway>();
 
@@ -16,14 +29,43 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function startGateway(options: GatewayOptions): Gateway {
-  const gateway = startResponsesGateway(options);
+function registerFixture(
+  gateway: Gateway,
+  options: RegisterFixture,
+  signal: AbortSignal,
+) {
+  return gateway.register({
+    ...options,
+    signal,
+    attemptIndex: 1,
+    turnKind: "initial",
+    routes: options.routes.map((route, index) => ({
+      ...route,
+      provider: "fixture",
+      role: index === 0 ? "main" : "subagent",
+    })),
+    onRequest: ({ model, host, method, status, path }) =>
+      options.onRequest?.({
+        model,
+        host,
+        method,
+        status,
+        path,
+        ok: status >= 200 && status < 300,
+      }),
+  });
+}
+
+function startGateway(options: GatewayOptions & RegisterFixture) {
+  const gateway = startResponsesGateway({
+    ...options,
+    policy: { spacingMs: 0, refillMs: 1 },
+  });
   activeGateways.add(gateway);
-  return gateway;
+  return { ...gateway, ...registerFixture(gateway, options, options.signal) };
 }
 
 async function stopGateway(gateway: Gateway): Promise<void> {
-  activeGateways.delete(gateway);
   await gateway.stop();
 }
 
@@ -118,7 +160,9 @@ describe("startResponsesGateway", () => {
       },
     });
 
-    expect(gateway.baseUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1$/);
+    expect(gateway.baseUrl).toMatch(
+      /^http:\/\/127\.0\.0\.1:\d+\/nodes\/[0-9a-f]{32}\/v1$/,
+    );
     expect(gateway.token.length).toBeGreaterThanOrEqual(32);
     expect(gateway.token).not.toBe(apiKeyA);
     expect(gateway.token).not.toBe(apiKeyB);
@@ -432,22 +476,26 @@ describe("startResponsesGateway", () => {
       apiKey: "beta-key",
     };
 
+    const gateway = startResponsesGateway({ signal, fetchUpstream });
+    activeGateways.add(gateway);
+    expect(() => registerFixture(gateway, { routes: [] }, signal)).toThrow(
+      "one or two distinct models",
+    );
     expect(() =>
-      startResponsesGateway({ routes: [], signal, fetchUpstream }),
+      registerFixture(
+        gateway,
+        { routes: [alpha, { ...beta, model: alpha.model }] },
+        signal,
+      ),
     ).toThrow("one or two distinct models");
     expect(() =>
-      startResponsesGateway({
-        routes: [alpha, { ...beta, model: alpha.model }],
+      registerFixture(
+        gateway,
+        {
+          routes: [{ ...alpha, baseUrl: "http://alpha.example.test/v1" }, beta],
+        },
         signal,
-        fetchUpstream,
-      }),
-    ).toThrow("one or two distinct models");
-    expect(() =>
-      startResponsesGateway({
-        routes: [{ ...alpha, baseUrl: "http://alpha.example.test/v1" }, beta],
-        signal,
-        fetchUpstream,
-      }),
+      ),
     ).toThrow("clean HTTPS base URL");
   });
 

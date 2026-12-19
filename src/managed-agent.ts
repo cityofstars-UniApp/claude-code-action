@@ -70,7 +70,12 @@ import {
   gatewayCliOptions,
 } from "./codex/gateway-config";
 import { qualifiedResultToolNames } from "./mcp/result-broker";
-import { startResponsesGateway } from "./codex/responses-gateway";
+import {
+  startResponsesGateway,
+  type ResponsesGateway,
+  type ResponsesGatewayExecution,
+  type GatewayExecutionOptions,
+} from "./codex/responses-gateway";
 import {
   createBestEffortDiagnosticSession,
   type DiagnosticModels,
@@ -80,7 +85,7 @@ import {
 } from "./diagnostics/session";
 import {
   buildCodexModelCatalog,
-  decideModelRouting,
+  resolveModelRoleKeys,
   resolveModelPair,
   type ResolvedModelPair,
 } from "./providers/model-routing";
@@ -213,6 +218,8 @@ export interface RunManagedAgentOptions {
   /** Host-only registration of the credential actually handed to the CLI. */
   readonly onRuntimeCredential?: (credential: string) => void;
   readonly flow?: ManagedFlowOptions;
+  readonly responsesGateway?: ResponsesGateway;
+  readonly attemptIndex?: number;
   /** Host-only barrier signal invoked after shared managed runtime preparation completes. */
   readonly onRuntimeReady?: () => void;
 }
@@ -1780,6 +1787,11 @@ function createManagedBackend(
   flow: ManagedFlowOptions | undefined,
   onRuntimeReady: (() => void) | undefined,
   onRuntimeCredential: ((credential: string) => void) | undefined,
+  responsesGateway: ResponsesGateway | undefined,
+  executionIdentity: Pick<
+    GatewayExecutionOptions,
+    "stageId" | "agentName" | "attemptIndex" | "turnKind"
+  >,
 ): AgentBackend {
   return {
     id: pin.backend,
@@ -1822,21 +1834,15 @@ function createManagedBackend(
       let activeCli: IsolatedCliProcess | undefined;
       let repositoryStateSource: string | undefined;
       let repositoryStateCopy: string | undefined;
-      let gateway:
-        | { stop(): Promise<void>; token: string; baseUrl: string }
-        | undefined;
+      let gateway: ResponsesGatewayExecution | undefined;
       context.registerCleanup(
         async () => {
           let cleanupError: unknown;
+          gateway?.revoke();
           try {
             await activeCli?.terminate();
           } catch (error) {
             cleanupError = error;
-          }
-          try {
-            await gateway?.stop();
-          } catch (error) {
-            cleanupError ??= error;
           }
           if (repositoryStateSource && repositoryStateCopy) {
             await copyFile(repositoryStateSource, repositoryStateCopy).catch(
@@ -2358,9 +2364,9 @@ function createManagedBackend(
               main: modelPair.main.reference,
               subagent: modelPair.sub.reference,
             };
-            let decision;
+            let roleKeys;
             try {
-              decision = decideModelRouting(
+              roleKeys = resolveModelRoleKeys(
                 modelPair,
                 optionalGatewayKey("CODEX_MAIN_API_KEY"),
                 optionalGatewayKey("CODEX_SUBAGENT_API_KEY"),
@@ -2370,8 +2376,7 @@ function createManagedBackend(
                 "Managed model routing credentials are missing or incompatible",
               );
             }
-            const useGateway = decision.gateway || flow?.shellEnabled === true;
-            diagnosticContext.route = useGateway ? "gateway" : "direct";
+            diagnosticContext.route = "gateway";
 
             const catalogPath = join(
               layout.runtimeDir,
@@ -2404,60 +2409,46 @@ function createManagedBackend(
                 },
               );
               assertActive(context.signal);
-              if (useGateway) {
-                const routes = [
+              if (!responsesGateway)
+                throw backendError("Managed Responses gateway is missing");
+              gateway = responsesGateway.register({
+                ...executionIdentity,
+                routes: [
                   {
+                    role: "main",
+                    provider: modelPair.main.provider,
                     model: modelPair.main.model,
                     baseUrl: modelPair.main.endpoint,
-                    apiKey: decision.mainKey,
-                    ...(modelPair.main.sessionHeader
-                      ? { sessionHeader: modelPair.main.sessionHeader }
-                      : {}),
+                    apiKey: roleKeys.mainKey,
+                    sessionHeader: modelPair.main.sessionHeader,
                   },
                   ...(!modelPair.single
                     ? [
                         {
+                          role: "subagent" as const,
+                          provider: modelPair.sub.provider,
                           model: modelPair.sub.model,
                           baseUrl: modelPair.sub.endpoint,
-                          apiKey: decision.subKey,
-                          ...(modelPair.sub.sessionHeader
-                            ? { sessionHeader: modelPair.sub.sessionHeader }
-                            : {}),
+                          apiKey: roleKeys.subKey,
+                          sessionHeader: modelPair.sub.sessionHeader,
                         },
                       ]
                     : []),
-                ];
-                gateway = startResponsesGateway({
-                  routes,
-                  signal: context.signal,
-                  onRequest: ({ model, host, method, path, status }) => {
-                    const route =
-                      model === modelPair.main.model
-                        ? modelPair.main
-                        : modelPair.sub;
-                    diagnosticContext.session.recordGatewayRequest({
-                      role:
-                        model === modelPair.main.model ? "main" : "subagent",
-                      provider: route.provider,
-                      model,
-                      host,
-                      method,
-                      path,
-                      status,
-                    });
-                  },
-                });
-              }
+                ],
+                signal: context.signal,
+                onRequest: (record) =>
+                  diagnosticContext.session.recordGatewayRequest(record),
+              });
             } catch {
               assertActive(context.signal);
               throw backendError(
                 "Managed Codex model routing could not be prepared",
               );
             }
-            credentialValue = gateway?.token ?? decision.mainKey;
+            credentialValue = gateway.token;
             env = { [CODEX_GATEWAY_TOKEN_ENV]: credentialValue };
             codexConfigOverrides = gatewayCliOptions({
-              baseUrl: gateway?.baseUrl ?? modelPair.main.endpoint,
+              baseUrl: gateway.baseUrl,
               catalogPath,
               ...(modelPair.single || !modelPair.sub.metadata
                 ? {}
@@ -2718,6 +2709,10 @@ export async function runManagedAgent(
     parsed.backend === "fake"
       ? join(diagnostics.directory, "fake-events.jsonl")
       : undefined;
+  const ownedGateway =
+    parsed.backend === "codex" && !options.responsesGateway
+      ? startResponsesGateway({ signal: options.signal })
+      : undefined;
   const backend = createManagedBackend(
     MANAGED_AGENT_PINS[parsed.backend],
     parsed.profile,
@@ -2731,6 +2726,13 @@ export async function runManagedAgent(
     options.flow,
     options.onRuntimeReady,
     options.onRuntimeCredential,
+    options.responsesGateway ?? ownedGateway,
+    {
+      stageId: options.stageId,
+      agentName: options.agentName,
+      attemptIndex: options.attemptIndex ?? 1,
+      turnKind: options.flow?.resume === undefined ? "initial" : "resume",
+    },
   );
   const runner = createAgentRunner({ backend, platform: "linux" });
   try {
@@ -2811,6 +2813,8 @@ export async function runManagedAgent(
         })
       : error;
     throw attached;
+  } finally {
+    await ownedGateway?.stop();
   }
 }
 
