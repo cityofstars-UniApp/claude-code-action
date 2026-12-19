@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  mkdir,
   mkdtemp,
   readFile,
   rm,
@@ -43,6 +44,9 @@ test("prepares a clean full checkout at the frozen base and accepts only descend
       taskBranch,
     );
     expect(await fixtureGit(workspace, "remote")).toBe("");
+    expect(await fixtureGit(workspace, "rev-parse", "origin/codex")).toBe(
+      fixture.baseSha,
+    );
     expect(await fixtureGit(workspace, "status", "--porcelain")).toBe("");
     expect(await readFile(join(workspace, "example.txt"), "utf8")).toBe(
       "before\n",
@@ -67,6 +71,9 @@ test("prepares a clean full checkout at the frozen base and accepts only descend
     );
     expect(await git.verifyBase()).toBe(advanced);
     expect(await fixtureGit(workspace, "rev-parse", "HEAD")).toBe(
+      fixture.baseSha,
+    );
+    expect(await fixtureGit(workspace, "rev-parse", "origin/codex")).toBe(
       fixture.baseSha,
     );
     // Deliberately rewrite a disposable local fixture ref.
@@ -128,6 +135,12 @@ test("seals the exact logical commits and rejects dirty or unsafe candidates", a
     await fixtureGit(workspace, "add", "other.txt");
     await fixtureGit(workspace, "commit", "-m", "Second logical change");
     const second = await fixtureGit(workspace, "rev-parse", "HEAD");
+    await mkdir(join(workspace, "node_modules"));
+    await writeFile(
+      join(workspace, "node_modules", "generated.txt"),
+      "generated\n",
+    );
+    expect(await fixtureGit(workspace, "status", "--porcelain")).toBe("");
     // A malformed agent config would fail any Git command that loaded it.
     const agentConfig = join(workspace, ".git", "config");
     const originalConfig = await readFile(agentConfig);
@@ -144,6 +157,17 @@ test("seals the exact logical commits and rejects dirty or unsafe candidates", a
       ],
       changedPaths: ["example.txt", "other.txt"],
     });
+    await fixtureGit(workspace, "add", "--force", "node_modules/generated.txt");
+    await fixtureGit(
+      workspace,
+      "commit",
+      "-m",
+      "Force add generated dependency",
+    );
+    await expect(
+      git.seal(workspace, join(root, "generated")),
+    ).rejects.toMatchObject({ code: "PUBLICATION_POLICY_VIOLATION" });
+    await fixtureGit(workspace, "reset", "--hard", second);
     for (const [index, value] of [
       `ghp_${"g".repeat(36)}`,
       nativeCredential,

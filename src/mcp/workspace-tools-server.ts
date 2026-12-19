@@ -37,6 +37,7 @@ type WorkspaceRootName = "workspace" | "base" | "review" | "context";
 type WorkspaceRoot = {
   readonly name: WorkspaceRootName;
   readonly path: string;
+  readonly dependencySearchExcluded?: boolean;
 };
 
 export type WorkspaceToolsStats = {
@@ -104,6 +105,13 @@ function assertPrivateComponents(relativePath: string): void {
       fail("workspace tools cannot access .git or .agent-ipc");
     }
   }
+}
+
+function skipSearchEntry(root: WorkspaceRoot, name: string): boolean {
+  return (
+    PRIVATE_PATH_COMPONENTS.has(name) ||
+    (root.dependencySearchExcluded === true && name === "node_modules")
+  );
 }
 
 function bounded(
@@ -267,6 +275,7 @@ function boundedLines(
 }
 
 async function estimateGrepScanBytes(
+  root: WorkspaceRoot,
   path: string,
   globPattern: string | undefined,
 ): Promise<number> {
@@ -289,7 +298,7 @@ async function estimateGrepScanBytes(
       if (visited > WORKSPACE_MAX_WALK_ENTRIES) {
         fail("grep entry budget exceeded");
       }
-      if (PRIVATE_PATH_COMPONENTS.has(entry.name)) continue;
+      if (skipSearchEntry(root, entry.name)) continue;
       const absolute = join(directory, entry.name);
       if (entry.isSymbolicLink()) fail("symlinks are not allowed");
       if (entry.isDirectory()) {
@@ -309,6 +318,7 @@ async function estimateGrepScanBytes(
 }
 
 function buildRipgrepArgs(
+  root: WorkspaceRoot,
   input: Record<string, unknown>,
   pattern: string,
   searchPath: string,
@@ -357,6 +367,8 @@ function buildRipgrepArgs(
     "--glob=!**/.agent-ipc",
     "--glob=!**/.agent-ipc/**",
   );
+  if (root.dependencySearchExcluded)
+    args.push("--glob=!**/node_modules", "--glob=!**/node_modules/**");
   args.push("--", pattern, searchPath);
   return { args, mode: outputMode };
 }
@@ -456,11 +468,13 @@ export class WorkspaceTools {
     readonly contextRoot?: string;
     readonly statePath: string;
     readonly ripgrepPath?: string;
+    readonly dependencySearchExcluded?: boolean;
   }): Promise<WorkspaceTools> {
     const roots: WorkspaceRoot[] = [
       {
         name: "workspace",
         path: await canonicalDirectory(options.workspaceRoot, "workspace root"),
+        dependencySearchExcluded: options.dependencySearchExcluded,
       },
     ];
     if (options.baseRoot !== undefined) {
@@ -657,7 +671,7 @@ export class WorkspaceTools {
           this.#truncated = true;
           break;
         }
-        if (PRIVATE_PATH_COMPONENTS.has(entry.name)) continue;
+        if (skipSearchEntry(resolved.root, entry.name)) continue;
         const absolute = join(directory, entry.name);
         if (entry.isSymbolicLink()) fail("symlinks are not allowed");
         if (entry.isDirectory()) {
@@ -706,6 +720,7 @@ export class WorkspaceTools {
     }
     const globFilter = stringArgument(input.glob, "glob", 256);
     const estimatedScanBytes = await estimateGrepScanBytes(
+      resolved.root,
       resolved.path,
       globFilter,
     );
@@ -719,7 +734,12 @@ export class WorkspaceTools {
       "head_limit",
       WORKSPACE_GREP_HITS,
     );
-    const { args, mode } = buildRipgrepArgs(input, pattern, resolved.path);
+    const { args, mode } = buildRipgrepArgs(
+      resolved.root,
+      input,
+      pattern,
+      resolved.path,
+    );
     let processResult: RipgrepResult;
     try {
       processResult = await runRipgrep(this.#ripgrepPath, args);
@@ -1011,6 +1031,8 @@ async function runServer(): Promise<void> {
     ...(reviewRoot === undefined ? {} : { reviewRoot }),
     ...(contextRoot === undefined ? {} : { contextRoot }),
     statePath,
+    dependencySearchExcluded:
+      process.argv[8] === "exclude-installed-dependencies",
     ...(ripgrepPath === undefined ? {} : { ripgrepPath }),
   });
   await tools.saveState();

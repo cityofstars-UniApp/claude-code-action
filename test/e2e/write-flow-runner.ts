@@ -28,6 +28,7 @@ import {
 } from "./write-scenario";
 import { makeTreeRemovable } from "./tree-cleanup";
 import { fixtureGit } from "./git-fixture";
+import { createDependencyFixture } from "./dependency-fixture";
 
 const ERRORS: Readonly<Record<string, string>> = Object.freeze({
   unsafe: "PUBLICATION_POLICY_VIOLATION",
@@ -41,6 +42,7 @@ const ERRORS: Readonly<Record<string, string>> = Object.freeze({
   "retry-pr": "PR_PUBLICATION_FAILED",
   unauthorized: "UNAUTHORIZED_TRIGGER",
   conflict: "TASK_CONFLICT",
+  "missing-lockfile": "DEPENDENCY_PREPARATION_FAILED",
 });
 const SECRET_SENTINEL = `ghp_${"g".repeat(36)}`;
 const ISSUE_BODY_SENTINEL = "issue-body-local-redaction-fixture";
@@ -123,6 +125,7 @@ function expectations(
     case "missing-base-before-agent":
     case "timeout":
     case "cancelled":
+    case "missing-lockfile":
       return [
         {
           outputs: { publication_status: "failed", ...EMPTY_OUTPUTS },
@@ -194,6 +197,7 @@ export async function runWriteFlowScenario(input: {
     { preconnect: fetch.preconnect },
   );
   try {
+    const dependencyFixture = await createDependencyFixture(root);
     const failures = [
       ...(await exerciseWriteScenario(
         root,
@@ -209,7 +213,12 @@ export async function runWriteFlowScenario(input: {
               : input.flow === "implement-pr"
                 ? "issue-draft-pr@1"
                 : "issue-branch@1",
-          files: [{ path: "example.txt", content: "before\n" }],
+          files: [
+            { path: "example.txt", content: "before\n" },
+            ...dependencyFixture.files.filter(
+              ({ path }) => name !== "missing-lockfile" || path !== "bun.lock",
+            ),
+          ],
           failFirstPullRequest: name === "retry-pr",
           preexistingBranch: name === "conflict",
           ...(name === "redaction"
@@ -281,6 +290,7 @@ export async function runWriteFlowScenario(input: {
                     },
                     implementationStorage,
                     fetchImplementationSkill,
+                    fetchDependencyTarball: dependencyFixture.fetchTarball,
                     ...(name === "stale-plan-before-agent" ||
                     name === "missing-base-before-agent"
                       ? {
@@ -523,6 +533,7 @@ export async function runWriteFlowScenario(input: {
         "conflict",
         "stale-plan-before-agent",
         "missing-base-before-agent",
+        "missing-lockfile",
       ].includes(name)
         ? 0
         : resumesUncommitted
@@ -532,6 +543,26 @@ export async function runWriteFlowScenario(input: {
       failures.push(`Unexpected Agent turn count: ${modelTurns}`);
     const workflowResult = results.at(-1) ?? null;
     failures.push(...turnFailures);
+    if (name === "missing-lockfile" || name === "success") {
+      const artifact = workflowResult?.diagnostics.artifact?.diagnosticDir;
+      const evidence =
+        artifact === undefined
+          ? undefined
+          : await Bun.file(join(artifact, "dependency-preparation.json"))
+              .json()
+              .catch(() => undefined);
+      if (
+        evidence?.manager !== "bun" ||
+        evidence.cleanup !== "succeeded" ||
+        (name === "success"
+          ? evidence.status !== "installed"
+          : evidence.failure !== "missing-lockfile")
+      ) {
+        failures.push(
+          "The Host did not publish the expected dependency preparation evidence",
+        );
+      }
+    }
     if (resumesUncommitted) {
       const implementation = workflowResult?.run.nodes.find(
         ({ nodeId }) => nodeId === "implement",

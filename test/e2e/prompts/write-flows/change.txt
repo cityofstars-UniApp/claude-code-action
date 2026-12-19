@@ -17,6 +17,16 @@ steps:
     test -r /agent/context/issue.json
     test -r /agent/context/request.md
     test "$(cat example.txt)" = changed
+    bun test
+    bun run typecheck
+    bun run format:check
+    test ! -e node_modules/fixture-check/lifecycle-executed
+    test ! -e lifecycle-executed
+    ! bun install
+    ! bun --no-env-file install
+    ! touch node_modules/fixture-check/changed
+    test -z "$(awk 'NR > 1' /proc/net/route)"
+    test -z "$(git status --porcelain -- node_modules)"
     git add example.txt
     git commit -m 'Implement fixture plan'
 - kind: result

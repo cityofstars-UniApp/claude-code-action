@@ -37,7 +37,7 @@ jobs:
           REQUIRE_LINUX_ISOLATION: "1"
         run: |
           set -euo pipefail
-          bun test test/e2e/write-foundation.test.ts test/e2e/write-scenario.test.ts
+          bun test test/implementation-dependencies.test.ts test/e2e/write-foundation.test.ts test/e2e/write-scenario.test.ts
           bun run e2e:local --flow comment --case success --keep
           bun run e2e:local --flow pr-review --case one-finding --keep
           bun run e2e:local --flow pr-review --case no-findings --keep
@@ -49,6 +49,7 @@ jobs:
           bun run e2e:local --flow implement --case success
           bun run e2e:local --flow implement --case resume-uncommitted --keep
           bun run e2e:local --flow implement-pr --case success
+          bun run e2e:local --flow implement-pr --case missing-lockfile
           bun run e2e:local --flow implement-pr --case no-change
           bun run e2e:local --flow implement-pr --case retry-pr
           bun run e2e:local --flow implement-pr --case resume-uncommitted --keep

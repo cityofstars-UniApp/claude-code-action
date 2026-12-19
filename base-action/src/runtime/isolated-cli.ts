@@ -104,6 +104,7 @@ interface SpawnIsolatedCliBaseOptions {
   readonly env: Readonly<Record<string, string>>;
   /** Treat command as a JavaScript entry and run it with runtimeDir/bin/node. */
   readonly node?: true;
+  readonly offline?: true;
 }
 
 /** Backward-compatible single-workspace invocation. */
@@ -158,6 +159,7 @@ interface InspectedOptions {
   readonly args: readonly string[];
   readonly env: Readonly<Record<string, string>>;
   readonly node: boolean;
+  readonly offline: boolean;
   readonly sharedRoots: readonly string[];
 }
 
@@ -397,6 +399,7 @@ function inspectOptions(value: unknown): InspectedOptions {
     args: Object.freeze([...options.args]),
     env: Object.freeze(env),
     node: options.node === true,
+    offline: options.offline === true,
     sharedRoots,
   });
 }
@@ -447,6 +450,11 @@ function filteredEnv(options: InspectedOptions): Record<string, string> {
   env.TEMP = "/tmp";
   env.PWD = options.mountPlan.cwdTarget;
   env.PATH = [
+    ...(options.mountPlan.mounts.some(
+      ({ scope }) => scope === "dependency-tools",
+    )
+      ? ["/agent/dependency-tools/bin"]
+      : []),
     join(options.runtimeDir, "bin"),
     "/usr/local/sbin",
     "/usr/local/bin",
@@ -487,6 +495,11 @@ function mountBindArgs(plan: MountPlan): string[] {
         throw invalidOptions();
     }
   }
+  if (plan.mounts.some(({ scope }) => scope === "dependency-tools")) {
+    const worktree = plan.mounts.find(({ scope }) => scope === "worktree")!;
+    const source = canonicalDirectory(join(worktree.source, "node_modules"));
+    args.push("--ro-bind", source, join(worktree.target, "node_modules"));
+  }
   return args;
 }
 
@@ -494,6 +507,7 @@ function childArgs(options: InspectedOptions): string[] {
   const args = [
     "--die-with-parent",
     "--unshare-pid",
+    ...(options.offline ? ["--unshare-net"] : []),
     ...systemMountArgs(),
     "--proc",
     "/proc",

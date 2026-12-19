@@ -44,6 +44,10 @@ The read-only authorization job freezes the approved plan, trigger, and base com
 
 The implementation node may run one configured correction turn in its existing session and worktree. The Host seals and checks the checkout before finalizing the structured result, and checks it again after a correction. Pending changes must be committed or removed by the agent before publication.
 
+Before a Codex implementation turn, the Host installs the frozen checkout’s dependencies with `bun install --frozen-lockfile --ignore-scripts`. The policy requires a root `package.json` and a version 1 text `bun.lock` for a single package with npm registry dependencies. The installer uses a separate sandbox and private cache. Its broker can fetch only the tarballs named in the lockfile from `registry.npmjs.org`. Installation has a ten-minute cap and shares the workflow’s deadline and cancellation signal. An unsupported lockfile, install error, or cleanup error stops the run before Codex starts.
+
+The offline shell can run `bun test`, `bun run typecheck`, and `bun run format:check` against the read-only installation. Generated dependency directories are ignored in the worktree and rejected by Host commit validation. The install applies to the frozen base, so changes requiring new packages cannot be verified by this workflow. `dependency-preparation.json` records the lockfile digest, outcome, timing, and install cleanup status.
+
 See [the caller setup](shared-agent-flows.md) for cross-repository use.
 
 <!-- BEGIN GENERATED: workflow-call-contract -->
