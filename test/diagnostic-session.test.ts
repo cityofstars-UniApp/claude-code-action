@@ -635,6 +635,63 @@ test("writes structured gateway observations and bounded summary counts", () => 
   expect(summary).toContain("- Gateway requests: main=1/1, subagent=1/0");
 });
 
+test("persists complete retry and committed stream failure metadata", () => {
+  const session = createDiagnosticSession({
+    runnerTempRoot: tempRoot(),
+    backend: "codex",
+    redact: identity,
+  });
+  const route = {
+    role: "main",
+    provider: "allin-ai",
+    model: "gpt-6.2-sol",
+    host: "allincode.top",
+    method: "POST",
+    path: "/v1/responses",
+    stageId: "review-tests",
+    agentName: "reviewer",
+    attemptIndex: 2,
+    turnKind: "resume",
+    maxAttempts: 3,
+  } as const;
+  const retry = {
+    ...route,
+    status: 429,
+    attempt: 1,
+    queueWaitMs: 250,
+    cooldownWaitMs: 0,
+    backoffMs: 5000,
+    retryable: true,
+    outcome: "retry",
+  } as const;
+  const streamError = {
+    ...route,
+    status: 200,
+    attempt: 2,
+    queueWaitMs: 625,
+    cooldownWaitMs: 375,
+    backoffMs: 0,
+    retryable: false,
+    outcome: "stream_error",
+  } as const;
+  session.recordGatewayRequest(retry);
+  session.recordGatewayRequest(streamError);
+  const result = session.finish({ backend: "codex", status: "failure" });
+  const serialized = readFileSync(
+    join(result.diagnosticDir, "gateway.jsonl"),
+    "utf8",
+  );
+  expect(
+    serialized
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line)),
+  ).toEqual([
+    { ...retry, seq: 1, backend: "codex", ok: false },
+    { ...streamError, seq: 2, backend: "codex", ok: false },
+  ]);
+});
+
 test("caps gateway observations without affecting the Agent result", () => {
   const root = tempRoot();
   const session = createDiagnosticSession({

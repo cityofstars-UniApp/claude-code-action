@@ -2709,37 +2709,66 @@ export async function runManagedAgent(
     parsed.backend === "fake"
       ? join(diagnostics.directory, "fake-events.jsonl")
       : undefined;
-  const ownedGateway =
-    parsed.backend === "codex" && !options.responsesGateway
-      ? startResponsesGateway({ signal: options.signal })
-      : undefined;
-  const backend = createManagedBackend(
-    MANAGED_AGENT_PINS[parsed.backend],
-    parsed.profile,
-    parsed.modelPair,
-    parsed.codebuddyInternetEnvironment,
-    diagnosticContext,
-    sandboxRoot,
-    options.repositoryContext,
-    options.beforeModelRequest,
-    options.stageId,
-    options.flow,
-    options.onRuntimeReady,
-    options.onRuntimeCredential,
-    options.responsesGateway ?? ownedGateway,
-    {
-      stageId: options.stageId,
-      agentName: options.agentName,
-      attemptIndex: options.attemptIndex ?? 1,
-      turnKind: options.flow?.resume === undefined ? "initial" : "resume",
-    },
-  );
-  const runner = createAgentRunner({ backend, platform: "linux" });
+  let ownedGateway: ResponsesGateway | undefined;
   try {
-    const outcome = await runner(request, {
+    if (
+      parsed.backend === "codex" &&
+      !options.responsesGateway &&
+      !options.signal.aborted
+    ) {
+      ownedGateway = startResponsesGateway({ signal: options.signal });
+    }
+    const backend = createManagedBackend(
+      MANAGED_AGENT_PINS[parsed.backend],
+      parsed.profile,
+      parsed.modelPair,
+      parsed.codebuddyInternetEnvironment,
+      diagnosticContext,
+      sandboxRoot,
+      options.repositoryContext,
+      options.beforeModelRequest,
+      options.stageId,
+      options.flow,
+      options.onRuntimeReady,
+      options.onRuntimeCredential,
+      options.responsesGateway ?? ownedGateway,
+      {
+        stageId: options.stageId,
+        agentName: options.agentName,
+        attemptIndex: options.attemptIndex ?? 1,
+        turnKind: options.flow?.resume === undefined ? "initial" : "resume",
+      },
+    );
+    const runner = createAgentRunner({ backend, platform: "linux" });
+    const startedAt = performance.now();
+    const outcome: AgentRunOutcome = await runner(request, {
       host,
       signal: options.signal,
       inlinePrompt: options.prompt,
+    }).catch((error: unknown): AgentRunOutcome => {
+      // Default artifact-root preflight reports cancellation before a run
+      // writer exists. Finish managed diagnostics without creating artifacts.
+      if (
+        parsed.backend !== "codex" ||
+        !options.signal.aborted ||
+        typeof error !== "object" ||
+        error === null ||
+        !("code" in error) ||
+        error.code !== "CANCELLED"
+      ) {
+        throw error;
+      }
+      return {
+        schemaVersion: 1,
+        runId: crypto.randomUUID(),
+        backend: parsed.backend,
+        status: "cancelled",
+        conclusion: "failure",
+        phase: "preflight",
+        durationMs: Math.round(performance.now() - startedAt),
+        error: { code: "CANCELLED", message: "Agent run was cancelled" },
+        artifacts: {},
+      };
     });
     const repositoryContextDiagnostic =
       await readRepositoryContextDiagnostic(diagnosticContext);

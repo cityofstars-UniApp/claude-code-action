@@ -49,6 +49,8 @@ function workerSource(fixture: {
   readonly diagnosticsRoot?: string;
   readonly scenario:
     | "codex"
+    | "codex request failure"
+    | "codex pre-aborted"
     | "codebuddy"
     | "missing key"
     | "timeout"
@@ -73,6 +75,21 @@ import { startResponsesGateway } from ${JSON.stringify(GATEWAY_MODULE)};
 const fixture = ${JSON.stringify(fixture)};
 const isolatedCalls = [];
 const useGateway = fixture.scenario.startsWith("gateway");
+const ownedRequest = fixture.scenario === "codex" || fixture.scenario === "codex request failure";
+const failedRequest = fixture.scenario === "codex request failure";
+const loopbackFetch = fetch.bind(globalThis);
+const upstreamCalls = [];
+if (ownedRequest) {
+  spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    upstreamCalls.push({
+      url: String(url),
+      method: init.method,
+      auth: new Headers(init.headers).get("authorization"),
+      body: await new Response(init.body).text(),
+    });
+    return new Response("fixture upstream body", { status: failedRequest ? 401 : 200 });
+  });
+}
 const isolatedFlow = fixture.scenario.endsWith(" flow");
 const writableFlow = fixture.scenario === "codex writable flow";
 const rootOnlyRipgrep = fixture.scenario === "codex root rg flow";
@@ -117,7 +134,7 @@ const sharedGateway = writableFlow ? startResponsesGateway({
 }) : undefined;
 const gatewayConnections = [];
 function sendToGateway({ baseUrl, token }) {
-  return fetch(baseUrl + "/responses", {
+  return loopbackFetch(baseUrl + "/responses", {
     method: "POST",
     headers: { authorization: "Bearer " + token },
     body: JSON.stringify({ model: "gpt-6.2-sol" }),
@@ -243,7 +260,7 @@ mock.module(fixture.isolatedCliModule, () => ({
           },
         }),
       ].join("\\n") + "\\n";
-    if (!sharedGateway) return makeFakeProcess(success);
+    if (!sharedGateway && !ownedRequest) return makeFakeProcess(success);
     const baseUrlOption = "model_providers.ci_gateway.base_url=";
     const connection = {
       baseUrl: JSON.parse(options.args.find((arg) => arg.startsWith(baseUrlOption)).slice(baseUrlOption.length)),
@@ -251,9 +268,13 @@ mock.module(fixture.isolatedCliModule, () => ({
     };
     gatewayConnections.push(connection);
     return makeFakeProcess(sendToGateway(connection).then(async (response) => {
-      await response.text();
-      if (response.ok) return success;
-      expect(response.status).toBe(429);
+      const body = await response.text();
+      if (response.ok) {
+        if (ownedRequest) expect(body).toBe("fixture upstream body");
+        return success;
+      }
+      expect(response.status).toBe(failedRequest ? 401 : 429);
+      expect(body).not.toContain("fixture upstream body");
       return [
         { type: "thread.started", thread_id: "thread-1" },
         { type: "error", message: "native private text" },
@@ -427,6 +448,8 @@ test("managed worker fixture", async () => {
         },
       }
     : undefined;
+  const invocation = new AbortController();
+  if (fixture.scenario === "codex pre-aborted") invocation.abort();
   const runManaged = (reuseRuntime, retainRuntime, resume, attemptIndex = 1) =>
     runManagedAgent({
       backend,
@@ -462,7 +485,7 @@ test("managed worker fixture", async () => {
         : { diagnosticsRoot: fixture.diagnosticsRoot }),
       tempRoot: fixture.tempRoot,
       prompt: "perform the task",
-      signal: new AbortController().signal,
+      signal: invocation.signal,
       profile,
       ...(baseFlow === undefined
         ? {}
@@ -479,6 +502,36 @@ test("managed worker fixture", async () => {
     false,
     fixture.scenario === "codex warm reuse flow" || writableFlow,
   );
+  if (fixture.scenario === "codex pre-aborted") {
+    expect(outcome).toMatchObject({ status: "cancelled", error: {code: "CANCELLED"}, artifacts: {} });
+    expect(JSON.parse(readFileSync(outcome.diagnostics.agentFile, "utf8"))).toMatchObject({
+      status: "cancelled", runId: outcome.runId,
+    });
+    expect(readFileSync(outcome.diagnostics.summaryFile, "utf8")).toContain("- Error code: CANCELLED");
+    expect(isolatedCalls).toHaveLength(0);
+    return;
+  }
+  if (ownedRequest) {
+    expect(gatewayConnections).toHaveLength(1);
+    const connection = gatewayConnections[0];
+    const url = new URL(connection.baseUrl);
+    expect(url.origin).toMatch(new RegExp("^http://127[.]0[.]0[.]1:[0-9]+$"));
+    expect(url.pathname).toMatch(new RegExp("^/nodes/[0-9a-f]{32}/v1$"));
+    expect(connection.token).not.toBe("fixture-main-upstream-key");
+    expect(upstreamCalls).toEqual([{
+      url: "https://allincode.top/v1/responses",
+      method: "POST",
+      auth: "Bearer fixture-main-upstream-key",
+      body: JSON.stringify({model: "gpt-6.2-sol"}),
+    }]);
+    const evidence = readFileSync(join(outcome.diagnostics.directory, "gateway.jsonl"), "utf8");
+    expect(JSON.parse(evidence)).toMatchObject({ model: "gpt-6.2-sol", status: failedRequest ? 401 : 200 });
+    await expect(sendToGateway(connection)).rejects.toThrow();
+    if (failedRequest) {
+      expect(outcome.error?.code).toBe("BACKEND_ERROR");
+      return;
+    }
+  }
   if (writableFlow) {
     expect(outcome.error?.code).toBe("BACKEND_ERROR");
     expect((await sendToGateway(gatewayConnections[0])).status).toBe(404);
@@ -784,6 +837,8 @@ describe("managed agent", () => {
 
   test.each([
     "codex",
+    "codex request failure",
+    "codex pre-aborted",
     "codebuddy",
     "missing key",
     "timeout",

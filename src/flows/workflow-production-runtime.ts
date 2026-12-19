@@ -190,6 +190,7 @@ export interface WorkflowEntrypointDependencies {
   readonly prReviewLock?: GitHubPrReviewCrossProcessLock;
   readonly publishExecutor?: WorkflowPublishExecutor;
   readonly runManaged?: typeof runManagedAgent;
+  readonly startGateway?: typeof startResponsesGateway;
   readonly writeDiagnostics?: typeof writeWorkflowDiagnosticsBestEffort;
   readonly cleanupRunRoot?: boolean;
   readonly now?: () => Date;
@@ -1503,7 +1504,7 @@ export async function runWorkflowEntrypoint(
       !options.signal.aborted &&
       (implementation === undefined || implementation.decision === "run-agent")
     ) {
-      responsesGateway = startResponsesGateway({
+      responsesGateway = (dependencies.startGateway ?? startResponsesGateway)({
         signal: AbortSignal.any([options.signal, gatewayLifetime.signal]),
       });
     }

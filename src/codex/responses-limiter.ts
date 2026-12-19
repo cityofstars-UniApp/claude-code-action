@@ -43,6 +43,7 @@ export function gatewayCounts() {
     queueFull: 0,
     queueTimeout: 0,
     cancelled: 0,
+    bodyBudgetRejected: 0,
     peakConcurrency: 0,
     peakQueueDepth: 0,
     longestQueueWaitMs: 0,
@@ -99,6 +100,16 @@ export class ResponsesBucket {
       this.#cooldownSince = now;
     }
     this.#cooldownUntil = Math.max(this.#cooldownUntil, now + delay);
+  }
+
+  wouldRejectBeforeReading(): boolean {
+    if (this.#queue.size < this.policy.queueCapacity) return false;
+    this.#pump();
+    const now = this.clock.now();
+    return (
+      this.#queue.size >= this.policy.queueCapacity &&
+      (this.#queue.size !== 0 || this.#readyAt(now) > now)
+    );
   }
 
   acquire(
