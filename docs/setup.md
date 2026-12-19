@@ -15,7 +15,7 @@ Set `AGENT_BACKEND` to `codex`, or `codebuddy`. An empty value defaults to `code
 
 `AGENT_MAX_PARALLEL_NODES` is optional. It accepts an integer from `1` to `8`; the default `1` preserves serial execution. Values above `1` only overlap nodes whose dependencies are complete.
 
-Codex uses strict `provider/model` references from [`src/providers/model-catalog.json`](../src/providers/model-catalog.json). Both main and subagent roles are required. The host chooses direct routing or the loopback gateway from the selected providers and role keys.
+Codex uses strict `provider/model` references from [`src/providers/model-catalog.json`](../src/providers/model-catalog.json). Both main and subagent roles are required. The host routes every managed Codex request through a shared loopback gateway.
 
 | Backend   | Repository variables                                | Repository secrets                             |
 | --------- | --------------------------------------------------- | ---------------------------------------------- |
@@ -34,4 +34,4 @@ Flow scope comes only from `config/flows/*.yml`. `AGENT_PR_REVIEW_CONTEXT` is ob
 
 ## Security
 
-Never commit provider keys. Store model credentials in repository secrets and rotate them after exposure. The gateway keeps upstream keys in the host and gives the managed CLI only a direct provider token or a per-run loopback token. See [Security](./security.md).
+Never commit provider keys. Store model credentials in repository secrets and rotate them after exposure. The gateway keeps upstream keys in the host and gives the managed Codex CLI a per-run loopback token. See [Security](./security.md).

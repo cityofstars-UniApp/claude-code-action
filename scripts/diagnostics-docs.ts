@@ -382,16 +382,23 @@ export function renderDiagnosticGatewayFields(): string {
   return [
     "| Field | Meaning |",
     "| --- | --- |",
-    "| `seq` | Host-owned monotonic gateway request sequence. |",
+    "| `seq` | Host-owned monotonic sequence within a CLI execution. |",
     "| `backend` | `codex`. |",
     "| `role` | Configured role: `main` or `subagent`. |",
     "| `provider` | Catalog provider selected for the route. |",
     "| `model` | Provider model ID selected for the route. |",
     "| `host` | Upstream hostname; never a URL with credentials. |",
     "| `method` | HTTP method, currently `POST`. |",
-    "| `path` | Gateway API path. |",
-    "| `status` | Upstream HTTP status. |",
-    "| `ok` | Whether the status is 2xx. |",
+    "| `path` | Responses API path. |",
+    "| `status` | Upstream status or the gateway's local failure status. |",
+    "| `ok` | Whether the attempt completed successfully. |",
+    "| `stageId`, `agentName` | Configured workflow node and Agent identities when available. |",
+    "| `attemptIndex`, `turnKind` | Node attempt index and initial or resume turn. |",
+    "| `attempt`, `maxAttempts` | Upstream attempt number and configured limit. |",
+    "| `queueWaitMs`, `cooldownWaitMs` | FIFO wait and the portion attributable to shared cooldown. |",
+    "| `backoffMs` | Retry delay in milliseconds. |",
+    "| `retryable` | Whether the upstream failure qualified for retry. |",
+    "| `outcome` | Success, retry, exhaustion, cancellation, rejection, queue overload, or stream failure. |",
   ].join("\n");
 }
 

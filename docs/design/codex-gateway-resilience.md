@@ -4,7 +4,7 @@
 >
 > 关联 Issue：[#177 · Pace and retry upstream model requests at the managed gateway](https://github.com/cityofstars-UniApp/claude-code-action/issues/177)
 >
-> 实现状态：未实现。D01-D06 已全部确认，按方案 A 实施。
+> 实现状态：已实现 D01-D06。
 >
 > 相关文档：[Codex backend](../base-action/backend/codex.md) · [Architecture overview](overview.md) · [Scheduler](workflow/scheduler.md) · [Diagnostics](workflow/diagnostics.md)
 
@@ -50,7 +50,7 @@
 - 修改 PR review 发布、授权或安全检查；
 - 第一版中向仓库暴露可任意调节的 retry/pacing 变量。
 
-## 3. 当前行为
+## 3. 实施前的行为
 
 ### 3.1 Gateway 拓扑
 
@@ -474,7 +474,7 @@ Hosted acceptance 需要单独记录实际 run URL 和诊断证据，不能由�
 
 ## 13. 实现范围
 
-以下为已确认实现边界，尚未开始：
+以下为已确认实现边界：
 
 - 将 `src/codex/responses-gateway.ts` 拆为 run-scoped shared server 与每次 Codex execution 的注册上下文；
 - 在 shared server 内实现 bucket limiter、permit、retry、cooldown、stream permit wrap 和诊断回调；

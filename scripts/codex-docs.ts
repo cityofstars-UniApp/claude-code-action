@@ -66,7 +66,7 @@ function modelPair() {
 
 function gatewayOptions(pair = modelPair()) {
   return gatewayCliOptions({
-    baseUrl: "http://127.0.0.1:<port>/v1",
+    baseUrl: "http://127.0.0.1:<port>/nodes/<execution-id>/v1",
     catalogPath: "/<runtime-dir>/codex-model-catalog.json",
     subagentModel: pair.sub.metadata,
   });
@@ -104,7 +104,7 @@ function renderExamples() {
         readOnly: true,
         model: single.main.model,
         codexConfigOverrides: gatewayCliOptions({
-          baseUrl: single.main.endpoint,
+          baseUrl: "http://127.0.0.1:<port>/nodes/<execution-id>/v1",
           catalogPath: "/<runtime-dir>/codex-model-catalog.json",
         }),
         flow: commentFlowOptions(),
@@ -116,7 +116,7 @@ function renderExamples() {
         readOnly: true,
         model: single.main.model,
         codexConfigOverrides: gatewayCliOptions({
-          baseUrl: single.main.endpoint,
+          baseUrl: "http://127.0.0.1:<port>/nodes/<execution-id>/v1",
           catalogPath: "/<runtime-dir>/codex-model-catalog.json",
         }),
       }),

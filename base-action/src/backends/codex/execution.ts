@@ -236,6 +236,14 @@ export function reduceCodexEvent(
   if (!isRecord(event)) {
     return protocolFailure(state, "Codex sent a non-object native event");
   }
+  const type = event.type;
+  if (
+    state.failure &&
+    !state.protocolError &&
+    (type === "error" || type === "turn.failed")
+  ) {
+    return { state, events };
+  }
   if (
     state.terminalUsage !== undefined ||
     state.failure ||
@@ -246,7 +254,6 @@ export function reduceCodexEvent(
       "Codex sent data after a terminal event or protocol error",
     );
   }
-  const type = event.type;
   if (typeof type !== "string" || type.length === 0) {
     return protocolFailure(state, "Codex sent an event without a type");
   }
@@ -538,15 +545,6 @@ export function finishCodexReduction(
       },
     };
   }
-  if (state.sessionId === undefined) {
-    return {
-      status: "failure",
-      error: {
-        code: "PROTOCOL_ERROR",
-        message: "Codex stream did not contain a valid terminal event",
-      },
-    };
-  }
   if (state.failure) {
     return {
       status: "failure",
@@ -554,6 +552,15 @@ export function finishCodexReduction(
       error: {
         code: "BACKEND_ERROR",
         message: "Codex reported an execution failure",
+      },
+    };
+  }
+  if (state.sessionId === undefined) {
+    return {
+      status: "failure",
+      error: {
+        code: "PROTOCOL_ERROR",
+        message: "Codex stream did not contain a valid terminal event",
       },
     };
   }

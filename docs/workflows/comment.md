@@ -54,7 +54,7 @@ Ordinary PR `@agent` comments continue to use `comment`. Explicit `@agent review
 
 For ordinary Issue comments, the selector accepts `codex`, and `codebuddy`. An invalid value fails before a backend starts. Each managed backend is a separate literal Action step so workflow hardening can audit its inputs independently. There is no legacy direct-provider Issue path.
 
-Codex accepts provider/model role references. Both main and subagent roles are required. The host chooses direct or loopback gateway routing from the catalog provider and effective role keys. There is no gateway switch.
+Codex accepts provider/model role references. Both main and subagent roles are required. The host routes every Codex request through the shared loopback gateway using the catalog provider and effective role keys.
 
 Ordinary comment steps pass `flow_id: comment`; explicit review-pr commands and automatic review run through `pr-review.yml` with `flow_id: pr-review`. Repository variables select only backend, model roles, deadline, and diagnostics.
 

@@ -22,12 +22,11 @@ The current catalog contains:
 Role resolution is deterministic:
 
 - Both model roles are required. Missing either main or subagent is an error.
-- Equal references select one model without a gateway.
-- Different models on the same provider use the provider directly when the roles have the same effective key and the provider does not require a per-request session header. A missing role key reuses the other role's key.
-- Different models on the same provider use the loopback gateway when both role keys are present and different.
-- Different providers always use the loopback gateway and require both role keys.
+- Equal references select one model with one effective key.
+- Different models on the same provider can use distinct keys. A missing role key reuses the other role key.
+- Different providers require both role keys.
 
-There is no gateway enable/disable variable. The host derives the route from the model pair and credentials. OpenCode requires a session header, so its routes always use a gateway, including a single-model run.
+Every managed Codex model call goes through the shared loopback gateway. The host selects the upstream route from the model pair and adds the required session header for OpenCode.
 
 ## What to configure
 
@@ -103,7 +102,7 @@ Set secrets under **Settings > Secrets and variables > Actions > Secrets**. The 
 | `CODEX_SUBAGENT_API_KEY` | `codex_subagent_api_key` | The selected Codex subagent provider. Empty reuses the main key when the provider is the same. |
 | `CODEBUDDY_API_KEY`      | `codebuddy_api_key`      | Native CodeBuddy authentication.                                                               |
 
-All managed roots use the built-in job `GITHUB_TOKEN`. The gateway host keeps provider keys and gives the CLI only the direct provider token or a per-run loopback token, depending on the selected route.
+All managed roots use the built-in job `GITHUB_TOKEN`. The gateway host keeps Codex provider keys and gives the CLI a run-scoped loopback token.
 
 ## Workflow and Action references
 
@@ -125,7 +124,7 @@ All managed roots use the built-in job `GITHUB_TOKEN`. The gateway host keeps pr
 
 1. Set `CODEX_MAIN_MODEL=allin-ai/gpt-6.2-sol` and `CODEX_SUBAGENT_MODEL=opencode/deepseek-v4.1-flash`. Add both Codex role secrets and map them in the caller.
 2. The reusable workflow passes both role references and the selected backend's secrets to its literal Codex Action step. [Reusable workflow inputs](../workflows/shared-agent-flows.md#workflow-call-contract)
-3. Because the providers differ, the host starts the loopback Responses gateway. Codex receives the main native model, the local gateway URL, the generated catalog, and the OpenCode metadata as its default subagent model.
+3. The host registers both upstream routes on the shared loopback Responses gateway. Codex receives the main native model, the local gateway URL, the generated catalog, and the OpenCode metadata as its default subagent model.
 4. The gateway routes main-model requests with `CODEX_MAIN_API_KEY` to Allin AI and subagent requests with `CODEX_SUBAGENT_API_KEY` to OpenCode Go. [Gateway routes and overrides](../base-action/backend/codex.md#managed-codex-responses-gateway)
 
 ## Managed-only rule

@@ -30,6 +30,7 @@ import {
 
 const PROJECT_ROOT = resolve(import.meta.dir, "..");
 const MANAGED_MODULE = resolve(PROJECT_ROOT, "src/managed-agent.ts");
+const GATEWAY_MODULE = resolve(PROJECT_ROOT, "src/codex/responses-gateway.ts");
 const ISOLATED_CLI_MODULE = resolve(
   PROJECT_ROOT,
   "base-action/src/runtime/isolated-cli.ts",
@@ -67,6 +68,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
+import { startResponsesGateway } from ${JSON.stringify(GATEWAY_MODULE)};
 
 const fixture = ${JSON.stringify(fixture)};
 const isolatedCalls = [];
@@ -87,6 +89,47 @@ const profile =
   backend === "codex" && (!isolatedFlow || writableFlow) ? "workspace-write" : "read-only";
 let terminated = false;
 let gatewayBaseUrl;
+let clockMs = 0;
+const timers = new Map();
+function advance(to) {
+  clockMs = to;
+  for (const [callback, at] of timers) {
+    if (at > to) continue;
+    timers.delete(callback);
+    callback();
+  }
+}
+let upstreamAttempts = 0;
+const sharedGateway = writableFlow ? startResponsesGateway({
+  signal: new AbortController().signal,
+  policy: { maxAttempts: 1 },
+  clock: {
+    now: () => clockMs,
+    wallNow: () => clockMs,
+    schedule: (delay, callback) => {
+      timers.set(callback, clockMs + delay);
+      return () => timers.delete(callback);
+    },
+  },
+  fetchUpstream: async () => ++upstreamAttempts === 1
+    ? new Response("upstream error private text", { status: 429, headers: { "retry-after": "5" } })
+    : new Response("ok"),
+}) : undefined;
+const gatewayConnections = [];
+function sendToGateway({ baseUrl, token }) {
+  return fetch(baseUrl + "/responses", {
+    method: "POST",
+    headers: { authorization: "Bearer " + token },
+    body: JSON.stringify({ model: "gpt-6.2-sol" }),
+  });
+}
+async function waitForQueued(count) {
+  const deadline = Date.now() + 2000;
+  while (sharedGateway.summary().queued < count) {
+    if (Date.now() >= deadline) throw new Error("Expected a managed gateway waiter");
+    await Bun.sleep(1);
+  }
+}
 
 
 function executable(path, contents) {
@@ -101,7 +144,12 @@ function makeFakeProcess(output) {
   const exited = new Promise((resolveExit) => {
     stdout.once("finish", () => resolveExit({ code: 0, signal: null }));
   });
-  if (output !== undefined) queueMicrotask(() => stdout.end(output));
+  if (output !== undefined) {
+    void Promise.resolve(output).then((text) => stdout.end(text), (error) => {
+      stderr.write(String(error));
+      stdout.end();
+    });
+  }
   return { process: { stdin, stdout, stderr, once: () => undefined }, exited, terminate: async () => {
     terminated = true;
     stdout.end();
@@ -141,7 +189,7 @@ mock.module(fixture.isolatedCliModule, () => ({
       expect(gatewayUrl.protocol).toBe("http:");
       expect(gatewayUrl.hostname).toBe("127.0.0.1");
       expect(gatewayUrl.port).not.toBe("");
-      expect(gatewayUrl.pathname).toBe("/v1");
+      expect(gatewayUrl.pathname).toMatch(new RegExp("^/nodes/[0-9a-f]{32}/v1$"));
       expect(option("model_providers.ci_gateway.env_key")).toBe("CODEX_GATEWAY_TOKEN");
       expect(option("agents.default_subagent_model")).toBe("deepseek-v4.1-flash");
       expect(option("agents.default_subagent_reasoning_effort")).toBe("high");
@@ -179,8 +227,7 @@ mock.module(fixture.isolatedCliModule, () => ({
           usage: { input_tokens: 1, cached_input_tokens: 0, cache_write_input_tokens: 0, output_tokens: 1 } },
       ].map((event) => JSON.stringify(event)).join("\\n"));
     }
-    return makeFakeProcess(
-      [
+    const success = [
         JSON.stringify({ type: "thread.started", thread_id: "thread-1" }),
         JSON.stringify({
           type: "item.completed",
@@ -195,8 +242,24 @@ mock.module(fixture.isolatedCliModule, () => ({
             cache_write_input_tokens: 0,
           },
         }),
-      ].join("\\n") + "\\n",
-    );
+      ].join("\\n") + "\\n";
+    if (!sharedGateway) return makeFakeProcess(success);
+    const baseUrlOption = "model_providers.ci_gateway.base_url=";
+    const connection = {
+      baseUrl: JSON.parse(options.args.find((arg) => arg.startsWith(baseUrlOption)).slice(baseUrlOption.length)),
+      token: options.env.CODEX_GATEWAY_TOKEN,
+    };
+    gatewayConnections.push(connection);
+    return makeFakeProcess(sendToGateway(connection).then(async (response) => {
+      await response.text();
+      if (response.ok) return success;
+      expect(response.status).toBe(429);
+      return [
+        { type: "thread.started", thread_id: "thread-1" },
+        { type: "error", message: "native private text" },
+        { type: "turn.failed" },
+      ].map((event) => JSON.stringify(event)).join("\\n") + "\\n";
+    }));
   },
 }));
 
@@ -364,9 +427,11 @@ test("managed worker fixture", async () => {
         },
       }
     : undefined;
-  const runManaged = (reuseRuntime, retainRuntime, resume) =>
+  const runManaged = (reuseRuntime, retainRuntime, resume, attemptIndex = 1) =>
     runManagedAgent({
       backend,
+      responsesGateway: sharedGateway,
+      attemptIndex,
       inputs: {
         INPUT_AGENT_BACKEND: backend,
         INPUT_AGENT_CONFIG: "",
@@ -415,11 +480,32 @@ test("managed worker fixture", async () => {
     fixture.scenario === "codex warm reuse flow" || writableFlow,
   );
   if (writableFlow) {
-    expect(outcome.status).toBe("success");
-    const resumed = await runManaged(true, false, { backend: "codex", id: "thread-1" });
+    expect(outcome.error?.code).toBe("BACKEND_ERROR");
+    expect((await sendToGateway(gatewayConnections[0])).status).toBe(404);
+    const resumePending = runManaged(true, true, { backend: "codex", id: "thread-1" });
+    await waitForQueued(1);
+    advance(4999);
+    expect(upstreamAttempts).toBe(1);
+    advance(5000);
+    const resumed = await resumePending;
     expect(resumed.status).toBe("success");
+    expect((await sendToGateway(gatewayConnections[1])).status).toBe(404);
+    const retryPending = runManaged(true, false, undefined, 2);
+    await waitForQueued(2);
+    expect(upstreamAttempts).toBe(2);
+    advance(5250);
+    const retried = await retryPending;
+    expect(retried.status).toBe("success");
+    const retryDiagnostic = readFileSync(join(retried.diagnostics.directory, "gateway.jsonl"), "utf8");
+    expect(JSON.parse(retryDiagnostic)).toMatchObject({ attemptIndex: 2, turnKind: "initial", queueWaitMs: 250 });
+    expect(new Set(gatewayConnections.map(({ token }) => token)).size).toBe(1);
+    expect(new Set(gatewayConnections.map(({ baseUrl }) => new URL(baseUrl).origin)).size).toBe(1);
+    expect(new Set(gatewayConnections.map(({ baseUrl }) => baseUrl)).size).toBe(3);
+    expect((await sendToGateway(gatewayConnections[2])).status).toBe(404);
+    await sharedGateway.stop();
+    await expect(sendToGateway(gatewayConnections[2])).rejects.toThrow();
     const turns = isolatedCalls.filter((call) => call.args.includes("exec"));
-    expect(turns).toHaveLength(2);
+    expect(turns).toHaveLength(3);
     for (const turn of turns) {
       expect(turn.mounts).toContainEqual({
         scope: "worktree",
@@ -532,7 +618,7 @@ test("managed worker fixture", async () => {
     expect(executionCall.args).not.toContain("-c");
   } else {
     expect(executionCall.env).toEqual({
-      CODEX_GATEWAY_TOKEN: "fixture-main-upstream-key",
+      CODEX_GATEWAY_TOKEN: expect.stringMatching(/^[a-f0-9]{64}$/),
     });
     expect(executionCall.args).toContain("-c");
   }
@@ -832,7 +918,7 @@ describe("managed agent", () => {
       );
       if (expectedBackend === "codex") {
         expect(executionCall?.env).toEqual({
-          CODEX_GATEWAY_TOKEN: "fixture-main-upstream-key",
+          CODEX_GATEWAY_TOKEN: expect.stringMatching(/^[a-f0-9]{64}$/),
         });
         if (scenario === "codex flow" || scenario === "codex warm reuse flow") {
           expect(executionCall?.args).toContain("read-only");

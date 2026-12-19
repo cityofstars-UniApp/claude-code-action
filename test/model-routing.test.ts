@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import modelCatalog from "../src/providers/model-catalog.json";
 import {
   buildCodexModelCatalog,
-  decideModelRouting,
+  resolveModelRoleKeys,
   parseModelReference,
   protocolForBackend,
   resolveModelPair,
@@ -125,13 +125,11 @@ describe("model pair resolution", () => {
   });
 });
 
-describe("routing decisions", () => {
-  test("uses the gateway for providers that require a session header", () => {
+describe("role credential selection", () => {
+  test("reuses the role key for a single-model session-header provider", () => {
     for (const backend of ["codex"] as const) {
       const model = resolveModelPair(backend, deepseek, deepseek);
-      expect(decideModelRouting(model, "provider-key", "")).toEqual({
-        mode: "gateway",
-        gateway: true,
+      expect(resolveModelRoleKeys(model, "provider-key", "")).toEqual({
         mainKey: "provider-key",
         subKey: "provider-key",
       });
@@ -140,21 +138,17 @@ describe("routing decisions", () => {
 
   test("uses one key for a single-model run", () => {
     const model = resolveModelPair("codex", allin, allin);
-    expect(decideModelRouting(model, " main-key ", "")).toEqual({
-      mode: "single",
-      gateway: false,
+    expect(resolveModelRoleKeys(model, " main-key ", "")).toEqual({
       mainKey: "main-key",
       subKey: "main-key",
     });
-    expect(decideModelRouting(model, "", "sub-key")).toEqual({
-      mode: "single",
-      gateway: false,
+    expect(resolveModelRoleKeys(model, "", "sub-key")).toEqual({
       mainKey: "sub-key",
       subKey: "sub-key",
     });
-    expect(() => decideModelRouting(model, "", " ")).toThrow("API key");
+    expect(() => resolveModelRoleKeys(model, "", " ")).toThrow("API key");
     expect(() =>
-      decideModelRouting(model, "main-key", "different-sub-key"),
+      resolveModelRoleKeys(model, "main-key", "different-sub-key"),
     ).toThrow("keys to match");
   });
 
@@ -163,53 +157,43 @@ describe("routing decisions", () => {
       route("allin-ai", "main-model"),
       route("allin-ai", "sub-model"),
     );
-    expect(decideModelRouting(models, "shared-key", "")).toEqual({
-      mode: "direct-dual",
-      gateway: false,
+    expect(resolveModelRoleKeys(models, "shared-key", "")).toEqual({
       mainKey: "shared-key",
       subKey: "shared-key",
     });
-    expect(decideModelRouting(models, "", "shared-key")).toEqual({
-      mode: "direct-dual",
-      gateway: false,
+    expect(resolveModelRoleKeys(models, "", "shared-key")).toEqual({
       mainKey: "shared-key",
       subKey: "shared-key",
     });
-    expect(decideModelRouting(models, "same-key", "same-key")).toEqual({
-      mode: "direct-dual",
-      gateway: false,
+    expect(resolveModelRoleKeys(models, "same-key", "same-key")).toEqual({
       mainKey: "same-key",
       subKey: "same-key",
     });
   });
 
-  test("uses the gateway when same-provider roles have different keys", () => {
+  test("preserves distinct credentials for two models on the same provider", () => {
     const models = pair(
       route("allin-ai", "main-model"),
       route("allin-ai", "sub-model"),
     );
-    expect(decideModelRouting(models, "main-key", "sub-key")).toEqual({
-      mode: "gateway",
-      gateway: true,
+    expect(resolveModelRoleKeys(models, "main-key", "sub-key")).toEqual({
       mainKey: "main-key",
       subKey: "sub-key",
     });
   });
 
-  test("requires both keys across providers and always uses the gateway", () => {
+  test("requires both keys across providers", () => {
     const models = pair(
       route("allin-ai", "main-model"),
       route("opencode", "sub-model"),
     );
-    expect(() => decideModelRouting(models, "main-key", "")).toThrow(
+    expect(() => resolveModelRoleKeys(models, "main-key", "")).toThrow(
       "different providers",
     );
-    expect(() => decideModelRouting(models, "", "sub-key")).toThrow(
+    expect(() => resolveModelRoleKeys(models, "", "sub-key")).toThrow(
       "different providers",
     );
-    expect(decideModelRouting(models, "main-key", "sub-key")).toEqual({
-      mode: "gateway",
-      gateway: true,
+    expect(resolveModelRoleKeys(models, "main-key", "sub-key")).toEqual({
       mainKey: "main-key",
       subKey: "sub-key",
     });

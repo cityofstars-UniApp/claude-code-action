@@ -19,7 +19,7 @@ codex --ask-for-approval never exec --json --ignore-user-config --ignore-rules -
   --sandbox read-only --model gpt-6.2-sol
   -c 'model_provider="ci_gateway"'
   -c 'model_providers.ci_gateway.name="Managed model provider"'
-  -c 'model_providers.ci_gateway.base_url="https://allincode.top/v1"'
+  -c 'model_providers.ci_gateway.base_url="http://127.0.0.1:<port>/nodes/<execution-id>/v1"'
   -c 'model_providers.ci_gateway.env_key="CODEX_GATEWAY_TOKEN"'
   -c 'model_providers.ci_gateway.wire_api="responses"'
   -c 'model_providers.ci_gateway.supports_websockets=false'
@@ -75,7 +75,7 @@ codex --ask-for-approval never exec --json --ephemeral --ignore-user-config --ig
   --sandbox read-only --model gpt-6.2-sol
   -c 'model_provider="ci_gateway"'
   -c 'model_providers.ci_gateway.name="Managed model provider"'
-  -c 'model_providers.ci_gateway.base_url="https://allincode.top/v1"'
+  -c 'model_providers.ci_gateway.base_url="http://127.0.0.1:<port>/nodes/<execution-id>/v1"'
   -c 'model_providers.ci_gateway.env_key="CODEX_GATEWAY_TOKEN"'
   -c 'model_providers.ci_gateway.wire_api="responses"'
   -c 'model_providers.ci_gateway.supports_websockets=false'
@@ -93,7 +93,7 @@ codex --ask-for-approval never exec --json --ephemeral --ignore-user-config --ig
   --sandbox read-only --model gpt-6.2-sol
   -c 'model_provider="ci_gateway"'
   -c 'model_providers.ci_gateway.name="Managed model provider"'
-  -c 'model_providers.ci_gateway.base_url="http://127.0.0.1:<port>/v1"'
+  -c 'model_providers.ci_gateway.base_url="http://127.0.0.1:<port>/nodes/<execution-id>/v1"'
   -c 'model_providers.ci_gateway.env_key="CODEX_GATEWAY_TOKEN"'
   -c 'model_providers.ci_gateway.wire_api="responses"'
   -c 'model_providers.ci_gateway.supports_websockets=false'
@@ -128,10 +128,9 @@ The CLI starts in `/agent/workspace`. The MCP server receives no GitHub or model
 
 The Action derives the route automatically:
 
-- Equal main and subagent references select a single model and connect directly to the provider.
-- Different models on one provider use that provider directly when they share an effective role key and the provider needs no custom request header.
-- Different models on one provider use the loopback gateway when both role keys are present and different.
-- Different providers use the loopback gateway and require both role keys. A session-header provider such as OpenCode always uses the gateway, including in single-model mode.
+- Equal main and subagent references select one model and one effective key.
+- Different models on one provider may use separate keys or share an effective key.
+- Different providers require both role keys. OpenCode routes receive the required session header.
 
 There is no `CODEX_GATEWAY_ENABLED` variable. For a two-provider run, set `CODEX_MAIN_MODEL` to the main catalog reference, set `CODEX_SUBAGENT_MODEL` to the subagent reference, and provide both role keys.
 
@@ -144,28 +143,28 @@ There is no `CODEX_GATEWAY_ENABLED` variable. For a two-provider run, set `CODEX
 
 <!-- END GENERATED: codex-gateway-routes -->
 
-The host writes the generated model catalog into the isolated runtime directory and binds a temporary loopback port. The gateway accepts only configured model IDs and implemented Responses paths. It rejects unknown paths and upstream redirects, streams SSE back to the CLI, and closes with the run.
+The host writes the generated model catalog into the isolated runtime directory and binds one temporary loopback port per invocation. Each CLI execution registers a fresh path on that listener. Cleanup revokes that path and cancels its requests. Resume and retry executions retain the listener, token, and upstream pacing state until invocation shutdown.
 
 <!-- BEGIN GENERATED: codex-gateway-overrides -->
 
-| Config key                                                  | Host-supplied value                         |
-| ----------------------------------------------------------- | ------------------------------------------- |
-| `model_provider`                                            | `"ci_gateway"`                              |
-| `model_providers.ci_gateway.name`                           | `"Managed model provider"`                  |
-| `model_providers.ci_gateway.base_url`                       | `"http://127.0.0.1:<port>/v1"`              |
-| `model_providers.ci_gateway.env_key`                        | `"CODEX_GATEWAY_TOKEN"`                     |
-| `model_providers.ci_gateway.wire_api`                       | `"responses"`                               |
-| `model_providers.ci_gateway.supports_websockets`            | `false`                                     |
-| `model_providers.ci_gateway.capabilities.remote_compaction` | `"unsupported"`                             |
-| `model_catalog_json`                                        | `"/<runtime-dir>/codex-model-catalog.json"` |
-| `features.multi_agent_v2`                                   | `false`                                     |
-| `agents.enabled`                                            | `true`                                      |
-| `agents.default_subagent_model`                             | `"deepseek-v4.1-flash"`                     |
-| `agents.default_subagent_reasoning_effort`                  | `"high"`                                    |
+| Config key                                                  | Host-supplied value                                 |
+| ----------------------------------------------------------- | --------------------------------------------------- |
+| `model_provider`                                            | `"ci_gateway"`                                      |
+| `model_providers.ci_gateway.name`                           | `"Managed model provider"`                          |
+| `model_providers.ci_gateway.base_url`                       | `"http://127.0.0.1:<port>/nodes/<execution-id>/v1"` |
+| `model_providers.ci_gateway.env_key`                        | `"CODEX_GATEWAY_TOKEN"`                             |
+| `model_providers.ci_gateway.wire_api`                       | `"responses"`                                       |
+| `model_providers.ci_gateway.supports_websockets`            | `false`                                             |
+| `model_providers.ci_gateway.capabilities.remote_compaction` | `"unsupported"`                                     |
+| `model_catalog_json`                                        | `"/<runtime-dir>/codex-model-catalog.json"`         |
+| `features.multi_agent_v2`                                   | `false`                                             |
+| `agents.enabled`                                            | `true`                                              |
+| `agents.default_subagent_model`                             | `"deepseek-v4.1-flash"`                             |
+| `agents.default_subagent_reasoning_effort`                  | `"high"`                                            |
 
 <!-- END GENERATED: codex-gateway-overrides -->
 
-The Codex process receives `CODEX_GATEWAY_TOKEN`. Shell-enabled flows always use a per-run loopback credential. Read-only single or direct dual routes can use a provider key. The Host keeps gateway upstream keys and logs only the model, target host, and status. OpenCode requests receive the required session header.
+The Codex process receives the run-scoped `CODEX_GATEWAY_TOKEN`. The host retains upstream keys. Models sharing a provider, upstream origin, and Responses path share a FIFO queue, pacing limits, and HTTP 429 cooldown. The gateway retries qualifying failures before a response is committed and holds each successful stream permit through completion or cancellation. See [Gateway pacing and retry design](../../design/codex-gateway-resilience.md) for policy values and lifecycle details.
 
 The calling repository's enforced allowlist must contain the selected catalog hosts. The current Codex routes use `allincode.top` and `opencode.ai`. Standard managed Codex does not use `api.openai.com` or `CODEX_API_KEY` unless a catalog entry for that provider is added.
 

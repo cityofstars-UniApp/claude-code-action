@@ -167,22 +167,29 @@ A failed managed host process, including npm installation, is recorded as a stru
 
 ## Gateway and delegation evidence
 
-Loopback gateway requests are recorded in `gateway.jsonl` as bounded structured metadata. Job stdout reports one workflow node start and terminal event per executed node, plus a single terminal event for each conditionally skipped node. The lines contain the node ID, type, status, attempt, elapsed attempt time when available, and the error code and phase for failures or cancellations. Codex runs also write normalized native delegation evidence so the host can prove that a main request and a native child request reached their configured upstream routes. Request bodies, prompts, headers, keys, and responses are never written to these records.
+Gateway attempt records in `gateway.jsonl` include the node attempt, turn, upstream attempt, queue and cooldown waits, backoff, HTTP status, and outcome. Codex workflow artifacts include one `gateway-summary.json` with invocation totals, peak concurrency, peak queue depth, longest queue wait, and a bounded list of upstream identities. Job stdout reports one workflow node start and terminal event per executed node, plus a single terminal event for each conditionally skipped node. The lines contain the node ID, type, status, attempt, elapsed attempt time when available, and the error code and phase for failures or cancellations. Codex runs also write normalized native delegation evidence so the host can prove that a main request and a native child request reached their configured upstream routes. Request bodies, prompts, headers, keys, and responses are never written to these records.
 
 <!-- BEGIN GENERATED: diagnostic-gateway-fields -->
 
-| Field      | Meaning                                          |
-| ---------- | ------------------------------------------------ |
-| `seq`      | Host-owned monotonic gateway request sequence.   |
-| `backend`  | `codex`.                                         |
-| `role`     | Configured role: `main` or `subagent`.           |
-| `provider` | Catalog provider selected for the route.         |
-| `model`    | Provider model ID selected for the route.        |
-| `host`     | Upstream hostname; never a URL with credentials. |
-| `method`   | HTTP method, currently `POST`.                   |
-| `path`     | Gateway API path.                                |
-| `status`   | Upstream HTTP status.                            |
-| `ok`       | Whether the status is 2xx.                       |
+| Field                           | Meaning                                                                                 |
+| ------------------------------- | --------------------------------------------------------------------------------------- |
+| `seq`                           | Host-owned monotonic sequence within a CLI execution.                                   |
+| `backend`                       | `codex`.                                                                                |
+| `role`                          | Configured role: `main` or `subagent`.                                                  |
+| `provider`                      | Catalog provider selected for the route.                                                |
+| `model`                         | Provider model ID selected for the route.                                               |
+| `host`                          | Upstream hostname; never a URL with credentials.                                        |
+| `method`                        | HTTP method, currently `POST`.                                                          |
+| `path`                          | Responses API path.                                                                     |
+| `status`                        | Upstream status or the gateway's local failure status.                                  |
+| `ok`                            | Whether the attempt completed successfully.                                             |
+| `stageId`, `agentName`          | Configured workflow node and Agent identities when available.                           |
+| `attemptIndex`, `turnKind`      | Node attempt index and initial or resume turn.                                          |
+| `attempt`, `maxAttempts`        | Upstream attempt number and configured limit.                                           |
+| `queueWaitMs`, `cooldownWaitMs` | FIFO wait and the portion attributable to shared cooldown.                              |
+| `backoffMs`                     | Retry delay in milliseconds.                                                            |
+| `retryable`                     | Whether the upstream failure qualified for retry.                                       |
+| `outcome`                       | Success, retry, exhaustion, cancellation, rejection, queue overload, or stream failure. |
 
 <!-- END GENERATED: diagnostic-gateway-fields -->
 
