@@ -2,7 +2,7 @@ import {
   startResponsesGateway,
   type ResponsesGatewayExecution,
 } from "../src/codex/responses-gateway";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { Octokit } from "@octokit/rest";
 import type { IssueCommentEvent } from "@octokit/webhooks-types";
 import { existsSync } from "node:fs";
@@ -28,7 +28,10 @@ import {
   createRuntimeAwareManagedAgentRunner,
   runWorkflowEntrypoint,
   type PreparedWorkflowSnapshot,
+  type WorkflowEntrypointDependencies,
+  type WorkflowEntrypointResult,
 } from "../src/flows/workflow-production-runtime";
+import { run } from "../src/entrypoints/run";
 import type {
   ManagedAgentOutcome,
   RunManagedAgentOptions,
@@ -61,6 +64,7 @@ import {
   mockPullRequestCommentContext,
   mockPullRequestOpenedContext,
 } from "./mockContext";
+import { parseGitHubOutput } from "./e2e/github-output";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -717,6 +721,170 @@ function prepareOptions(
   };
 }
 
+function openedContextSource() {
+  const context = openedContextWithId();
+  const payload = structuredClone(context.payload) as Record<string, any>;
+  const pullRequest = payload.pull_request as Record<string, any>;
+  pullRequest.head = {
+    sha: HEAD_SHA,
+    repo: { id: 1, full_name: "test-owner/test-repo" },
+  };
+  pullRequest.base = {
+    sha: BASE_SHA,
+    repo: { id: 1, full_name: "test-owner/test-repo" },
+  };
+  return {
+    eventName: "pull_request",
+    payload,
+    repo: {
+      owner: context.repository.owner,
+      repo: context.repository.repo,
+    },
+    actor: context.actor,
+  };
+}
+
+type WriteDiagnostics = WorkflowEntrypointDependencies["writeDiagnostics"];
+
+async function withEntrypointEnvironment<T>(
+  root: string,
+  callback: () => Promise<T>,
+): Promise<{
+  readonly value: T;
+  readonly outputs: Readonly<Record<string, string>>;
+  readonly summary: string;
+  readonly errors: readonly string[];
+}> {
+  const outputFile = join(root, "github-output.txt");
+  const stepSummary = join(root, "github-step-summary.md");
+  await writeFile(outputFile, "");
+  await writeFile(stepSummary, "pre-existing step summary\n");
+  const errors: string[] = [];
+  const previous = {
+    GITHUB_OUTPUT: process.env.GITHUB_OUTPUT,
+    GITHUB_STEP_SUMMARY: process.env.GITHUB_STEP_SUMMARY,
+    GITHUB_RUN_ID: process.env.GITHUB_RUN_ID,
+  };
+  process.env.GITHUB_OUTPUT = outputFile;
+  process.env.GITHUB_STEP_SUMMARY = stepSummary;
+  process.env.GITHUB_RUN_ID = "1234567890";
+  const errorSpy = spyOn(console, "error").mockImplementation((...values) => {
+    errors.push(values.map(String).join(" "));
+  });
+  try {
+    const value = await callback();
+    return {
+      value,
+      outputs: parseGitHubOutput(await readFile(outputFile, "utf8")),
+      summary: await readFile(stepSummary, "utf8"),
+      errors: Object.freeze([...errors]),
+    };
+  } finally {
+    errorSpy.mockRestore();
+    if (previous.GITHUB_OUTPUT === undefined)
+      delete process.env.GITHUB_OUTPUT;
+    else process.env.GITHUB_OUTPUT = previous.GITHUB_OUTPUT;
+    if (previous.GITHUB_STEP_SUMMARY === undefined)
+      delete process.env.GITHUB_STEP_SUMMARY;
+    else process.env.GITHUB_STEP_SUMMARY = previous.GITHUB_STEP_SUMMARY;
+    if (previous.GITHUB_RUN_ID === undefined) delete process.env.GITHUB_RUN_ID;
+    else process.env.GITHUB_RUN_ID = previous.GITHUB_RUN_ID;
+  }
+}
+
+async function runPrReviewEntrypoint(input: {
+  readonly root: string;
+  readonly github: FakeGitHub;
+  readonly stageDiagnostics: string[];
+  readonly durableArtifacts?: {
+    readonly resultFile: string;
+    readonly eventsFile: string;
+  };
+  readonly writeDiagnostics?: WriteDiagnostics;
+}): Promise<WorkflowEntrypointResult | null> {
+  let captured: WorkflowEntrypointResult | null = null;
+  await run({
+    inputs: {
+      RUNNER_TEMP: input.root,
+      INPUT_AGENT_BACKEND: "codebuddy",
+      INPUT_MODEL: "test-model",
+    },
+    context: openedContextSource(),
+    cwd: input.root,
+    registerCancellation: () => () => undefined,
+    setupToken: () => "fixture-token",
+    createOctokit: () =>
+      ({
+        rest: input.github.octokit,
+      }) as unknown as import("../src/github/api/client").Octokits,
+    checkWritePermissions: async () => true,
+    checkBotActor: async () => true,
+    checkHumanActor: async () => undefined,
+    isCommentOnRefusedForkPr: async () => false,
+    runWorkflow: async (options) => {
+      captured = await runWorkflowEntrypoint(options, {
+        settings: settings(),
+        prepareSnapshot: async ({ root: runRoot }) =>
+          await prepareSnapshot({ root: runRoot, review: true }),
+        runManaged: async (runOptions) => {
+          const diagnosticsRoot = runOptions.diagnosticsRoot;
+          if (diagnosticsRoot === undefined) {
+            throw new Error("Expected a stage diagnostics directory.");
+          }
+          const summaryFile = join(diagnosticsRoot, "summary.md");
+          const nativeFile = join(diagnosticsRoot, "native.jsonl");
+          await mkdir(diagnosticsRoot, { recursive: true, mode: 0o700 });
+          await writeFile(
+            summaryFile,
+            `# Agent diagnostics\n\n- Stage: ${runOptions.stageId ?? "unknown"}\n`,
+          );
+          await writeFile(
+            nativeFile,
+            `${JSON.stringify({ kind: "native" })}\n`,
+          );
+          input.stageDiagnostics.push(diagnosticsRoot);
+          runOptions.onRuntimeReady?.();
+          return {
+            ...managedOutcome("success", runOptions.backend),
+            session: {
+              backend: runOptions.backend,
+              id: `session-${runOptions.stageId ?? "unknown"}`,
+            },
+            artifacts:
+              input.durableArtifacts === undefined
+                ? {}
+                : {
+                    resultFile: input.durableArtifacts.resultFile,
+                    eventsFile: input.durableArtifacts.eventsFile,
+                  },
+            diagnostics: {
+              directory: diagnosticsRoot,
+              summaryFile,
+              nativeFile,
+            },
+          };
+        },
+        wrapAgentExecutor: (production) => ({
+          async execute(request) {
+            const outcome = await production.execute(request);
+            await fakeAgent("one").execute(request);
+            return outcome;
+          },
+        }),
+        agentTransportFactory: () => new MemoryTransport(),
+        prReviewLock: {
+          acquire: async () => ({ release: async () => undefined }),
+        },
+        ...(input.writeDiagnostics === undefined
+          ? {}
+          : { writeDiagnostics: input.writeDiagnostics }),
+      });
+      return captured;
+    },
+  });
+  return captured;
+}
+
 describe("production v2 workflow runtime", () => {
   test("reuses one completed runtime and resets a failed first install", async () => {
     const root = await tempRoot();
@@ -967,6 +1135,215 @@ describe("production v2 workflow runtime", () => {
       upstreamAttempts: 0,
       buckets: [],
     });
+  });
+
+  test("keeps the workflow diagnostics artifact after per-node diagnostics cleanup", async () => {
+    const root = await tempRoot();
+    const github = fakeGitHub();
+    const stageDiagnostics: string[] = [];
+
+    const result = await runWorkflowEntrypoint(
+      prepareOptions(openedContextWithId(), github.octokit, root, "pr-review"),
+      {
+        settings: settings(),
+        prepareSnapshot: async ({ root: runRoot }) =>
+          await prepareSnapshot({ root: runRoot, review: true }),
+        runManaged: async (options) => {
+          const diagnosticsRoot = options.diagnosticsRoot;
+          if (diagnosticsRoot === undefined) {
+            throw new Error("Expected a stage diagnostics directory.");
+          }
+          const summaryFile = join(diagnosticsRoot, "summary.md");
+          const nativeFile = join(diagnosticsRoot, "native.jsonl");
+          await mkdir(diagnosticsRoot, { recursive: true, mode: 0o700 });
+          await writeFile(
+            summaryFile,
+            `# Agent diagnostics\n\n- Stage: ${options.stageId ?? "unknown"}\n`,
+          );
+          await writeFile(
+            nativeFile,
+            `${JSON.stringify({ kind: "native" })}\n`,
+          );
+          stageDiagnostics.push(diagnosticsRoot);
+          options.onRuntimeReady?.();
+          return {
+            ...managedOutcome("success", options.backend),
+            diagnostics: {
+              directory: diagnosticsRoot,
+              summaryFile,
+              nativeFile,
+            },
+          };
+        },
+        wrapAgentExecutor: (production) => ({
+          async execute(request) {
+            const outcome = await production.execute(request);
+            await fakeAgent("one").execute(request);
+            return outcome;
+          },
+        }),
+        agentTransportFactory: () => new MemoryTransport(),
+        prReviewLock: {
+          acquire: async () => ({ release: async () => undefined }),
+        },
+      },
+    );
+
+    expect(result?.run.status).toBe("succeeded");
+    expect(result?.publicationStatus).toBe("published");
+    const artifact = result?.diagnostics.artifact;
+    expect(artifact?.complete).toBe(true);
+    expect(await pathExists(artifact!.summaryPath)).toBe(true);
+    expect(await pathExists(artifact!.manifestPath)).toBe(true);
+    expect(await pathExists(artifact!.stagesPath)).toBe(true);
+    const manifest = JSON.parse(await readFile(artifact!.manifestPath, "utf8"));
+    expect(manifest.plannedNodeIds).toEqual(
+      expect.arrayContaining([
+        "router",
+        "review-correctness",
+        "judge",
+        "compile-review-report",
+        "publish-review",
+      ]),
+    );
+    expect(manifest.plannedNodeIds.length).toBeGreaterThanOrEqual(5);
+    const stages = JSON.parse(await readFile(artifact!.stagesPath, "utf8"));
+    expect(stages.nodes).toHaveLength(manifest.plannedNodeIds.length);
+    expect(stages.nodes.map((node: { nodeId: string }) => node.nodeId)).toEqual(
+      expect.arrayContaining(["router", "review-correctness", "judge"]),
+    );
+    const artifactSummary = await readFile(artifact!.summaryPath, "utf8");
+    expect(artifactSummary).toContain("# Workflow diagnostics");
+    expect(artifactSummary).toContain("router (agent)");
+    expect(artifactSummary).toContain("review-correctness (agent)");
+    expect(artifactSummary).toContain("judge (agent)");
+
+    expect(stageDiagnostics.length).toBeGreaterThanOrEqual(3);
+    for (const directory of stageDiagnostics) {
+      expect(await pathExists(directory)).toBe(false);
+    }
+    const perNode = result?.agentOutcome?.diagnostics;
+    expect(perNode).toBeDefined();
+    expect(stageDiagnostics).toContain(perNode!.directory);
+    expect(await pathExists(perNode!.summaryFile)).toBe(false);
+    expect(await pathExists(perNode!.directory)).toBe(false);
+    expect(await pathExists(artifact!.diagnosticDir)).toBe(true);
+  });
+
+  test("publishes the durable workflow diagnostics summary once from the entrypoint", async () => {
+    const root = await tempRoot();
+    const github = fakeGitHub();
+    const durableResultFile = join(root, "normalized-result.json");
+    const durableEventsFile = join(root, "normalized-events.jsonl");
+    await writeFile(durableResultFile, JSON.stringify({ status: "success" }));
+    await writeFile(
+      durableEventsFile,
+      `${JSON.stringify({ kind: "test.event" })}\n`,
+    );
+    const stageDiagnostics: string[] = [];
+    let captured: WorkflowEntrypointResult | null = null;
+
+    const harness = await withEntrypointEnvironment(root, async () => {
+      captured = await runPrReviewEntrypoint({
+        root,
+        github,
+        stageDiagnostics,
+        durableArtifacts: {
+          resultFile: durableResultFile,
+          eventsFile: durableEventsFile,
+        },
+      });
+    });
+
+    const result = captured as WorkflowEntrypointResult | null;
+    expect(result?.run.status).toBe("succeeded");
+    expect(result?.publicationStatus).toBe("published");
+    const artifact = result?.diagnostics.artifact;
+    expect(artifact?.complete).toBe(true);
+    const artifactDir = artifact!.diagnosticDir;
+    expect(await pathExists(artifactDir)).toBe(true);
+    expect(artifactDir.startsWith(root)).toBe(true);
+    expect(stageDiagnostics.length).toBeGreaterThanOrEqual(3);
+    for (const directory of stageDiagnostics) {
+      expect(await pathExists(directory)).toBe(false);
+      expect(artifactDir.startsWith(directory)).toBe(false);
+    }
+
+    const artifactSummary = await readFile(artifact!.summaryPath, "utf8");
+    expect(artifactSummary).toContain("# Workflow diagnostics");
+    expect(harness.summary).toBe(
+      `pre-existing step summary\n${artifactSummary}`,
+    );
+    expect(harness.summary.split("# Workflow diagnostics").length - 1).toBe(1);
+    expect(harness.summary).not.toContain("# Agent diagnostics");
+    expect(harness.errors.join("\n")).not.toContain(
+      "Failed to append agent diagnostics summary",
+    );
+
+    expect(harness.outputs.diagnostic_dir).toBe(artifactDir);
+    expect(harness.outputs.flow_id).toBe("pr-review");
+    expect(harness.outputs.backend).toBe("codebuddy");
+    expect(harness.outputs.result_status).toBe("valid");
+    expect(harness.outputs.publication_status).toBe("published");
+    expect(harness.outputs.run_status).toBe("success");
+    expect(harness.outputs.conclusion).toBe("success");
+    expect(harness.outputs.result_file).toBe(durableResultFile);
+    expect(harness.outputs.execution_file).toBe(durableResultFile);
+    expect(harness.outputs.events_file).toBe(durableEventsFile);
+    expect(harness.outputs.session_id).toBe(result?.agentOutcome?.session?.id);
+    expect(result?.agentOutcome?.session?.id).toBeDefined();
+    expect(harness.outputs.native_execution_file).toBeUndefined();
+    if (harness.outputs.native_execution_file !== undefined) {
+      expect(await pathExists(harness.outputs.native_execution_file)).toBe(
+        true,
+      );
+    }
+  });
+
+  test("does not fall back to per-node diagnostics when the workflow artifact is unavailable", async () => {
+    const root = await tempRoot();
+    const github = fakeGitHub();
+    const stageDiagnostics: string[] = [];
+    let captured: WorkflowEntrypointResult | null = null;
+
+    const harness = await withEntrypointEnvironment(root, async () => {
+      captured = await runPrReviewEntrypoint({
+        root,
+        github,
+        stageDiagnostics,
+        writeDiagnostics: async () => ({
+          artifact: null,
+          warnings: ["DIAGNOSTIC_BUILD_FAILED"],
+        }),
+      });
+    });
+
+    const result = captured as WorkflowEntrypointResult | null;
+    expect(result?.run.status).toBe("succeeded");
+    expect(result?.diagnostics.artifact).toBeNull();
+    expect(result?.diagnostics.warnings).toEqual(["DIAGNOSTIC_BUILD_FAILED"]);
+    expect(result?.agentOutcome?.diagnostics).toBeDefined();
+    expect(stageDiagnostics.length).toBeGreaterThanOrEqual(3);
+    for (const directory of stageDiagnostics) {
+      expect(await pathExists(directory)).toBe(false);
+    }
+    expect(
+      await pathExists(result!.agentOutcome!.diagnostics!.summaryFile),
+    ).toBe(false);
+    expect(
+      await pathExists(result!.agentOutcome!.diagnostics!.directory),
+    ).toBe(false);
+    expect(harness.summary).toBe("pre-existing step summary\n");
+    expect(harness.errors.join("\n")).not.toContain(
+      "Failed to append agent diagnostics summary",
+    );
+    expect(harness.outputs.diagnostic_dir).toBeUndefined();
+    expect(harness.outputs.flow_id).toBe("pr-review");
+    expect(harness.outputs.backend).toBe("codebuddy");
+    expect(harness.outputs.result_status).toBe("valid");
+    expect(harness.outputs.publication_status).toBe("published");
+    expect(harness.outputs.run_status).toBe("success");
+    expect(harness.outputs.conclusion).toBe("success");
   });
 
   test.skipIf(process.platform !== "linux" || !existsSync("/usr/bin/bwrap"))(
