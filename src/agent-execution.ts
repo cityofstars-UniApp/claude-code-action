@@ -329,7 +329,13 @@ export function annotateAgentDiagnostics(
   }
 }
 
-/** Publish diagnostics without requiring a complete AgentRunOutcome. */
+/**
+ * Publish a single agent's diagnostics without requiring a complete outcome.
+ *
+ * Legacy/direct helper only: the v2 workflow entrypoint publishes diagnostics
+ * from the durable workflow artifact because per-node paths expire with the
+ * workflow run root.
+ */
 export function publishAgentDiagnostics(
   diagnostics: AgentDiagnostics | undefined,
 ): void {
@@ -355,12 +361,11 @@ export function publishAgentDiagnostics(
 /**
  * Publishes outputs from the finalized outcome. `structuredOutput` is read by
  * presence, so `false`, `0` and `null` survive. A non-success run fails the
- * step: writing `conclusion: failure` alone does not.
+ * step: writing `conclusion: failure` alone does not. Diagnostics are
+ * published separately from the durable workflow artifact, so this helper
+ * never reads ephemeral per-node paths.
  */
-export function publishAgentOutcome(
-  outcome: AgentRunOutcome,
-  diagnostics?: AgentDiagnostics,
-): void {
+export function publishAgentOutcome(outcome: AgentRunOutcome): void {
   core.setOutput("conclusion", outcome.conclusion);
   core.setOutput("backend", outcome.backend);
   core.setOutput("run_status", outcome.status);
@@ -377,7 +382,6 @@ export function publishAgentOutcome(
   if (nativeFile !== undefined) {
     core.setOutput("native_execution_file", nativeFile);
   }
-  publishAgentDiagnostics(diagnostics);
   if (outcome.session !== undefined) {
     core.setOutput("session_id", outcome.session.id);
   }
