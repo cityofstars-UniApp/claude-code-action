@@ -777,8 +777,7 @@ async function withEntrypointEnvironment<T>(
     };
   } finally {
     errorSpy.mockRestore();
-    if (previous.GITHUB_OUTPUT === undefined)
-      delete process.env.GITHUB_OUTPUT;
+    if (previous.GITHUB_OUTPUT === undefined) delete process.env.GITHUB_OUTPUT;
     else process.env.GITHUB_OUTPUT = previous.GITHUB_OUTPUT;
     if (previous.GITHUB_STEP_SUMMARY === undefined)
       delete process.env.GITHUB_STEP_SUMMARY;
@@ -1271,9 +1270,9 @@ describe("production v2 workflow runtime", () => {
     expect(
       await pathExists(result!.agentOutcome!.diagnostics!.summaryFile),
     ).toBe(false);
-    expect(
-      await pathExists(result!.agentOutcome!.diagnostics!.directory),
-    ).toBe(false);
+    expect(await pathExists(result!.agentOutcome!.diagnostics!.directory)).toBe(
+      false,
+    );
     expect(harness.summary).toBe("pre-existing step summary\n");
     expect(harness.errors.join("\n")).not.toContain(
       "Failed to append agent diagnostics summary",
