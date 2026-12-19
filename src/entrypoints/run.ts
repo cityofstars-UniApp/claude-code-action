@@ -56,10 +56,8 @@ import { ImplementationGitError } from "../flows/implementation-git";
 import { redactSecrets } from "../github/utils/sanitizer";
 import {
   AgentRunCancelledError,
-  publishAgentDiagnostics,
   publishAgentOutcome,
 } from "../agent-execution";
-import type { AgentRunOutcome } from "../../base-action/src/contracts";
 
 const FORK_REFUSED =
   'Skipped, because allow_fork_prs is not true and this pull request or workflow run is from a fork. To allow forks, set allow_fork_prs: "true" after reviewing the fork security guidance.';
@@ -97,15 +95,6 @@ function deferred<T>(): Deferred<T> {
     resolve = ok;
   });
   return { promise, resolve };
-}
-
-function withoutManagedDiagnostics(
-  outcome: WorkflowEntrypointResult["agentOutcome"],
-): AgentRunOutcome | undefined {
-  if (outcome === undefined) return undefined;
-  const { diagnostics, ...plain } = outcome;
-  void diagnostics;
-  return plain;
 }
 
 export function hasRepositoryCredentials(
@@ -415,12 +404,8 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
       return;
     }
 
-    const outcome = withoutManagedDiagnostics(result.agentOutcome);
-    if (result.agentOutcome !== undefined && outcome !== undefined) {
-      publishAgentOutcome(outcome, result.agentOutcome.diagnostics);
-    }
-    if (result.agentOutcome?.diagnostics !== undefined) {
-      publishAgentDiagnostics(result.agentOutcome.diagnostics);
+    if (result.agentOutcome !== undefined) {
+      publishAgentOutcome(result.agentOutcome);
     }
 
     core.setOutput("flow_id", result.flowId);
@@ -440,10 +425,12 @@ export async function run(dependencies: RunDependencies = {}): Promise<void> {
     const delivered =
       result.publicationStatus === "published" ||
       result.publicationStatus === "no-change";
-    core.setOutput(
-      "diagnostic_dir",
-      result.diagnostics.artifact?.diagnosticDir,
-    );
+    if (result.diagnostics.artifact !== null) {
+      core.setOutput(
+        "diagnostic_dir",
+        result.diagnostics.artifact.diagnosticDir,
+      );
+    }
     core.setOutput(
       "run_status",
       result.run.status === "succeeded"
