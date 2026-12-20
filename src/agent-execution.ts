@@ -362,15 +362,15 @@ export function publishAgentDiagnostics(
  * Publishes outputs from the finalized outcome. `structuredOutput` is read by
  * presence, so `false`, `0` and `null` survive. A non-success run fails the
  * step: writing `conclusion: failure` alone does not. Diagnostics are
- * published separately from the durable workflow artifact, so this helper
- * never reads ephemeral per-node paths.
+ * published separately from the durable workflow artifact. The workflow has
+ * no single native transcript output.
  */
 export function publishAgentOutcome(outcome: AgentRunOutcome): void {
   core.setOutput("conclusion", outcome.conclusion);
   core.setOutput("backend", outcome.backend);
   core.setOutput("run_status", outcome.status);
 
-  const { resultFile, eventsFile, nativeFile } = outcome.artifacts;
+  const { resultFile, eventsFile } = outcome.artifacts;
   if (resultFile !== undefined) {
     core.setOutput("result_file", resultFile);
     // normalized-v1: the result manifest is the execution record.
@@ -378,9 +378,6 @@ export function publishAgentOutcome(outcome: AgentRunOutcome): void {
   }
   if (eventsFile !== undefined) {
     core.setOutput("events_file", eventsFile);
-  }
-  if (nativeFile !== undefined) {
-    core.setOutput("native_execution_file", nativeFile);
   }
   if (outcome.session !== undefined) {
     core.setOutput("session_id", outcome.session.id);

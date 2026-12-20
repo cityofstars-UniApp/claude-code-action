@@ -855,6 +855,7 @@ async function runPrReviewEntrypoint(input: {
                 : {
                     resultFile: input.durableArtifacts.resultFile,
                     eventsFile: input.durableArtifacts.eventsFile,
+                    nativeFile,
                   },
             diagnostics: {
               directory: diagnosticsRoot,
@@ -1292,11 +1293,9 @@ describe("production v2 workflow runtime", () => {
     expect(harness.outputs.session_id).toBe(result?.agentOutcome?.session?.id);
     expect(result?.agentOutcome?.session?.id).toBeDefined();
     expect(harness.outputs.native_execution_file).toBeUndefined();
-    if (harness.outputs.native_execution_file !== undefined) {
-      expect(await pathExists(harness.outputs.native_execution_file)).toBe(
-        true,
-      );
-    }
+    const nodeNativeFile = result?.agentOutcome?.artifacts.nativeFile;
+    expect(nodeNativeFile).toBeDefined();
+    expect(await pathExists(nodeNativeFile!)).toBe(false);
   });
 
   test("does not fall back to per-node diagnostics when the workflow artifact is unavailable", async () => {
