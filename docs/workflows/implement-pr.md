@@ -43,7 +43,7 @@ The job table records declarations in the YAML. `Not declared` leaves GitHub's i
 
 The Host saves the validated PR title and body in a GitHub Actions artifact before publishing the branch. The tracking comment stores the artifact reference and digest. If PR creation fails, the Host retains the branch. A same-trigger retry uses the matching remote commit and the saved description while the artifact remains available.
 
-The shared implementation node prepares the frozen base’s locked Bun dependencies before starting Codex. See the [dependency policy](implement.md) for the supported lockfile, offline checks, and failure behavior.
+The shared implementation node prepares the frozen base’s locked Bun dependencies before starting Codex in repositories where the policy is enabled. See the [dependency policy](implement.md) for repository selection, offline checks, and failure behavior.
 
 See [the caller setup](shared-agent-flows.md) for cross-repository use.
 

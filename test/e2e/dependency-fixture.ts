@@ -1,18 +1,24 @@
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export async function createDependencyFixture(root: string) {
-  const archiveRoot = join(root, "dependency-fixture");
+export async function createDependencyFixture(
+  root: string,
+  escapingLink?: string,
+) {
+  const archiveRoot = await mkdtemp(join(root, "dependency-fixture-"));
   const packageRoot = join(archiveRoot, "package");
+  const bin = { "fixture-check": "index.js" };
   await mkdir(packageRoot, { recursive: true });
+  if (escapingLink !== undefined)
+    await symlink(escapingLink, join(packageRoot, "fixture-link"));
   await writeFile(
     join(packageRoot, "package.json"),
     JSON.stringify({
       name: "fixture-check",
       version: "1.0.0",
       main: "index.js",
-      bin: { "fixture-check": "index.js" },
+      bin,
       scripts: { postinstall: "touch lifecycle-executed" },
     }),
   );
@@ -49,12 +55,7 @@ export async function createDependencyFixture(root: string) {
           configVersion: 0,
           workspaces: { "": { name, dependencies } },
           packages: {
-            "fixture-check": [
-              "fixture-check@1.0.0",
-              "",
-              { bin: { "fixture-check": "index.js" } },
-              integrity,
-            ],
+            "fixture-check": ["fixture-check@1.0.0", "", { bin }, integrity],
           },
         }),
       },

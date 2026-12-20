@@ -736,13 +736,14 @@ describe("managed agent", () => {
   });
 
   test("uses trusted Bun config and tsconfig for workspace MCP", () => {
-    const args = workspaceToolsMcpArguments({
+    const options = {
       launcherPath: "/runtime/workspace-tools-launcher.ts",
       serverPath: "/runtime/workspace-tools-server.ts",
       bunfigPath: "/runtime/workspace-tools-bunfig.toml",
       tsconfigPath: "/runtime/workspace-tools-tsconfig.json",
       statePath: "/runtime/home/workspace-tools-state.json",
-    });
+    };
+    const args = workspaceToolsMcpArguments(options);
     expect(args.slice(0, 3)).toEqual([
       "--no-env-file",
       "--config=/runtime/workspace-tools-bunfig.toml",
@@ -753,6 +754,13 @@ describe("managed agent", () => {
       "/runtime/workspace-tools-server.ts",
       "/runtime/workspace-tools-bunfig.toml",
     ]);
+    expect(args).not.toContain("exclude-installed-dependencies");
+    expect(
+      workspaceToolsMcpArguments({
+        ...options,
+        dependencySearchExcluded: true,
+      }),
+    ).toEqual([...args, "exclude-installed-dependencies"]);
   });
 
   test("enables contextPath for the context root and any declared child mount", () => {

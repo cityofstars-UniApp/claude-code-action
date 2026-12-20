@@ -34,7 +34,7 @@ afterEach(() => {
   }
 });
 
-async function fixture() {
+async function fixture(dependencySearchExcluded = false) {
   const root = mkdtempSync(join(tmpdir(), "workspace-tools-"));
   roots.push(root);
   const workspace = join(root, "workspace");
@@ -66,11 +66,31 @@ async function fixture() {
     contextRoot: context,
     statePath,
     ripgrepPath: RIPGREP_PATH,
+    dependencySearchExcluded,
   });
   return { root, workspace, base, review, context, tools, statePath };
 }
 
 describe("WorkspaceTools", () => {
+  test("excludes installed dependency matches from Glob and Grep when configured", async () => {
+    const { tools, workspace } = await fixture(true);
+    const source = join(workspace, "src", "app.ts");
+    const installed = join(workspace, "node_modules");
+    const dependency = join(installed, "dependency.ts");
+    mkdirSync(installed);
+    writeFileSync(dependency, "export const value = 'workspace';\n");
+    const glob = JSON.parse(
+      await tools.call("Glob", { path: workspace, pattern: "**/*.ts" }),
+    );
+    const grep = JSON.parse(
+      await tools.call("Grep", {
+        path: workspace,
+        pattern: "export const value",
+      }),
+    );
+    expect(glob.filenames).toEqual([source]);
+    expect(grep.filenames).toEqual([source]);
+  });
   test("reads the internal context root without exposing it to public scopes", async () => {
     const f = await fixture();
     const read = JSON.parse(

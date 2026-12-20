@@ -54,7 +54,8 @@ export async function prepareImplementationRun(input: {
   readonly storage?: PrDescriptionStorage;
   readonly fetchSkill?: typeof fetch;
   readonly frozen?: FrozenIssueAuthorization;
-  readonly fetchDependencyTarball?: typeof fetch;
+  readonly backend: AgentBackend;
+  readonly dependencyFixture?: { readonly fetchTarball: typeof fetch };
 }) {
   const credentials = [
     input.token,
@@ -80,6 +81,13 @@ export async function prepareImplementationRun(input: {
       "UNAUTHORIZED_TRIGGER: The Flow does not match the authorized command.",
     );
   }
+  // This reviewed opt-in belongs to the caller repository, not the Action ref
+  // or any configuration supplied by the checkout.
+  const preinstallDependencies =
+    (input.backend === "codex" &&
+      initial.grant.repositoryFullName.toLowerCase() ===
+        "cityofstars-uniapp/claude-code-action") ||
+    (input.backend === "fake" && input.dependencyFixture !== undefined);
   const setupGit = (grant: FrozenIssueAuthorization) =>
     prepareImplementationGit({
       hostRoot: join(input.root, "host-git"),
@@ -93,6 +101,7 @@ export async function prepareImplementationRun(input: {
       taskBranch: initial.branch,
       credentials,
       signal: input.signal,
+      preinstallDependencies,
     });
   let gitPromise: ReturnType<typeof setupGit> | undefined;
   const publisher = new ImplementationPublisher({
@@ -221,21 +230,18 @@ export async function prepareImplementationRun(input: {
     decision,
     factory: resolveResult,
     publishExecutor,
+    preinstallDependencies,
     dependencyPreparation: () => dependencyPreparation,
-    prepareWorktree: async (
-      path: string,
-      signal: AbortSignal,
-      backend: AgentBackend,
-    ) => {
+    prepareWorktree: async (path: string, signal: AbortSignal) => {
       await git.checkout(path, signal);
-      if (backend === "codex" || backend === "fake") {
+      if (preinstallDependencies) {
         await prepareImplementationDependencies({
           workspace: path,
           workflowSignal: signal,
           record: (evidence) => {
             dependencyPreparation = evidence;
           },
-          fetchTarball: input.fetchDependencyTarball,
+          fetchTarball: input.dependencyFixture?.fetchTarball,
         });
       }
       workspace = path;

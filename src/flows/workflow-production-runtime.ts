@@ -195,7 +195,7 @@ export interface WorkflowEntrypointDependencies {
   readonly cleanupRunRoot?: boolean;
   readonly now?: () => Date;
   readonly implementationRemote?: ImplementationGitRemote;
-  readonly fetchDependencyTarball?: typeof fetch;
+  readonly dependencyFixture?: { readonly fetchTarball: typeof fetch };
   readonly implementationStorage?: PrDescriptionStorage;
   readonly fetchImplementationSkill?: typeof fetch;
   readonly implementationAuthorization?: FrozenIssueAuthorization;
@@ -623,6 +623,7 @@ function workspaceTools(
 
 function contextMounts(
   environment: NodeExecutionContextPlan,
+  preinstallDependencies: boolean,
 ): readonly IsolatedCliMount[] {
   return Object.freeze([
     ...(environment.sandbox === "workspace-write"
@@ -633,7 +634,7 @@ function contextMounts(
             target: "/agent/workspace",
             readOnly: false,
           },
-          ...(environment.backend === "codex" || environment.backend === "fake"
+          ...(preinstallDependencies
             ? [
                 {
                   scope: "dependency-tools" as const,
@@ -1019,7 +1020,10 @@ function makeAgentExecutor(input: {
             }),
         flow: {
           taskRoot: request.environment.stageRoot,
-          mounts: contextMounts(request.environment),
+          mounts: contextMounts(
+            request.environment,
+            input.implementation?.preinstallDependencies === true,
+          ),
           sharedRoots: Object.freeze([
             input.snapshot.snapshotRoot,
             input.runtimeRoot,
@@ -1150,11 +1154,7 @@ function makeEnvironmentFactory(input: {
         ? {}
         : {
             prepareWorktree: (path: string) =>
-              input.implementation!.prepareWorktree(
-                path,
-                request.signal,
-                request.backend,
-              ),
+              input.implementation!.prepareWorktree(path, request.signal),
           }),
     });
     if (prepared.status !== "ready") {
@@ -1395,7 +1395,8 @@ export async function runWorkflowEntrypoint(
             remote: dependencies.implementationRemote,
             storage: dependencies.implementationStorage,
             fetchSkill: dependencies.fetchImplementationSkill,
-            fetchDependencyTarball: dependencies.fetchDependencyTarball,
+            backend: route.run.backend,
+            dependencyFixture: dependencies.dependencyFixture,
             frozen,
           });
     const snapshot =

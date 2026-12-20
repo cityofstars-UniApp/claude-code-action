@@ -23,14 +23,6 @@ const LOCKFILE = "bun.lock";
 const MAX_INPUT_BYTES = 2 * 1024 * 1024;
 const MAX_PACKAGES = 4096;
 const INSTALL_TIMEOUT_MS = 600_000;
-export const GENERATED_DEPENDENCY_DIRECTORIES = [
-  "node_modules",
-  ".bun",
-  ".npm",
-  ".pnpm-store",
-  ".yarn",
-  ".cache",
-] as const;
 
 type Failure =
   | "missing-lockfile"
@@ -206,6 +198,7 @@ export async function prepareImplementationDependencies(input: {
   readonly fetchTarball?: typeof fetch;
   readonly timeoutMs?: number;
   readonly removeScratch?: (path: string) => Promise<void>;
+  readonly beforeValidateInstalledTree?: (path: string) => Promise<void>;
 }): Promise<void> {
   const started = performance.now();
   const timeout = AbortSignal.timeout(input.timeoutMs ?? INSTALL_TIMEOUT_MS);
@@ -356,6 +349,7 @@ export async function prepareImplementationDependencies(input: {
     category = "unsafe-tree";
     const installed = join(work, "node_modules");
     if (tarballs.size === 0) await mkdir(installed, { recursive: true });
+    await input.beforeValidateInstalledTree?.(installed);
     await validateInstalledTree(installed, signal);
     for (const table of [
       installManifest.dependencies,
