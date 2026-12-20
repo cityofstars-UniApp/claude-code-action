@@ -80,6 +80,7 @@ function expectations(
         { ...success, remoteBranch: "retained", githubWrites: [] },
       ];
     case "no-change":
+    case "unconfigured-repo":
       return [
         {
           outputs: { publication_status: "no-change", ...EMPTY_OUTPUTS },
@@ -197,7 +198,10 @@ export async function runWriteFlowScenario(input: {
     { preconnect: fetch.preconnect },
   );
   try {
-    const dependencyFixture = await createDependencyFixture(root);
+    const dependencyFixture =
+      name === "unconfigured-repo"
+        ? undefined
+        : await createDependencyFixture(root);
     const failures = [
       ...(await exerciseWriteScenario(
         root,
@@ -215,7 +219,7 @@ export async function runWriteFlowScenario(input: {
                 : "issue-branch@1",
           files: [
             { path: "example.txt", content: "before\n" },
-            ...dependencyFixture.files.filter(
+            ...(dependencyFixture?.files ?? []).filter(
               ({ path }) => name !== "missing-lockfile" || path !== "bun.lock",
             ),
           ],
@@ -235,11 +239,13 @@ export async function runWriteFlowScenario(input: {
           const promptCase =
             name === "timeout" || name === "cancelled"
               ? "sleep"
-              : name === "no-change" || name === "unsafe"
-                ? name
-                : resumesUncommitted
-                  ? "uncommitted"
-                  : "change";
+              : name === "no-change" || name === "unconfigured-repo"
+                ? "no-change"
+                : name === "unsafe"
+                  ? name
+                  : resumesUncommitted
+                    ? "uncommitted"
+                    : "change";
           const prompt = await readFile(
             join(import.meta.dir, "prompts/write-flows", `${promptCase}.txt`),
             "utf8",
@@ -290,7 +296,7 @@ export async function runWriteFlowScenario(input: {
                     },
                     implementationStorage,
                     fetchImplementationSkill,
-                    fetchDependencyTarball: dependencyFixture.fetchTarball,
+                    dependencyFixture,
                     ...(name === "stale-plan-before-agent" ||
                     name === "missing-base-before-agent"
                       ? {
@@ -543,6 +549,16 @@ export async function runWriteFlowScenario(input: {
       failures.push(`Unexpected Agent turn count: ${modelTurns}`);
     const workflowResult = results.at(-1) ?? null;
     failures.push(...turnFailures);
+    if (
+      name === "unconfigured-repo" &&
+      workflowResult?.diagnostics.artifact?.artifactNames.includes(
+        "dependency-preparation.json",
+      )
+    ) {
+      failures.push(
+        "The unconfigured repository unexpectedly prepared Bun dependencies",
+      );
+    }
     if (name === "missing-lockfile" || name === "success") {
       const artifact = workflowResult?.diagnostics.artifact?.diagnosticDir;
       const evidence =

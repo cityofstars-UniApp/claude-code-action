@@ -50,6 +50,7 @@ jobs:
           bun run e2e:local --flow implement --case resume-uncommitted --keep
           bun run e2e:local --flow implement-pr --case success
           bun run e2e:local --flow implement-pr --case missing-lockfile
+          bun run e2e:local --flow implement-pr --case unconfigured-repo
           bun run e2e:local --flow implement-pr --case no-change
           bun run e2e:local --flow implement-pr --case retry-pr
           bun run e2e:local --flow implement-pr --case resume-uncommitted --keep

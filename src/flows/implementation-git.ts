@@ -13,7 +13,6 @@ import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { redactSecrets } from "../github/utils/sanitizer";
 import { repositoryFetchEnvironment } from "../github/pr-review-repository-context";
-import { GENERATED_DEPENDENCY_DIRECTORIES } from "./implementation-dependencies";
 
 const exec = promisify(execFile);
 const SHA = /^[0-9a-f]{40}$/;
@@ -23,13 +22,10 @@ const MAX_FILES = 200;
 const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_DIFF_BYTES = 10 * MAX_FILE_BYTES;
 
-async function excludeGeneratedDependencies(gitDir: string) {
+async function excludePreparedDependencyTree(gitDir: string) {
   const info = join(gitDir, "info");
   await mkdir(info, { recursive: true });
-  await writeFile(
-    join(info, "exclude"),
-    GENERATED_DEPENDENCY_DIRECTORIES.join("\n") + "\n",
-  );
+  await writeFile(join(info, "exclude"), "/node_modules/\n", { flag: "a" });
 }
 
 export type ImplementationGitRemote =
@@ -251,20 +247,10 @@ function checkPath(path: string): void {
     redactSecrets(path) !== path
   )
     policyViolation("A changed path is unsafe.");
-  if (
-    path
-      .split("/")
-      .some((part) =>
-        GENERATED_DEPENDENCY_DIRECTORIES.some(
-          (name) => part.toLowerCase() === name,
-        ),
-      )
-  ) {
-    policyViolation("The commit includes generated dependency artifacts.");
-  }
 }
 
 async function validateCommitChain(input: {
+  readonly preinstallDependencies?: boolean;
   readonly cwd: string;
   readonly base: string;
   readonly head: string;
@@ -328,6 +314,12 @@ async function validateCommitChain(input: {
     for (let index = 0; index + 1 < changes.length; index += 2) {
       const path = changes[index + 1]!;
       checkPath(path);
+      if (
+        input.preinstallDependencies &&
+        (path === "node_modules" || path.startsWith("node_modules/"))
+      ) {
+        policyViolation("The commit includes the prepared dependency tree.");
+      }
       if (input.credentials.some((key) => key && path.includes(key)))
         policyViolation("A changed path contains a runtime credential.");
       changedPaths.add(path);
@@ -450,6 +442,7 @@ function dirtyPathDetails(
 }
 
 async function assertCleanWorkspace(input: {
+  readonly preinstallDependencies?: boolean;
   readonly credentials: readonly string[];
   readonly cwd: string;
   readonly workspace: string;
@@ -503,7 +496,8 @@ async function assertCleanWorkspace(input: {
     ["init", "--bare", "--template=", checkRepository],
     signal,
   );
-  await excludeGeneratedDependencies(checkRepository);
+  if (input.preinstallDependencies)
+    await excludePreparedDependencyTree(checkRepository);
   await checkedGit(
     checkRepository,
     ["update-ref", "--no-deref", "HEAD", head],
@@ -535,6 +529,7 @@ async function assertCleanWorkspace(input: {
 
 /** Host-owned Git storage and a clean independent checkout for each attempt. */
 export async function prepareImplementationGit(input: {
+  readonly preinstallDependencies?: boolean;
   readonly hostRoot: string;
   readonly remote: ImplementationGitRemote;
   readonly baseBranch: string;
@@ -658,6 +653,7 @@ export async function prepareImplementationGit(input: {
           env,
         );
         const evidence = await validateCommitChain({
+          preinstallDependencies: input.preinstallDependencies,
           credentials: input.credentials ?? [],
           cwd: objectStore,
           base: input.baseSha,
@@ -666,6 +662,7 @@ export async function prepareImplementationGit(input: {
           signal,
         });
         await assertCleanWorkspace({
+          preinstallDependencies: input.preinstallDependencies,
           credentials: input.credentials ?? [],
           cwd: objectStore,
           workspace,
@@ -778,16 +775,18 @@ export async function prepareImplementationGit(input: {
           signal,
         );
         await checkedGit(workspace, ["remote", "remove", "origin"], signal);
-        // Preserve offline base lineage without keeping a remote URL or credentials.
-        await checkedGit(
-          workspace,
-          [
-            "update-ref",
-            `refs/remotes/origin/${input.baseBranch}`,
-            input.baseSha,
-          ],
-          signal,
-        );
+        if (input.preinstallDependencies) {
+          // Preserve offline base lineage without keeping a remote URL or credentials.
+          await checkedGit(
+            workspace,
+            [
+              "update-ref",
+              `refs/remotes/origin/${input.baseBranch}`,
+              input.baseSha,
+            ],
+            signal,
+          );
+        }
         await checkedGit(
           workspace,
           ["config", "user.name", "Managed Issue Agent"],
@@ -803,7 +802,8 @@ export async function prepareImplementationGit(input: {
           ["switch", "-c", input.taskBranch, input.baseSha],
           signal,
         );
-        await excludeGeneratedDependencies(join(workspace, ".git"));
+        if (input.preinstallDependencies)
+          await excludePreparedDependencyTree(join(workspace, ".git"));
         if (
           (await checkedGit(
             workspace,

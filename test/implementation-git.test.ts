@@ -27,6 +27,7 @@ test("prepares a clean full checkout at the frozen base and accepts only descend
     });
     const taskBranch = "agent/issue-137-c101";
     const git = await prepareImplementationGit({
+      preinstallDependencies: true,
       hostRoot: join(root, "host"),
       remote: { kind: "local-fixture", path: fixture.remote },
       baseBranch: fixture.baseBranch,
@@ -114,6 +115,7 @@ test("seals the exact logical commits and rejects dirty or unsafe candidates", a
       files: [{ path: "example.txt", content: "initial\n" }],
     });
     const git = await prepareImplementationGit({
+      preinstallDependencies: true,
       hostRoot: join(root, "host"),
       remote: { kind: "local-fixture", path: fixture.remote },
       baseBranch: fixture.baseBranch,
@@ -132,7 +134,19 @@ test("seals the exact logical commits and rejects dirty or unsafe candidates", a
     await fixtureGit(workspace, "commit", "-m", "First logical change");
     const first = await fixtureGit(workspace, "rev-parse", "HEAD");
     await writeFile(join(workspace, "other.txt"), "second change\n");
-    await fixtureGit(workspace, "add", "other.txt");
+    const fixturePaths = [
+      ".yarn/releases/tool.cjs",
+      "test/.cache/fixture.txt",
+      "test/node_modules/fixture.txt",
+    ];
+    for (const path of fixturePaths) {
+      const pathParts = path.split("/");
+      await mkdir(join(workspace, ...pathParts.slice(0, -1)), {
+        recursive: true,
+      });
+      await writeFile(join(workspace, path), "repository fixture\n");
+    }
+    await fixtureGit(workspace, "add", "other.txt", ...fixturePaths);
     await fixtureGit(workspace, "commit", "-m", "Second logical change");
     const second = await fixtureGit(workspace, "rev-parse", "HEAD");
     await mkdir(join(workspace, "node_modules"));
@@ -155,7 +169,13 @@ test("seals the exact logical commits and rejects dirty or unsafe candidates", a
         { sha: first, message: "First logical change" },
         { sha: second, message: "Second logical change" },
       ],
-      changedPaths: ["example.txt", "other.txt"],
+      changedPaths: [
+        ".yarn/releases/tool.cjs",
+        "example.txt",
+        "other.txt",
+        "test/.cache/fixture.txt",
+        "test/node_modules/fixture.txt",
+      ],
     });
     await fixtureGit(workspace, "add", "--force", "node_modules/generated.txt");
     await fixtureGit(

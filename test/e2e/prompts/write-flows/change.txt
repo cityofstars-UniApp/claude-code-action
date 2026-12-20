@@ -22,8 +22,14 @@ steps:
     bun run format:check
     test ! -e node_modules/fixture-check/lifecycle-executed
     test ! -e lifecycle-executed
-    ! bun install
-    ! bun --no-env-file install
+    assert_install_disabled() {
+      status=0
+      output=$(bun "$@" 2>&1) || status=$?
+      test "$status" -eq 64
+      test "$output" = 'Bun package management is disabled in this workspace.'
+    }
+    assert_install_disabled install
+    assert_install_disabled --no-env-file install
     ! touch node_modules/fixture-check/changed
     test -z "$(awk 'NR > 1' /proc/net/route)"
     test -z "$(git status --porcelain -- node_modules)"
