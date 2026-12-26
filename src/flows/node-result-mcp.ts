@@ -58,6 +58,7 @@ export interface NodeResultMcpOptions<
   TItemContext,
   TResultContext,
 > {
+  readonly observe?: (source: string, data: unknown) => void;
   readonly store: NodeResultStore;
   readonly nodeId: string;
   readonly attemptIndex: number;
@@ -217,6 +218,7 @@ export class NodeResultMcpLifecycle<
   readonly #transportFactory: NodeResultMcpTransportFactory;
   readonly #now: () => string;
   readonly #idleTimeoutMs: number;
+  readonly #observe?: (source: string, data: unknown) => void;
   readonly #diagnostics: NodeResultMcpDiagnosticEvent[] = [];
   #diagnosticBytes = 2;
   #droppedDiagnosticEvents = 0;
@@ -256,6 +258,13 @@ export class NodeResultMcpLifecycle<
       );
     }
 
+    this.#observe = (source, data) => {
+      try {
+        options.observe?.(source, data);
+      } catch {
+        /* Diagnostics are optional. */
+      }
+    };
     this.#store = options.store;
     this.nodeId = options.nodeId;
     this.attemptIndex = options.attemptIndex;
@@ -279,6 +288,7 @@ export class NodeResultMcpLifecycle<
       authorize: (request, context) =>
         allowTrustedMainResultCaller(request, context) &&
         this.#authorizesContext(context),
+      observe: this.#observe,
       onToolCall: (event) => this.#recordToolEvent(event),
     });
     this.#transportFactory =
@@ -443,8 +453,13 @@ export class NodeResultMcpLifecycle<
         phase: "succeeded",
         at: this.#now(),
       });
+      this.#observe?.("mcp.finalized", finalized.value);
       return this.#finalized;
     } catch (error) {
+      this.#observe?.("mcp.validation", {
+        error,
+        message: error instanceof Error ? error.message : String(error),
+      });
       this.#record({
         type: "finalize",
         phase: "failed",
@@ -782,6 +797,7 @@ export class NodeResultMcpLifecycle<
 
   #record(event: NodeResultMcpDiagnosticEvent): void {
     try {
+      this.#observe?.("mcp.lifecycle", event);
       if (this.#diagnostics.length >= MAX_NODE_RESULT_MCP_DIAGNOSTIC_EVENTS) {
         this.#droppedDiagnosticEvents += 1;
         return;

@@ -172,6 +172,8 @@ export type ResultToolCallAuditHook = (event: ResultToolCallAuditEvent) => void;
 
 export interface ResultJsonRpcHandlerOptions {
   readonly authorize?: ResultCallerAuthorizer;
+  /** Full-mode Host transcript, including arguments and result bodies. */
+  readonly observe?: (source: string, data: unknown) => void;
   /** Host-only control-plane observer. Never receives tool arguments or items. */
   readonly onToolCall?: ResultToolCallAuditHook;
 }
@@ -179,6 +181,7 @@ export interface ResultJsonRpcHandlerOptions {
 export class ResultJsonRpcHandler {
   readonly #draft: ResultDraftLike;
   readonly #authorize: ResultCallerAuthorizer;
+  readonly #observe: ResultJsonRpcHandlerOptions["observe"];
   readonly #onToolCall: ResultToolCallAuditHook | undefined;
 
   constructor(
@@ -187,12 +190,29 @@ export class ResultJsonRpcHandler {
   ) {
     this.#draft = draft;
     this.#authorize = options.authorize ?? (() => false);
+    if (options.observe)
+      this.#observe = (source, data) => {
+        try {
+          options.observe?.(source, data);
+        } catch {
+          /* Transcript failures cannot interrupt RPC. */
+        }
+      };
     this.#onToolCall = options.onToolCall;
   }
 
   async handle(
     request: unknown,
     context: ResultCallerAuthorizationContext = UNTRUSTED_RESULT_CALLER_CONTEXT,
+  ): Promise<ResultJsonRpcHandlerResult> {
+    this.#observe?.("mcp.request", request);
+    const response = await this.#respond(request, context);
+    this.#observe?.("mcp.response", response ?? null);
+    return response;
+  }
+  async #respond(
+    request: unknown,
+    context: ResultCallerAuthorizationContext,
   ): Promise<ResultJsonRpcHandlerResult> {
     if (!isJsonRpcRequest(request)) {
       return jsonRpcError(null, -32600, "Invalid Request");

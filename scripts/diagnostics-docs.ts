@@ -62,7 +62,7 @@ const MODE_DOCUMENTATION = {
   },
   full: {
     behavior:
-      "Records the summary data and also writes backend-native JSONL for protocol-level diagnosis.",
+      "Retains full Agent transcripts, including prompts, tool content, reasoning and raw CLI errors.",
     nativeRecords: "`native.jsonl` is created and retained.",
   },
 } satisfies Record<DiagnosticMode, ModeDocumentation>;
@@ -130,6 +130,18 @@ const DIAGNOSTIC_ARTIFACTS = [
     name: "result.json",
     produced: "When the run provides a normalized result file",
     contents: "Credential-redacted copy of the normalized result manifest.",
+  },
+  {
+    name: "turns.json",
+    produced: "Full workflow attempts",
+    contents:
+      "Ordered turn directories, session identifiers, transcript parts and incomplete flags.",
+  },
+  {
+    name: "session.jsonl",
+    produced: "Full workflow turns",
+    contents:
+      "Ordered Host, CLI and Result MCP records, split at record boundaries.",
   },
   {
     name: "native.jsonl",
@@ -374,7 +386,7 @@ export function renderDiagnosticLimits(): string {
     "| Gateway request budget | " +
       inlineCode(formatBytes(GATEWAY_DIAGNOSTIC_BUDGET_BYTES)) +
       " | Gateway observations stop before exceeding the serialized byte budget. |",
-    "| Redaction | Exact secrets plus credential formats | Every persisted artifact receives exact-secret, Authorization, and known credential-format redaction before write. |",
+    "| Redaction | Mode-specific | Summary filters secrets and credential formats. Full masks only Host GitHub credentials and their authentication forms. |",
   ].join("\n");
 }
 

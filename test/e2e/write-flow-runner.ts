@@ -662,7 +662,9 @@ export async function runWriteFlowScenario(input: {
             "utf8",
           ).catch(() => "");
           const record =
-            commands.trim() === "" ? undefined : JSON.parse(commands.trim());
+            commands.trim() === ""
+              ? undefined
+              : JSON.parse(commands.trim().split("\n").at(-1)!);
           const failed = turn === "resume" && remainsDirty;
           if (
             record?.command !==
@@ -676,7 +678,7 @@ export async function runWriteFlowScenario(input: {
             !record.stdoutTail.endsWith(" command-tail") ||
             Buffer.byteLength(record.stdoutTail) >
               (mode === "full" ? 64 : 16) * 1024 ||
-            commands.includes(SECRET_SENTINEL) ||
+            (mode === "summary" && commands.includes(SECRET_SENTINEL)) ||
             commands.includes("local-fake-token")
           )
             failures.push(
@@ -688,28 +690,26 @@ export async function runWriteFlowScenario(input: {
             );
           if (names.includes("native.jsonl")) {
             const native = await readFile(join(path, "native.jsonl"), "utf8");
-            const record = JSON.parse(native.trim());
+            const record = JSON.parse(native.trim().split("\n").at(-1)!);
             if (
               record.type !== "result" ||
               record.subtype !==
                 (turn === "resume" ? "correction" : "initial") ||
-              [
+              native.includes("local-fake-token") ||
+              ![
                 SECRET_SENTINEL,
-                "local-fake-token",
                 "raw-prompt-fixture",
                 "full-result-fixture",
                 "raw-http-fixture",
-              ].some((value) => native.includes(value))
+              ].every((value) => native.includes(value))
             )
               failures.push(`${turn} native evidence contains unexpected data`);
           }
           if (
-            [
-              "host.log",
-              "events.jsonl",
-              "result.json",
-              "fake-events.jsonl",
-            ].some((file) => names.includes(file))
+            names.includes("fake-events.jsonl") ||
+            ["host.log", "events.jsonl", "result.json", "session.jsonl"].some(
+              (file) => names.includes(file) !== (mode === "full"),
+            )
           )
             failures.push(`${turn} diagnostics retained unrelated run files`);
         }

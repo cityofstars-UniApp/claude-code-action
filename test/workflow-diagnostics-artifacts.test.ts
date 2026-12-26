@@ -1,3 +1,4 @@
+import { FullSession } from "../src/diagnostics/full-session";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   existsSync,
@@ -594,6 +595,104 @@ describe("workflow diagnostics artifacts", () => {
     expect(summary).toContain("Node concurrency: max=2 serial=no");
   });
 
+  test("full preserves ordered turns, sharded session bodies and exact GitHub redaction", async () => {
+    const f = await fixture();
+    const token = "super-secret-token";
+    const auth = Buffer.from("x-access-token:" + token).toString("base64");
+    const session = new FullSession(
+      join(f.diagnosticsRoot, ".."),
+      "router",
+      1,
+      [token],
+    );
+    const message =
+      "upstream 错误: Authorization: Bearer sk-example\nJWT eyJabcdefghi.payload";
+    const turns = ["initial", "resume"].map((kind) => {
+      session.observe("mcp.lifecycle", { phase: "opened" });
+      session.observe("user", { content: kind });
+      const error = {
+        type: "error",
+        message,
+        reasoning: "private fixture",
+        tool: { input: token, output: auth },
+        [token]: kind,
+      };
+      session.observe("native", error);
+      if (kind === "initial")
+        session.observe("native", { text: "z".repeat(5 * 1024 * 1024) });
+      return {
+        native: [error],
+        events: [{ message, kind }],
+        result: { finalText: kind, token, authorization: "Basic " + auth },
+      };
+    });
+    const artifact = await writeWorkflowDiagnosticsArtifact(
+      buildInput(f, {
+        mode: "full",
+        sources: [{ nodeId: "router", attempt: 1, turns, session }],
+      }),
+    );
+    const root = join(
+      artifact.diagnosticDir,
+      "nodes/router/diagnostics/attempt-1",
+    );
+    const read = (path: string) => readFileSync(join(root, path), "utf8");
+    const index = JSON.parse(read("turns.json")).turns;
+    expect(index[0].files).toEqual(["session.jsonl", "session-2.jsonl"]);
+    expect(index[1].dir).toBe("resume");
+    let seq = 0;
+    for (const { dir, files, kind } of index) {
+      for (const file of files)
+        for (const line of read(join(dir, file)).trim().split("\n")) {
+          const record = JSON.parse(line);
+          expect(record.seq).toBe(++seq);
+          expect(record.turnKind).toBe(kind);
+          if (record.source === "user") expect(record.data.content).toBe(kind);
+        }
+      expect(JSON.parse(read(join(dir, "native.jsonl"))).message).toBe(message);
+      expect(JSON.parse(read(join(dir, "events.jsonl"))).kind).toBe(kind);
+      expect(JSON.parse(read(join(dir, "result.json"))).finalText).toBe(kind);
+    }
+    expect(seq).toBe(7);
+    for (const path of allFiles(artifact.diagnosticDir)) {
+      const content = readFileSync(path, "utf8");
+      expect(content).not.toContain(token);
+      expect(content).not.toContain(auth);
+      expect(content).not.toContain("[REDACTED_BODY]");
+    }
+  });
+
+  test("marks a failed session spool incomplete and still publishes other evidence", async () => {
+    const f = await fixture();
+    const session = new FullSession(
+      join(f.diagnosticsRoot, "absent"),
+      "router",
+      1,
+      [],
+    );
+    session.observe("user", { content: "missing" });
+    const artifact = await writeWorkflowDiagnosticsArtifact(
+      buildInput(f, {
+        mode: "full",
+        sources: [
+          {
+            nodeId: "router",
+            attempt: 1,
+            session,
+            native: [{ type: "error", message: "still here" }],
+          },
+        ],
+      }),
+    );
+    expect(artifact.complete).toBe(false);
+    expect(readFileSync(artifact.summaryPath, "utf8")).toContain(
+      "Artifact: incomplete",
+    );
+    expect(artifact.artifactNames).toContain(
+      "nodes/router/diagnostics/attempt-1/native.jsonl",
+    );
+  });
+
   test("full mode adds native JSONL while summary mode omits it", async () => {
     const f = await fixture();
     const full = await writeWorkflowDiagnosticsArtifact(
@@ -607,14 +706,14 @@ describe("workflow diagnostics artifacts", () => {
       "utf8",
     );
     expect(native).toContain('"status":"ok"');
-    expect(native).not.toContain("do not keep this prompt");
-    expect(native).not.toContain("raw model body");
+    expect(native).toContain("do not keep this prompt");
+    expect(native).toContain("raw model body");
     expect(full.artifactNames).toContain(
       "nodes/router/diagnostics/attempt-1/native.jsonl",
     );
   });
 
-  test("full implement artifacts project native records to protocol metadata", async () => {
+  test("full implement artifacts preserve native records and redact GitHub credentials", async () => {
     const f = await fixture();
     const workflowId = "implement";
     const artifact = await writeWorkflowDiagnosticsArtifact(
@@ -664,11 +763,23 @@ describe("workflow diagnostics artifacts", () => {
         .split("\n")
         .map((line) => JSON.parse(line)),
     ).toEqual([
-      { type: "result", subtype: "success", session_id: "[REDACTED]" },
+      {
+        type: "result",
+        subtype: "success",
+        session_id: "[REDACTED]",
+        prompt: "raw-prompt-fixture",
+        result: "raw-result-fixture",
+        response_body: "raw-http-fixture",
+      },
       {
         type: "user",
         tool_events: [
-          { type: "tool_result", tool_use_id: "tool-42", is_error: true },
+          {
+            type: "tool_result",
+            tool_use_id: "tool-42",
+            is_error: true,
+            content: "raw-tool-result",
+          },
         ],
       },
     ]);
@@ -871,7 +982,7 @@ describe("workflow diagnostics artifacts", () => {
     );
     const result = await writeWorkflowDiagnosticsArtifact(
       buildInput(f, {
-        mode: "full",
+        mode: "summary",
         artifactName: "redaction-extra",
         sources,
         secrets: [envSecret],
@@ -1360,7 +1471,7 @@ describe("workflow diagnostics artifacts", () => {
     const result = await writeWorkflowDiagnosticsArtifact(
       buildInput(f, {
         artifactName: "reserved",
-        mode: "full",
+        mode: "summary",
         sources,
         limits: {
           maxFileBytes: 200_000,
@@ -1502,7 +1613,7 @@ describe("workflow diagnostics artifacts", () => {
       "utf8",
     );
 
-    expect(native).toContain("TRUNCATED");
+    expect(native).toContain("y".repeat(2000));
     expect(native).toContain("malformed-native-line");
     expect(commands).toContain("TRUNCATED");
     expect(commands).toContain("TAIL-LINE");

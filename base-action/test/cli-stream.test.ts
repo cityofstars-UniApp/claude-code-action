@@ -78,6 +78,7 @@ async function run(backend: CliBackendId, output: string, code: number) {
   }>((resolve) => {
     proc.on("close", (code, signal) => resolve({ code, signal }));
   });
+  const native: unknown[] = [];
   const events: BackendEvent[] = [];
   const result = await executeAgentCli(
     backend,
@@ -95,8 +96,11 @@ async function run(backend: CliBackendId, output: string, code: number) {
     },
     new AbortController().signal,
     "fixture-key",
+    undefined,
+    (record) => native.push(record),
+    true,
   );
-  return { result, events };
+  return { result, events, native };
 }
 
 for (const [backend, records] of [
@@ -113,6 +117,17 @@ for (const [backend, records] of [
   });
 }
 
+test("observes raw errors and usage before reduction without changing execution policy", async () => {
+  const records = [
+    codex[0],
+    { type: "error", message: "upstream fixture-key" },
+    { type: "error", message: "retry details" },
+    ...codex.slice(1),
+  ];
+  const output =
+    records.map((record) => JSON.stringify(record)).join("\n") + "\n";
+  expect((await run("codex", output, 0)).native).toEqual(records);
+});
 test("rejects an invalid or unterminated event stream", async () => {
   for (const text of ["{broken", JSON.stringify(codex[0])]) {
     const { result } = await run("codex", text, 0);

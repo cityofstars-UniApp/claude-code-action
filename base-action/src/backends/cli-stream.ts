@@ -333,6 +333,7 @@ export async function executeAgentCli(
   credential?: string,
   approvedTools?: readonly string[],
   diagnosticRecord?: (record: unknown) => void,
+  fullDiagnostics = false,
 ): Promise<BackendExecutionResult> {
   let codex = createCodexReduction();
   let codebuddy = createCodeBuddyReduction();
@@ -364,7 +365,7 @@ export async function executeAgentCli(
           ),
         )
       : record;
-    diagnosticRecord?.(scrubbed);
+    diagnosticRecord?.(fullDiagnostics ? record : scrubbed);
     if (backend === "codebuddy") {
       const controlResponse = codeBuddyControlResponse(
         scrubbed,

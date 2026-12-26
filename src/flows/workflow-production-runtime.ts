@@ -104,7 +104,12 @@ import type {
   ManagedAgentOutcome,
   RunManagedAgentOptions,
 } from "../managed-agent";
-import { runManagedAgent } from "../managed-agent";
+import {
+  FullSession,
+  githubCredentials,
+  githubRedactor,
+} from "../diagnostics/full-session";
+import { readManagedAgentDiagnostics, runManagedAgent } from "../managed-agent";
 import { readActionInput } from "../../base-action/src/action-inputs";
 import {
   prepareImplementationRun,
@@ -202,23 +207,42 @@ export interface WorkflowEntrypointDependencies {
 }
 
 interface TurnDiagnosticEvidence {
+  readonly events?: string;
+  readonly result?: unknown;
+  readonly hostLog?: readonly string[];
   readonly commands?: string;
   readonly native?: string;
 }
 
-interface DiagnosticEntry extends TurnDiagnosticEvidence {
+interface DiagnosticEntry {
   readonly nodeId: string;
   readonly attempt: number;
   readonly runtime?: WorkflowAttemptDiagnosticSource["runtime"];
-  readonly hostLog?: readonly string[];
-  readonly events?: readonly unknown[] | string;
   readonly gateway?: string;
-  readonly result?: unknown;
-  readonly resume?: TurnDiagnosticEvidence;
+  readonly turns?: TurnDiagnosticEvidence[];
   readonly publication?: unknown;
 }
 
 class DiagnosticCollector {
+  readonly sessions = new Map<string, FullSession>();
+  readonly redactGitHub;
+  constructor(
+    readonly root: string,
+    readonly full: boolean,
+    readonly tokens: readonly string[],
+  ) {
+    this.redactGitHub = githubRedactor(tokens);
+  }
+  observer = (nodeId: string, attempt: number) => {
+    const key = nodeId + "\0" + attempt;
+    let session = this.sessions.get(key);
+    if (!session) {
+      session = new FullSession(this.root, nodeId, attempt, this.tokens);
+      this.sessions.set(key, session);
+      this.#entries.set(key, { nodeId, attempt });
+    }
+    return session.observe;
+  };
   readonly #entries = new Map<string, DiagnosticEntry>();
   readonly #lifecycles = new Map<
     string,
@@ -238,19 +262,22 @@ class DiagnosticCollector {
   async recordOutcome(
     nodeId: string,
     attempt: number,
-    outcome: ManagedAgentOutcome,
+    outcome: ManagedAgentOutcome | undefined,
     route: WorkflowRunRoute,
     routeKind: "direct" | "gateway",
-    implementationTurn?: "initial" | "resume",
+    implementation: boolean,
+    failure?: unknown,
   ): Promise<void> {
-    this.#lastOutcome = outcome;
+    if (outcome) this.#lastOutcome = outcome;
     const key = `${nodeId}\0${attempt}`;
     const previous = this.#entries.get(key);
-    const diagnosticDirectory = outcome.diagnostics?.directory || undefined;
-    const includeAgentDetails = implementationTurn === undefined;
+    const diagnostics =
+      outcome?.diagnostics ?? readManagedAgentDiagnostics(failure);
+    const diagnosticDirectory = diagnostics?.directory || undefined;
+    const includeAgentDetails = this.full || !implementation;
     const eventsFile = includeAgentDetails
-      ? (outcome.diagnostics?.eventsFile ??
-        outcome.artifacts.eventsFile ??
+      ? (diagnostics?.eventsFile ??
+        outcome?.artifacts.eventsFile ??
         (diagnosticDirectory
           ? join(diagnosticDirectory, "events.jsonl")
           : undefined))
@@ -273,14 +300,14 @@ class DiagnosticCollector {
             ? join(diagnosticDirectory, "result.json")
             : undefined,
         ),
-        readOptionalText(outcome.diagnostics?.nativeFile),
+        readOptionalText(diagnostics?.nativeFile),
         readOptionalText(
           diagnosticDirectory
             ? join(diagnosticDirectory, "gateway.jsonl")
             : undefined,
         ),
       ]);
-    const turnEvidence: TurnDiagnosticEvidence = { commands, native };
+
     let result: unknown;
     if (resultText !== undefined) {
       try {
@@ -289,30 +316,36 @@ class DiagnosticCollector {
         result = resultText;
       }
     }
+    if (
+      this.full &&
+      ((diagnostics?.nativeFile && native === undefined) ||
+        (diagnostics?.eventsFile && events === undefined))
+    ) {
+      const current = this.sessions.get(key)?.turns.at(-1);
+      if (current) current.incomplete = true;
+    }
+    const turn = {
+      commands,
+      native,
+      events,
+      result,
+      hostLog: hostLog?.split(/\r?\n/).filter(Boolean),
+    };
+    const turns = [...(previous?.turns ?? []), turn];
     this.#entries.set(key, {
       nodeId,
       attempt,
       runtime: Object.freeze({
-        backend: outcome.backend,
+        backend: outcome?.backend ?? route.backend,
         modelRole: "main",
         model: route.model ?? "default",
         route: routeKind,
         cliVersion: undefined,
       }),
-      ...(hostLog === undefined
-        ? {}
-        : { hostLog: Object.freeze(hostLog.split(/\r?\n/).filter(Boolean)) }),
-      ...(implementationTurn === "resume"
-        ? {
-            commands: previous?.commands,
-            native: previous?.native,
-            resume: turnEvidence,
-          }
-        : { commands, native: native ?? previous?.native }),
-      ...(events === undefined ? {} : { events }),
+      turns,
       gateway:
         [previous?.gateway, gateway].filter(Boolean).join("\n") || undefined,
-      ...(result === undefined ? {} : { result }),
+
       ...(previous?.publication === undefined
         ? {}
         : { publication: previous.publication }),
@@ -346,13 +379,11 @@ class DiagnosticCollector {
           nodeId: entry.nodeId,
           attempt: entry.attempt,
           ...(entry.runtime === undefined ? {} : { runtime: entry.runtime }),
-          ...(entry.hostLog === undefined ? {} : { hostLog: entry.hostLog }),
-          ...(entry.commands === undefined ? {} : { commands: entry.commands }),
-          ...(entry.events === undefined ? {} : { events: entry.events }),
+          ...entry.turns?.[0],
+          resume: entry.turns?.[1],
+          turns: entry.turns,
+          session: this.sessions.get(key),
           ...(entry.gateway === undefined ? {} : { gateway: entry.gateway }),
-          ...(entry.result === undefined ? {} : { result: entry.result }),
-          ...(entry.native === undefined ? {} : { native: entry.native }),
-          ...(entry.resume === undefined ? {} : { resume: entry.resume }),
           ...(lifecycle === undefined
             ? {}
             : { resultMcp: lifecycle.getDiagnostics().events }),
@@ -989,88 +1020,110 @@ function makeAgentExecutor(input: {
             : promptFile;
       if (correction !== undefined) input.implementation?.invalidateCandidate();
       await verifyImplementation(request.signal);
-      const outcome = await input.runManaged({
-        onRuntimeCredential: input.implementation?.registerRuntimeCredential,
-        nativeMetadataOnly: input.implementation !== undefined,
-        backend: request.route.backend,
-        inputs: input.runOptions.inputs,
-        cwd:
-          input.implementation === undefined
-            ? input.snapshot.snapshot.headPath
-            : request.environment.worktreeRoot,
-        agentName: request.node.agent.agentName,
-        stageId: request.node.id,
-        attemptIndex: request.attemptIndex,
-        responsesGateway: input.responsesGateway,
-        diagnosticsRoot: request.environment.diagnosticsDirectory,
-        tempRoot: request.environment.tempRoot,
-        prompt,
-        signal: request.signal,
-        profile: request.environment.sandbox,
-        ...(input.snapshot.sourceSnapshot === undefined
-          ? {}
-          : {
-              beforeModelRequest: async () => {
-                await revalidatePrAgentReview(
-                  input.runOptions.octokit,
-                  input.snapshot.sourceSnapshot!,
-                  request.signal,
-                );
-              },
-            }),
-        flow: {
-          taskRoot: request.environment.stageRoot,
-          mounts: contextMounts(
-            request.environment,
-            input.implementation?.preinstallDependencies === true,
-          ),
-          sharedRoots: Object.freeze([
-            input.snapshot.snapshotRoot,
-            input.runtimeRoot,
-            ...(request.node.agent.context.results.length === 0
-              ? []
-              : [input.contextRoot]),
-          ]),
-          workingDirectory: request.environment.cwd,
-          runtimeRoot: request.environment.runtimeRoot,
-          homeRoot: request.environment.homeRoot,
-          // The run-scoped runtime-aware runner overwrites this value before
-          // runManagedAgent sees the request.
-          reuseRuntime: false,
-          retainRuntime: true,
-          nativeTools: nativeTools(request.node, request.route.backend),
-          enableSubagents: false,
-          enableSkills: request.node.agent.skills.length > 0,
-          shellEnabled: request.node.agent.tools.includes("shell"),
-          applyPatchEnabled: request.node.agent.tools.includes("write"),
-          workspaceTools: workspaceTools(request.node, request.route.backend),
-          homeFiles: [],
-          resultMcp: {
-            serverId: RESULT_MCP_SERVER_ID,
-            socketPath: RESULT_SOCKET_TARGET,
-          },
-          ...(request.resume === undefined
+      const observeSession = input.diagnostics.full
+        ? input.diagnostics.observer(request.node.id, request.attemptIndex)
+        : undefined;
+      observeSession?.("turn.started", {
+        kind: request.attemptKind,
+        resume: request.resume,
+      });
+      let outcome: ManagedAgentOutcome | undefined;
+      let failure: unknown;
+      try {
+        outcome = await input.runManaged({
+          observeSession,
+          redactGitHub: input.diagnostics.redactGitHub,
+          onRuntimeCredential: input.implementation?.registerRuntimeCredential,
+
+          backend: request.route.backend,
+          inputs: input.runOptions.inputs,
+          cwd:
+            input.implementation === undefined
+              ? input.snapshot.snapshot.headPath
+              : request.environment.worktreeRoot,
+          agentName: request.node.agent.agentName,
+          stageId: request.node.id,
+          attemptIndex: request.attemptIndex,
+          responsesGateway: input.responsesGateway,
+          diagnosticsRoot: request.environment.diagnosticsDirectory,
+          tempRoot: request.environment.tempRoot,
+          prompt,
+          signal: request.signal,
+          profile: request.environment.sandbox,
+          ...(input.snapshot.sourceSnapshot === undefined
             ? {}
             : {
-                resume: {
-                  backend: request.resume.backend,
-                  id: request.resume.id,
+                beforeModelRequest: async () => {
+                  await revalidatePrAgentReview(
+                    input.runOptions.octokit,
+                    input.snapshot.sourceSnapshot!,
+                    request.signal,
+                  );
                 },
               }),
-        },
-      });
-      await input.diagnostics.recordOutcome(
-        request.node.id,
-        request.attemptIndex,
-        outcome,
-        input.route,
-        input.routeKind,
-        input.implementation === undefined
-          ? undefined
-          : request.resume === undefined
-            ? "initial"
-            : "resume",
-      );
+          flow: {
+            taskRoot: request.environment.stageRoot,
+            mounts: contextMounts(
+              request.environment,
+              input.implementation?.preinstallDependencies === true,
+            ),
+            sharedRoots: Object.freeze([
+              input.snapshot.snapshotRoot,
+              input.runtimeRoot,
+              ...(request.node.agent.context.results.length === 0
+                ? []
+                : [input.contextRoot]),
+            ]),
+            workingDirectory: request.environment.cwd,
+            runtimeRoot: request.environment.runtimeRoot,
+            homeRoot: request.environment.homeRoot,
+            // The run-scoped runtime-aware runner overwrites this value before
+            // runManagedAgent sees the request.
+            reuseRuntime: false,
+            retainRuntime: true,
+            nativeTools: nativeTools(request.node, request.route.backend),
+            enableSubagents: false,
+            enableSkills: request.node.agent.skills.length > 0,
+            shellEnabled: request.node.agent.tools.includes("shell"),
+            applyPatchEnabled: request.node.agent.tools.includes("write"),
+            workspaceTools: workspaceTools(request.node, request.route.backend),
+            homeFiles: [],
+            resultMcp: {
+              serverId: RESULT_MCP_SERVER_ID,
+              socketPath: RESULT_SOCKET_TARGET,
+            },
+            ...(request.resume === undefined
+              ? {}
+              : {
+                  resume: {
+                    backend: request.resume.backend,
+                    id: request.resume.id,
+                  },
+                }),
+          },
+        });
+        observeSession?.("turn.finished", {
+          status: outcome.status,
+          session: outcome.session,
+          error: outcome.error,
+        });
+      } catch (error) {
+        failure = error;
+        observeSession?.("turn.failed", {
+          message: error instanceof Error ? error.message : String(error),
+        });
+        throw error;
+      } finally {
+        await input.diagnostics.recordOutcome(
+          request.node.id,
+          request.attemptIndex,
+          outcome,
+          input.route,
+          input.routeKind,
+          input.implementation !== undefined,
+          failure,
+        );
+      }
       return {
         status: outcome.status,
         ...(outcome.session === undefined ? {} : { session: outcome.session }),
@@ -1354,7 +1407,11 @@ export async function runWorkflowEntrypoint(
     options.inputs,
     "publication_concurrency_key",
   ).value;
-  const collector = new DiagnosticCollector();
+  const collector = new DiagnosticCollector(
+    runRoot,
+    settings.diagnosticMode === "full",
+    githubCredentials(options.githubToken),
+  );
   const now = dependencies.now ?? (() => new Date());
   let responsesGateway: ResponsesGateway | undefined;
 
@@ -1586,6 +1643,7 @@ export async function runWorkflowEntrypoint(
             resolveAgentResult:
               implementation?.factory ??
               makeResultResolver({ snapshot, store, context: options.context }),
+            sessionObserver: collector.full ? collector.observer : undefined,
             agentExecutor,
             publishExecutor,
             ...(dependencies.agentTransportFactory === undefined
@@ -1629,10 +1687,14 @@ export async function runWorkflowEntrypoint(
       dependencyPreparation: implementation?.dependencyPreparation(),
       secrets: Object.freeze(
         [
-          options.githubToken,
-          process.env.CODEX_MAIN_API_KEY,
-          process.env.CODEX_SUBAGENT_API_KEY,
-          process.env.CODEBUDDY_API_KEY,
+          ...collector.tokens,
+          ...(collector.full
+            ? []
+            : [
+                process.env.CODEX_MAIN_API_KEY,
+                process.env.CODEX_SUBAGENT_API_KEY,
+                process.env.CODEBUDDY_API_KEY,
+              ]),
         ].filter(
           (value): value is string =>
             typeof value === "string" && value.length > 0,

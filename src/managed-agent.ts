@@ -58,6 +58,12 @@ import {
   spawnIsolatedCli,
   type IsolatedCliProcess,
 } from "../base-action/src/runtime/isolated-cli";
+import { createArtifactWriter } from "../base-action/src/artifacts/writer";
+import {
+  githubRedactor,
+  githubCredentials,
+  type ObserveSession,
+} from "./diagnostics/full-session";
 import type { FakeCliInvocation } from "../base-action/src/backends/fake/types";
 import type { IsolatedCliMount } from "../base-action/src/runtime/mount-plan";
 import {
@@ -213,8 +219,8 @@ export interface RunManagedAgentOptions {
   readonly profile: ManagedAgentProfile;
   /** Final host revalidation immediately before the backend CLI is started. */
   readonly beforeModelRequest?: () => Promise<void>;
-  /** Limit full-mode native diagnostics to bounded protocol metadata. */
-  readonly nativeMetadataOnly?: boolean;
+  readonly observeSession?: ObserveSession;
+  readonly redactGitHub?: (value: string) => string;
   /** Host-only registration of the credential actually handed to the CLI. */
   readonly onRuntimeCredential?: (credential: string) => void;
   readonly flow?: ManagedFlowOptions;
@@ -376,6 +382,9 @@ interface ParsedManagedOptions {
 }
 
 interface ManagedDiagnosticContext {
+  readonly full?: boolean;
+  readonly observe?: ObserveSession;
+  readonly redactGitHub?: (value: string) => string;
   readonly session: DiagnosticSession;
   phase?: string;
   route?: string;
@@ -1609,6 +1618,8 @@ async function stageFakeAgentBundle(runtimeDir: string): Promise<string> {
 }
 
 export async function executeManagedFakeCli(input: {
+  readonly observe?: (record: unknown) => void;
+  readonly redact?: (value: string) => string;
   readonly cli: IsolatedCliProcess;
   readonly resultFile: string;
   readonly eventsFile: string;
@@ -1674,9 +1685,15 @@ export async function executeManagedFakeCli(input: {
       if (line.trim() === "") continue;
       try {
         const event = parseBackendEvent(JSON.parse(line));
-        await appendFile(input.eventsFile, `${JSON.stringify(event)}\n`, {
-          mode: 0o600,
-        });
+        input.observe?.(event);
+        const serialized = JSON.stringify(event);
+        await appendFile(
+          input.eventsFile,
+          (input.redact?.(serialized) ?? serialized) + "\n",
+          {
+            mode: 0o600,
+          },
+        );
         await input.emit(event);
       } catch {
         return {
@@ -2260,6 +2277,10 @@ function createManagedBackend(
               request.prompt.requestFile,
               "utf8",
             );
+            diagnosticContext.observe?.("user", {
+              role: "user",
+              content: promptText,
+            });
             const fakeCliPath = await stageFakeAgentBundle(layout.runtimeDir);
             const promptFile = join(layout.home, "fake-prompt.txt");
             const invocationFile = join(layout.home, "fake-invocation.json");
@@ -2329,6 +2350,13 @@ function createManagedBackend(
             activeCli = cli;
             return await executeManagedFakeCli({
               cli,
+              observe: diagnosticContext.full
+                ? (record) => {
+                    diagnosticContext.observe?.("native", record);
+                    diagnosticContext.session.observeNativeRecord(record);
+                  }
+                : undefined,
+              redact: diagnosticContext.redactGitHub,
               resultFile,
               eventsFile: join(
                 diagnosticContext.session.directory,
@@ -2476,7 +2504,8 @@ function createManagedBackend(
             credentialValue = credential.value;
             diagnosticContext.models = { main: request.model ?? "default" };
             diagnosticContext.route = "native";
-            diagnosticContext.session.addSecret(credentialValue);
+            if (!diagnosticContext.full)
+              diagnosticContext.session.addSecret(credentialValue);
             env = {
               [credential.name]: credentialValue,
               ...(pin.backend === "codebuddy"
@@ -2490,7 +2519,8 @@ function createManagedBackend(
             };
           }
           assertActive(context.signal);
-          diagnosticContext.session.addSecret(credentialValue);
+          if (!diagnosticContext.full)
+            diagnosticContext.session.addSecret(credentialValue);
           onRuntimeCredential?.(credentialValue);
           diagnosticContext.session.host(
             `diagnostic route=${diagnosticContext.route} ` +
@@ -2548,6 +2578,10 @@ function createManagedBackend(
             throw backendError("Managed CLI could not be started");
           }
           activeCli = cli;
+          diagnosticContext.observe?.("user", {
+            role: "user",
+            content: promptText,
+          });
           return executeAgentCli(
             pin.backend,
             cli,
@@ -2580,7 +2614,11 @@ function createManagedBackend(
                       "DeferExecuteTool",
                     ]
               : undefined,
-            (record) => diagnosticContext.session.observeNativeRecord(record),
+            (record) => {
+              diagnosticContext.observe?.("native", record);
+              diagnosticContext.session.observeNativeRecord(record);
+            },
+            diagnosticContext.full,
           );
         },
       };
@@ -2697,6 +2735,9 @@ export async function runManagedAgent(
   }
 
   const runnerTempRoot = process.env.RUNNER_TEMP ?? tempRoot;
+  const full = parsed.diagnosticMode === "full";
+  const redactGitHub =
+    options.redactGitHub ?? githubRedactor(githubCredentials());
   const diagnostics = createBestEffortDiagnosticSession({
     runnerTempRoot:
       options.diagnosticsRoot ?? join(runnerTempRoot, "agent-diagnostics"),
@@ -2706,22 +2747,28 @@ export async function runManagedAgent(
       : { agentName: options.agentName }),
     ...(options.stageId === undefined ? {} : { stageId: options.stageId }),
     mode: parsed.diagnosticMode,
-    nativeMetadataOnly: options.nativeMetadataOnly,
+    redact: full ? redactGitHub : undefined,
   });
-  for (const name of [
-    "DEFAULT_WORKFLOW_TOKEN",
-    "GITHUB_TOKEN",
-    "CODEX_MAIN_API_KEY",
-    "CODEX_SUBAGENT_API_KEY",
-    "CODEBUDDY_API_KEY",
-  ]) {
-    const value = process.env[name];
-    if (value !== undefined) diagnostics.addSecret(value);
-  }
+  if (!full)
+    for (const name of [
+      "DEFAULT_WORKFLOW_TOKEN",
+      "GITHUB_TOKEN",
+      "CODEX_MAIN_API_KEY",
+      "CODEX_SUBAGENT_API_KEY",
+      "CODEBUDDY_API_KEY",
+    ]) {
+      const value = process.env[name];
+      if (value !== undefined) diagnostics.addSecret(value);
+    }
 
   const request = buildRequest(parsed, cwd, tempRoot);
   const host = buildHostContext(parsed, cwd, tempRoot);
-  const diagnosticContext: ManagedDiagnosticContext = { session: diagnostics };
+  const diagnosticContext: ManagedDiagnosticContext = {
+    session: diagnostics,
+    full,
+    redactGitHub,
+    observe: full ? options.observeSession : undefined,
+  };
   const fakeEventsFile =
     parsed.backend === "fake"
       ? join(diagnostics.directory, "fake-events.jsonl")
@@ -2756,7 +2803,18 @@ export async function runManagedAgent(
         turnKind: options.flow?.resume === undefined ? "initial" : "resume",
       },
     );
-    const runner = createAgentRunner({ backend, platform: "linux" });
+    const runner = createAgentRunner({
+      backend,
+      platform: "linux",
+      writerFactory: full
+        ? (settings) =>
+            createArtifactWriter({
+              ...settings,
+              sessionRedactor: (value) =>
+                JSON.parse(redactGitHub(JSON.stringify(value))),
+            })
+        : undefined,
+    });
     const startedAt = performance.now();
     const outcome: AgentRunOutcome = await runner(request, {
       host,

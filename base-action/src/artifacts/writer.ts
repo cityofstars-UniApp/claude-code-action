@@ -308,6 +308,8 @@ export interface CreateArtifactWriterOptions {
   /** Override the generated run id (must be filesystem-safe). */
   readonly runId?: string;
   readonly redactor?: ArtifactRedactor;
+  /** Host policy for managed full-mode events and outcomes only. */
+  readonly sessionRedactor?: ArtifactRedactor;
   readonly limits?: Partial<ArtifactLimits>;
   /** Native capture is off by default. */
   readonly captureNative?: boolean;
@@ -388,6 +390,7 @@ class RunArtifactWriter implements ArtifactWriter {
   private readonly root: string;
   private readonly backend: BackendId;
   private readonly limits: ArtifactLimits;
+  private readonly sessionRedactor?: ArtifactRedactor;
   private readonly redactor?: ArtifactRedactor;
   private readonly fileSystem: ArtifactFileSystem;
   private readonly now: () => Date;
@@ -455,6 +458,7 @@ class RunArtifactWriter implements ArtifactWriter {
 
     this.limits = { ...DEFAULT_ARTIFACT_LIMITS, ...options.limits };
     validateLimits(this.limits);
+    this.sessionRedactor = options.sessionRedactor;
     this.redactor = options.redactor;
     this.fileSystem = options.fileSystem ?? createNodeArtifactFileSystem();
     this.recovery = options.recovery === true;
@@ -533,7 +537,7 @@ class RunArtifactWriter implements ArtifactWriter {
     }
 
     const parsed = this.parseAdapterEvent(event);
-    const data = this.redact(parsed.data);
+    const data = this.redactSession(parsed.data);
     const seq = this.eventSeq + 1;
     const line = buildEventLine(
       this.runId,
@@ -1038,11 +1042,24 @@ class RunArtifactWriter implements ArtifactWriter {
     );
   }
 
+  private redactSession(value: unknown): unknown {
+    if (!this.sessionRedactor) return this.redact(value);
+    try {
+      return this.sessionRedactor(value);
+    } catch (cause) {
+      throw new ArtifactWriterError(
+        "ARTIFACT_WRITE_ERROR",
+        "Session redaction failed",
+        { cause, sticky: false },
+      );
+    }
+  }
+
   private redactOutcome(outcome: AgentRunOutcome): AgentRunOutcome {
     // Paths are writer-owned and replaced at commit. All caller-controlled
     // fields, including metadata, session and cleanup errors, pass the filter.
     return this.validateFinalOutcome(
-      parseAgentRunOutcome(this.redact({ ...outcome, artifacts: {} })),
+      parseAgentRunOutcome(this.redactSession({ ...outcome, artifacts: {} })),
     );
   }
 

@@ -240,6 +240,10 @@ export interface WorkflowRuntimeOptions {
   readonly publishExecutor?: WorkflowPublishExecutor;
   readonly transformRegistry?: TransformRegistry;
   readonly diffLineIndex?: LineRangeIndex;
+  readonly sessionObserver?: (
+    nodeId: string,
+    attempt: number,
+  ) => import("../diagnostics/full-session").ObserveSession;
   readonly agentTransportFactory?: NodeResultMcpTransportFactory;
   readonly agentIdleTimeoutMs?: number;
   readonly clock?: WorkflowRuntimeClock;
@@ -1747,6 +1751,7 @@ class RuntimeExecution {
               store: this.#store,
               nodeId: node.id,
               attemptIndex,
+              observe: this.#options.sessionObserver?.(node.id, attemptIndex),
               socketPath: environment.resultSocket,
               outputName: canonical.name,
               contract: resultBinding.contract,

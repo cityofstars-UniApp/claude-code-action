@@ -37,6 +37,7 @@ import type {
   RunManagedAgentOptions,
 } from "../src/managed-agent";
 import {
+  attachManagedAgentDiagnostics,
   probeWorkspaceToolsServer,
   workspaceContextPathForMountTargets,
   workspaceToolsMcpArguments,
@@ -1135,6 +1136,54 @@ describe("production v2 workflow runtime", () => {
       upstreamAttempts: 0,
       buckets: [],
     });
+  });
+
+  test("collects the failing turn and attached diagnostics before cleanup", async () => {
+    const root = await tempRoot();
+    const result = await runWorkflowEntrypoint(
+      prepareOptions(
+        openedContextWithId(),
+        fakeGitHub().octokit,
+        root,
+        "pr-review",
+      ),
+      {
+        settings: { ...settings(), diagnosticMode: "full" },
+        prepareSnapshot: async ({ root }) =>
+          prepareSnapshot({ root, review: true }),
+        agentTransportFactory: () => new MemoryTransport(),
+        runManaged: async (options) => {
+          const directory = options.diagnosticsRoot!;
+          const nativeFile = join(directory, "native.jsonl");
+          const error = {
+            type: "error",
+            message: "provider rejected the request",
+          };
+          await mkdir(directory, { recursive: true });
+          await writeFile(nativeFile, JSON.stringify(error) + "\n");
+          options.observeSession?.("native", error);
+          throw attachManagedAgentDiagnostics(
+            new Error("execution interrupted"),
+            {
+              directory,
+              nativeFile,
+              summaryFile: join(directory, "summary.md"),
+            },
+          );
+        },
+      },
+    );
+    expect(result?.run.status).toBe("failed");
+    const path = join(
+      result!.diagnostics.artifact!.diagnosticDir,
+      "nodes/router/diagnostics/attempt-1",
+    );
+    expect(await readFile(join(path, "native.jsonl"), "utf8")).toContain(
+      "provider rejected the request",
+    );
+    const session = await readFile(join(path, "session.jsonl"), "utf8");
+    expect(session).toContain("provider rejected the request");
+    expect(session).toContain("execution interrupted");
   });
 
   test("keeps the workflow diagnostics artifact after per-node diagnostics cleanup", async () => {
