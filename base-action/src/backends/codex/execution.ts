@@ -122,20 +122,21 @@ export type CodexUsageSnapshot = Readonly<{
 }>;
 
 /**
- * Pure reducer state. `terminalUsage` records `turn.completed`; `failure`
- * records `turn.failed` or a top-level `error`; `protocolError` records a
- * malformed known event or data after the terminal event.
+ * A top-level error can precede more items and a successful turn. Only
+ * turn.failed or turn.completed ends the turn. An unresolved stream error
+ * at EOF still counts as a backend failure.
  */
 export interface CodexReduction {
   sessionId?: string;
   terminalUsage?: CodexUsageSnapshot;
+  sawStreamError: boolean;
   failure: boolean;
   protocolError: boolean;
   finalText?: string;
 }
 
 export function createCodexReduction(): CodexReduction {
-  return { failure: false, protocolError: false };
+  return { sawStreamError: false, failure: false, protocolError: false };
 }
 
 const SANDBOX_MODES: readonly CodexSandboxMode[] = [
@@ -257,6 +258,12 @@ export function reduceCodexEvent(
   if (typeof type !== "string" || type.length === 0) {
     return protocolFailure(state, "Codex sent an event without a type");
   }
+  if (
+    state.sawStreamError &&
+    (type === "thread.started" || type === "turn.started")
+  ) {
+    return protocolFailure(state, "Codex restarted after a stream error");
+  }
 
   switch (type) {
     case "thread.started": {
@@ -295,6 +302,15 @@ export function reduceCodexEvent(
         );
       }
       state.terminalUsage = usage;
+      if (state.sawStreamError) {
+        events.push(
+          diagnostic(
+            "warning",
+            "CODEX_STREAM_ERROR_RECOVERED",
+            "Codex completed the turn after a stream error",
+          ),
+        );
+      }
       events.push({
         kind: "usage.updated",
         data: {
@@ -315,10 +331,7 @@ export function reduceCodexEvent(
       );
       break;
     case "error":
-      state.failure = true;
-      events.push(
-        diagnostic("error", "BACKEND_ERROR", "Codex reported a stream error"),
-      );
+      state.sawStreamError = true;
       break;
     case "item.started":
     case "item.updated":
@@ -521,9 +534,9 @@ export interface FinishCodexReductionOptions {
 }
 
 /**
- * Finishes a reduction. A missing `turn.completed`, a malformed stream or a
- * missing session is a protocol failure; `turn.failed`/`error` is a backend
- * failure. `structuredOutput` keeps `false`, `0` and `null` by property
+ * Malformed streams take precedence over backend failures. A stream error
+ * without a successful completion is a backend failure at EOF.
+ * `structuredOutput` keeps `false`, `0` and `null` by property
  * presence; the runner validates it against the schema afterwards.
  */
 export function finishCodexReduction(
@@ -545,7 +558,10 @@ export function finishCodexReduction(
       },
     };
   }
-  if (state.failure) {
+  if (
+    state.failure ||
+    (state.sawStreamError && state.terminalUsage === undefined)
+  ) {
     return {
       status: "failure",
       ...session,

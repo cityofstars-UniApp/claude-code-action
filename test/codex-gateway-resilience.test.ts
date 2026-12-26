@@ -527,7 +527,144 @@ test("Retry-After accepts seconds and HTTP dates and rejects invalid or past val
   );
 });
 
+const thread = { type: "thread.started", thread_id: "session" };
+const streamError = { type: "error", message: "private upstream text" };
+const completedTurn = {
+  type: "turn.completed",
+  usage: {
+    input_tokens: 1,
+    cached_input_tokens: 0,
+    cache_write_input_tokens: 0,
+    output_tokens: 1,
+  },
+};
+const message = {
+  type: "item.completed",
+  item: { type: "agent_message", text: "false" },
+};
+
+function reduceStream(records: unknown[], outputSchemaRequested = false) {
+  let state = createCodexReduction();
+  const events = [];
+  for (const record of records) {
+    const next = reduceCodexEvent(Object.freeze(state), record);
+    state = next.state;
+    events.push(...next.events);
+  }
+  return {
+    state,
+    events,
+    result: finishCodexReduction(state, { outputSchemaRequested }),
+  };
+}
+
+test("Codex recovers across interleaved errors and items", () => {
+  const command = { type: "command_execution", status: "in_progress" };
+  const stream = reduceStream(
+    [
+      thread,
+      { type: "turn.started" },
+      {
+        type: "item.completed",
+        item: { type: "agent_message", text: "first" },
+      },
+      streamError,
+      { type: "item.started", item: command },
+      { type: "item.updated", item: command },
+      streamError,
+      { type: "item.completed", item: { ...command, status: "completed" } },
+      message,
+      completedTurn,
+    ],
+    true,
+  );
+  expect(stream.result).toMatchObject({
+    status: "success",
+    session: { id: "session" },
+    finalText: "false",
+    structuredOutput: false,
+  });
+  expect(stream.events.map((event) => event.kind)).toEqual([
+    "session.started",
+    "message",
+    "tool.started",
+    "tool.finished",
+    "message",
+    "diagnostic",
+    "usage.updated",
+  ]);
+  expect(stream.events[5]).toMatchObject({
+    data: { severity: "warning", code: "CODEX_STREAM_ERROR_RECOVERED" },
+  });
+  expect(JSON.stringify(stream)).not.toContain(streamError.message);
+});
+
+test("Codex only recovers on a valid completion", () => {
+  for (const records of [
+    [streamError],
+    [streamError, streamError],
+    [streamError, message],
+  ]) {
+    const pending = reduceStream([thread, ...records]);
+    expect(pending.result.error?.code).toBe("BACKEND_ERROR");
+    const recovered = reduceStream([thread, ...records, completedTurn]);
+    expect(recovered.result.status).toBe("success");
+    expect(
+      recovered.events.filter((event) => event.kind === "diagnostic"),
+    ).toHaveLength(1);
+    const failed = reduceStream([thread, ...records, { type: "turn.failed" }]);
+    expect(failed.result.error?.code).toBe("BACKEND_ERROR");
+    expect(
+      failed.events.slice(1).filter((event) => event.kind === "diagnostic"),
+    ).toMatchObject([{ data: { code: "BACKEND_ERROR" } }]);
+  }
+  expect(reduceStream([thread, message]).result.error?.code).toBe(
+    "PROTOCOL_ERROR",
+  );
+  expect(reduceStream([streamError, completedTurn]).result.error?.code).toBe(
+    "PROTOCOL_ERROR",
+  );
+});
+
+test("Codex protocol errors remain fatal across stream errors", () => {
+  for (const invalid of [
+    thread,
+    { type: "turn.started" },
+    { type: "item.completed" },
+    { type: "turn.completed" },
+    null,
+  ]) {
+    const stream = reduceStream([
+      thread,
+      streamError,
+      invalid,
+      streamError,
+      completedTurn,
+    ]);
+    expect(stream.result.error?.code).toBe("PROTOCOL_ERROR");
+    expect(stream.state.terminalUsage).toBeUndefined();
+  }
+});
+
+test("Codex item errors remain non-fatal without a stream warning", () => {
+  const stream = reduceStream([
+    thread,
+    { type: "item.completed", item: streamError },
+    completedTurn,
+  ]);
+  expect(stream.result.status).toBe("success");
+  expect(
+    stream.events.filter((event) => event.kind === "diagnostic"),
+  ).toMatchObject([{ data: { code: "CODEX_ITEM_ERROR" } }]);
+});
+
 test("Codex duplicate failure markers collapse to one backend error", () => {
+  const failure = { type: "turn.failed" };
+  const duplicates = reduceStream([failure, failure, streamError]);
+  expect(duplicates.events).toMatchObject([
+    { data: { code: "BACKEND_ERROR" } },
+  ]);
+  expect(duplicates.result.error?.code).toBe("BACKEND_ERROR");
   let state = createCodexReduction();
   const events = [];
   for (const type of ["error", "turn.failed", "error"]) {
@@ -548,13 +685,20 @@ test("Codex duplicate failure markers collapse to one backend error", () => {
       }),
     ).toMatchObject({ error: { code: "PROTOCOL_ERROR" } });
   }
-  const completed = reduceCodexEvent(createCodexReduction(), {
-    type: "turn.completed",
-    usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1 },
-  }).state;
-  expect(
-    reduceCodexEvent(completed, { type: "turn.failed" }).state.protocolError,
-  ).toBe(true);
+  const completed = reduceStream([thread, completedTurn]);
+  expect(completed.result.status).toBe("success");
+  expect(completed.state.protocolError).toBe(false);
+  expect(completed.state.terminalUsage).toBeDefined();
+  for (const late of [
+    streamError,
+    { type: "turn.failed" },
+    message,
+    completedTurn,
+  ]) {
+    expect(reduceCodexEvent(completed.state, late).state.protocolError).toBe(
+      true,
+    );
+  }
 });
 
 test.each(["single", "dual"] as const)(
