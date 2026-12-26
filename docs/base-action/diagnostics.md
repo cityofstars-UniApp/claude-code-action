@@ -1,8 +1,8 @@
 # Runner diagnostics
 
-Managed Issue, PR, review, and reusable runs create a diagnostic directory under the runner temp path. Command output and the host log are bounded, while `full` mode can additionally retain a larger native stream. The root Action exposes the directory through the `diagnostic_dir` output; a workflow must upload or otherwise preserve that directory before the job ends.
+Managed Issue, PR, review, and reusable runs create a diagnostic directory under the runner temp path. Command output and the host log are bounded, while `full` mode can additionally retain the complete observed session. The root Action exposes the directory through the `diagnostic_dir` output; a workflow must upload or otherwise preserve that directory before the job ends.
 
-Diagnostics are best-effort: a diagnostic storage or write failure never changes the Agent outcome. Diagnostics are written by the host, not by the model process. Exact role credentials, known credential formats, and Authorization values are redacted from every persisted artifact. Diagnostics never make the GitHub token part of the model environment. Repository and diff contents are not copied into diagnostics; repository mode records only bounded metadata and tool counters.
+Diagnostics are best-effort: a diagnostic storage or write failure never changes the Agent outcome. Diagnostics are written by the host, not by the model process. The default `summary` mode filters known credentials and bounds output. In `full`, only Host GitHub credentials and their authentication forms are masked. The Host never passes its GitHub token to the model.
 
 ## Artifact layers
 
@@ -18,18 +18,24 @@ The artifact names, current seven-day workflow retention, and publication behavi
 
 For `implement` and `implement-pr`, look in `nodes/implement/diagnostics/attempt-N/` for the initial turn's `commands.jsonl`. If Host correction runs, look in the same attempt's `resume/` directory for its `commands.jsonl`. Both files retain the normalized command, working directory when reported by the backend, exit code, status, and bounded stdout/stderr tails. They are available in either diagnostic mode, including when finalization fails.
 
-In `full` mode each executed turn also has a `native.jsonl` file when the runner provides one. Implementation native records retain protocol metadata such as event types, IDs, status, and exit codes. The workflow artifact omits native message and result bodies, raw HTTP data, and unrelated managed run files.
+### Reading full sessions
+
+Treat full diagnostics as sensitive. Anyone who can download the artifact can read prompts, model output, emitted reasoning, repository content, tool arguments and results, Result MCP requests, responses, validation errors and final values. Raw CLI errors and other credentials echoed by tools can appear verbatim. The existing workflows upload these files for seven days. Use `summary` when that exposure is inappropriate.
+
+Start at `nodes/<nodeId>/diagnostics/attempt-N/turns.json`. Read each turn's `files` in order relative to its `dir`. The initial turn uses `.`, the first correction uses `resume/`, and a retry gets another attempt directory. Each `session.jsonl` record includes an attempt-wide sequence, turn index and kind, source, timestamp and data. The Host splits before a record would take a part above 5 MiB. A single larger record stays intact. Transcript parts and full native and normalized session files are outside the summary byte budget. Check the incomplete flag and artifact summary for storage failures.
+
+Each turn's `native.jsonl` preserves the CLI protocol. Normalized events and results retain their own fields. The session includes only observed records. Gateway HTTP bodies and installation stderr are outside the capture scope. The attempt-level `result-mcp.jsonl` remains a bounded audit log.
 
 ## Modes
 
-`diagnostic_mode` selects the capture depth. The default is `summary`; `full` adds backend-native records for protocol-level troubleshooting.
+`diagnostic_mode` selects the capture depth. The default is `summary`; `full` adds the observed conversation and backend-native records.
 
 <!-- BEGIN GENERATED: diagnostic-modes -->
 
-| Mode      | Behavior                                                                                    | Native record retention                 |
-| --------- | ------------------------------------------------------------------------------------------- | --------------------------------------- |
-| `summary` | Default. Records normalized command records and bounded stdout/stderr tails.                | Not retained.                           |
-| `full`    | Records the summary data and also writes backend-native JSONL for protocol-level diagnosis. | `native.jsonl` is created and retained. |
+| Mode      | Behavior                                                                                       | Native record retention                 |
+| --------- | ---------------------------------------------------------------------------------------------- | --------------------------------------- |
+| `summary` | Default. Records normalized command records and bounded stdout/stderr tails.                   | Not retained.                           |
+| `full`    | Retains full Agent transcripts, including prompts, tool content, reasoning and raw CLI errors. | `native.jsonl` is created and retained. |
 
 <!-- END GENERATED: diagnostic-modes -->
 
@@ -52,6 +58,8 @@ The directory always contains the summary and normalized command records. Native
 | `stages.json`             | At the diagnostic root for multi-Agent runs with available diagnostics | Top-level mapping from each random Agent directory name to Agent, stage, status, model, backend, route, and run ID.                                              |
 | `events.jsonl`            | When the run provides a normalized events file                         | Credential-redacted copy of the normalized event stream.                                                                                                         |
 | `result.json`             | When the run provides a normalized result file                         | Credential-redacted copy of the normalized result manifest.                                                                                                      |
+| `turns.json`              | Full workflow attempts                                                 | Ordered turn directories, session identifiers, transcript parts and incomplete flags.                                                                            |
+| `session.jsonl`           | Full workflow turns                                                    | Ordered Host, CLI and Result MCP records, split at record boundaries.                                                                                            |
 | `native.jsonl`            | Only when diagnostic mode is `full`                                    | Credential-redacted backend-native records observed by the host.                                                                                                 |
 
 <!-- END GENERATED: diagnostic-artifacts -->
@@ -199,17 +207,17 @@ The limits below bound artifact growth. They do not replace workflow artifact re
 
 <!-- BEGIN GENERATED: diagnostic-limits -->
 
-| Limit                         | Value                                 | Behavior                                                                                                                               |
-| ----------------------------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Per-stream tail               | `16 KiB (16,384 bytes)`               | Each command retains at most this many stdout bytes and this many stderr bytes; truncation keeps the tail on a UTF-8 boundary.         |
-| Host-process stderr retention | `None`                                | Host-process stderr text is never persisted. Only byte count, overflow state, exit metadata, and bounded lifecycle flags are recorded. |
-| Host-process stderr threshold | `64 KiB (65,536 bytes)`               | Exceeding this threshold is reported as `stderrOverflow: true` without retaining any text.                                             |
-| Serialized command budget     | `5 MiB (5,242,880 bytes)`             | Older command records are dropped when retained JSON would exceed the budget.                                                          |
-| Command records               | `1,000`                               | At most this many command records are retained per run.                                                                                |
-| Host log                      | `1 MiB (1,048,576 bytes)`             | Older `host.log` content is removed when the log exceeds the cap.                                                                      |
-| Gateway request records       | `100`                                 | At most this many gateway observations are retained.                                                                                   |
-| Gateway request budget        | `256 KiB (262,144 bytes)`             | Gateway observations stop before exceeding the serialized byte budget.                                                                 |
-| Redaction                     | Exact secrets plus credential formats | Every persisted artifact receives exact-secret, Authorization, and known credential-format redaction before write.                     |
+| Limit                         | Value                     | Behavior                                                                                                                               |
+| ----------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Per-stream tail               | `16 KiB (16,384 bytes)`   | Each command retains at most this many stdout bytes and this many stderr bytes; truncation keeps the tail on a UTF-8 boundary.         |
+| Host-process stderr retention | `None`                    | Host-process stderr text is never persisted. Only byte count, overflow state, exit metadata, and bounded lifecycle flags are recorded. |
+| Host-process stderr threshold | `64 KiB (65,536 bytes)`   | Exceeding this threshold is reported as `stderrOverflow: true` without retaining any text.                                             |
+| Serialized command budget     | `5 MiB (5,242,880 bytes)` | Older command records are dropped when retained JSON would exceed the budget.                                                          |
+| Command records               | `1,000`                   | At most this many command records are retained per run.                                                                                |
+| Host log                      | `1 MiB (1,048,576 bytes)` | Older `host.log` content is removed when the log exceeds the cap.                                                                      |
+| Gateway request records       | `100`                     | At most this many gateway observations are retained.                                                                                   |
+| Gateway request budget        | `256 KiB (262,144 bytes)` | Gateway observations stop before exceeding the serialized byte budget.                                                                 |
+| Redaction                     | Mode-specific             | Summary filters secrets and credential formats. Full masks only Host GitHub credentials and their authentication forms.                |
 
 <!-- END GENERATED: diagnostic-limits -->
 

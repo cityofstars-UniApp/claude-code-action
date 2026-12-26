@@ -58,18 +58,9 @@ summary.md
 
 `summary` 模式不只保存 digest，还保存经过脱敏和有界限制的 node output，便于直接查看 Router、Specialist、Judge、reduce 和 publish 的实际结果。
 
-### 2.4 Full 仍不保存 raw prompt/HTTP
+### 2.4 Full 保存完整会话
 
-`full` 模式增加 backend-native 协议记录和更长的 command tail，但不保存：
-
-- 完整 prompt；
-- raw request body；
-- raw response body；
-- Authorization；
-- cookies；
-- token；
-- model role keys；
-- 完整 HTTP headers。
+`full` 保存实际发送的 prompt、模型输出、后端发出的 reasoning、工具调用及结果、Result MCP 请求与响应、校验错误、最终结果和 CLI 原始错误。工具可能返回仓库内容或其他凭据。仅强制脱敏 Host GitHub 凭据及对应认证形式。现有 workflow 将这些敏感产物上传并保留七天。
 
 ## 3. Artifact 目录
 
@@ -419,7 +410,7 @@ GitHub Step Summary 使用同一内容的有界版本，不单独维护另一套
 | `result.json`     | 有 normalized result  | managed CLI normalized outcome                              |
 | `gateway.jsonl`   | 使用 loopback gateway | role/model/provider/host/status，无 body/header/key         |
 | `delegation.json` | Codex run             | spawn/wait/child completion 的结构化证据                    |
-| `native.jsonl`    | 仅 full               | 经过 credential redaction 的 bounded backend native records |
+| `native.jsonl`    | 仅 full               | 保留原始事件，脱敏 Host GitHub 凭据                         |
 
 边界规则：
 
@@ -427,37 +418,37 @@ GitHub Step Summary 使用同一内容的有界版本，不单独维护另一套
 - ResultDraft 不持久化到 artifact；
 - Context tree 不整体上传；
 - 完整 managed CLI run tree 不上传；
-- prompt、headers、Authorization、request body、raw response body 不进入 diagnostics；
+- 不主动采集 Host 环境、网关 HTTP 请求或响应正文；
 - repository/diff 内容不批量复制进 diagnostics；
-- Model output 中需要展示的正文只通过 node output 或 summary 进入 artifact；
+- 完整会话只在 full 中采集；
 - Host process stderr 文本默认不持久化，只保存 bytes、overflow 和 exit metadata。
 
-For `implement` and `implement-pr`, `diagnostics/attempt-N/commands.jsonl` holds the initial turn. Host correction uses `resume/commands.jsonl` under the same attempt. Each turn can also have a `native.jsonl` file in `full` mode containing redacted protocol metadata. Result MCP records stay at the attempt root.
+所有 Agent 的 `attempt-N/turns.json` 按顺序索引 initial（当前目录）与 resume（`resume/`），retry 使用下一个 attempt。各 turn 的 `session.jsonl` 按同一 attempt 内单调递增的 seq 排序，超过 5 MiB 时按记录边界分片，单条大记录保持完整。完整会话、native 和 normalized events/result 独立于摘要预算。写入失败标记 incomplete 并保留已有证据。`result-mcp.jsonl` 保留 attempt 级有界控制面记录。
 
 ## 11. Summary 与 Full
 
-| 内容                      | `summary`      | `full`                    |
-| ------------------------- | -------------- | ------------------------- |
-| workflow.json             | 是             | 是                        |
-| stages.json               | 是             | 是                        |
-| summary.md                | 是             | 是                        |
-| node meta                 | 是             | 是                        |
-| node output <= 上限       | 完整脱敏       | 完整脱敏                  |
-| output preview/truncation | 是             | 是                        |
-| host.log                  | 是             | 是                        |
-| commands.jsonl            | 是             | 是，保留更多 bounded tail |
-| events.jsonl              | 有则上传       | 有则上传                  |
-| result.json               | 有则上传       | 有则上传                  |
-| gateway.jsonl             | 有则上传       | 有则上传                  |
-| delegation.json           | Codex 有则上传 | Codex 有则上传            |
-| native.jsonl              | 否             | 是                        |
-| raw prompt/HTTP           | 否             | 否                        |
+| 内容                       | `summary`      | `full`                    |
+| -------------------------- | -------------- | ------------------------- |
+| workflow.json              | 是             | 是                        |
+| stages.json                | 是             | 是                        |
+| summary.md                 | 是             | 是                        |
+| node meta                  | 是             | 是                        |
+| node output <= 上限        | 完整脱敏       | 完整脱敏                  |
+| output preview/truncation  | 是             | 是                        |
+| host.log                   | 是             | 是                        |
+| commands.jsonl             | 是             | 是，保留更多 bounded tail |
+| events.jsonl               | 有则上传       | 有则上传                  |
+| result.json                | 有则上传       | 有则上传                  |
+| gateway.jsonl              | 有则上传       | 有则上传                  |
+| delegation.json            | Codex 有则上传 | Codex 有则上传            |
+| native.jsonl               | 否             | 是                        |
+| session.jsonl / turns.json | 否             | 是                        |
 
 建议 D11 最终确定 full 的 command tail 上限；D09 默认保留现有 summary 的 16 KiB/stream，full 可提高到 64 KiB/stream。
 
 ## 12. Redaction
 
-所有写入 artifact 的内容都必须经过统一 Host sanitizer：
+Full 对 Host GitHub token、对应认证 header、Git URL 和 Basic 编码做精确脱敏。Summary 继续使用以下规则：
 
 - 精确匹配当前 job 的所有已知 secrets；
 - Authorization/Bearer/Basic；
@@ -563,9 +554,9 @@ Upload step：
 - summary/full 文件矩阵；
 - retry 的 attempt-2 不覆盖 attempt-1；
 - resume 不创建新 attempt；
-- secret redaction 在 artifact 每个文件中生效；
+- Host GitHub 凭据脱敏在每个文件中生效；
 - Authorization、token、URL userinfo、private key block；
-- raw prompt/request/response/headers 不出现；
+- summary 不保留完整会话；
 - Step Summary 与 stages.json 一致；
 - artifact build failure 不改变 terminal business result；
 - cancellation 和 fail-fast 后 partial artifact 可上传。
@@ -580,13 +571,13 @@ Upload step：
 - failure run 能定位失败 node、phase 和 attempt；
 - full run 有 native.jsonl，summary run 没有；
 - artifact 7 天保留；
-- 所有 artifact 中无明文 credentials；
+- 所有 artifact 中无明文 Host GitHub 凭据；
 - ordinary comment 和 PR review 的 artifact 均可定位来源 trigger。
 
 ## 17. D09 已确认摘要
 
 - [x] Artifact 使用稳定 `nodes/<nodeId>/` 路径。
 - [x] `summary` 模式上传经过脱敏和限额的 node output，不只上传 digest。
-- [x] `full` 增加 native records 和更长 command tail，但仍不保存 raw prompt/HTTP。
+- [x] `full` 保存实际会话与原生事件，不主动采集网关 HTTP 正文。
 - [x] `workflow.json` 是不可变 manifest，`meta.json` 是节点状态权威源，`stages.json` 和 `summary.md` 是派生视图。
 - [x] 复用现有 diagnostic mode、文件名、redaction、7 天 retention 和 root Action 接口。

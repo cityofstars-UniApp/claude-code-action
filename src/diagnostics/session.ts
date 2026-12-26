@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
+import { githubCredentials, githubRedactor } from "./full-session";
 import { redactSecrets } from "../github/utils/sanitizer";
 import {
   createDelegationCollector,
@@ -66,8 +67,6 @@ export interface DiagnosticSessionOptions {
   readonly stageId?: string;
   /** Defaults to summary; full additionally writes native JSONL records. */
   readonly mode?: DiagnosticMode;
-  /** Retain only bounded native protocol metadata for implementation turns. */
-  readonly nativeMetadataOnly?: boolean;
   /** Optional host-owned redaction applied after secrets added with addSecret. */
   readonly redact?: (value: string) => string;
 }
@@ -370,9 +369,6 @@ class Session implements DiagnosticSession {
   readonly #delegationPath: string;
   readonly #repositoryContextPath: string;
   readonly #gatewayRecords: GatewayRequestDiagnosticRecord[] = [];
-  readonly #nativeMetadataOnly: boolean;
-  #nativeBytes = 0;
-  #nativeLimitReached = false;
   #gatewayDropped = 0;
   #gatewayBytes = 0;
   #hostProcessFailure?: HostProcessFailureCollector;
@@ -393,10 +389,14 @@ class Session implements DiagnosticSession {
 
     this.#backend = options.backend;
     this.#mode = mode;
-    this.#nativeMetadataOnly = options.nativeMetadataOnly ?? false;
+
     this.#agentName = diagnosticLabel(options.agentName ?? "main", "agentName");
     this.#stageId = diagnosticLabel(options.stageId ?? "main", "stageId");
-    this.#redactCallback = options.redact ?? redactDiagnosticText;
+    this.#redactCallback =
+      options.redact ??
+      (mode === "full"
+        ? githubRedactor(githubCredentials())
+        : redactDiagnosticText);
     const root = resolve(runnerTempRoot);
     mkdirSync(root, { recursive: true });
     this.#directory = mkdtempSync(join(root, "agent-diagnostics-"));
@@ -540,25 +540,8 @@ class Session implements DiagnosticSession {
     this.#assertOpen();
     this.#collector.observeRecord(record);
     this.#delegationCollector.observe(record);
-    if (this.#mode !== "full" || this.#nativeLimitReached) return;
-
-    const native = this.#nativeMetadataOnly
-      ? implementationNativeMetadata(record)
-      : record;
-    const line = this.#redact(serializeNativeRecord(native)) + "\n";
-    if (this.#nativeMetadataOnly) {
-      const bytes = Buffer.byteLength(line, "utf8");
-      const marker = '{"diagnostic":"native capture truncated"}\n';
-      if (
-        this.#nativeBytes + bytes >
-        IMPLEMENTATION_NATIVE_MAX_BYTES - Buffer.byteLength(marker)
-      ) {
-        this.#nativeLimitReached = true;
-        appendFileSync(this.#nativePath, marker, "utf8");
-        return;
-      }
-      this.#nativeBytes += bytes;
-    }
+    if (this.#mode !== "full") return;
+    const line = this.#redact(serializeNativeRecord(record)) + "\n";
     appendFileSync(this.#nativePath, line, "utf8");
   }
 
@@ -1028,85 +1011,6 @@ function isTestLikeCommand(command: string): boolean {
   return /(?:^|[\s;&|])(?:test|tests|pytest|vitest|jest|playwright|cypress)(?=$|[\s:;&|])/i.test(
     command,
   );
-}
-
-const IMPLEMENTATION_NATIVE_MAX_BYTES = 5 * 1024 * 1024;
-
-// Keep native protocol metadata for write flows without publishing message,
-// tool, or terminal result bodies from any of the CLI formats.
-const NATIVE_METADATA_FIELDS = [
-  "type",
-  "subtype",
-  "id",
-  "item_type",
-  "item_id",
-  "thread_id",
-  "session_id",
-  "uuid",
-  "tool_use_id",
-  "parent_tool_use_id",
-  "status",
-  "exit_code",
-  "is_error",
-  "duration_ms",
-  "diagnostic",
-] as const;
-
-const NATIVE_TOOL_METADATA_FIELDS = [
-  "type",
-  "id",
-  "tool_use_id",
-  "name",
-  "status",
-  "is_error",
-] as const;
-
-function pickScalarMetadata(
-  record: Record<string, unknown>,
-  fields: readonly string[],
-): Record<string, unknown> {
-  const metadata: Record<string, unknown> = {};
-  for (const key of fields) {
-    const value = record[key];
-    if (
-      value === null ||
-      typeof value === "string" ||
-      typeof value === "number" ||
-      typeof value === "boolean"
-    ) {
-      metadata[key] = value;
-    }
-  }
-  return metadata;
-}
-
-export function implementationNativeMetadata(record: unknown): unknown {
-  if (!isRecord(record)) return {};
-  const metadata = pickScalarMetadata(record, NATIVE_METADATA_FIELDS);
-  if (isRecord(record.item)) {
-    const { item } = record;
-    if (typeof item.type === "string") metadata.item_type = item.type;
-    if (typeof item.id === "string") metadata.item_id = item.id;
-    if (typeof item.exit_code === "number") metadata.exit_code = item.exit_code;
-    if (typeof item.status === "string") metadata.status = item.status;
-  }
-  const content = isRecord(record.message) ? record.message.content : undefined;
-  // The artifact writer projects the persisted records again before redaction.
-  const blocks = Array.isArray(content) ? content : record.tool_events;
-  if (Array.isArray(blocks)) {
-    const toolEvents = blocks.flatMap((block: unknown) =>
-      isRecord(block) &&
-      (block.type === "tool_use" || block.type === "tool_result")
-        ? [pickScalarMetadata(block, NATIVE_TOOL_METADATA_FIELDS)]
-        : [],
-    );
-    if (toolEvents.length > 0) metadata.tool_events = toolEvents;
-  }
-  return metadata;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function serializeNativeRecord(record: unknown): string {

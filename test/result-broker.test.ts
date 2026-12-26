@@ -25,7 +25,7 @@ afterEach(() => {
   }
 });
 
-function fixture() {
+function fixture(observe?: (source: string, data: unknown) => void) {
   const draft = new ResultDraft({
     contract: commentReplyContract,
     itemContext: undefined,
@@ -34,6 +34,7 @@ function fixture() {
   return {
     draft,
     handler: new ResultJsonRpcHandler(draft, {
+      observe,
       authorize: createResultCallerAuthorizer("claude"),
     }),
   };
@@ -66,6 +67,35 @@ const TRUSTED_CONTEXT = {
 function handle(handler: ResultJsonRpcHandler, request: unknown) {
   return handler.handle(request, TRUSTED_CONTEXT);
 }
+test("full observer sees raw request and validation response without affecting RPC", async () => {
+  const events: unknown[] = [];
+  const request = {
+    jsonrpc: "2.0",
+    id: 42,
+    method: "tools/call",
+    params: {
+      name: SUBMIT_RESULT_TOOL_NAME,
+      arguments: { requestId: "fixture", item: { kind: "reply", body: 42 } },
+    },
+  };
+  const { handler } = fixture((source, data) => events.push({ source, data }));
+  const response = await handle(handler, request);
+  expect(callResult(response).isError).toBe(true);
+  expect(events).toEqual([
+    { source: "mcp.request", data: request },
+    { source: "mcp.response", data: response },
+  ]);
+  expect(JSON.stringify(response)).toContain("issues");
+  expect(
+    await handle(
+      fixture(() => {
+        throw new Error("disk full");
+      }).handler,
+      request,
+    ),
+  ).toEqual(response);
+});
+
 async function connectSocket(socketPath: string): Promise<Socket> {
   return await new Promise<Socket>((resolve, reject) => {
     const socket = createConnection(socketPath);

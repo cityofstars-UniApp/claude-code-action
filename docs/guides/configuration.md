@@ -2,6 +2,8 @@
 
 GitHub repository variables and secrets supply values to a workflow. The workflow selects a backend and passes named inputs to the root Action. The Action validates them against its checked-in model catalog and constructs the CLI invocation.
 
+Use the default `AGENT_DIAGNOSTIC_MODE=summary` for bounded diagnostics. Setting it to `full` uploads [complete observed sessions](../base-action/diagnostics.md#reading-full-sessions) for seven days. Prompts, model output, repository and tool content, raw errors and echoed secrets can be visible. Only Host GitHub credentials and their authentication forms are masked.
+
 ## Repository access and pull requests
 
 Agent execution is restricted to `Cityofstarso-O`, GitHub actor ID `147187107`. Every Agent job checks this ID and requires the triggering actor to match the initial owner actor before runner allocation. The root Action repeats both checks before installing Bun or Bubblewrap. Other users, collaborators, bots, GitHub Apps, fork pull requests, and reruns initiated by another actor do not reach model credentials or publication.

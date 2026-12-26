@@ -187,6 +187,51 @@ export async function runLocalScenario(input: {
     join(runRoot, "fake-backend", "events.jsonl"),
     eventRecords,
   );
+  const turnIndexes = await findFiles(diagnosticsRoot, "turns.json");
+  const transcriptErrors: string[] = [];
+  let resumed = false;
+  let validation = false;
+  let finalized = false;
+  if (!turnIndexes.length) transcriptErrors.push("Missing turn indexes");
+  for (const file of turnIndexes) {
+    const { turns } = JSON.parse(await readFile(file, "utf8"));
+    let seq = 0;
+    for (const turn of turns) {
+      const records: { seq: number; turnIndex: number; source: string }[] = [];
+      for (const part of turn.files) {
+        const lines = (await readFile(join(file, "..", turn.dir, part), "utf8"))
+          .trim()
+          .split("\n");
+        for (const line of lines) records.push(JSON.parse(line));
+      }
+      if (turn.kind === "resume") resumed = true;
+      validation ||= records.some(
+        (record) => record.source === "mcp.validation",
+      );
+      finalized ||= records.some((record) => record.source === "mcp.finalized");
+      if (
+        turn.incomplete ||
+        records.some(
+          (record) => record.seq !== ++seq || record.turnIndex !== turn.index,
+        ) ||
+        !["user", "turn.finished", "mcp.request", "mcp.response"].every(
+          (source) => records.some((record) => record.source === source),
+        )
+      )
+        transcriptErrors.push("Incomplete session " + file + " " + turn.kind);
+    }
+  }
+  if (
+    ["resume", "invalid-result"].includes(input.case) &&
+    (!resumed || !validation)
+  )
+    transcriptErrors.push("Missing resume transcript or validation failure");
+  if (!finalized) transcriptErrors.push("Missing finalized Result MCP value");
+  if (transcriptErrors.length)
+    assertion = {
+      ok: false,
+      failures: [...assertion.failures, ...transcriptErrors],
+    };
   const credentialLeaks = await findCredentialLeaks(runRoot, [
     "local-fake-token",
   ]);

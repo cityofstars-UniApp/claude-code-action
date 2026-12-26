@@ -24,6 +24,8 @@ Model credentials are repository secrets:
 - `CODEX_MAIN_API_KEY`, `CODEX_SUBAGENT_API_KEY`
 - `CODEBUDDY_API_KEY`
 
+Full diagnostics are sensitive. The existing seven-day artifact upload includes actual prompts, Agent output, reasoning emitted by the backend, repository and tool content, Result MCP data and raw CLI errors. Only Host GitHub credentials and their authentication forms are masked. Other secrets echoed in the session can be visible to artifact readers. Keep the default `summary` mode unless this exposure is acceptable.
+
 The host retains upstream Codex keys and passes a run-scoped loopback token to the managed CLI. Every execution uses a distinct path for diagnostics and cleanup. The bearer token authorizes the run. Gateway diagnostics record routing, timing, status, and outcome metadata and exclude prompts, headers, credentials, and request or response content.
 
 ## Execution isolation

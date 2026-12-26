@@ -1,3 +1,4 @@
+import { githubRedactor, type FullSession } from "../diagnostics/full-session";
 import type { GatewaySummary } from "../codex/responses-gateway";
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
@@ -13,7 +14,6 @@ import {
   type WorkflowPlan,
 } from "./workflow-plan";
 import {
-  implementationNativeMetadata,
   redactDiagnosticText,
   type DiagnosticMode,
 } from "../diagnostics/session";
@@ -104,13 +104,16 @@ export interface WorkflowAttemptDiagnosticSource {
   readonly delegation?: DelegationEvidence | unknown;
   readonly resultMcp?: readonly unknown[] | string;
   readonly native?: readonly unknown[] | string;
-  readonly resume?: Pick<
-    WorkflowAttemptDiagnosticSource,
-    "commands" | "native"
-  >;
+  readonly session?: FullSession;
+  readonly turns?: readonly TurnEvidence[];
+  readonly resume?: TurnEvidence;
   readonly publication?: unknown;
 }
 
+type TurnEvidence = Pick<
+  WorkflowAttemptDiagnosticSource,
+  "commands" | "events" | "native" | "result" | "hostLog"
+>;
 export interface WorkflowDiagnosticsManifestContext {
   readonly trigger: {
     readonly kind:
@@ -185,7 +188,7 @@ export interface WorkflowDiagnosticsUploadContract {
 
 export interface WorkflowDiagnosticsArtifactResult {
   readonly version: 1;
-  readonly complete: true;
+  readonly complete: boolean;
   readonly mode: DiagnosticMode;
   readonly diagnosticDir: string;
   readonly manifestPath: string;
@@ -466,6 +469,7 @@ function parseJsonLines(
   options: {
     readonly secrets: readonly string[];
     readonly limitBytes: number;
+    readonly redact?: (value: string) => string;
     readonly commandTailBytes?: number;
     readonly nativeMetadataOnly?: boolean;
   },
@@ -504,12 +508,15 @@ function parseJsonLines(
       : [];
   for (const record of records) {
     const normalized = normalizeCommandRecord(
-      options.nativeMetadataOnly
-        ? implementationNativeMetadata(record)
-        : record,
+      record,
       options.commandTailBytes,
       options.secrets,
+      options.redact,
     );
+    if (options.redact) {
+      lines.push(options.redact(JSON.stringify(normalized.value)));
+      continue;
+    }
     const sanitized = sanitizeValue(normalized.value, options.secrets);
     redactions += normalized.redactions + sanitized.redactions;
     lines.push(JSON.stringify(stableValue(sanitized.value)));
@@ -528,6 +535,7 @@ function normalizeCommandRecord(
   value: unknown,
   tailBytes: number | undefined,
   secrets: readonly string[],
+  redact?: (value: string) => string,
 ): { readonly value: unknown; readonly redactions: number } {
   if (tailBytes === undefined || typeof value !== "object" || value === null) {
     return Object.freeze({ value, redactions: 0 });
@@ -543,7 +551,9 @@ function normalizeCommandRecord(
       (key === "stdoutTail" || key === "stderrTail") &&
       typeof entry === "string"
     ) {
-      const sanitized = sanitizeString(entry, secrets);
+      const sanitized = redact
+        ? { value: redact(entry), redactions: 0 }
+        : sanitizeString(entry, secrets);
       const bounded = boundedTail(sanitized.value, tailBytes);
       if (bounded !== entry) redactions += 1;
       output[key] = bounded;
@@ -566,6 +576,12 @@ function safeString(value: unknown, max = 512): string | null {
 
 class ArtifactWriter {
   readonly #staging: string;
+  readonly #fullRedact?: (text: string) => string;
+  #sanitize(text: string) {
+    if (!this.#fullRedact) return sanitizeString(text, this.#secrets);
+    const value = this.#fullRedact(text);
+    return { value, redactions: replacementCount(text, value) };
+  }
   readonly #limits: WorkflowDiagnosticsLimits;
   readonly #secrets: readonly string[];
   readonly #files: Array<{
@@ -574,22 +590,66 @@ class ArtifactWriter {
     readonly digest: string;
   }> = [];
   #usedBytes = 0;
+  #sessionBytes = 0;
+  incomplete = false;
+
+  async sessionFile(path: string, read: () => string) {
+    if (!SAFE_RELATIVE_FILE.test(path) || path.includes(".."))
+      artifactError("DIAGNOSTIC_PATH_INVALID", "Artifact path is invalid.");
+    try {
+      const raw = read();
+      const text = this.#fullRedact!(raw);
+      this.#redactions += replacementCount(raw, text);
+      const bytes = Buffer.byteLength(text);
+      await this.#writePrepared(path, text, bytes);
+      this.#usedBytes -= bytes;
+      this.#sessionBytes += bytes;
+      return true;
+    } catch {
+      this.incomplete = true;
+      this.warn(path + ": incomplete session.");
+      return false;
+    }
+  }
+
+  async sessionLines(path: string, records: string | readonly unknown[]) {
+    await this.sessionFile(path, () => {
+      const lines =
+        typeof records === "string"
+          ? records
+              .split(/\r?\n/)
+              .filter((line) => line.trim())
+              .map((line) => {
+                try {
+                  return JSON.parse(line);
+                } catch {
+                  this.warn(path + ": malformed JSONL line.");
+                  this.incomplete = true;
+                  return { diagnostic: "malformed-native-line" };
+                }
+              })
+          : records;
+      return lines.map((record) => JSON.stringify(record) + "\n").join("");
+    });
+  }
   #optionalUsedBytes = 0;
   #redactions = 0;
   #warnings: string[] = [];
 
   constructor(input: {
     readonly staging: string;
+    readonly mode: DiagnosticMode;
     readonly limits: WorkflowDiagnosticsLimits;
     readonly secrets: readonly string[];
   }) {
     this.#staging = input.staging;
     this.#limits = input.limits;
     this.#secrets = input.secrets;
+    if (input.mode === "full") this.#fullRedact = githubRedactor(input.secrets);
   }
 
   get usedBytes(): number {
-    return this.#usedBytes;
+    return this.#usedBytes + this.#sessionBytes;
   }
 
   get redactionCount(): number {
@@ -618,6 +678,10 @@ class ArtifactWriter {
     readonly text: string;
     readonly bytes: number;
   } {
+    if (this.#fullRedact) {
+      const text = this.#fullRedact(JSON.stringify(value, null, 2) + "\n");
+      return { text, bytes: Buffer.byteLength(text) };
+    }
     const sanitized = sanitizeJson(value, this.#secrets, null);
     this.#redactions += sanitized.redactions;
     return Object.freeze({
@@ -645,7 +709,7 @@ class ArtifactWriter {
     if (!SAFE_RELATIVE_FILE.test(relativePath) || relativePath.includes("..")) {
       artifactError("DIAGNOSTIC_PATH_INVALID", "Artifact path is invalid.");
     }
-    const sanitized = sanitizeString(value, this.#secrets);
+    const sanitized = this.#sanitize(value);
     this.#redactions += sanitized.redactions;
     const bytes = Buffer.byteLength(sanitized.value, "utf8");
     if (
@@ -677,7 +741,7 @@ class ArtifactWriter {
     if (!SAFE_RELATIVE_FILE.test(relativePath) || relativePath.includes("..")) {
       artifactError("DIAGNOSTIC_PATH_INVALID", "Artifact path is invalid.");
     }
-    const sanitized = sanitizeString(value, this.#secrets);
+    const sanitized = this.#sanitize(value);
     this.#redactions += sanitized.redactions;
     const bytes = Buffer.byteLength(sanitized.value, "utf8");
     if (
@@ -699,7 +763,7 @@ class ArtifactWriter {
     if (!SAFE_RELATIVE_FILE.test(relativePath) || relativePath.includes("..")) {
       artifactError("DIAGNOSTIC_PATH_INVALID", "Artifact path is invalid.");
     }
-    const sanitized = sanitizeString(value, this.#secrets);
+    const sanitized = this.#sanitize(value);
     this.#redactions += sanitized.redactions;
     let text = boundedText(
       sanitized.value,
@@ -736,6 +800,12 @@ class ArtifactWriter {
     value: unknown,
     maxBytes = this.#limits.maxFileBytes,
   ): Promise<boolean> {
+    if (this.#fullRedact)
+      return this.writeText(
+        relativePath,
+        this.serializeJson(value).text,
+        maxBytes,
+      );
     const sanitized = sanitizeJson(value, this.#secrets);
     this.#redactions += sanitized.redactions;
     return await this.writeText(relativePath, sanitized.text, maxBytes);
@@ -747,13 +817,12 @@ class ArtifactWriter {
     options: {
       readonly limitBytes?: number;
       readonly commandTailBytes?: number;
-      readonly nativeMetadataOnly?: boolean;
     } = {},
   ): Promise<{ readonly written: boolean; readonly malformedLines: number }> {
     if (input === undefined) return { written: false, malformedLines: 0 };
     const parsed = parseJsonLines(input, {
+      redact: this.#fullRedact,
       secrets: this.#secrets,
-      nativeMetadataOnly: options.nativeMetadataOnly,
       limitBytes:
         options.limitBytes ??
         Math.min(this.#limits.maxNativeBytes, this.#limits.maxFileBytes),
@@ -1004,6 +1073,7 @@ function publicationSummaries(
 
 function recentTestCommands(
   sources: readonly WorkflowAttemptDiagnosticSource[],
+  redact: (value: string) => string,
 ): readonly string[] {
   const commands: Array<{
     readonly command: string;
@@ -1017,7 +1087,9 @@ function recentTestCommands(
       ...sourceRecords(source.resume?.commands),
     ]) {
       if (!isRecord(raw)) continue;
-      const command = safeString(raw.command, 240);
+      const safe = (value: unknown, max: number) =>
+        safeString(typeof value === "string" ? redact(value) : value, max);
+      const command = safe(raw.command, 240);
       if (command === null) continue;
       if (
         !/(?:^|[\s;&|])(?:test|tests|pytest|vitest|jest|playwright|cypress)(?=$|[\s:;&|])/i.test(
@@ -1026,15 +1098,15 @@ function recentTestCommands(
       ) {
         continue;
       }
-      const stdoutTail = safeString(raw.stdoutTail, 4_000) ?? "";
-      const stderrTail = safeString(raw.stderrTail, 4_000) ?? "";
+      const stdoutTail = safe(raw.stdoutTail, 4_000) ?? "";
+      const stderrTail = safe(raw.stderrTail, 4_000) ?? "";
       const tail = boundedTail(
         [stdoutTail, stderrTail].filter((value) => value.length > 0).join("\n"),
         400,
       );
       commands.push({
         command,
-        status: safeString(raw.status, 40) ?? "unknown",
+        status: safe(raw.status, 40) ?? "unknown",
         exitCode: Number.isSafeInteger(raw.exitCode)
           ? (raw.exitCode as number)
           : null,
@@ -1053,6 +1125,7 @@ function recentTestCommands(
 }
 
 function renderSummary(input: {
+  readonly redact: (value: string) => string;
   readonly mode: DiagnosticMode;
   readonly plan: WorkflowPlan;
   readonly run: WorkflowRunResult;
@@ -1144,7 +1217,7 @@ function renderSummary(input: {
     lines.push("", "## Publication", "");
     for (const publication of publications) lines.push(`- ${publication}`);
   }
-  const testCommands = recentTestCommands(input.sources);
+  const testCommands = recentTestCommands(input.sources, input.redact);
   if (testCommands.length > 0) {
     lines.push("", "## Recent test commands", "");
     for (const command of testCommands) lines.push(`- ${command}`);
@@ -1202,37 +1275,72 @@ async function writeAttemptArtifacts(input: {
   if (isAgent) {
     await input.writer.writeJson(`${path}/agent.json`, agent, 64 * 1024);
   }
-  if (source?.hostLog !== undefined) {
-    await input.writer.writeText(
-      `${path}/host.log`,
-      source.hostLog.join("\n") + "\n",
-      input.limits.maxFileBytes,
-    );
-  }
-  const implementation =
-    input.run.workflowId === "implement" ||
-    input.run.workflowId === "implement-pr";
-  const turns = [
-    [path, source],
-    [`${path}/resume`, source?.resume],
-  ] as const;
-  for (const [turnPath, turn] of turns) {
-    if (turn?.commands !== undefined) {
-      await input.writer.writeJsonLines(
-        `${turnPath}/commands.jsonl`,
-        turn.commands,
-        {
-          commandTailBytes: input.limits.commandTailBytes,
-        },
+  const session = source?.session;
+  const turns = source?.turns ?? [source, source?.resume];
+  const index: unknown[] = [];
+  for (let i = 0; i < Math.max(turns.length, session?.turns.length ?? 0); i++) {
+    const turn = turns[i];
+    const dir = i === 0 ? "." : i === 1 ? "resume" : "resume-" + i;
+    const turnPath = i === 0 ? path : path + "/" + dir;
+    if (turn?.hostLog !== undefined)
+      await input.writer.writeText(
+        turnPath + "/host.log",
+        turn.hostLog.join("\n") + "\n",
       );
+    if (turn?.commands !== undefined)
+      await input.writer.writeJsonLines(
+        turnPath + "/commands.jsonl",
+        turn.commands,
+        { commandTailBytes: input.limits.commandTailBytes },
+      );
+    if (input.mode === "summary") {
+      if (turn?.events !== undefined)
+        await input.writer.writeJsonLines(
+          turnPath + "/events.jsonl",
+          turn.events,
+        );
+      if (turn?.result !== undefined)
+        await input.writer.writeJson(turnPath + "/result.json", turn.result);
+      continue;
+    }
+    if (turn?.events !== undefined)
+      await input.writer.sessionLines(turnPath + "/events.jsonl", turn.events);
+    if (turn?.result !== undefined)
+      await input.writer.sessionFile(
+        turnPath + "/result.json",
+        () => JSON.stringify(turn.result, null, 2) + "\n",
+      );
+    if (turn?.native !== undefined)
+      await input.writer.sessionLines(turnPath + "/native.jsonl", turn.native);
+    const capture = session?.turns[i];
+    if (session && capture) {
+      const { parts, ...meta } = capture;
+      const files = [];
+      for (let j = 0; j < parts.length; j++) {
+        const name =
+          j === 0 ? "session.jsonl" : "session-" + (j + 1) + ".jsonl";
+        if (
+          await input.writer.sessionFile(turnPath + "/" + name, () =>
+            session.read(i, j),
+          )
+        )
+          files.push(name);
+        else meta.incomplete = true;
+      }
+      if (meta.incomplete) input.writer.incomplete = true;
+      index.push({ ...meta, dir, files });
     }
   }
-  if (source?.events !== undefined) {
-    await input.writer.writeJsonLines(`${path}/events.jsonl`, source.events);
-  }
-  if (source?.result !== undefined) {
-    await input.writer.writeJson(`${path}/result.json`, source.result);
-  }
+  if (index.length)
+    await input.writer.sessionFile(
+      path + "/turns.json",
+      () =>
+        JSON.stringify(
+          { version: 1, attemptKind: attempt?.kind, turns: index },
+          null,
+          2,
+        ) + "\n",
+    );
   if (source?.gateway !== undefined) {
     await input.writer.writeJsonLines(`${path}/gateway.jsonl`, source.gateway);
   }
@@ -1250,18 +1358,6 @@ async function writeAttemptArtifacts(input: {
       `${path}/publication.json`,
       source.publication,
     );
-  }
-  for (const [turnPath, turn] of turns) {
-    if (input.mode === "full" && turn?.native !== undefined) {
-      await input.writer.writeJsonLines(
-        `${turnPath}/native.jsonl`,
-        turn.native,
-        {
-          limitBytes: input.limits.maxNativeBytes,
-          nativeMetadataOnly: implementation,
-        },
-      );
-    }
   }
   const attemptSummary = [
     "# Attempt diagnostics",
@@ -1619,6 +1715,7 @@ export async function writeWorkflowDiagnosticsArtifact(
 
   const staging = await mkdtemp(join(root, `.${artifactName}.tmp-`));
   const writer = new ArtifactWriter({
+    mode: input.mode,
     staging,
     limits,
     secrets: input.secrets ?? [],
@@ -1669,6 +1766,7 @@ export async function writeWorkflowDiagnosticsArtifact(
         .sort((left, right) => left.attempt - right.attempt),
     );
     const summary = renderSummary({
+      redact: githubRedactor(input.secrets ?? []),
       mode: input.mode,
       plan: input.plan,
       run: input.run,
@@ -1676,7 +1774,7 @@ export async function writeWorkflowDiagnosticsArtifact(
       stages,
       artifactNames: plannedNames,
       sources: orderedSources,
-      complete: true,
+      complete: !writer.incomplete,
       warnings: writer.warnings,
       redactions: writer.redactionCount,
     });
@@ -1692,7 +1790,7 @@ export async function writeWorkflowDiagnosticsArtifact(
     const warnings = Object.freeze([...writer.warnings]);
     return Object.freeze({
       version: 1,
-      complete: true,
+      complete: !writer.incomplete,
       mode: input.mode,
       diagnosticDir: target,
       manifestPath: join(target, "workflow.json"),
@@ -1728,9 +1826,10 @@ export async function writeWorkflowDiagnosticsBestEffort(
   input: WorkflowDiagnosticsBuildInput,
 ): Promise<WorkflowDiagnosticsBestEffortResult> {
   try {
+    const artifact = await writeWorkflowDiagnosticsArtifact(input);
     return Object.freeze({
-      artifact: await writeWorkflowDiagnosticsArtifact(input),
-      warnings: Object.freeze([]),
+      artifact,
+      warnings: artifact.complete ? Object.freeze([]) : artifact.warnings,
     });
   } catch (error) {
     const code =

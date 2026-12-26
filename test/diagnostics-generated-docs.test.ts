@@ -80,6 +80,8 @@ test("generated diagnostic mode and artifact contracts include conditional nativ
     "| `repository-context.json` | When legacy internal repository review context is enabled |",
   );
   expect(artifacts).toContain("| `host.log` | Always |");
+  expect(artifacts).toContain("`session.jsonl`");
+  expect(artifacts).toContain("`turns.json`");
   expect(artifacts).toContain(
     "| `native.jsonl` | Only when diagnostic mode is `full` |",
   );

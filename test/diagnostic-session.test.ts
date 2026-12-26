@@ -290,12 +290,11 @@ test("writes redacted native records in full mode", () => {
   expect(native).not.toContain("CALLBACK_SECRET");
 });
 
-test("bounds implementation native metadata without losing command collection", () => {
+test("retains large full transcripts without losing command collection", () => {
   const session = createDiagnosticSession({
     runnerTempRoot: tempRoot(),
     backend: "codex",
     mode: "full",
-    nativeMetadataOnly: true,
   });
   session.addSecret("exact-fixture-secret");
   session.observeNativeRecord({
@@ -326,33 +325,27 @@ test("bounds implementation native metadata without losing command collection", 
   session.observeNativeRecord(codexCommand("git status --short"));
   const result = session.finish({ backend: "codex", status: "failure" });
   const native = readFileSync(result.nativePath!, "utf8");
-  expect(Buffer.byteLength(native)).toBeLessThanOrEqual(5 * 1024 * 1024);
+  expect(Buffer.byteLength(native)).toBeGreaterThan(5 * 1024 * 1024);
   const records = native
     .trimEnd()
     .split("\n")
     .map((line) => JSON.parse(line));
-  expect(records[0]).toEqual({ type: "result", session_id: "[REDACTED]" });
-  expect(records[1]).toEqual({
-    type: "item.completed",
-    item_type: "command_execution",
-    item_id: "command-1",
-    exit_code: 128,
-    status: "failed",
-  });
-  expect(records.at(-1)).toEqual({ diagnostic: "native capture truncated" });
+  expect(records[0].session_id).toBe("[REDACTED]");
+  expect(records[0].prompt).toBe("raw-prompt-fixture");
+  expect(records[1].item.aggregated_output).toBe("raw-output-fixture");
+  expect(records.length).toBe(9);
   expect(
     readFileSync(join(result.diagnosticDir, "commands.jsonl"), "utf8"),
   ).toContain("git status --short");
 });
 
 test.each(["codebuddy"] as const)(
-  "preserves correlated %s tool metadata without persisting message bodies",
+  "preserves correlated %s tool calls and message bodies",
   (backend) => {
     const session = createDiagnosticSession({
       runnerTempRoot: tempRoot(),
       backend,
       mode: "full",
-      nativeMetadataOnly: true,
     });
     const id = "tool-42";
     session.observeNativeRecord({
@@ -386,23 +379,14 @@ test.each(["codebuddy"] as const)(
     });
     const result = session.finish({ backend, status: "failure" });
     const native = readFileSync(result.nativePath!, "utf8");
-    expect(
-      native
-        .trimEnd()
-        .split("\n")
-        .map((line) => JSON.parse(line)),
-    ).toEqual([
-      {
-        type: "assistant",
-        session_id: "session-1",
-        tool_events: [{ type: "tool_use", id, name: "Bash" }],
-      },
-      {
-        type: "user",
-        session_id: "session-1",
-        tool_events: [{ type: "tool_result", tool_use_id: id, is_error: true }],
-      },
-    ]);
+    const records = native
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(records[0].message.content[1].id).toBe(id);
+    expect(records[1].message.content[0].tool_use_id).toBe(id);
+    expect(native).toContain("raw-tool-result");
+    expect(native).toContain("raw-assistant-message");
   },
 );
 

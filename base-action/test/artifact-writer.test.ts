@@ -817,6 +817,37 @@ describe("finalization", () => {
  * ------------------------------------------------------------------------ */
 
 describe("redaction", () => {
+  test("managed full session policy preserves reasoning, messages and normalized results", async () => {
+    const writer = makeWriter(makeRoot(), {
+      runId: "full-session",
+      sessionRedactor: (value) =>
+        JSON.parse(
+          JSON.stringify(value).replaceAll("host-token", "[REDACTED]"),
+        ),
+    });
+    await writer.start();
+    await writer.appendBackendEvent({
+      kind: "diagnostic",
+      data: {
+        severity: "info",
+        code: "demo",
+        message: "sk-example",
+        details: { reasoning: "thinking", token: "host-token" },
+      },
+    });
+    await writer.finalize({
+      ...makeOutcome(writer.runId),
+      finalText: "sk-example",
+    });
+    const events = readFileSync(writer.eventsFile, "utf8");
+    expect(events).toContain("thinking");
+    expect(events).toContain("sk-example");
+    expect(events).not.toContain("host-token");
+    expect(JSON.parse(readFileSync(writer.resultFile, "utf8")).finalText).toBe(
+      "sk-example",
+    );
+  });
+
   test("default dynamic-key redaction drops credentials without collisions or prototype setters", async () => {
     const writer = makeWriter(makeRoot(), {
       captureNative: true,
