@@ -4,7 +4,7 @@
 
 ## 本地 Fake Backend 验收
 
-生产 workflow 拓扑、节点隔离、Result MCP、transform、publish 映射和诊断由同一套运行时执行；只有模型后端和 Octokit 网络边界在本地测试中替换。实现与 WSL 操作说明见 [本地 Fake Backend 设计](testing/local-fake-backend.md)、[WSL E2E 操作指南](../../guides/local-fake-e2e-wsl.md) 和 [实现拆分](../../history/2026-12-13-local-fake-backend/implementation-backlog.md)。
+生产 workflow 拓扑、节点隔离、Result MCP、transform、publish 映射和诊断由同一套运行时执行；只有模型后端和 Octokit 网络边界在本地测试中替换。实现与 WSL 操作说明见 [本地 Fake Backend 设计](testing/local-fake-backend.md)、[WSL E2E 操作指南](../guides/local-fake-e2e-wsl.md) 和 [实现拆分](../history/2026-12-13-local-fake-backend/implementation-backlog.md)。
 
 Fake 场景不访问网络、不读取 provider 凭据，也不构成 hosted acceptance。
 
@@ -38,12 +38,7 @@ Fake 场景不访问网络、不读取 provider 凭据，也不构成 hosted acc
 
 ## Flow 文档
 
-| Flow           | 文档                                                    | 发布结果                                               |
-| -------------- | ------------------------------------------------------- | ------------------------------------------------------ |
-| `comment`      | [comment.md](flows/comment.md)                          | Issue/PR conversation reply                            |
-| `pr-review`    | [pr-review.md](flows/pr-review.md)                      | GitHub `COMMENT` review with optional inline findings  |
-| `implement`    | [implement.yml](../../config/flows/implement.yml)       | Authorized Issue implementation and branch publication |
-| `implement-pr` | [implement-pr.yml](../../config/flows/implement-pr.yml) | Authorized implementation with a draft PR              |
+从[触发与授权映射](flows/README.md)选择入口，再查[由编译结果生成的执行图与 Agent 提示](../workflows/prompt-assembly/README.md)。[GitHub workflow 参考](../workflows/README.md)说明工作流权限、调用与产物。
 
 `pr-review-multi` 和旧单 Agent `pr-review` ID 均已删除，不提供 alias 或 fallback。
 
@@ -56,7 +51,6 @@ Fake 场景不访问网络、不读取 provider 凭据，也不构成 hosted acc
 - 每个 Agent attempt 独占 HOME、TMPDIR、IPC socket、ResultDraft 和 diagnostics。
 - Agent 只能通过 Host-owned Result MCP 提交结构化结果；不能发布 GitHub 内容。
 - Backend 和 main/subagent model 是 run 级设置，不允许 per-node 覆盖。
-
 - Agent node 可按错误码配置恢复提示词，复用同一 attempt、session 和 worktree。详见 [Configurable agent resume prompts](workflow/resume-prompts.md)（Issue #155，已实现）。
 
 ## Schemas

@@ -4,6 +4,8 @@
 >
 > 第 1 节记录实施前的基线，第 2 至 9 节说明实现与验收，第 10 节记录已确认的取舍，第 11 节列出移交 [#186](https://github.com/cityofstars-UniApp/claude-code-action/issues/186) 的长期工作。相关运行时契约参见 [Result MCP](workflow/result-mcp.md)、[Context](workflow/result-store-and-context.md)、[配置化恢复](workflow/resume-prompts.md)、[Transform](workflow/transforms.md) 和 [诊断](workflow/diagnostics.md)。
 
+[逐节点执行图与提示](../workflows/prompt-assembly/README.md)由 `bun run docs:generate` 从编译计划、契约与组装器生成，`bun run docs:check` 检查漂移。本文保留设计理由、事故基线和回放示例。诊断从[排查结果缺失](../base-action/diagnostics.md#investigating-an-incomplete-result)开始。
+
 **设计主张**：每个 Agent attempt 只解析一次 ResultContract。Host 用同一份契约校验 item、解释整组完成条件，并在恢复时依据当前有效草稿告诉模型还要做什么。所有角色共用一个组装入口。角色文件只描述业务判断与工作方法。
 
 **判断是否修复 #181 的最小例子**：兼容性审查已经有一个 accepted finding，仍缺 summary。恢复提示应保留该 finding，要求用新 requestId 补交一个 summary。若仅有 finding 且恢复预算已经耗尽，Host 仍应拒绝 finalize 并停止发布。

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { WORKFLOW_DIAGNOSTICS_FULL_COMMAND_TAIL_BYTES } from "../src/flows/workflow-diagnostics-artifacts";
 
 import {
   COMMAND_DIAGNOSTIC_TOTAL_BUDGET_BYTES,
@@ -116,20 +117,25 @@ const DIAGNOSTIC_ARTIFACTS = [
   },
   {
     name: "stages.json",
-    produced:
-      "At the diagnostic root for multi-Agent runs with available diagnostics",
+    produced: "At the root of each workflow diagnostics package",
     contents:
-      "Top-level mapping from each random Agent directory name to Agent, stage, status, model, backend, route, and run ID.",
+      "Node status, attempts and paths to available evidence for this workflow run.",
+  },
+  {
+    name: "result-mcp.jsonl",
+    produced: "When the attempt provides Result MCP events",
+    contents:
+      "Bounded audit of prompt assembly, draft operations and finalization.",
   },
   {
     name: "events.jsonl",
     produced: "When the run provides a normalized events file",
-    contents: "Credential-redacted copy of the normalized event stream.",
+    contents: "Normalized event stream with mode-specific filtering.",
   },
   {
     name: "result.json",
     produced: "When the run provides a normalized result file",
-    contents: "Credential-redacted copy of the normalized result manifest.",
+    contents: "Normalized result manifest with mode-specific filtering.",
   },
   {
     name: "turns.json",
@@ -147,7 +153,7 @@ const DIAGNOSTIC_ARTIFACTS = [
     name: "native.jsonl",
     produced: "Only when diagnostic mode is `full`",
     contents:
-      "Credential-redacted backend-native records observed by the host.",
+      "Observed backend records. Only Host GitHub credentials and their authentication forms are masked.",
   },
 ] as const;
 
@@ -364,7 +370,10 @@ export function renderDiagnosticLimits(): string {
     "| --- | --- | --- |",
     "| Per-stream tail | " +
       inlineCode(formatBytes(LIMIT_VALUES.outputTailBytes)) +
-      " | Each command retains at most this many stdout bytes and this many stderr bytes; truncation keeps the tail on a UTF-8 boundary. |",
+      " | Default command capture limit for each of stdout and stderr. Truncation keeps the tail on a UTF-8 boundary. |",
+    "| Full workflow command tail | " +
+      inlineCode(formatBytes(WORKFLOW_DIAGNOSTICS_FULL_COMMAND_TAIL_BYTES)) +
+      " | Default per-stream limit in the workflow artifact builder for full mode. Earlier capture limits still apply. |",
     "| Host-process stderr retention | " +
       inlineCode("None") +
       " | Host-process stderr text is never persisted. Only byte count, overflow state, exit metadata, and bounded lifecycle flags are recorded. |",

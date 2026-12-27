@@ -61,7 +61,7 @@
 - [x] Issue #155 扩展此决策。Agent node 显式配置 `RESULT_MISSING` / `RESULT_INVALID` 的注册提示词，可写且带 shell 的 implementation node 也可配置 `UNCOMMITTED_CHANGES`。
 - [x] Resume 复用 same attempt/session/draft/socket。
 - [x] Disconnect 不自动 finalize。
-- [x] Diagnostics 不记录 item/prompt/response/headers/credentials。
+- [x] Result MCP 控制面不记录正文。完整会话的敏感数据边界见 [D09](../workflow/diagnostics.md)。
 
 ## D04 · Context 与 Node Environment
 
@@ -94,7 +94,7 @@
 
 - [x] `review-normalizer@1` 输入七个 nullable `review-candidates@1` refs。
 - [x] Normalizer 输出 `normalized-candidates@1`，包含 reports/candidates/stats。
-- [x] Candidate ID Host 生成，格式 `<role>:<ordinal>`。
+- [x] Host 生成 `review:<hash>` 规范化候选 ID，`<role>:<hash>` 只用于追溯来源。
 - [x] Exact duplicate 按 path/line/lineEnd/normalized title 合并。
 - [x] 保留 source candidate IDs 和合并 evidence。
 - [x] 使用稳定 bytewise ordering，不使用 localeCompare。
@@ -102,18 +102,17 @@
 - [x] Compiler 使用 Judge accepted 最终字段。
 - [x] Accepted candidate ID 缺失/重复/未知 fail closed。
 - [x] 不拆 Context materialization reduce 节点。
-- [x] 全 null 输出空 candidates；正常路径由 Router finalize 阻止。
-- [x] 无 Specialist 选中不可达；选中但 zero findings 合法。
+- [x] 零个角色与已选角色零 finding 均可产生空候选，reports 不同。
 - [x] Transform 不自动 retry；deterministic invariant failure 不可 retry。
 - [x] Transform 不读任意文件、不访问网络/模型/GitHub、不写 Context。
 
 ## D07 · Trigger Binding
 
-- [x] Public flows 只有 `comment`、`pr-review`。
+- [x] 当前[四个 flow](../flows/README.md)含两个只读入口和两个默认关闭的授权写入入口。
 - [x] 删除 `pr-review-multi` public ID。
 - [x] 删除旧单 Agent `pr-review`。
-- [x] Issue 评论以第一个非空 token `@agent` 触发 `comment`。
-- [x] PR conversation 评论以 `@agent` 触发 `comment`。
+- [x] 普通 Issue 评论以 `@agent` 开头触发 `comment`。`implement` 与 `implement-pr` 命令先校验计划及授权。
+- [x] 普通 PR conversation 评论以 `@agent` 触发 `comment`。
 - [x] 开头 `@agent review-pr` 触发 `pr-review`。
 - [x] Issue #16 曾在 `CI All` 对当前 head 成功后触发 review。Issue #153 将自动 review 限定为首次打开的 head。
 - [x] Issue/PR body、Review body 不触发。
@@ -121,7 +120,7 @@
 - [x] `issues.opened` 不触发。
 - [x] External reusable caller 已自行配置 event dispatcher。
 - [x] Flow、target 和 prompt 从 caller event 自动推导。
-- [x] 一次 run 只有一个 run-level backend/model。
+- [x] 一次 run 选择一个 backend。Codex 使用角色模型，CodeBuddy 使用单模型。
 - [x] Backend precedence：explicit caller > caller AGENT_BACKEND > codex。
 - [x] 不允许 per-node backend/model。
 
@@ -149,7 +148,7 @@
 - [x] `stages.json` 和 `summary.md` 是派生视图。
 - [x] Summary 上传 bounded、sanitized node outputs，不只 digest。
 - [x] Full 增加 native.jsonl 和更长 command tails。
-- [x] Full 仍不保存 raw prompt/HTTP/headers/token。
+- [x] Full 捕获实际 prompt、输出、工具与 MCP 会话，仅屏蔽 Host GitHub 凭据及认证形式。网关不采集 HTTP 正文。
 - [x] Retry 使用 attempt-N diagnostics。
 - [x] Reuse 现有 diagnostic files/redaction/limits/7-day retention。
 - [x] Artifact build failure 不改变 terminal business result。
@@ -174,7 +173,7 @@
 - [x] Findings per specialist 20。
 - [x] Global candidates 140。
 - [x] Context 2 MiB。
-- [x] Scheduler concurrency 1；multi-review native subagents disabled。
+- [x] Scheduler 并发默认 1，可设为 1 至 8。独立审查节点由 Host 编排。
 - [x] 当时的 Claude 验证仅覆盖确定性测试。当前后端范围见[后端说明](../../base-action/backend/README.md)。
 - [x] CodeBuddy 在 WSL 跑真实全流程。
 - [x] Codex 跑 hosted opened PR 和 explicit review-pr。
@@ -183,9 +182,8 @@
 
 ## D12 · Deferred Capabilities
 
-以下全部不在 v2 首版实现：
+下列能力在 v2 首版延期。后续已上线的并发与写入流程分别见[调度器](../workflow/scheduler.md)和[触发映射](../flows/README.md)。
 
-- [x] 并行节点/concurrency。
 - [x] Node retry/backoff。
 - [x] Degraded partial review。
 - [x] Per-node backend/model。
@@ -194,6 +192,5 @@
 - [x] Arbitrary MCP/settings/schema。
 - [x] Native subagent as graph node。
 - [x] Windows/self-hosted runner。
-- [x] Writable worktree / branch delivery。
 - [x] Cross-run persistent session。
 - [x] Runtime-mutated dynamic DAG。

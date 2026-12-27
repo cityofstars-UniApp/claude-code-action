@@ -4,7 +4,7 @@
 >
 > 关联 Issue：[#177 · Pace and retry upstream model requests at the managed gateway](https://github.com/cityofstars-UniApp/claude-code-action/issues/177)
 >
-> 实现状态：已实现 D01-D06。
+> 实现状态：已实现 D01-D06。第 9 节按 [#182](https://github.com/cityofstars-UniApp/claude-code-action/pull/182) 更新流错误的处理。
 >
 > 相关文档：[Codex backend](../base-action/backend/codex.md) · [Architecture overview](overview.md) · [Scheduler](workflow/scheduler.md) · [Diagnostics](workflow/diagnostics.md)
 
@@ -65,7 +65,7 @@ v2 workflow 中，当前每个 managed Agent node attempt 都会独立调用 `st
 
 `AGENT_MAX_PARALLEL_NODES` 只限制同时运行的 workflow node 数量。它既不限制单个 node 的多次模型请求，也不能阻止多个 node 在同一时刻发起请求或重试。
 
-### 3.2 当前重试与失败处理
+### 3.2 原有重试与失败处理
 
 当前 `startResponsesGateway` 在第一次上游 `fetch` 后：
 
@@ -76,7 +76,7 @@ v2 workflow 中，当前每个 managed Agent node attempt 都会独立调用 `st
 
 部分单模型/同 key 场景当前还可以绕过 loopback gateway 直连 provider，因此仅在 gateway 内增加策略并不能覆盖所有 managed Codex 路径。
 
-### 3.3 当前 reducer 误判
+### 3.3 原有 reducer 误判
 
 Codex 原生事件出现：
 
@@ -352,12 +352,12 @@ D01 通过以下契约保证重新连接：
 
 ## 9. Codex reducer 失败归类（D06 confirmed）
 
-Reducer 将 terminal success 和 terminal failure 分开处理：
+[Codex reducer](../../base-action/src/backends/codex/execution.ts) 区分顶层流错误与 turn 终态。
 
-- `turn.completed` 是成功终止，之后任何事件继续判定为 data-after-terminal；
-- 首个 `error` 或 `turn.failed` 设置 failure 并产生一次 `BACKEND_ERROR`；
-- failure 之后紧邻的另一个 `error`/`turn.failed` 视为重复失败终止标记，忽略，不再产生 second diagnostic，也不设置 `PROTOCOL_ERROR`；
-- failure 之后出现 `item.*`、`turn.completed` 或其他非 failure 事件，仍应判定为协议错误。
+- 顶层 `error` 设置待确认的流错误，之后仍接收 item。若最终收到带有效 usage 的 `turn.completed`，产生一次 `CODEX_STREAM_ERROR_RECOVERED` 警告，继续正常结果校验。
+- `turn.failed` 或存在未恢复流错误时到达 EOF，按 backend failure 处理。失败后重复的 `error` 或 `turn.failed` 不重复报告。
+- 成功终态后出现任何事件，或失败终态后出现非失败事件，均为协议错误。无效 usage 和已有的协议错误不能通过后续事件恢复。
+- 以上均发生在当前 CLI turn。它不创建 [Host 修正 turn](workflow/resume-prompts.md)，也不消耗 Result MCP 恢复预算。
 
 Codex 侧保持稳定的 `BACKEND_ERROR` 归类；HTTP 状态的真实来源是 gateway diagnostics，其中记录最终 `429`/`5xx` 和 retry outcome。本次实现不通过正则解析原始错误 message，不新增基于文本猜测的 `RATE_LIMITED` 错误码。未来只有出现可信的结构化状态字段时才重新评估更细的错误码。
 
@@ -429,6 +429,8 @@ Workflow 诊断增加一次有界汇总：
 
 ### 11.2 Reducer 测试
 
+- `error` 后允许交错的 item 和流错误，有效完成时只发一次恢复警告；
+- 存在未恢复错误时到达 EOF 仍失败；
 - `error` 后跟 `turn.failed` 最终为 `BACKEND_ERROR`，不是 `PROTOCOL_ERROR`；
 - 重复 failure terminal 只产生一次 failure diagnostic；
 - failure 后的 `item.*` 或 `turn.completed` 仍为协议错误；

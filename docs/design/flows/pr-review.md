@@ -2,24 +2,7 @@
 
 `pr-review` 是当前唯一 PR review flow，用于 same-repository PR 首次打开且初始 head 通过 `CI All` 后的一次自动 review 和显式 `@agent review-pr`。它在同一份 immutable head/diff snapshot 上运行 Router、Router 选择的 Specialist、Normalizer、Judge、report compiler 和 Host publisher。
 
-## 图
-
-```text
-router
-  -> review-correctness?      (when router.selection.correctness)
-  -> review-compatibility?    (when router.selection.compatibility)
-  -> review-tests?            (when router.selection.tests)
-  -> review-security?         (when router.selection.security)
-  -> review-performance?      (when router.selection.performance)
-  -> review-documentation?    (when router.selection.documentation)
-  -> review-duplication?      (when router.selection.duplication)
-  -> normalize-candidates
-  -> judge
-  -> compile-review-report
-  -> publish-review
-```
-
-`?` 表示节点始终存在于编译后的固定图中，但只有 Router 对应字段为 `true` 时才激活。定义来源：[`config/flows/pr-review.yml`](../../../config/flows/pr-review.yml)。
+[执行图与逐节点提示](../../workflows/prompt-assembly/pr-review.md)来自 [flow YAML](../../../config/flows/pr-review.yml) 的编译结果，列出角色、依赖、激活条件、输入文件、提交格式和修正资源。GitHub 触发、权限及发布去重见 [workflow 参考](../../workflows/pr-review.md)。
 
 ## Node contract
 
@@ -36,7 +19,7 @@ router
 
 ## Specialist 选择
 
-Router 输出七个 boolean：
+Router 将 plan.roles 映射为七个 boolean。空列表会使所有 Specialist 跳过。`decision: skip` 本身不会关闭 Judge 或发布节点。
 
 ```text
 correctness
@@ -71,7 +54,8 @@ duplication
 ## Result 与失败
 
 - Router plan 必须通过 `review-selection@1` 校验。
-- Specialist 输出必须通过路径、diff 行号、证据和数量限制。
+- Specialist 先提交一个 summary，再逐条提交 finding。校验兼容 summary 后到。单项 accepted 不代表整组完成。遇到缺摘要时保留已有 finding，在剩余的修正 turn 补交 summary。
+- 路径、diff 行号、证据和数量检查继续由绑定契约执行。
 - Normalizer 生成 Host-owned candidate ID；exact duplicates 合并，source evidence 保留。
 - Judge 只能接受、拒绝、合并或排序已有 candidate，不能新增 finding。
 - Compiler 在 accepted candidate ID 缺失、重复、未知或无法溯源时 fail closed。

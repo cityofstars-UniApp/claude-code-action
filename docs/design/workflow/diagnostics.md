@@ -400,17 +400,19 @@ GitHub Step Summary 使用同一内容的有界版本，不单独维护另一套
 
 每个 Agent attempt 的诊断目录复用现有文件名：
 
-| 文件              | 产生条件              | 内容                                                        |
-| ----------------- | --------------------- | ----------------------------------------------------------- |
-| `agent.json`      | summary/full          | 稳定 nodeId、backend、status、runId、route、observed models |
-| `summary.md`      | summary/full          | 该 attempt 的人类可读摘要                                   |
-| `host.log`        | summary/full          | Host lifecycle，bounded                                     |
-| `commands.jsonl`  | summary/full          | 命令、exit code、bounded stdout/stderr tail                 |
-| `events.jsonl`    | 有 normalized events  | normalized backend event records                            |
-| `result.json`     | 有 normalized result  | managed CLI normalized outcome                              |
-| `gateway.jsonl`   | 使用 loopback gateway | role/model/provider/host/status，无 body/header/key         |
-| `delegation.json` | Codex run             | spawn/wait/child completion 的结构化证据                    |
-| `native.jsonl`    | 仅 full               | 保留原始事件，脱敏 Host GitHub 凭据                         |
+| 文件                           | 产生条件              | 内容                                                                    |
+| ------------------------------ | --------------------- | ----------------------------------------------------------------------- |
+| `agent.json`                   | summary/full          | 稳定 nodeId、backend、status、runId、route、observed models             |
+| `summary.md`                   | summary/full          | 该 attempt 的人类可读摘要                                               |
+| `host.log`                     | summary/full          | Host lifecycle，bounded                                                 |
+| `commands.jsonl`               | summary/full          | 命令、exit code、bounded stdout/stderr tail                             |
+| `events.jsonl`                 | 有 normalized events  | normalized backend event records                                        |
+| `result.json`                  | 有 normalized result  | managed CLI normalized outcome                                          |
+| `gateway.jsonl`                | 使用 loopback gateway | role/model/provider/host/status，无 body/header/key                     |
+| `delegation.json`              | Codex run             | spawn/wait/child completion 的结构化证据                                |
+| `result-mcp.jsonl`             | Agent attempt         | 有界控制面，含 contractId、promptVersion、草稿 revision、分类计数与回执 |
+| `turns.json`、`session*.jsonl` | 仅 full               | 按 turn 和 seq 索引完整会话，可能包含敏感正文                           |
+| `native.jsonl`                 | 仅 full               | 保留原始事件，脱敏 Host GitHub 凭据                                     |
 
 边界规则：
 
@@ -433,7 +435,7 @@ GitHub Step Summary 使用同一内容的有界版本，不单独维护另一套
 | stages.json                | 是             | 是                        |
 | summary.md                 | 是             | 是                        |
 | node meta                  | 是             | 是                        |
-| node output <= 上限        | 完整脱敏       | 完整脱敏                  |
+| node output <= 上限        | 脱敏后的输出   | 仅屏蔽 Host GitHub 凭据   |
 | output preview/truncation  | 是             | 是                        |
 | host.log                   | 是             | 是                        |
 | commands.jsonl             | 是             | 是，保留更多 bounded tail |
@@ -444,7 +446,7 @@ GitHub Step Summary 使用同一内容的有界版本，不单独维护另一套
 | native.jsonl               | 否             | 是                        |
 | session.jsonl / turns.json | 否             | 是                        |
 
-建议 D11 最终确定 full 的 command tail 上限；D09 默认保留现有 summary 的 16 KiB/stream，full 可提高到 64 KiB/stream。
+[实现](../../../src/flows/workflow-diagnostics-artifacts.ts)默认对每条命令的 stdout 和 stderr 分别保留尾部，summary 每路 16 KiB，full 每路 64 KiB。参见[排查结果缺失](../../base-action/diagnostics.md#investigating-an-incomplete-result)。
 
 ## 12. Redaction
 

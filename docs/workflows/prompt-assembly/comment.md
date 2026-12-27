@@ -1,8 +1,17 @@
 <!-- BEGIN GENERATED: prompt-assembly -->
 
-# `comment` 的 Agent 提示
+# `comment` 的执行图与 Agent 提示
 
-[返回总览](README.md) · [`config/flows/comment.yml`](../../../config/flows/comment.yml) · workflow version 1
+[四个 flow 总览](README.md) · [GitHub workflow](../comment.md) · [`config/flows/comment.yml`](../../../config/flows/comment.yml) · workflow version 1
+
+## 执行图
+
+按编译计划列出依赖。同行中的上游节点都结束后才能消费其结果。when 为假时跳过该节点。只有 agent 调用模型，reduce 和 publish 由 Host 执行。
+
+| 节点            | 类型      | 依赖            | 激活条件 | 角色或处理器   |
+| --------------- | --------- | --------------- | -------- | -------------- |
+| `comment-agent` | `agent`   | —               | —        | `comment`      |
+| `publish-reply` | `publish` | `comment-agent` | —        | `github-reply` |
 
 ## 段落顺序和责任
 

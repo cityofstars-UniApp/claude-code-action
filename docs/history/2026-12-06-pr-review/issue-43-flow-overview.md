@@ -64,7 +64,7 @@ Codex 的 `list`、`read` 和 `search` 都需要开放 `exec_command`。即使�
 
 GitHub workflow 接收 PR 或评论事件，在 `ubuntu-24.04-firewall` 上调用固定版本的 Action，并指定 `pr-review` 或 `comment`。Action 自己的代码目录提供执行配置、Driver 和流程资源。workflow 的 checkout、Action 自己的代码目录、交给 agent 的目标快照各自有独立用途。
 
-宿主先读取该流程的执行配置，再合并仓库级的 backend、模型与超时设置。它从事件确定要审查的仓库、提交以及应回复的 Issue 或 PR，从 `scope` 算出要准备哪些文件、CLI 从哪里启动，以及各目录的挂载权限。选定的 CLI 由宿主按项目锁定版本准备。 [现有 workflow](../../../.github/workflows/claude-review.yml) · [宿主入口](../../../src/entrypoints/run.ts)
+宿主先读取该流程的执行配置，再合并仓库级的 backend、模型与超时设置。它从事件确定要审查的仓库、提交以及应回复的 Issue 或 PR，从 `scope` 算出要准备哪些文件、CLI 从哪里启动，以及各目录的挂载权限。选定的 CLI 由宿主按项目锁定版本准备。 现有 workflow（历史路径 `.github/workflows/claude-review.yml`） · [宿主入口](../../../src/entrypoints/run.ts)
 
 ### 5.2 拉取目标提交，准备远端目录
 

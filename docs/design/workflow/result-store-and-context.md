@@ -103,38 +103,11 @@ Agent 必须读取 JSON 文件自行解释字段。Prompt 不复制全部上游�
 
 Publisher 读取 compile-review-report 的 canonical output，重新验证发布前不变量。
 
-## 5. 当前 multi-review 映射
+## 5. 当前 PR review 映射
 
-```text
-router
-  -> explicit specialist nodes
-  -> normalize-candidates
-  -> judge
-  -> compile-review-report
-  -> publish-review
-```
+[编译计划](../../workflows/prompt-assembly/pr-review.md)决定每个节点需要的输入。Host 根据成功节点的 `meta.json` 和具名输出校验来源、大小和摘要。Judge 只挂载声明的 Router selection 与 Normalizer candidates。Host 的 manifest 和原始节点目录均不挂载。
 
-当前实现中的：
-
-```text
-StageArtifact<T>
-context/stage-results/*.json
-context/candidates/*.json
-writeContextBundle()
-```
-
-将迁移为：
-
-```text
-meta.json + named outputs
-generic ContextMaterializer
-normalized-candidates@1
-review-judge-report@1
-pr-review-report@1
-publication-result@1
-```
-
-迁移完成后不保留两套结果模型。
+Judge 提交 `review-judge-report@1`。编译器核对候选来源后生成 `pr-review-report@1`，publisher 成功时记录 `publication-result@1`。详见[转换与裁决规则](transforms.md)。
 
 ## 6. 禁止事项
 

@@ -2,14 +2,7 @@
 
 `comment` 是只读问答 flow，用于 Issue 或 PR conversation 中以普通 `@agent` 开始的评论。它回答一个聚焦问题，不创建 branch、不会 commit/push，也不能向 PR 发布 review finding。
 
-## 图
-
-```text
-comment-agent
-  -> publish-reply
-```
-
-定义来源：[`config/flows/comment.yml`](../../../config/flows/comment.yml)。
+[执行图与 Agent 提示](../../workflows/prompt-assembly/comment.md)来自 [flow YAML](../../../config/flows/comment.yml)。Issue 回复需为 Host marker 预留字符。PR 会话回复不追加该后缀。
 
 ## Node contract
 

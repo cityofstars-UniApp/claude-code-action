@@ -1,8 +1,27 @@
 <!-- BEGIN GENERATED: prompt-assembly -->
 
-# `pr-review` 的 Agent 提示
+# `pr-review` 的执行图与 Agent 提示
 
-[返回总览](README.md) · [`config/flows/pr-review.yml`](../../../config/flows/pr-review.yml) · workflow version 2
+[四个 flow 总览](README.md) · [GitHub workflow](../pr-review.md) · [`config/flows/pr-review.yml`](../../../config/flows/pr-review.yml) · workflow version 2
+
+## 执行图
+
+按编译计划列出依赖。同行中的上游节点都结束后才能消费其结果。when 为假时跳过该节点。只有 agent 调用模型，reduce 和 publish 由 Host 执行。
+
+| 节点                    | 类型      | 依赖                                                                                                                                                | 激活条件                                        | 角色或处理器               |
+| ----------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | -------------------------- |
+| `router`                | `agent`   | —                                                                                                                                                   | —                                               | `router`                   |
+| `review-correctness`    | `agent`   | `router`                                                                                                                                            | `results.router.selection.correctness = true`   | `correctness`              |
+| `review-compatibility`  | `agent`   | `router`                                                                                                                                            | `results.router.selection.compatibility = true` | `compatibility`            |
+| `review-tests`          | `agent`   | `router`                                                                                                                                            | `results.router.selection.tests = true`         | `tests`                    |
+| `review-security`       | `agent`   | `router`                                                                                                                                            | `results.router.selection.security = true`      | `security`                 |
+| `review-performance`    | `agent`   | `router`                                                                                                                                            | `results.router.selection.performance = true`   | `performance`              |
+| `review-documentation`  | `agent`   | `router`                                                                                                                                            | `results.router.selection.documentation = true` | `documentation`            |
+| `review-duplication`    | `agent`   | `router`                                                                                                                                            | `results.router.selection.duplication = true`   | `duplication`              |
+| `normalize-candidates`  | `reduce`  | `review-correctness`、`review-compatibility`、`review-tests`、`review-security`、`review-performance`、`review-documentation`、`review-duplication` | —                                               | `review-normalizer@1`      |
+| `judge`                 | `agent`   | `router`、`normalize-candidates`                                                                                                                    | —                                               | `judge`                    |
+| `compile-review-report` | `reduce`  | `normalize-candidates`、`judge`                                                                                                                     | —                                               | `review-report-compiler@1` |
+| `publish-review`        | `publish` | `compile-review-report`                                                                                                                             | —                                               | `github-pr-review`         |
 
 ## 段落顺序和责任
 

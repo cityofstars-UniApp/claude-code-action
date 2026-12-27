@@ -19,16 +19,7 @@
 - 所有 Agent 结果先由 Host 校验、持久化，再交给下游；
 - 模型永远不拥有 GitHub 写入权限。
 
-v2 提供四个 public workflow：
-
-```text
-comment
-pr-review
-implement
-implement-pr
-```
-
-Flow-specific details：[flow map](flows/README.md) · [comment](flows/comment.md) · [pr-review](flows/pr-review.md) · [publication](flows/pr-review-publication.md)
+v2 的四个 flow 及其入口见[触发与授权映射](flows/README.md)。[生成参考](../workflows/prompt-assembly/README.md)列出编译后的节点、依赖、角色、能力与提交格式。
 
 ## 2. 三种节点
 
@@ -40,46 +31,12 @@ Flow-specific details：[flow map](flows/README.md) · [comment](flows/comment.m
 
 不新增 `transform`、`parallel`、`join`、`condition` 节点类型。`transform` 只是 reduce handler 的讨论名称。
 
-## 3. Current flow graphs
+## 3. 四个 flow 如何执行
 
-### `comment`
-
-```text
-comment-agent -> publish-reply
-```
-
-### `pr-review`
-
-```text
-router
-  -> review-correctness?
-  -> review-compatibility?
-  -> review-tests?
-  -> review-security?
-  -> review-performance?
-  -> review-documentation?
-  -> review-duplication?
-  -> normalize-candidates
-  -> judge
-  -> compile-review-report
-  -> publish-review
-```
-
-`?` 表示节点始终存在于编译后的固定图中，但由 Router 输出通过 `when` 激活。
-
-未选中的 Specialist：
-
-```text
-status = skipped
-result = null when consumed by reduce result-ref list
-```
-
-Specialist failure：
-
-```text
-fail fast
-no partial publication
-```
+- [comment](../workflows/prompt-assembly/comment.md) 在只读 head 上回答问题，由 Host 发布会话回复。
+- [pr-review](../workflows/prompt-assembly/pr-review.md) 的 Router 选择 Specialist，Normalizer 聚合候选，Judge 裁决，Host 编译并发布 review。未选角色产生 skipped，reduce 输入为 null。已选角色失败时不发布部分结果。
+- [implement](../workflows/prompt-assembly/implement.md) 在授权的本地 Git 工作区提交变更。Host 验证并发布分支。
+- [implement-pr](../workflows/prompt-assembly/implement-pr.md) 复用写入流程，在分支发布后处理 draft PR。无改动时不创建分支或 PR。
 
 ## 4. ALL-WHEN 执行模型
 
@@ -173,29 +130,11 @@ state/nodes/<nodeId>/
 
 ## 7. Result MCP
 
-Agent 只能看到：
+[Host 组装器](agent-prompt-assembly.md)用节点绑定的 ResultContract 生成提交指令。Agent 每次通过 `submit_result` 提交一项，或通过 `update_result` 完整替换、撤回已有项。工具拒绝的操作不会改变草稿，模型可在当轮修正。
 
-```text
-submit_result
-update_result
-```
+CLI 正常退出后，写入节点先由 Host 检查工作区，再执行整组 finalize。未提交改动、缺失或无效结果只在配置允许时恢复，共享一次预算。恢复复用 attempt、session、draft 和 socket。显式节点 retry 会新建 attempt。Codex 的流错误恢复和 gateway 的 HTTP 重试各自独立。
 
-Host 在 CLI 正常退出后执行 finalize。
-
-```text
-valid result
-  -> succeeded
-
-missing-result / invalid-item
-  -> one automatic resume in the same attempt/session/draft/socket
-
-still invalid
-  -> failed
-```
-
-不实现 node 自动 retry/backoff。显式 retry 创建新 attempt。
-
-详细规则：[result-mcp.md](workflow/result-mcp.md)。
+详见 [Result MCP](workflow/result-mcp.md)、[修正策略](workflow/resume-prompts.md) 和 [Codex gateway](codex-gateway-resilience.md)。
 
 ## 8. Context 与环境
 
@@ -208,7 +147,7 @@ Public scopes：
 | `diff`     | `/agent/review`    | read-only  |
 | `worktree` | `/agent/workspace` | read-write |
 
-首版只实现只读 workflow；`worktree` 保留 schema，不开放 writable Agent。
+`worktree` 是两个授权写入流程独占的 scope。Host 另挂载只读任务文件。当前两个只读 flow 均不挂载 `base`。
 
 Agent 只声明：
 
@@ -381,40 +320,19 @@ stages.json -> derived index
 summary.md -> derived view
 ```
 
-Summary/full：
+默认 `summary` 包含有界脱敏的节点结果和控制面记录。`full` 保存实际 prompt、模型与工具内容、Result MCP 请求响应和错误，只屏蔽 Host GitHub 凭据及其认证形式。其他敏感内容可能可见。两个模式都不主动记录网关 HTTP 正文。仓库工作流保留 artifact 七天。
 
-- `summary` 上传 bounded node outputs；
-- `full` 增加 native records 和更长 command tails；
-- 两者都不保存 raw prompt/HTTP/headers/token；
-- 7 天 retention；
-- secret redaction 在 truncation 前执行。
-
-详细规则：[diagnostics.md](workflow/diagnostics.md)。
+详见[诊断分层](workflow/diagnostics.md)与[完整会话读取顺序](../base-action/diagnostics.md#reading-full-sessions)。
 
 ## 13. Trigger binding
 
-| Trigger                                     | Flow        |
-| ------------------------------------------- | ----------- |
-| Issue 评论开头 `@agent`                     | `comment`   |
-| PR conversation 评论开头普通 `@agent`       | `comment`   |
-| PR conversation 评论开头 `@agent review-pr` | `pr-review` |
-| successful opening `CI All` `workflow_run`  | `pr-review` |
+由[触发映射](flows/README.md)确定 flow 和目标。外部 reusable caller 通过事件分发，不传任意 prompt 或自定义执行图。
 
-不触发：
-
-- Issue/PR/Review body；
-- inline review comment；
-- `issues.opened`。
-
-External reusable caller 已配置 event dispatcher。Flow、target 和 prompt 从 caller event 自动推导，不需要每次传 flow/号码/prompt。
-
-一次 run 只有一个 backend/model：
+一次 run 选择一个 backend。Codex 解析 main/subagent 角色，CodeBuddy 使用单模型。选择顺序如下。
 
 ```text
 explicit caller selection > caller AGENT_BACKEND > codex
 ```
-
-详细规则：[flow map](flows/README.md)。
 
 ## 14. Migration
 
@@ -431,9 +349,8 @@ v2 是 breaking cutover：
 
 ## 15. Deferred
 
-首版不实现：
+当前不提供以下能力。
 
-- parallel nodes；
 - node retry/backoff；
 - degraded partial review；
 - per-node backend/model；
@@ -442,6 +359,5 @@ v2 是 breaking cutover：
 - arbitrary MCP/settings/schema；
 - native subagent graph node；
 - Windows/self-hosted；
-- writable worktree/branch delivery；
 - persistent cross-run sessions；
 - dynamic DAG。

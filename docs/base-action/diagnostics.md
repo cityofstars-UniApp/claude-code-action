@@ -8,15 +8,23 @@ Diagnostics are best-effort: a diagnostic storage or write failure never changes
 
 Current declarative runs keep five different kinds of state separate. A path appearing in a design diagram or a log line is not automatically part of the uploaded GitHub Actions artifact.
 
-1. **Result MCP transport.** Each multi-reviewer stage owns a host Unix socket at `<runRoot>/stages/<stageId>/ipc/result.sock`; the sandbox sees only `/agent/ipc/result.sock`. A single-stage flow uses `<runRoot>/ipc/result.sock` with the same sandbox path. These sockets are live IPC endpoints, not files in the diagnostics artifact.
+1. **Result MCP transport.** Each Agent attempt owns a live Unix socket at `<runRoot>/stages/<nodeId>/attempt-<n>/ipc/result.sock`. The sandbox sees only `/agent/ipc/result.sock`. Sockets stay on the runner.
 2. **ResultDraft.** The host keeps the validated ResultDraft in process memory so it can accept updates and survive at most one verified session resume. No persistent `draft.json` is written.
-3. **Host Context.** For v2 `pr-review`, the Host materializes only declared named outputs into one immutable Context tree under `<runRoot>/context`, with `manifest.json` and bounded result files, then mounts the declared files read-only under `/agent/context`. The Judge returns `review-judge-report@1`; the report compiler emits the canonical `pr-review-report@1` output for publication. Context files are not included wholesale in diagnostics; only bounded, redacted output evidence is copied.
-4. **Managed CLI temporary run products.** The runner may create `<stageTemp>/agent-runs/<run-id>/` with `events.jsonl`, `result.json`, `effective-config.json`, and backend-private paths while a managed CLI is running. Stage disposal removes this temporary tree. Diagnostics may copy only selected, redacted event/result files into its own directory; it does not retain the whole run tree.
-5. **Uploaded diagnostics.** GitHub Actions uploads only `${{ runner.temp }}/agent-diagnostics`. That root contains each random `agent-diagnostics-<random>/` directory, its `agent.json`, `summary.md`, and bounded evidence files. Multi-Agent runs also contain one top-level `stages.json` mapping those random directory names to stable Agent and stage identities, status, model, backend, route, and run ID.
+3. **Host Context.** For v2 `pr-review`, the Host materializes only declared named outputs into one immutable Context tree under `<runRoot>/context`, with `manifest.json` and bounded result files, then mounts the declared files read-only under `/agent/context`. The Judge returns `review-judge-report@1`; the report compiler emits the canonical `pr-review-report@1` output for publication. The Host exports bounded output evidence separately. A full transcript can also contain what the Agent read.
+4. **Managed CLI temporary run products.** The runner may create `<stageTemp>/agent-runs/<run-id>/` with `events.jsonl`, `result.json`, `effective-config.json`, and backend-private paths while a managed CLI is running. Stage disposal removes this temporary tree. The Host collects selected records according to the diagnostic mode before disposal.
+5. **Uploaded diagnostics.** The shared workflows upload `${{ runner.temp }}/agent-diagnostics`. Open `agent-workflow-diagnostics-<id>/` and start with `workflow.json`, `stages.json` and `summary.md`. The node index leads to `nodes/<nodeId>/diagnostics/attempt-N/` for each recorded attempt.
 
 The artifact names, current seven-day workflow retention, and publication behavior are unchanged. In particular, archived diagnostics do not prove that full `context/stage-results` or `context/candidates` were uploaded.
 
 For `implement` and `implement-pr`, look in `nodes/implement/diagnostics/attempt-N/` for the initial turn's `commands.jsonl`. If Host correction runs, look in the same attempt's `resume/` directory for its `commands.jsonl`. Both files retain the normalized command, working directory when reported by the backend, exit code, status, and bounded stdout/stderr tails. They are available in either diagnostic mode, including when finalization fails.
+
+### Investigating an incomplete result
+
+1. Find the node and attempt in `stages.json`. Compare its [compiled flow and prompt reference](../workflows/prompt-assembly/README.md) with the attempt-level `result-mcp.jsonl`. A prompt event records the bound contractId, promptVersion, revision and active counts at assembly time.
+2. Follow successful writes, replacements and withdrawals. A receipt covers one operation. Use the [whole-draft rules](../design/workflow/result-mcp.md) and finalize outcome to check completeness. An accepted finding can still leave a Specialist without its summary.
+3. Check whether the [configured correction](../design/workflow/resume-prompts.md) ran. A resume stays in the same attempt. A recovered Codex stream error stays in the same turn. A gateway HTTP retry stays within one model request.
+
+Control-plane events are bounded. A prompt event cannot establish what the CLI received. Use the full session only when authorized to see its contents.
 
 ### Reading full sessions
 
@@ -41,26 +49,27 @@ Each turn's `native.jsonl` preserves the CLI protocol. Normalized events and res
 
 ## Artifacts
 
-The directory always contains the summary and normalized command records. Native records are conditional. Normalized event and result files are copied only when the execution path provides their absolute paths.
+This catalog covers runner files and the [workflow artifact](../design/workflow/diagnostics.md). “Always” refers to runner capture. The workflow exports available records per attempt, so a skipped node or early failure can have no command or session files.
 
 <!-- BEGIN GENERATED: diagnostic-artifacts -->
 
-| Artifact                  | Produced                                                               | Contents                                                                                                                                                         |
-| ------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `agent.json`              | Always in each Agent directory                                         | Stable `agentName` and `stageId`, backend, status, run ID, route, and observed models for machine-readable Agent identification.                                 |
-| `host.log`                | Always                                                                 | Bounded host lifecycle messages and diagnostic-session notes.                                                                                                    |
-| `commands.jsonl`          | Always                                                                 | Normalized command records and bounded output tails.                                                                                                             |
-| `gateway.jsonl`           | When a loopback model gateway is used                                  | Bounded model, role, provider, upstream host, status, and route fields without request or response content.                                                      |
-| `delegation.json`         | Codex managed runs                                                     | Bounded native spawn-call, child-completion, and fixed probe-marker evidence.                                                                                    |
-| `publication.json`        | When host publication fails                                            | Redacted publication status, phase, error code, and bounded error message.                                                                                       |
-| `repository-context.json` | When legacy internal repository review context is enabled              | Bounded context mode, exact SHAs, snapshot and diff sizes, Read/Glob/Grep allowlist and counters, truncation, and tool errors; never repository or diff content. |
-| `summary.md`              | Always                                                                 | Human-readable Agent and stage names, status, model route, CLI version, error phase, and recent test commands.                                                   |
-| `stages.json`             | At the diagnostic root for multi-Agent runs with available diagnostics | Top-level mapping from each random Agent directory name to Agent, stage, status, model, backend, route, and run ID.                                              |
-| `events.jsonl`            | When the run provides a normalized events file                         | Credential-redacted copy of the normalized event stream.                                                                                                         |
-| `result.json`             | When the run provides a normalized result file                         | Credential-redacted copy of the normalized result manifest.                                                                                                      |
-| `turns.json`              | Full workflow attempts                                                 | Ordered turn directories, session identifiers, transcript parts and incomplete flags.                                                                            |
-| `session.jsonl`           | Full workflow turns                                                    | Ordered Host, CLI and Result MCP records, split at record boundaries.                                                                                            |
-| `native.jsonl`            | Only when diagnostic mode is `full`                                    | Credential-redacted backend-native records observed by the host.                                                                                                 |
+| Artifact                  | Produced                                                  | Contents                                                                                                                                                         |
+| ------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agent.json`              | Always in each Agent directory                            | Stable `agentName` and `stageId`, backend, status, run ID, route, and observed models for machine-readable Agent identification.                                 |
+| `host.log`                | Always                                                    | Bounded host lifecycle messages and diagnostic-session notes.                                                                                                    |
+| `commands.jsonl`          | Always                                                    | Normalized command records and bounded output tails.                                                                                                             |
+| `gateway.jsonl`           | When a loopback model gateway is used                     | Bounded model, role, provider, upstream host, status, and route fields without request or response content.                                                      |
+| `delegation.json`         | Codex managed runs                                        | Bounded native spawn-call, child-completion, and fixed probe-marker evidence.                                                                                    |
+| `publication.json`        | When host publication fails                               | Redacted publication status, phase, error code, and bounded error message.                                                                                       |
+| `repository-context.json` | When legacy internal repository review context is enabled | Bounded context mode, exact SHAs, snapshot and diff sizes, Read/Glob/Grep allowlist and counters, truncation, and tool errors; never repository or diff content. |
+| `summary.md`              | Always                                                    | Human-readable Agent and stage names, status, model route, CLI version, error phase, and recent test commands.                                                   |
+| `stages.json`             | At the root of each workflow diagnostics package          | Node status, attempts and paths to available evidence for this workflow run.                                                                                     |
+| `result-mcp.jsonl`        | When the attempt provides Result MCP events               | Bounded audit of prompt assembly, draft operations and finalization.                                                                                             |
+| `events.jsonl`            | When the run provides a normalized events file            | Normalized event stream with mode-specific filtering.                                                                                                            |
+| `result.json`             | When the run provides a normalized result file            | Normalized result manifest with mode-specific filtering.                                                                                                         |
+| `turns.json`              | Full workflow attempts                                    | Ordered turn directories, session identifiers, transcript parts and incomplete flags.                                                                            |
+| `session.jsonl`           | Full workflow turns                                       | Ordered Host, CLI and Result MCP records, split at record boundaries.                                                                                            |
+| `native.jsonl`            | Only when diagnostic mode is `full`                       | Observed backend records. Only Host GitHub credentials and their authentication forms are masked.                                                                |
 
 <!-- END GENERATED: diagnostic-artifacts -->
 
@@ -209,7 +218,8 @@ The limits below bound artifact growth. They do not replace workflow artifact re
 
 | Limit                         | Value                     | Behavior                                                                                                                               |
 | ----------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Per-stream tail               | `16 KiB (16,384 bytes)`   | Each command retains at most this many stdout bytes and this many stderr bytes; truncation keeps the tail on a UTF-8 boundary.         |
+| Per-stream tail               | `16 KiB (16,384 bytes)`   | Default command capture limit for each of stdout and stderr. Truncation keeps the tail on a UTF-8 boundary.                            |
+| Full workflow command tail    | `64 KiB (65,536 bytes)`   | Default per-stream limit in the workflow artifact builder for full mode. Earlier capture limits still apply.                           |
 | Host-process stderr retention | `None`                    | Host-process stderr text is never persisted. Only byte count, overflow state, exit metadata, and bounded lifecycle flags are recorded. |
 | Host-process stderr threshold | `64 KiB (65,536 bytes)`   | Exceeding this threshold is reported as `stderrOverflow: true` without retaining any text.                                             |
 | Serialized command budget     | `5 MiB (5,242,880 bytes)` | Older command records are dropped when retained JSON would exceed the budget.                                                          |

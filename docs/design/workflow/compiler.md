@@ -261,7 +261,7 @@ Router：不消费上游 output，只读取共享代码与 diff，并产出选�
     tools: [read, glob, grep]
 ```
 
-Router 的 finalize 另外执行一项 Host-owned 结果校验：七个 Specialist boolean 至少有一个为 `true`。全 false 的 Router 结果属于 invalid plan，节点失败，不会进入 Specialist 调度或 Normalizer。
+Router 校验通过后按 plan.roles 生成七个布尔值。空列表会生成全 false，所有 Specialist 因 when 跳过。[Normalizer](transforms.md) 仍会收到七个输入位置。
 
 Specialist：`when` 只读取 Router 的 boolean 决定是否激活，不把 Router 文件挂进 Specialist。
 
@@ -321,10 +321,10 @@ Compiler 必须验证：
 - `when` 中的 result ref 只形成调度依赖，不会挂载文件；Agent 需要读取上游正文时，必须另外在 `context.results` 声明；
 - Host 固定推导所有挂载目标，workflow 不接受 `mountAt`、workspace path 或 diff path；
 - `agent.tools` 只在首版 allowlist 内；
-- 只读 scope 只允许 `read/glob/grep`；`worktree` 可按 allowlist 加入 `write`，但首版仍不开放 shell；
+- 只读 scope 只允许 `read/glob/grep`。授权的 `worktree` 节点还可声明 `write` 和 `shell`；
 - Agent sandbox mode 不是 workflow 输入：`head`/`base`/`diff` 推导为 `read-only`，`worktree` 推导为 `workspace-write`；
 - workflow 不能覆盖 sandbox mode，也不能把 `worktree` 与只读 scope 混用；
-- 不能声明 GitHub token、任意 MCP、shell 或网络 URL；write 只能由 `worktree` scope 启用。
+- 不能声明 GitHub token、任意 MCP 或网络 URL。`write` 和 `shell` 只能由 `worktree` scope 启用。
 
 每个激活的 agent node 独立生成 `NodeExecutionContextPlan`。
 
@@ -395,7 +395,7 @@ Compiler 必须验证：
 - publisher 是唯一可以产生 GitHub 外部副作用的节点；
 - models 无法直接调用 publisher；
 - publication node 必须带 freshness capability；
-- 首版 publish 必须在 workflow 最后执行；
+- 只读 flow 的 publisher 位于末尾。写入 flow 按固定顺序执行分支发布和可选的 draft PR 发布；
 - publication receipt 必须作为该节点的普通 canonical named output 持久化，并可通过 result ref 读取。
 
 ## 5. 逻辑引用
@@ -754,10 +754,10 @@ interface NodeExecutionContextPlan {
 - HOME/TMPDIR/IPC/socket/draft/diagnostics 每个 attempt 独立；resume 复用同一 attempt，retry 全部重建；
 - run-level Context 是 immutable 共享源，不按 attempt 重复复制；
 - Agent node 的 `skills` 由 Host 复制到隔离的 `.agents/skills/<skill-name>-<random>/`，没有 workflow 默认 skills；reduce/publish 忽略 skills；
-- 项目和后端 memory 保持 backend 默认加载行为，不增加项目级过滤或注入防御；
-- model upstream keys 只存在于 Host；CLI 只拿到当前 backend 所需的临时凭据或网关 loopback credential，永不接收 GitHub token 或其他 backend key；
+- 仓库文件视为不可信证据，实际加载策略见 [Codex](../../base-action/backend/codex.md) 与 [CodeBuddy](../../base-action/backend/codebuddy.md)；
+- Codex upstream keys 由 Host 持有。CLI 只拿到当前 backend 所需的凭据或网关 loopback credential，不接收 GitHub token 或其他 backend key；
 - symlink、`.git`、`.agent-ipc` mask 继续复用现有 sandbox 策略；
-- `worktree` scope 首版只保留 schema，不实现 writable Agent flow。
+- 仅 `implement` 和 `implement-pr` 可声明 `worktree`，Host 在运行前另行校验写入授权。
 
 ## 12. 拓扑排序与有界并发执行计划
 
@@ -887,9 +887,8 @@ WF_PUBLISHER_INVALID
 - 不开放任意 JavaScript expression；
 - 不开放任意 function handler；
 - 不开放 native subagent 作为独立 graph node；
-- 不开放 parallel scheduler；
-- 不开放 retry/backoff；
-- `worktree` scope 在 schema/compiler 中保留，但首版没有生产流程选中；shell 仍关闭；
+- 并发上限由 Host 设置，DSL 不声明自定义调度器；
+- 不开放自动节点 retry/backoff；
 - 不开放 Windows/self-hosted runtime；
 - 不开放用户自定义 MCP/settings。
 
@@ -897,10 +896,10 @@ WF_PUBLISHER_INVALID
 
 - public scope 使用 `head` / `base` / `diff` / `worktree`，其中 `worktree` 必须独占；
 - `settings.failFast` 固定为 `true`；
-- Router finalize 要求至少一个 Specialist boolean 为 `true`；Normalizer 对全 `null` refs 产出空 candidates；
+- Router selection 由 roles 决定。Normalizer 对全 `null` refs 产出空 candidates；
 - `when` 只允许受限 AST；
 - `context.results` 只允许 named output，`meta.json` 永不挂载；
 - 每个 `succeeded` node 恰好一个 canonical output，其他 output 必须声明为 derived；
 - Publisher receipt 保存为普通 canonical named output；
-- 最终只有 `comment` 和 `pr-review` 两个 flow，均使用 `schemaVersion: 2`；不维护 v1/v2 双轨文件；
+- [四个已注册 flow](../../workflows/prompt-assembly/README.md) 均使用 `schemaVersion: 2`；
 - workflow 不声明 author-facing `dependsOn`；依赖统一从 `when` result refs、`when.nodeStatus` 和各类 result inputs 推导。

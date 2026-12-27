@@ -6,6 +6,8 @@
 >
 > Discussion status：[decision-log.md](../decisions/decision-log.md)
 
+按节点查阅[提交结构与恢复资源](../../workflows/prompt-assembly/README.md)。[Host 组装器](../agent-prompt-assembly.md)读取实际绑定的契约，Agent 不得自行变更版本。
+
 ## 1. 目标
 
 Result MCP 是 Agent 向 Host 提交结构化结果的唯一写通道：
@@ -332,7 +334,7 @@ Specialist 每次提交独立的 summary 或 finding。Host 建议先交 summary
 - Host 不得因 connection idle 自动 finalize；
 - broker close 必须清理自己拥有的 socket inode；
 - cancellation 取消当前 turn，关闭 trusted window，不发布 draft；
-- 新 trusted turn 必须使用新 epoch/lease；
+- resume 必须等待已有连接空闲，超时返回 `request-conflict`，不打开新窗口。新 trusted turn 必须使用新 epoch/lease；
 - 同一时刻只允许一个 trusted main connection；
 - stale connection 的 tools/call 一律拒绝。
 
@@ -351,7 +353,9 @@ Specialist 每次提交独立的 summary 或 finding。Host 建议先交 summary
 
 ## 14. Diagnostics
 
-Result MCP diagnostics 只记录控制面 metadata：
+`result-mcp.jsonl` 是有界控制面记录。它与 [full 会话](../../base-action/diagnostics.md#reading-full-sessions) 分开，后者含实际请求、响应、校验与最终结果，可能暴露敏感信息。控制面记录以下信息。
+
+- prompt 事件的 `contractId`、`promptVersion`、草稿 revision 和有效条目计数；
 
 - JSON-RPC event type；
 - tool name；
@@ -364,7 +368,7 @@ Result MCP diagnostics 只记录控制面 metadata：
 - connection epoch；
 - finalize/resume start/end 和 error code。
 
-禁止记录：
+控制面禁止记录以下内容。
 
 - item body；
 - prompt；
@@ -399,4 +403,4 @@ ResultDraft command + item contract
 - [x] 保留现有 1,000 requests、256 items、64 KiB/item、512 KiB/draft、2 MiB/frame 限额。
 - [x] `update_result` 只支持完整 replace 和 withdraw，不支持 partial patch。
 - [x] trusted main connection 才能调用 tools；默认 deny，disconnect 不自动 finalize。
-- [x] Result diagnostics 只记录控制面 metadata，不记录 item/prompt/response 正文。
+- [x] `result-mcp.jsonl` 只记录控制面 metadata，不记录 item/prompt/response 正文。

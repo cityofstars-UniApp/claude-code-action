@@ -11,7 +11,7 @@
 - [当前 serial workflow runtime](../../../src/flows/workflow-runtime.ts)
 - [当前生产 workflow adapter](../../../src/flows/workflow-production-runtime.ts)
 - [现有 Result MCP broker](../../../src/mcp/result-broker.ts)
-- [Review Router、Judge 与七类 Specialist prompts](../../../config/prompts/review/README.md)
+- Review Router、Judge 与七类 Specialist prompts（历史路径 `config/prompts/review/README.md`）
 
 ## 1. 目标
 
@@ -502,7 +502,7 @@ Publisher
 | Judge       | 独立 LLM run             | snapshot + 只读 Context 文件                                 | `review-judge-report@1` | 必需，失败则不发布                                        |
 | Publisher   | 否，Host 代码            | accepted findings 映射后的 `pr-review-report@1` + snapshot   | GitHub review / skip    | head 变化则跳过                                           |
 
-专家目录以 [Review prompts](../../../config/prompts/review/README.md) 为准：Correctness、Compatibility、Tests、Security、Performance、Documentation、Duplication。Router 不得选择目录之外的专家，也不得选择重复专家。
+专家目录以 Review prompts（历史路径 `config/prompts/review/README.md`） 为准：Correctness、Compatibility、Tests、Security、Performance、Documentation、Duplication。Router 不得选择目录之外的专家，也不得选择重复专家。
 
 ## 9. 每个 Stage 的输入边界
 

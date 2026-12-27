@@ -1,6 +1,6 @@
 # Agent workflow for Issue and PR mentions
 
-[Workflow YAML](../../.github/workflows/comment.yml)
+[Workflow YAML](../../.github/workflows/comment.yml) · [Compiled flow and Agent prompts](prompt-assembly/comment.md) · [Trigger map](../design/flows/README.md)
 
 ## Triggers and gates
 

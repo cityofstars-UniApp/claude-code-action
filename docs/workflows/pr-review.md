@@ -1,6 +1,6 @@
 # Multi-reviewer PR review
 
-[Workflow YAML](../../.github/workflows/pr-review.yml)
+[Workflow YAML](../../.github/workflows/pr-review.yml) · [Compiled flow and Agent prompts](prompt-assembly/pr-review.md) · [Trigger map](../design/flows/README.md)
 
 This page documents the GitHub workflow wrapper for automatic CI-gated reviews and explicit `@agent review-pr` commands. The internal Router-to-publisher graph is documented in [the PR review flow design](../design/flows/pr-review.md). The direct and reusable workflow invoke the managed `flow_id: pr-review` graph using the Action from the same revision as this workflow.
 
@@ -58,7 +58,7 @@ The workflow serializes automatic dispatches for the same upstream run ID. The r
 
 Each active node attempt has its own Result MCP socket at `<runRoot>/stages/<nodeId>/attempt-<n>/ipc/result.sock`, visible in the sandbox as `/agent/ipc/result.sock`. The ResultDraft remains in Host memory. Named outputs are stored as sibling `<output-name>.json` files with `meta.json`; the Host materializes one immutable Context tree under `<runRoot>/context` with `manifest.json`. The Judge reads only its declared Context result files, and the report compiler emits the canonical `pr-review-report@1` output consumed by the publisher.
 
-The managed CLI's per-attempt runtime files are temporary and are removed with attempt cleanup. The workflow uploads only `${{ runner.temp }}/agent-diagnostics` under the unchanged `agent-diagnostics-<backend>-<run>-<attempt>` name and seven-day retention. The artifact has stable `workflow.json`, `stages.json`, `summary.md`, and `nodes/<nodeId>/` attempt evidence, with bounded redaction and truncation. It does not contain credentials, Result MCP sockets, in-memory drafts, or the complete temporary CLI tree. See [Runner diagnostics](../base-action/diagnostics.md#artifact-layers).
+The managed CLI's per-attempt runtime files are temporary and are removed with attempt cleanup. The workflow uploads only `${{ runner.temp }}/agent-diagnostics` under the unchanged `agent-diagnostics-<backend>-<run>-<attempt>` name and seven-day retention. The artifact has stable `workflow.json`, `stages.json`, `summary.md`, and `nodes/<nodeId>/` attempt evidence, with mode-specific limits. Result MCP sockets and the complete temporary CLI tree stay outside the artifact. Full sessions can include prompts, submitted items and other secrets. Only Host GitHub credentials and their authentication forms are masked. See [Runner diagnostics](../base-action/diagnostics.md#artifact-layers).
 
 ## Hosted acceptance
 
