@@ -1,1 +1,1 @@
-The Host rejected the item during Result MCP finalization. Review the validation feedback and submit or update a corrected Result MCP item. If the implementation has changes, include prTitle and a non-empty prBody. Include ## Motivation, ## Changes, and ## Testing in that order, with exactly one Fixes #N reference in Motivation using the current Issue number. Preserve completed commits.
+Preserve completed commits. Correct the existing draft using the Host's validation feedback and the authorized Issue context.

@@ -63,7 +63,3 @@ Do not report:
 - documentation style;
 - hypothetical future docs;
 - a docs issue unrelated to the PR unless the PR changes the described behavior.
-
-## Output
-
-Return JSON only using the shared contract in [README.md](README.md). Use `category: "documentation"`.

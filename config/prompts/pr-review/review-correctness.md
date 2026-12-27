@@ -57,7 +57,3 @@ Do not report:
 - a possible issue that cannot identify an affected code path;
 - a concern that requires unstated assumptions about author intent;
 - an issue already enforced mechanically by CI, lint, or typecheck.
-
-## Output
-
-Return JSON only using the shared contract in [README.md](README.md). Use `category: "correctness"`.

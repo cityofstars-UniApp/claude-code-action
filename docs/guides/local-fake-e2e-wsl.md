@@ -174,6 +174,20 @@ bun run e2e:local --flow pr-review --case one-finding --max-parallel-nodes 3 --k
 | `pr-review/resume`         | 一次自动 resume 后以 `RESULT_MISSING_RESULT` 失败，无 review                              |
 | `pr-review/stale-head`     | publication 前检测 head 变化，返回 `skipped-stale`，零 review                             |
 
+### Agent 提示与恢复回归
+
+在 Linux 工作区执行下列用例。每个用例在替换 Fake directive 前检查生产提示，随后由实际 Result MCP 和发布断言验证结果。
+
+```bash
+for name in multiple-findings missing-result-recovered finding-only-recovered duplicate-summary-recovered invalid-item-corrected issue-181; do
+  bun run e2e:local --flow pr-review --case "$name" || exit 1
+done
+bun run e2e:local --flow implement-pr --case resume-pr-text
+bun run e2e:local --flow implement-pr --case resume-dirty-missing
+```
+
+`issue-181` 首次无提交，唯一一次恢复只交 finding，预期 `RESULT_MISSING_RESULT` 且无发布。其余用例验证多条 finding、补摘要、撤回重复摘要、当轮修正、替换空 PR 文本或同时处理未提交工作和缺失结果。
+
 负向 case 由 assertions 判定为 PASS；终端仍会显示预期 workflow failure code。终端会为每个执行节点显示一行 `event=started` 和一行终态，跳过的节点只显示 `event=skipped reason=when`（其中 `attempt=0`）。并行节点的日志按实际执行交错输出；resume 不会重复输出节点启动行。
 
 ## 8. 产物
@@ -255,4 +269,4 @@ CI 安装 Bubblewrap 和 ripgrep，并把 `.artifacts/local-e2e` 作为七天保
 test/e2e/prompts/<flow>/<case>/
 ```
 
-并为 FlowPlan 中所有 Agent node ID 各提供一个 `.txt` 文件。
+默认每个 Agent node ID 各有一个 `.txt` 文件。使用 `reviewPrompts` 的用例复用 `one-finding` 的完整集合，并按配置替换 `review-correctness` 的 initial、resume 或 Judge 文件。

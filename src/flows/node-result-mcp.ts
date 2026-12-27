@@ -15,6 +15,7 @@ import {
 } from "../mcp/result-broker";
 import {
   ResultServiceError,
+  type AgentResultDescriptor,
   type ResultContract,
   type ResultErrorCode,
 } from "../mcp/result-contracts";
@@ -114,8 +115,24 @@ export function resumeEligibility(input: {
   return "eligible";
 }
 
+export interface AgentPromptState {
+  readonly descriptor: AgentResultDescriptor;
+  readonly limits: ResultDraftLimits;
+  readonly revision: number;
+  readonly remainingRequests: number;
+  readonly remainingBytes: number;
+  readonly active: readonly {
+    readonly kind: string;
+    readonly resultId: string;
+    readonly revision: number;
+  }[];
+}
+
 export interface NodeResultMcpDiagnosticEvent {
-  readonly type: "connection" | "tool" | "finalize" | "resume";
+  readonly contractId?: string;
+  readonly promptVersion?: number;
+  readonly activeCounts?: Readonly<Record<string, number>>;
+  readonly type: "connection" | "tool" | "finalize" | "resume" | "prompt";
   readonly at: string;
   readonly phase?: "opened" | "started" | "succeeded" | "failed" | "skipped";
   readonly turnId?: string;
@@ -212,6 +229,12 @@ export class NodeResultMcpLifecycle<
   readonly limits: Partial<ResultDraftLimits> | undefined;
   readonly lifecycleId = randomUUID();
 
+  readonly #descriptor: ResultContract<
+    TItem,
+    TResult,
+    TItemContext,
+    TResultContext
+  >["descriptor"];
   readonly #store: NodeResultStore;
   readonly #draft: ResultDraft<TItem, TResult, TItemContext, TResultContext>;
   readonly #handler: ResultJsonRpcHandler;
@@ -271,6 +294,7 @@ export class NodeResultMcpLifecycle<
     this.socketPath = options.socketPath;
     this.outputName = outputName.data;
     this.contractId = options.contract.id;
+    this.#descriptor = options.contract.descriptor;
     this.binding = Object.freeze({ ...options.binding });
     this.limits = options.limits;
     this.#now = options.now ?? (() => new Date().toISOString());
@@ -301,6 +325,63 @@ export class NodeResultMcpLifecycle<
             ? {}
             : { maxFrameBytes: options.maxFrameBytes }),
         }));
+  }
+
+  /** Host-only projection from live entries. Never expose draft contents or validation contexts. */
+  promptState(): AgentPromptState {
+    const descriptor = this.#descriptor;
+    if (
+      !("rules" in descriptor) ||
+      descriptor.id !== this.contractId ||
+      this.binding.itemContractId !== descriptor.id
+    ) {
+      throw new ResultServiceError(
+        "internal-error",
+        "Missing or mismatched Agent submission metadata.",
+      );
+    }
+    const draft = this.#draft;
+    const active = draft.getEntries().map(({ item, resultId, revision }) => {
+      const tag =
+        item && typeof item === "object" && "kind" in item ? item.kind : null;
+      const variant = descriptor.itemKinds.find((v) => v.discriminator === tag);
+      if (
+        !variant ||
+        !CONTROL_PLANE_TOKEN_PATTERN.test(resultId) ||
+        controlPlaneToken(resultId, draft.limits.maxResultIdChars) !== resultId
+      ) {
+        throw new ResultServiceError(
+          "internal-error",
+          "Unsafe draft reference.",
+        );
+      }
+      return { kind: variant.kind, resultId, revision };
+    });
+    return {
+      descriptor,
+      active,
+      revision: draft.revision,
+      limits: draft.limits,
+      remainingRequests: draft.limits.maxRequests - draft.requestCount,
+      remainingBytes: draft.limits.maxTotalBytes - draft.totalBytes,
+    };
+  }
+
+  recordPrompt(promptVersion: number, state: AgentPromptState): void {
+    this.#record({
+      type: "prompt",
+      at: this.#now(),
+      contractId: this.contractId,
+      promptVersion,
+      epoch: this.#currentLease?.epoch,
+      revision: state.revision,
+      activeCounts: Object.fromEntries(
+        state.descriptor.itemKinds.map((v) => [
+          v.kind,
+          state.active.filter((e) => e.kind === v.kind).length,
+        ]),
+      ),
+    });
   }
 
   get draftEntryCount(): number {
@@ -355,6 +436,7 @@ export class NodeResultMcpLifecycle<
         "The result transport is unavailable.",
       );
     }
+    if (purpose === "resume") await this.#waitUntilIdle();
     const lease = transport.openTrustedConnectionWindow(
       `${this.nodeId}-attempt-${this.attemptIndex}-${purpose}`,
     );

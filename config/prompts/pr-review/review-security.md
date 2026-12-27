@@ -58,7 +58,3 @@ Do not report:
 - client-side authorization as a security boundary;
 - test-only or documentation-only concerns;
 - style, naming, or speculative prompt-injection claims without a real trust boundary.
-
-## Output
-
-Return JSON only using the shared contract in [README.md](README.md). Use `category: "security"`.

@@ -525,7 +525,7 @@ async function prepareSnapshot(input: {
     title: "Runtime review",
     body: "Runtime review body",
     prompt: [
-      "Review this pull request.",
+      "LEGACY_REVIEW_INSTRUCTIONS",
       "title: Runtime review",
       "body:",
       "Runtime review body",
@@ -1668,10 +1668,8 @@ cat >/dev/null
     expect(result?.run.status).toBe("succeeded");
     expect(result?.publicationStatus).toBe("published");
     expect(github.comments).toHaveLength(1);
-    expect(capturedPrompt).toContain(
-      "Pull request context (untrusted read-only data",
-    );
-    expect(capturedPrompt).toContain("Title: Runtime PR title");
+    expect(capturedPrompt).toContain("BEGIN_UNTRUSTED_PR_DATA");
+    expect(capturedPrompt).toContain('"title":"Runtime PR title"');
     expect(capturedPrompt).toContain(
       "Runtime PR body with the review contract.",
     );
@@ -1697,7 +1695,7 @@ cat >/dev/null
     }
   });
 
-  test("pr-review prompt keeps the full review input over the source-only fallback", async () => {
+  test("pr-review projects structured evidence once without the legacy instructions", async () => {
     const root = await tempRoot();
     const github = fakeGitHub();
     const prompts: string[] = [];
@@ -1730,11 +1728,13 @@ cat >/dev/null
     expect(result?.publicationStatus).toBe("published");
     expect(prompts.length).toBeGreaterThan(0);
     for (const prompt of prompts) {
-      expect(prompt).toContain("Review input:");
-      expect(prompt).toContain("title: Runtime review");
-      expect(prompt).toContain("body:\nRuntime review body");
-      expect(prompt).not.toContain(
-        "Pull request context (untrusted read-only data",
+      expect(prompt).toContain("BEGIN_UNTRUSTED_PR_DATA");
+      expect(prompt).toContain('"title":"Runtime review"');
+      expect(prompt).toContain('"body":"Runtime review body"');
+      expect(prompt).not.toContain("LEGACY_REVIEW_INSTRUCTIONS");
+      expect(prompt.match(/Active result contract:/g)).toHaveLength(1);
+      expect(prompt.indexOf("END_UNTRUSTED_PR_DATA")).toBeLessThan(
+        prompt.indexOf("Result MCP operations"),
       );
     }
   });

@@ -54,7 +54,3 @@ Do not report:
 - a missing test for a trivial getter with no meaningful behavior;
 - tests that are not needed because the change is purely generated or mechanical;
 - an issue already covered by another test path that you verified.
-
-## Output
-
-Return JSON only using the shared contract in [README.md](README.md). Use `category: "tests"`.

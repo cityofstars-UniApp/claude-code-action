@@ -158,7 +158,7 @@ export interface WorkflowAgentExecutionRequest {
   readonly correction?: {
     readonly code: AgentResumeErrorCode;
     readonly prompt: { readonly id: string; readonly path: string };
-    readonly details?: string;
+    readonly issuePaths: readonly string[];
   };
   readonly signal: AbortSignal;
   readonly deadline: WorkflowRuntimeDeadline;
@@ -1861,12 +1861,18 @@ class RuntimeExecution {
             const correction = {
               code,
               prompt,
-              ...(error instanceof ResultServiceError && error.issues.length > 0
-                ? {
-                    details:
-                      "The Host reported validation issues in the submitted item.",
-                  }
-                : {}),
+              // Never promote validator messages or user-supplied keys to Host instructions.
+              issuePaths:
+                error instanceof ResultServiceError
+                  ? error.issues
+                      .map((i) => i.path)
+                      .filter((path) =>
+                        /^(?:items?|item\.(?:prTitle|prBody|summary|report|plan|body))$/.test(
+                          path,
+                        ),
+                      )
+                      .slice(0, 10)
+                  : [],
             };
             const resumeRequest: WorkflowAgentExecutionRequest = {
               ...request,

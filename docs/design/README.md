@@ -34,15 +34,18 @@ Fake 场景不访问网络、不读取 provider 凭据，也不构成 hosted acc
 10. [Result store and Context](workflow/result-store-and-context.md)
 11. [Transform handlers](workflow/transforms.md)
 12. [Runtime diagnostics and artifacts](workflow/diagnostics.md)
+13. [Managed Agent prompt assembly and result recovery](agent-prompt-assembly.md)
 
 ## Flow 文档
 
-| Flow        | 文档                               | 发布结果                                              |
-| ----------- | ---------------------------------- | ----------------------------------------------------- |
-| `comment`   | [comment.md](flows/comment.md)     | Issue/PR conversation reply                           |
-| `pr-review` | [pr-review.md](flows/pr-review.md) | GitHub `COMMENT` review with optional inline findings |
+| Flow           | 文档                                                    | 发布结果                                               |
+| -------------- | ------------------------------------------------------- | ------------------------------------------------------ |
+| `comment`      | [comment.md](flows/comment.md)                          | Issue/PR conversation reply                            |
+| `pr-review`    | [pr-review.md](flows/pr-review.md)                      | GitHub `COMMENT` review with optional inline findings  |
+| `implement`    | [implement.yml](../../config/flows/implement.yml)       | Authorized Issue implementation and branch publication |
+| `implement-pr` | [implement-pr.yml](../../config/flows/implement-pr.yml) | Authorized implementation with a draft PR              |
 
-只注册这两个 public flow。`pr-review-multi` 和旧单 Agent `pr-review` ID 均已删除，不提供 alias 或 fallback。
+`pr-review-multi` 和旧单 Agent `pr-review` ID 均已删除，不提供 alias 或 fallback。
 
 ## Workflow runtime 契约
 

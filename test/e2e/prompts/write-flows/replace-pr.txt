@@ -1,0 +1,24 @@
+<local-fake-backend version="1">
+node: implement
+steps:
+- kind: result
+  tool: update_result
+  arguments:
+    requestId: implementation-2
+    resultId: result-1
+    operation: replace
+    item:
+      prTitle: Implement fixture plan
+      prBody: |
+        ## Motivation
+
+        Fixes #137
+
+        ## Changes
+
+        Update the fixture.
+
+        ## Testing
+
+        <details><summary>Proof</summary>Fixture command passed.</details>
+</local-fake-backend>

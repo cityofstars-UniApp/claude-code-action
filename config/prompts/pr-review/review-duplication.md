@@ -54,7 +54,3 @@ Do not report:
 - "could be abstracted" without an existing reusable implementation;
 - two short expressions that are clearer when separate;
 - duplication outside the changed code unless the change makes it diverge.
-
-## Output
-
-Return JSON only using the shared contract in [README.md](README.md). Use `category: "duplication"`.

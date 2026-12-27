@@ -1,1 +1,1 @@
-The Host did not receive a Result MCP item. Call submit_result with exactly one item that satisfies the current contract. Provide the result through Result MCP.
+Complete the existing draft using the Host's list of missing items. Preserve accepted work.

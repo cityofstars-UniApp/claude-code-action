@@ -36,7 +36,7 @@ export async function validateFakePromptDirectory(input: {
     "e2e",
     "prompts",
     input.scenario.flow,
-    input.scenario.case,
+    input.scenario.reviewPrompts ? "one-finding" : input.scenario.case,
   );
   const expected = new Set(
     input.plan.nodes
@@ -57,7 +57,16 @@ export async function validateFakePromptDirectory(input: {
         `Fake prompt directory contains an unexpected node: ${nodeId}`,
       );
     }
-    const path = join(promptDir, entry.name);
+    const overrides = input.scenario.reviewPrompts;
+    const override =
+      nodeId === "review-correctness"
+        ? overrides?.initial
+        : nodeId === "judge"
+          ? overrides?.judge
+          : undefined;
+    const path = override
+      ? join(promptDir, "..", override, entry.name)
+      : join(promptDir, entry.name);
     const info = await lstat(path);
     if (!info.isFile() || info.isSymbolicLink()) {
       throw new Error(`Fake prompt must be a regular file: ${entry.name}`);
@@ -72,6 +81,17 @@ export async function validateFakePromptDirectory(input: {
       await readFile(found.get(nodeId)!, "utf8"),
       nodeId,
     );
+  }
+  const resume = input.scenario.reviewPrompts?.resume;
+  if (resume) {
+    const path = join(promptDir, "..", resume, "review-correctness.txt");
+    if (!(await lstat(path)).isFile())
+      throw new Error("Expected regular resume fixture");
+    await parseFakeDirective(
+      await readFile(path, "utf8"),
+      "review-correctness",
+    );
+    found.set("review-correctness.resume", path);
   }
   return found;
 }
@@ -96,7 +116,9 @@ export function createFakeRunManaged(input: {
   ): Promise<ManagedAgentOutcome> => {
     const nodeId = options.stageId;
     if (nodeId === undefined) throw new Error("Fake backend requires stageId");
-    const fakePromptPath = input.promptFiles.get(nodeId);
+    const fakePromptPath =
+      (options.flow?.resume && input.promptFiles.get(nodeId + ".resume")) ??
+      input.promptFiles.get(nodeId);
     if (fakePromptPath === undefined) {
       throw new Error(`Fake prompt is missing for node: ${nodeId}`);
     }
@@ -112,21 +134,32 @@ export function createFakeRunManaged(input: {
         ? agent.resume?.prompts[expected.code]
         : undefined;
     const productionPromptPath = resumePrompt?.path ?? agent.prompt.path;
+    if (
+      !options.prompt.includes("Active result contract: ") ||
+      (nodeId.startsWith("review-") &&
+        !options.prompt.includes(
+          "Required active items: summary: exactly 1, finding: 0 to 20",
+        ))
+    )
+      throw new Error("Missing production submission contract for " + nodeId);
     let matchesResumeResource = false;
     if (resumePrompt !== undefined && expected !== undefined) {
       const source = await readFile(
         actionPath(input.actionRoot, resumePrompt.path),
         "utf8",
       );
-      const correction = [
-        `Host correction for the current attempt: ${expected.code}`,
-        source.trim(),
-      ].join("\n\n");
       matchesResumeResource =
-        options.prompt === correction ||
-        options.prompt ===
-          correction +
-            "\n\nThe Host reported validation issues in the submitted item.";
+        options.prompt.includes(
+          `Host correction for the current attempt: ${expected.code}`,
+        ) &&
+        options.prompt.includes(source.trim()) &&
+        options.prompt.includes("Active draft revision") &&
+        !options.prompt.includes("BEGIN_UNTRUSTED_TASK_DATA") &&
+        (expected.code === "RESULT_INVALID"
+          ? options.prompt.includes("Withdraw 1 redundant summary")
+          : options.prompt.includes("Submit 1 missing summary")) &&
+        (input.scenario.case !== "finding-only-recovered" ||
+          options.prompt.includes("finding: 1 active (result-1)"));
     }
     const provenance: PromptProvenance = Object.freeze({
       flow: input.scenario.flow,

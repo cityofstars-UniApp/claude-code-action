@@ -1,0 +1,26 @@
+<local-fake-backend version="1">
+node: review-correctness
+steps:
+- kind: result
+  tool: update_result
+  arguments:
+    requestId: withdraw-2
+    resultId: result-2
+    operation: withdraw
+- kind: result
+  tool: submit_result
+  arguments:
+    requestId: result-3
+    item:
+      kind: finding
+      path: src/first-value.ts
+      line: 2
+      lineEnd: 2
+      severity: high
+      category: correctness
+      title: Missing empty-array guard
+      body: Calling firstValue with an empty array returns undefined through a non-null assertion.
+      evidence:
+      - src/first-value.ts:2
+      confidence: 0.95
+</local-fake-backend>

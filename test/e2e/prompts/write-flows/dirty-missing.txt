@@ -1,0 +1,21 @@
+<local-fake-backend version="1">
+node: implement
+steps:
+- kind: workspace
+  tool: Read
+  arguments:
+    file_path: /agent/context/plan.md
+- kind: write
+  path: example.txt
+  content: |
+    changed
+- kind: shell
+  script: |
+    test -z "${GITHUB_TOKEN:-}${GH_TOKEN:-}"
+    test -z "${ACTIONS_RUNTIME_TOKEN:-}${AGENT_ARTIFACT_SESSION:-}"
+    test -z "$(git remote)"
+    test -r /agent/context/issue.json
+    test -r /agent/context/request.md
+    test "$(cat example.txt)" = changed
+    touch ghp_gggggggggggggggggggggggggggggggggggg
+</local-fake-backend>

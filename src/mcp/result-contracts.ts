@@ -67,6 +67,73 @@ export interface ResultItemKindDescriptor {
   readonly fields: readonly string[];
 }
 
+/** The same variants supply Host instructions and whole-draft count checks. */
+export function agentVariant<S extends z.AnyZodObject>(
+  schema: S,
+  example: z.input<S>,
+  options?: { min?: number; max?: number; untaggedKind?: string },
+) {
+  const tag = schema.shape.kind;
+  if (
+    tag !== undefined &&
+    (!(tag instanceof z.ZodLiteral) || typeof tag.value !== "string")
+  ) {
+    throw new Error("Agent variant requires a literal kind.");
+  }
+  const discriminator: string | null = tag?.value ?? null;
+  const kind = discriminator ?? options?.untaggedKind;
+  if (!kind || !schema.safeParse(example).success)
+    throw new Error("Invalid Agent variant metadata.");
+  const min = options?.min ?? 1;
+  const max = options?.max ?? 1;
+  return Object.freeze({
+    kind,
+    discriminator,
+    min,
+    max,
+    example: Object.freeze(example) as Readonly<Record<string, unknown>>,
+    optionalFields: Object.freeze(
+      Object.keys(schema.shape).filter((key) => schema.shape[key].isOptional()),
+    ),
+    fields: Object.freeze(
+      Object.keys(schema.shape).filter((key) => key !== "kind"),
+    ),
+    countRule: `${kind}: ${min === max ? "exactly " + min : min + " to " + max}`,
+    countError(count: number) {
+      if (count < min) return "missing-result" as const;
+      if (count > max)
+        return max === 1
+          ? ("invalid-item" as const)
+          : ("limit-exceeded" as const);
+      return undefined;
+    },
+  });
+}
+
+export type AgentVariant = ReturnType<typeof agentVariant>;
+export interface AgentResultDescriptor {
+  readonly id: string;
+  readonly itemKinds: readonly AgentVariant[];
+  readonly rules: Readonly<Record<string, string>>;
+  readonly wholeRule: string;
+  readonly description: string;
+}
+
+export function agentDescriptor(
+  id: string,
+  description: string,
+  itemKinds: readonly AgentVariant[],
+  rules: Readonly<Record<string, string>>,
+): AgentResultDescriptor {
+  return Object.freeze({
+    id,
+    description,
+    itemKinds: Object.freeze(itemKinds),
+    rules: Object.freeze(rules),
+    wholeRule: itemKinds.map((v) => v.countRule).join(", "),
+  });
+}
+
 export interface ResultContractDescriptor {
   readonly id: string;
   readonly itemKinds: readonly ResultItemKindDescriptor[];
@@ -76,7 +143,7 @@ export interface ResultContractDescriptor {
 
 export interface ResultContract<TItem, TResult, TItemContext, TResultContext> {
   readonly id: string;
-  readonly descriptor: ResultContractDescriptor;
+  readonly descriptor: ResultContractDescriptor | AgentResultDescriptor;
   readonly schema: z.ZodType<TItem>;
   validateItem(item: unknown, context: TItemContext): ValidationResult<TItem>;
   validateResult(
@@ -129,6 +196,11 @@ export interface CommentReplyResult {
   readonly reply: CommentReplyItem;
 }
 
+const replyVariant = agentVariant(commentReplyItemSchema, {
+  kind: COMMENT_REPLY_KIND,
+  body: "The parser still accepts the original timeout key.",
+});
+
 export const commentReplyContract: ResultContract<
   CommentReplyItem,
   CommentReplyResult,
@@ -136,15 +208,14 @@ export const commentReplyContract: ResultContract<
   undefined
 > = Object.freeze({
   id: COMMENT_REPLY_CONTRACT_ID,
-  descriptor: Object.freeze({
-    id: COMMENT_REPLY_CONTRACT_ID,
-    itemKinds: Object.freeze([
-      itemKindDescriptor(COMMENT_REPLY_KIND, commentReplyItemShape),
-    ]),
-    wholeRule: "Requires exactly one valid reply item.",
-    description:
-      "A single reply body for the original Issue, pull request conversation, or review thread.",
-  }),
+  descriptor: agentDescriptor(
+    COMMENT_REPLY_CONTRACT_ID,
+    "Reply to the triggering comment.",
+    [replyVariant],
+    {
+      publicationBody: `Use non-empty text after sanitization. Body plus the reserved Host suffix must fit ${MAX_COMMENT_REPLY_CHARS} characters. Never include Host markers.`,
+    },
+  ),
   schema: commentReplyItemSchema,
   validateItem(
     item: unknown,
@@ -190,10 +261,11 @@ export const commentReplyContract: ResultContract<
   validateResult(
     items: readonly CommentReplyItem[],
   ): ValidationResult<CommentReplyResult> {
-    if (items.length !== 1) {
+    const code = replyVariant.countError(items.length);
+    if (code) {
       return {
         ok: false,
-        code: items.length === 0 ? "missing-result" : "invalid-item",
+        code,
         message:
           items.length === 0
             ? "A comment reply must be submitted before the result can be finalized."

@@ -1,7 +1,9 @@
 import { z } from "zod";
-import type {
-  ResultContract,
-  ValidationFailure,
+import {
+  agentDescriptor,
+  agentVariant,
+  type ResultContract,
+  type ValidationFailure,
 } from "../mcp/result-contracts";
 import { redactSecrets } from "../github/utils/sanitizer";
 
@@ -44,19 +46,25 @@ export function implementationResultContract(
   undefined,
   FinalizeContext
 > {
+  const variant = agentVariant(
+    itemSchema,
+    {
+      prTitle: "Preserve existing configuration keys",
+      prBody: `## Motivation\n\nFixes #${issueNumber}\n\n## Changes\n\nRetain the original key.\n\n## Testing\n\nRan migration tests.`,
+    },
+    { untaggedKind: "implementation" },
+  );
   return Object.freeze({
     id: IMPLEMENTATION_RESULT_CONTRACT_ID,
     schema: itemSchema,
-    descriptor: Object.freeze({
-      id: IMPLEMENTATION_RESULT_CONTRACT_ID,
-      itemKinds: Object.freeze([
-        { kind: "implementation", fields: ["prTitle", "prBody"] },
-      ]),
-      wholeRule:
-        "Submit one item. A draft PR with changes requires both fields.",
-      description:
-        "Optional draft PR title and body. The Host computes Git and publication facts.",
-    }),
+    descriptor: agentDescriptor(
+      IMPLEMENTATION_RESULT_CONTRACT_ID,
+      "Submit an object without a kind field.",
+      [variant],
+      {
+        prText: `If providing PR text, use a trimmed single-line title (up to ${MAX_TITLE_BYTES} UTF-8 bytes), a body up to ${MAX_BODY_BYTES} UTF-8 bytes and exactly these level-two headings in order: ${HEADINGS.join(", ")}. Include a standalone Fixes #${issueNumber} line in Motivation and no other closing reference. No Host markers, secrets or control characters.`,
+      },
+    ),
     validateItem(item: unknown) {
       const input = itemSchema.safeParse(item);
       if (!input.success)
@@ -127,14 +135,16 @@ export function implementationResultContract(
       items: readonly ImplementationResult[],
       context: FinalizeContext,
     ) {
-      if (items.length === 0) {
+      const code = variant.countError(items.length);
+      if (code)
         return {
-          ...invalid("Submit an implementation result."),
-          code: "missing-result" as const,
+          ...invalid(
+            code === "missing-result"
+              ? "Submit an implementation result."
+              : "Submit exactly one implementation result.",
+          ),
+          code,
         };
-      }
-      if (items.length !== 1)
-        return invalid("Submit exactly one implementation result.");
       const value = items[0]!;
       if (
         (await context.requiresPullRequestText()) &&
