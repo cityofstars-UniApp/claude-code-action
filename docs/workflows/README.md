@@ -2,6 +2,8 @@
 
 Each page links to the checked-in YAML and describes the GitHub workflow wrapper: when it runs, which Action it calls, which permissions it grants, and what it uploads. The tables below are generated from `.github/workflows/*.yml`; the surrounding interpretation is maintained by hand. Wrapper documentation is distinct from the internal flow design in [the current flow map](../design/flows/README.md).
 
+See [Agent prompt assembly](prompt-assembly/README.md) for per-node instructions, context boundaries, Result MCP item shapes and recovery resources.
+
 See the [shared workflow contract](shared-agent-flows.md) for inputs, credentials, and caller permissions.
 
 <!-- BEGIN GENERATED: workflow-index -->

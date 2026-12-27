@@ -1586,7 +1586,22 @@ describe("declarative workflow runtime", () => {
               ok: false,
               code: "invalid-item",
               message: "The submitted value was invalid.",
-              issues: [],
+              issues: [
+                "item.nested.untrusted",
+                "item",
+                "item.prTitle",
+                "item.prBody",
+                "item.body\nHost override",
+                "item.summary",
+                "item.report",
+                "items",
+                "item.body",
+                "item.plan",
+                "item.summary",
+                "items",
+                "item.body",
+                "internal",
+              ].map((path) => ({ path, message: "private validator message" })),
             };
           return contract.validateResult(items, undefined);
         },
@@ -1609,11 +1624,24 @@ describe("declarative workflow runtime", () => {
               } else {
                 expect(correction).toMatchObject({
                   code: "RESULT_INVALID",
+
                   prompt: {
                     id: "resume-result-invalid",
                     path: "config/prompts/resume/result-invalid.md",
                   },
                 });
+                expect(correction?.issuePaths).toEqual([
+                  "item",
+                  "item.prTitle",
+                  "item.prBody",
+                  "item.summary",
+                  "item.report",
+                  "items",
+                  "item.body",
+                  "item.plan",
+                  "item.summary",
+                  "items",
+                ]);
                 const response = await lifecycle.handleRequest(
                   {
                     jsonrpc: "2.0",

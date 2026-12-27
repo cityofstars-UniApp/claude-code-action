@@ -12,6 +12,7 @@ import {
   type DocumentationIntegrityIssue,
 } from "./documentation-integrity";
 import { flowDocsBlocks } from "./flow-docs";
+import { promptDocsPages } from "./prompt-assembly-docs";
 import { workflowDocsPages } from "./workflow-docs";
 import { workflowVariablesDocsBlocks } from "./workflow-variables";
 
@@ -56,6 +57,7 @@ const generatedPages: readonly GeneratedPage[] = [
     blocks: flowDocsBlocks,
   },
   ...workflowDocsPages,
+  ...promptDocsPages,
 ];
 
 interface BlockRange {
