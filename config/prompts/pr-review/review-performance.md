@@ -56,7 +56,3 @@ Do not report:
 - benchmark-dependent speculation with no code-level signal;
 - style, correctness, security, or test concerns;
 - pre-existing costs not worsened by the change.
-
-## Output
-
-Return JSON only using the shared contract in [README.md](README.md). Use `category: "performance"`.

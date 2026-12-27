@@ -19,48 +19,19 @@ The Router is also bounded: it plans from metadata and risk signals without perf
 
 These prompts define the seven Mode B review specialists:
 
-| Role          | Prompt                               | Primary question                                                       |
-| ------------- | ------------------------------------ | ---------------------------------------------------------------------- |
-| Correctness   | [correctness.md](correctness.md)     | Can this change produce wrong behavior or a regression?                |
-| Compatibility | [compatibility.md](compatibility.md) | Can this break existing callers, contracts, schemas, or configuration? |
-| Tests         | [tests.md](tests.md)                 | Would the tests catch a regression in the changed behavior?            |
-| Security      | [security.md](security.md)           | Can untrusted input cross a trust boundary or expose protected data?   |
-| Performance   | [performance.md](performance.md)     | Is there a concrete, explainable performance regression?               |
-| Documentation | [documentation.md](documentation.md) | Do the docs now contradict the implementation?                         |
-| Duplication   | [duplication.md](duplication.md)     | Does the change duplicate an implementation that should be reused?     |
+| Role          | Prompt                                      | Primary question                                                       |
+| ------------- | ------------------------------------------- | ---------------------------------------------------------------------- |
+| Correctness   | [correctness.md](review-correctness.md)     | Can this change produce wrong behavior or a regression?                |
+| Compatibility | [compatibility.md](review-compatibility.md) | Can this break existing callers, contracts, schemas, or configuration? |
+| Tests         | [tests.md](review-tests.md)                 | Would the tests catch a regression in the changed behavior?            |
+| Security      | [security.md](review-security.md)           | Can untrusted input cross a trust boundary or expose protected data?   |
+| Performance   | [performance.md](review-performance.md)     | Is there a concrete, explainable performance regression?               |
+| Documentation | [documentation.md](review-documentation.md) | Do the docs now contradict the implementation?                         |
+| Duplication   | [duplication.md](review-duplication.md)     | Does the change duplicate an implementation that should be reused?     |
 
-## Shared output contract
+## Shared result handling
 
-Every specialist returns JSON only:
-
-```json
-{
-  "role": "correctness",
-  "summary": "Short role-level summary",
-  "findings": [
-    {
-      "path": "src/example.ts",
-      "line": 42,
-      "lineEnd": 42,
-      "severity": "critical",
-      "category": "correctness",
-      "title": "Imperative title under 80 characters",
-      "body": "Concrete problem, impact, triggering scenario, and evidence.",
-      "evidence": ["src/example.ts:42", "src/caller.ts:17"],
-      "confidence": 0.86
-    }
-  ]
-}
-```
-
-Rules:
-
-- Review only issues introduced by the pull request.
-- Findings must use paths from the reviewed diff and valid right-side lines.
-- `body` must name a concrete failure scenario, not a speculative concern.
-- `evidence` contains paths and line references, not large code excerpts.
-- Return an empty `findings` array when no issue qualifies.
-- Do not publish comments, mutate the repository, or generate a fix branch.
+The Host supplies the Result MCP instructions for each node. Specialists submit a summary and separate findings. The Host aggregates accepted items for the Normalizer. See the [submission and recovery design](../../../docs/design/agent-prompt-assembly.md) for examples. Keep wire instructions out of role files.
 
 ## Sources and licensing
 

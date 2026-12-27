@@ -192,17 +192,65 @@ export async function runLocalScenario(input: {
   let resumed = false;
   let validation = false;
   let finalized = false;
+  const correctnessCalls: string[] = [];
+  let correctnessFinalized = false;
   if (!turnIndexes.length) transcriptErrors.push("Missing turn indexes");
   for (const file of turnIndexes) {
     const { turns } = JSON.parse(await readFile(file, "utf8"));
     let seq = 0;
     for (const turn of turns) {
-      const records: { seq: number; turnIndex: number; source: string }[] = [];
+      const records: {
+        seq: number;
+        turnIndex: number;
+        nodeId: string;
+        source: string;
+        data?: {
+          type?: string;
+          contractId?: string;
+          promptVersion?: number;
+          summary?: string;
+          findings?: unknown[];
+          params?: { name?: string; arguments?: { item?: { kind?: string } } };
+        };
+      }[] = [];
       for (const part of turn.files) {
         const lines = (await readFile(join(file, "..", turn.dir, part), "utf8"))
           .trim()
           .split("\n");
         for (const line of lines) records.push(JSON.parse(line));
+      }
+      if (
+        records.filter(
+          (r) =>
+            r.source === "mcp.lifecycle" &&
+            r.data?.type === "prompt" &&
+            r.data.contractId &&
+            r.data.promptVersion === 1,
+        ).length !== 1
+      )
+        transcriptErrors.push(
+          "Missing or duplicate prompt metadata for " + file + " " + turn.kind,
+        );
+      for (const record of records) {
+        if (record.nodeId !== "review-correctness") continue;
+        const data = record.data;
+        if (
+          record.source === "mcp.request" &&
+          data?.params?.name === "submit_result"
+        )
+          correctnessCalls.push(
+            turn.kind + ":" + data.params.arguments?.item?.kind,
+          );
+        if (record.source === "mcp.finalized") {
+          correctnessFinalized = true;
+          if (
+            scenario.reviewPrompts &&
+            (!data?.summary ||
+              data.findings?.length !==
+                (scenario.case === "multiple-findings" ? 2 : 1))
+          )
+            transcriptErrors.push("Unexpected canonical specialist output");
+        }
       }
       if (turn.kind === "resume") resumed = true;
       validation ||= records.some(
@@ -221,11 +269,20 @@ export async function runLocalScenario(input: {
         transcriptErrors.push("Incomplete session " + file + " " + turn.kind);
     }
   }
-  if (
-    ["resume", "invalid-result"].includes(input.case) &&
-    (!resumed || !validation)
-  )
+  if (scenario.expect.resume && (!resumed || !validation))
     transcriptErrors.push("Missing resume transcript or validation failure");
+  if (
+    scenario.reviewPrompts &&
+    correctnessFinalized !== (scenario.expect.runStatus === "succeeded")
+  )
+    transcriptErrors.push("Incorrect specialist finalization status");
+  if (
+    scenario.case === "issue-181" &&
+    correctnessCalls.join(",") !== "resume:finding"
+  )
+    transcriptErrors.push(
+      "Expected only a finding on the single recovery turn",
+    );
   if (!finalized) transcriptErrors.push("Missing finalized Result MCP value");
   if (transcriptErrors.length)
     assertion = {

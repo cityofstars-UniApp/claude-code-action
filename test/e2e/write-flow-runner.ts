@@ -69,6 +69,10 @@ function expectations(
     pullRequestCount: isPr ? 1 : 0,
   };
   switch (name) {
+    case "resume-pr-text":
+      if (!isPr) throw new Error("PR text requires implement-pr");
+      return [success];
+    case "resume-dirty-missing":
     case "resume-uncommitted":
     case "success":
     case "base-advanced":
@@ -150,10 +154,16 @@ export async function runWriteFlowScenario(input: {
   const resumeMutation =
     name === "resume-stale-plan" || name === "resume-missing-base";
   const remainsDirty = name === "resume-dirty";
-  const resumesUncommitted =
-    name === "resume-uncommitted" || resumeMutation || remainsDirty;
+  const replacesPr = name === "resume-pr-text";
+  const dirtyMissing = name === "resume-dirty-missing";
+  const resumes =
+    replacesPr ||
+    dirtyMissing ||
+    name === "resume-uncommitted" ||
+    resumeMutation ||
+    remainsDirty;
   const mode = input.flow === "implement" ? "summary" : "full";
-  const checkEvidence = name === "success" || resumesUncommitted;
+  const checkEvidence = name === "success" || resumes;
   const expected = expectations(input.flow, name);
   const root = await mkdtemp(join(await realpath(tmpdir()), "write-e2e-"));
   const reports = join(
@@ -243,9 +253,13 @@ export async function runWriteFlowScenario(input: {
                 ? "no-change"
                 : name === "unsafe"
                   ? name
-                  : resumesUncommitted
-                    ? "uncommitted"
-                    : "change";
+                  : replacesPr
+                    ? "empty-pr"
+                    : dirtyMissing
+                      ? "dirty-missing"
+                      : resumes
+                        ? "uncommitted"
+                        : "change";
           const prompt = await readFile(
             join(import.meta.dir, "prompts/write-flows", `${promptCase}.txt`),
             "utf8",
@@ -331,21 +345,40 @@ export async function runWriteFlowScenario(input: {
                         name === "cancelled"
                           ? setTimeout(() => cancellation?.abort(), 250)
                           : undefined;
+                      if (
+                        !agent.prompt.includes(
+                          "Active result contract: implementation-result@1",
+                        )
+                      )
+                        turnFailures.push(
+                          "Missing production implementation contract",
+                        );
                       let fakePrompt = prompt;
-                      if (resumesUncommitted && modelTurns === 2) {
+                      if (resumes && modelTurns === 2) {
                         const correction = await readFile(
                           join(
                             input.root,
-                            "config/prompts/resume/uncommitted-changes.md",
+                            replacesPr
+                              ? "config/prompts/resume/implement-pr-result-invalid.md"
+                              : "config/prompts/resume/uncommitted-changes.md",
                           ),
                           "utf8",
                         );
                         if (
-                          agent.prompt !==
-                          [
-                            "Host correction for the current attempt: UNCOMMITTED_CHANGES",
-                            correction.trim(),
-                          ].join("\n\n")
+                          !agent.prompt.includes(
+                            "Host correction for the current attempt: " +
+                              (replacesPr
+                                ? "RESULT_INVALID"
+                                : "UNCOMMITTED_CHANGES"),
+                          ) ||
+                          !agent.prompt.includes(correction.trim()) ||
+                          !agent.prompt.includes(
+                            replacesPr
+                              ? "Replace result-1"
+                              : dirtyMissing
+                                ? "Submit 1 missing implementation"
+                                : "Keep accepted implementation",
+                          )
                         )
                           turnFailures.push(
                             "The resume did not use only the configured Host correction",
@@ -373,7 +406,11 @@ export async function runWriteFlowScenario(input: {
                         fakePrompt = await readFile(
                           join(
                             import.meta.dir,
-                            "prompts/write-flows/commit-resume.txt",
+                            replacesPr
+                              ? "prompts/write-flows/replace-pr.txt"
+                              : dirtyMissing
+                                ? "prompts/write-flows/commit-submit.txt"
+                                : "prompts/write-flows/commit-resume.txt",
                           ),
                           "utf8",
                         );
@@ -457,7 +494,7 @@ export async function runWriteFlowScenario(input: {
                             "Managed runner used the wrong capture mode",
                           );
                       }
-                      if (resumesUncommitted && modelTurns === 1) {
+                      if (resumes && modelTurns === 1) {
                         firstTurn = {
                           ...(agent.cwd === undefined
                             ? {}
@@ -542,7 +579,7 @@ export async function runWriteFlowScenario(input: {
         "missing-lockfile",
       ].includes(name)
         ? 0
-        : resumesUncommitted
+        : resumes
           ? 2
           : 1)
     )
@@ -579,7 +616,7 @@ export async function runWriteFlowScenario(input: {
         );
       }
     }
-    if (resumesUncommitted) {
+    if (resumes) {
       const implementation = workflowResult?.run.nodes.find(
         ({ nodeId }) => nodeId === "implement",
       );
@@ -630,9 +667,15 @@ export async function runWriteFlowScenario(input: {
           "Result MCP attempted finalization after authorization changed",
         );
       if (
-        !controlPlane.includes("resume-uncommitted-changes") ||
-        !controlPlane.includes("example.txt") ||
-        !controlPlane.includes("UNCOMMITTED_CHANGES") ||
+        !controlPlane.includes(
+          replacesPr
+            ? "resume-implement-pr-result-invalid"
+            : "resume-uncommitted-changes",
+        ) ||
+        (!replacesPr && !controlPlane.includes("example.txt")) ||
+        !controlPlane.includes(
+          replacesPr ? "RESULT_INVALID" : "UNCOMMITTED_CHANGES",
+        ) ||
         controlPlane.includes(SECRET_SENTINEL)
       )
         failures.push(
@@ -651,9 +694,7 @@ export async function runWriteFlowScenario(input: {
           "diagnostics",
           "attempt-1",
         );
-        for (const turn of resumesUncommitted
-          ? ["initial", "resume"]
-          : ["initial"]) {
+        for (const turn of resumes ? ["initial", "resume"] : ["initial"]) {
           const path =
             turn === "initial" ? directory : join(directory, "resume");
           const names = await readdir(path).catch((): string[] => []);

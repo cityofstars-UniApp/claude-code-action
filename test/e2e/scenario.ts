@@ -58,6 +58,12 @@ export interface LocalScenarioExpect {
 export interface LocalScenario {
   readonly flow: FlowId;
   readonly case: string;
+  // Reuse the one-finding plan and all unchanged Agent directives.
+  readonly reviewPrompts?: {
+    readonly initial: string;
+    readonly resume?: string;
+    readonly judge?: string;
+  };
   readonly context: ParsedGitHubContext;
   readonly headFiles: readonly ScenarioFile[];
   readonly baseFiles?: readonly ScenarioFile[];
@@ -69,6 +75,12 @@ export interface LocalScenario {
 
 export function defineLocalScenario(scenario: LocalScenario): LocalScenario {
   validateCaseName(scenario.case);
+  if (scenario.reviewPrompts) {
+    if (scenario.flow !== "pr-review")
+      throw new Error("Review directives require pr-review");
+    for (const name of Object.values(scenario.reviewPrompts))
+      validateCaseName(name);
+  }
   validateScenarioFiles(scenario.headFiles, "headFiles");
   validateScenarioFiles(scenario.baseFiles ?? [], "baseFiles");
   for (const file of scenario.reviewFiles ?? [])

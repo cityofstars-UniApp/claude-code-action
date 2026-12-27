@@ -1,0 +1,11 @@
+<local-fake-backend version="1">
+node: review-correctness
+steps:
+- kind: result
+  tool: submit_result
+  arguments:
+    requestId: result-1
+    item:
+      kind: summary
+      summary: The helper returns the second array element without a boundary check.
+</local-fake-backend>

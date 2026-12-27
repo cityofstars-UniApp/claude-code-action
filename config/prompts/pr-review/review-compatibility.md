@@ -64,7 +64,3 @@ Do not report:
 - a deliberately versioned breaking change with a complete migration path;
 - style or naming preferences;
 - speculative future architecture concerns.
-
-## Output
-
-Return JSON only using the shared contract in [README.md](README.md). Use `category: "compatibility"`.

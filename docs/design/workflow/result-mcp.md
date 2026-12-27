@@ -320,7 +320,9 @@ Result MCP 对 Agent 继续使用 lower-case Result error code；node meta 使�
 
 Agent node 可在 `agent.resume.prompts` 中通过注册的 prompt ID 配置 `RESULT_MISSING`（`missing-result`）和 `RESULT_INVALID`（`invalid-item`）。带 shell 的可写 implementation node 还可配置 Host seal 错误 `UNCOMMITTED_CHANGES`。配置中的 `maxResumes` 是同一个 attempt 的总预算，省略时默认 1，可设为 0。
 
-CLI 成功退出后，Host 在实现节点先检查并封存工作区，再 finalize。匹配已配置错误、预算剩余、session 有效且 backend 一致、deadline 未过期且未取消时，Host 在同一 attempt 中重开 trusted connection window，追加一个修正 turn。该 turn 使用 Host 错误头、注册的修正提示词和适用的有界脱敏详情，复用 session、draft、socket、worktree 和原 deadline。
+CLI 成功退出后，Host 在实现节点先检查并封存工作区，再 finalize。匹配已配置错误、预算剩余、session 有效且 backend 一致、deadline 未过期且未取消时，Host 在同一 attempt 中重开 trusted connection window，追加一个修正 turn。该 turn 通过[统一组装入口](../agent-prompt-assembly.md)读取绑定的 ResultContract 描述、注册的修正资源与当前草稿的安全投影，复用 session、draft、socket、worktree 和原 deadline。
+
+Specialist 每次提交独立的 summary 或 finding。Host 建议先交 summary，整组校验兼容任意顺序，要求一个有效 summary 和零至二十个 finding。已有 finding 时只补缺失的 summary。草稿进度仅供 Host 组装修正提示，不增加模型工具。
 
 恢复后重新验证实现授权和 base，并重新 seal 后 finalize。再次失败或遇到未配置、不可恢复的错误时，Host 结束 attempt 并释放资源。控制面诊断记录原始和规范化错误码、prompt ID、`resumeCount`、恢复结果和有界脱敏的 dirty path。
 

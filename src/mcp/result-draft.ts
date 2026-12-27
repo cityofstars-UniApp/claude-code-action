@@ -140,6 +140,10 @@ export class ResultDraft<TItem, TResult, TItemContext, TResultContext> {
     return this.#phase === "locked";
   }
 
+  get revision(): number {
+    return this.#revision;
+  }
+
   get entryCount(): number {
     return this.#entries.size;
   }

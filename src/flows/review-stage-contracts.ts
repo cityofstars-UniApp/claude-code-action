@@ -12,6 +12,8 @@ import {
   MAX_SUMMARY_CHARS,
 } from "../shared/pr-review-limits";
 import {
+  agentDescriptor,
+  agentVariant,
   type ResultContract,
   type ResultIssue,
   type ValidationResult,
@@ -303,17 +305,75 @@ const reviewJudgeReportItemSchema = z
   })
   .strict();
 
-function itemKindDescriptor(
-  kind: string,
-  shape: Readonly<Record<string, z.ZodTypeAny>>,
-) {
-  return Object.freeze({
-    kind,
-    fields: Object.freeze(
-      Object.keys(shape).filter((field) => field !== "kind"),
-    ),
-  });
-}
+const planVariant = agentVariant(reviewPlanItemSchema, {
+  kind: "plan",
+  plan: {
+    version: 1,
+    decision: "run",
+    risk: "medium",
+    roles: [
+      {
+        role: "compatibility",
+        mandatory: true,
+        reason: "Public API changed.",
+        budget: "medium",
+      },
+    ],
+    judgeRequired: true,
+    context: { mode: "repository", needsBase: false, reason: "Check callers." },
+    skipReason: null,
+  },
+});
+const summaryVariant = agentVariant(reviewCandidateSummarySchema, {
+  kind: "summary",
+  summary: "One existing caller depends on the old field.",
+});
+const findingExample = {
+  path: "src/api.ts",
+  line: 42,
+  lineEnd: 42,
+  severity: "high",
+  category: "compatibility",
+  title: "Preserve the response identifier",
+  body: "Renaming id breaks the client that reads response.id to select the updated record.",
+  evidence: ["src/api.ts:42", "src/client.ts:18"],
+  confidence: 0.91,
+} as const;
+const findingVariant = agentVariant(
+  reviewCandidateFindingSchema,
+  {
+    kind: "finding",
+    ...findingExample,
+    evidence: [...findingExample.evidence],
+  },
+  { min: 0, max: MAX_CANDIDATES_PER_SPECIALIST },
+);
+const reportVariant = agentVariant(reviewJudgeReportItemSchema, {
+  kind: "report",
+  report: {
+    version: 1,
+    summary: "One issue survived adjudication.",
+    accepted: [
+      {
+        candidateIds: ["candidate-1", "candidate-2"],
+        ...findingExample,
+        evidence: [...findingExample.evidence],
+      },
+    ],
+    rejected: [
+      {
+        candidateId: "candidate-3",
+        reason: "low_impact",
+        detail: "No observable failure.",
+      },
+    ],
+    coverage: { degraded: false, missingRoles: [], notes: "" },
+  },
+});
+const reviewTextRules = {
+  summary: `Use a non-empty summary up to ${MAX_SUMMARY_CHARS} characters.`,
+  finding: `For each finding use severity ${REVIEW_SEVERITIES.join("|")}, title 1–120 characters, body 1–${MAX_FINDING_CHARS} characters, evidence 1–12 non-empty references up to 512 characters each, confidence 0–1.`,
+};
 
 function zodIssues(error: z.ZodError, prefix: string): ResultIssue[] {
   return error.issues.map((issue) => ({
@@ -364,14 +424,16 @@ export const reviewPlanContract: ResultContract<
   undefined
 > = Object.freeze({
   id: REVIEW_PLAN_CONTRACT_ID,
-  descriptor: Object.freeze({
-    id: REVIEW_PLAN_CONTRACT_ID,
-    itemKinds: Object.freeze([
-      itemKindDescriptor("plan", { kind: z.literal("plan"), plan: z.any() }),
-    ]),
-    wholeRule: "Requires exactly one valid review plan.",
-    description: "The bounded specialist plan produced by the review Router.",
-  }),
+  descriptor: agentDescriptor(
+    REVIEW_PLAN_CONTRACT_ID,
+    "Submit a wrapped routing plan.",
+    [planVariant],
+    {
+      roles: `Roles must be unique: ${REVIEW_SPECIALIST_ROLES.join("|")}. Risk: ${REVIEW_RISKS.join("|")}. Budget: ${REVIEW_BUDGETS.join("|")}. Context mode: diff|repository. Use non-empty reasons up to 512 characters.`,
+      decision:
+        "For run, set judgeRequired=true and skipReason=null. For skip, supply skipReason (up to 1024 characters) and select no roles.",
+    },
+  ),
   schema: reviewPlanItemSchema,
   validateItem(item: unknown): ValidationResult<ReviewPlanItem> {
     const parsed = reviewPlanItemSchema.safeParse(item);
@@ -419,10 +481,11 @@ export const reviewPlanContract: ResultContract<
   validateResult(
     items: readonly ReviewPlanItem[],
   ): ValidationResult<ReviewSelection> {
-    if (items.length !== 1) {
+    const code = planVariant.countError(items.length);
+    if (code) {
       return {
         ok: false,
-        code: items.length === 0 ? "missing-result" : "invalid-item",
+        code,
         message:
           items.length === 0
             ? "A review plan must be submitted before the result can be finalized."
@@ -449,31 +512,16 @@ export const reviewCandidatesContract: ResultContract<
   ReviewCandidateValidationContext
 > = Object.freeze({
   id: REVIEW_CANDIDATES_CONTRACT_ID,
-  descriptor: Object.freeze({
-    id: REVIEW_CANDIDATES_CONTRACT_ID,
-    itemKinds: Object.freeze([
-      itemKindDescriptor("summary", {
-        kind: z.literal("summary"),
-        summary: z.string(),
-      }),
-      itemKindDescriptor("finding", {
-        kind: z.literal("finding"),
-        path: z.string(),
-        line: z.number(),
-        lineEnd: z.number(),
-        severity: z.string(),
-        category: z.string(),
-        title: z.string(),
-        body: z.string(),
-        evidence: z.array(z.string()),
-        confidence: z.number(),
-      }),
-    ]),
-    wholeRule:
-      "Requires one specialist summary and zero or more validated diff findings.",
-    description:
-      "One specialist's review summary and candidate findings for Host normalization.",
-  }),
+  descriptor: agentDescriptor(
+    REVIEW_CANDIDATES_CONTRACT_ID,
+    "Submit independent summary and finding items.",
+    [summaryVariant, findingVariant],
+    {
+      ...reviewTextRules,
+      visibleRightEndpoints:
+        "Use canonical repository-relative paths. Both line and lineEnd must be positive safe integers visible on the RIGHT side of this diff, with lineEnd >= line. Keep all text non-empty after sanitization.",
+    },
+  ),
   schema: reviewCandidateItemSchema,
   validateItem(
     item: unknown,
@@ -565,18 +613,20 @@ export const reviewCandidatesContract: ResultContract<
     const findings = items.filter(
       (item): item is ReviewCandidateFindingItem => item.kind === "finding",
     );
-    if (summaries.length !== 1) {
+    const summaryError = summaryVariant.countError(summaries.length);
+    if (summaryError) {
       return {
         ok: false,
-        code: summaries.length === 0 ? "missing-result" : "invalid-item",
+        code: summaryError,
         message: `expected one specialist summary, received ${summaries.length}`,
         issues: Object.freeze([]),
       };
     }
-    if (findings.length > MAX_CANDIDATES_PER_SPECIALIST) {
+    const findingError = findingVariant.countError(findings.length);
+    if (findingError) {
       return {
         ok: false,
-        code: "limit-exceeded",
+        code: findingError,
         message: `A specialist may submit at most ${MAX_CANDIDATES_PER_SPECIALIST} findings.`,
         issues: Object.freeze([]),
       };
@@ -598,19 +648,20 @@ export const reviewJudgeReportContract: ResultContract<
   ReviewJudgeValidationContext
 > = Object.freeze({
   id: REVIEW_JUDGE_REPORT_CONTRACT_ID,
-  descriptor: Object.freeze({
-    id: REVIEW_JUDGE_REPORT_CONTRACT_ID,
-    itemKinds: Object.freeze([
-      itemKindDescriptor("report", {
-        kind: z.literal("report"),
-        report: z.any(),
-      }),
-    ]),
-    wholeRule:
-      "Requires exactly one report that adjudicates every supplied candidate.",
-    description:
-      "The Judge's accepted and rejected candidate adjudication, without new findings.",
-  }),
+  descriptor: agentDescriptor(
+    REVIEW_JUDGE_REPORT_CONTRACT_ID,
+    "Submit a wrapped adjudication report.",
+    [reportVariant],
+    {
+      ...reviewTextRules,
+      candidateLimits: `Use 1–64 characters per candidate ID. Each of accepted, rejected and each accepted candidateIds list has at most ${MAX_JUDGE_CANDIDATES} entries. Reference at least one candidate per acceptance. Roles: ${REVIEW_SPECIALIST_ROLES.join("|")}.`,
+      adjudication:
+        "Adjudicate every normalized candidateId exactly once in accepted[].candidateIds or rejected[].candidateId. Never use sourceCandidateIds or invent IDs. With no candidates both arrays must be empty.",
+      anchor:
+        "Match path, line, lineEnd and category to one referenced candidate. You may rewrite title, body, severity, evidence and confidence.",
+      reasons: `Use rejection reason ${REVIEW_REJECTION_REASONS.join("|")} and detail of 1–1024 characters. Use unique missingRoles and notes up to 2048 characters.`,
+    },
+  ),
   schema: reviewJudgeReportItemSchema,
   validateItem(
     item: unknown,
@@ -732,10 +783,11 @@ export const reviewJudgeReportContract: ResultContract<
   validateResult(
     items: readonly ReviewJudgeReportItem[],
   ): ValidationResult<ReviewJudgeReport> {
-    if (items.length !== 1) {
+    const code = reportVariant.countError(items.length);
+    if (code) {
       return {
         ok: false,
-        code: items.length === 0 ? "missing-result" : "invalid-item",
+        code,
         message:
           items.length === 0
             ? "A Judge report must be submitted before the result can be finalized."

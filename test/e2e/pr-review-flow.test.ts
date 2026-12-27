@@ -10,6 +10,12 @@ const root = resolve(import.meta.dir, "../..");
 
 describe("PR review local scenarios", () => {
   for (const caseName of [
+    "missing-result-recovered",
+    "finding-only-recovered",
+    "issue-181",
+    "duplicate-summary-recovered",
+    "invalid-item-corrected",
+    "multiple-findings",
     "one-finding",
     "no-findings",
     "invalid-result",
@@ -37,7 +43,9 @@ describe("PR review local scenarios", () => {
         scenario,
         plan: routed!.plan,
       });
-      expect([...prompts.keys()].sort()).toEqual(
+      expect(
+        [...prompts.keys()].filter((key) => !key.endsWith(".resume")).sort(),
+      ).toEqual(
         routed!.plan.nodes
           .filter((node) => node.type === "agent")
           .map((node) => node.id)

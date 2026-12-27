@@ -1,1 +1,1 @@
-The Host rejected the item during Result MCP finalization. Review the validation feedback, correct the item to satisfy the current contract, and submit or update it through Result MCP.
+Correct the existing draft according to the Host's validation feedback. Keep valid work and remove only redundant entries.

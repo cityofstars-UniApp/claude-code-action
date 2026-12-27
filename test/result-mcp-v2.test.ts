@@ -331,6 +331,18 @@ describe("NodeResultMcpLifecycle draft and finalize", () => {
       state: "accepted",
       revision: 1,
     });
+    const state = lifecycle.promptState();
+    expect(state.active).toEqual([
+      { resultId: "result-1", kind: "reply", revision: 1 },
+    ]);
+    expect(JSON.stringify(state)).not.toContain("First reply");
+    lifecycle.recordPrompt(1, state);
+    expect(lifecycle.getDiagnostics().events.at(-1)).toMatchObject({
+      type: "prompt",
+      contractId: commentReplyContract.id,
+      promptVersion: 1,
+      activeCounts: { reply: 1 },
+    });
     const replay = await call(
       lifecycle,
       lease,

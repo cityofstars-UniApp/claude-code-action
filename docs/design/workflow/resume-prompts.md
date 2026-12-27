@@ -5,7 +5,7 @@
 
 ## 1. 目标
 
-当前声明式 workflow 只对 Result MCP finalize 的 `missing-result` / `invalid-item` 自动 resume，且两者共用一份写死在 `workflow-production-runtime.ts` 的通用 `RESUME_PROMPT`。`implement` / `implement-pr` 在 Host seal 阶段出现 `UNCOMMITTED_CHANGES` 时，还会在进入现有 finalize resume 路径之前直接失败并清理工作区，导致长时间运行后无法通过一次修正继续完成。
+引入配置化恢复前，声明式 workflow 只对 Result MCP finalize 的 `missing-result` / `invalid-item` 自动 resume，且两者共用一份写死在 `workflow-production-runtime.ts` 的通用 `RESUME_PROMPT`。`implement` / `implement-pr` 在 Host seal 阶段出现 `UNCOMMITTED_CHANGES` 时，还会在进入现有 finalize resume 路径之前直接失败并清理工作区，导致长时间运行后无法通过一次修正继续完成。
 
 本设计把 resume 变成**按 agent node、按稳定错误码配置、提示词可审计、总次数有硬上限**的契约，使 Agent 能在同一 attempt/session/worktree 内修正收尾契约错误，同时保持现有授权、沙箱、凭据隔离、发布所有权和 fail-closed 行为。
 
@@ -83,33 +83,14 @@ resume:
 
 ### D04 · 提示词资源与 resume turn 组合
 
-每个可 resume 错误使用独立 prompt 文件；文件内容只包含该错误需要的修正指令。推荐示例：
+每个可恢复错误使用注册的修正资源。资源只说明该错误的处理方法。Host 复用[统一组装入口](../agent-prompt-assembly.md)，根据原 attempt 的实际契约生成操作和数量说明。
 
-**`RESULT_MISSING`**
+1. 标明权限、节点、attempt、阶段、错误码和剩余恢复预算。
+2. 加入注册资源、当前有效项的分类计数、必要 resultId、逻辑 revision、剩余容量和白名单校验路径。
+3. 说明应补交、保留、替换或撤回的项目。保留已有 finding 时只需补缺失的 summary。重复 summary 需撤回多余项。
+4. 复用首次提示的契约和完成条件。仅有工作区未提交时先检查 Git，再按现有草稿决定是否需要提交结果。
 
-```text
-Host 没有收到 Result MCP item。请调用 submit_result 提交且仅提交一个符合当前 contract 的 item；不要只把结果写在终端输出中。
-```
-
-**`RESULT_INVALID`（`implement-pr` 版本）**
-
-```text
-Host 在 finalize 阶段拒绝了提交结果。请阅读 Result MCP 返回的 validation issues，修正并更新结果。若有代码改动，必须提供 prTitle 和非空的 prBody；prBody 必须按顺序包含 ## Motivation、## Changes、## Testing，且 Motivation 中恰好有一个 Fixes #N。不要重复已完成且已经提交的实现工作。
-```
-
-**`UNCOMMITTED_CHANGES`**
-
-```text
-Host 检测到工作区存在未提交变更。请运行 git status --porcelain，检查并保留应提交的改动，用逻辑 commit 提交；移除不应保留的未跟踪文件；如需要请重新运行测试；确认 git status --porcelain 为空后再提交或更新 Result MCP item。不要 push 或创建 PR。
-```
-
-Resume turn 的输入由 Host 组合：
-
-1. 固定 Host 头部（包含规范化后的错误码）；
-2. 该 node/错误配置的 resume prompt 文件内容；
-3. 适用时，追加 Host 生成、已脱敏并有长度上限的错误详情（例如 Result MCP validation issues，或有界的 dirty path 列表）。
-
-不要默认重发完整的原始任务 prompt；同一 session 已经保留原始任务和先前工具上下文。错误详情不能包含原始 prompt、凭据、完整结果正文或无界仓库内容。
+同一 session 已经保留原始任务和先前工具上下文。修正提示省略完整角色、原始任务、凭据、结果正文和仓库内容。
 
 `UNCOMMITTED_CHANGES` 的 dirty path 列表必须脱敏并限制条数/长度，写入 diagnostics；是否在 resume prompt 中附加该列表由 Host 决定，至少应提供足够信息让 Agent 自己运行 `git status --porcelain`。
 
