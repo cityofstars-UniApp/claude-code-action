@@ -181,9 +181,14 @@ test("replays Router, comment and both untagged implementation examples", async 
   for (const flow of ["implement", "implement-pr"]) {
     const contract = implementationResultContract(137);
     const input = fixture(contract, "implement", flow);
-    expect(assembleAgentPrompt(input).text).not.toContain(
-      "BEGIN_UNTRUSTED_TASK_DATA",
+    const { text } = assembleAgentPrompt(input);
+    expect(text).not.toContain("BEGIN_UNTRUSTED_TASK_DATA");
+    for (const file of ["issue.json", "plan.md", "request.md"])
+      expect(text).toContain("/agent/context/" + file);
+    expect(text.includes("/agent/context/pr-description.md")).toBe(
+      flow === "implement-pr",
     );
+    expect(text).toContain("git status --porcelain");
     const result = await replay(input, contract, undefined, {
       requiresPullRequestText: async () => flow === "implement-pr",
     });
@@ -193,6 +198,87 @@ test("replays Router, comment and both untagged implementation examples", async 
         prBody: expect.stringContaining("Fixes #137"),
       });
   }
+});
+
+test("read-only comment omits writable context and an unreserved suffix budget", () => {
+  const { text } = assembleAgentPrompt({
+    ...fixture(commentReplyContract, "comment", "comment"),
+    reservedChars: 0,
+  });
+  expect(text).toContain("BEGIN_UNTRUSTED_TASK_DATA");
+  expect(text).not.toContain("/agent/context/");
+  expect(text).not.toContain("git status --porcelain");
+  expect(text).not.toContain("characters for the Host suffix.");
+});
+
+test("implementation resume replaces the accepted untagged item with a complete PR description", async () => {
+  const contract = implementationResultContract(137);
+  const input = fixture(contract, "implement", "implement-pr");
+  const draft = new ResultDraft({
+    contract,
+    itemContext: undefined,
+    resultContext: { requiresPullRequestText: async () => true },
+  });
+  const receipt = draft.submitResult({ requestId: "empty", item: {} });
+  await expect(draft.finalize()).rejects.toMatchObject({
+    code: "invalid-item",
+  });
+  const { text } = assembleAgentPrompt({
+    ...input,
+    resource: "Preserve completed commits.",
+    turn: {
+      kind: "resume",
+      correction: {
+        code: "RESULT_INVALID",
+        prompt: {
+          id: "resume-implement-pr-result-invalid",
+          path: "config/prompts/resume/implement-pr-result-invalid.md",
+        },
+        issuePaths: ["item.prBody"],
+      },
+    },
+    state: {
+      ...input.state,
+      revision: draft.revision,
+      active: [
+        {
+          kind: "implementation",
+          resultId: receipt.resultId,
+          revision: receipt.revision,
+        },
+      ],
+    },
+  });
+  expect(text).toContain("Validation paths: item.prBody");
+  const calls = examples(text);
+  expect(calls).toHaveLength(1);
+  const [args] = calls;
+  expect(args.operation).toBe("replace");
+  expect(args.resultId).toBe(receipt.resultId);
+  expect(args.item.prTitle).toBeString();
+  expect(args.item.prBody).toContain("Fixes #137");
+  expect(args.item).not.toHaveProperty("kind");
+  const handler = new ResultJsonRpcHandler(draft, {
+    authorize: allowTrustedMainResultCaller,
+  });
+  const response = await handler.handle(
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "update_result", arguments: args },
+    },
+    { trustedMainConnection: true },
+  );
+  expect(response).toMatchObject({
+    result: {
+      isError: false,
+      structuredContent: {
+        receipt: { state: "replaced", resultId: receipt.resultId, revision: 2 },
+      },
+    },
+  });
+  expect((await draft.finalize()).value).toEqual(args.item);
 });
 
 test("untrusted delimiters stay inside JSON and explicit retries receive the full prompt", () => {

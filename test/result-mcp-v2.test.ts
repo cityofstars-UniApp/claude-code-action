@@ -1266,6 +1266,34 @@ describe("NodeResultMcpLifecycle negative paths", () => {
     }
   });
 
+  test("a busy transport blocks the resume window before a new lease or prompt", async () => {
+    const store = makeStore();
+    await runningAttempt(store);
+    const { lifecycle, transport } = await makeLifecycle(
+      store,
+      "router",
+      undefined,
+      { idleResult: false, idleTimeoutMs: 1234 },
+    );
+    const initial = await lifecycle.openTrustedTurn("initial");
+    expect(transport.lastIdleTimeout).toBeUndefined();
+    await expect(lifecycle.openTrustedTurn("resume")).rejects.toMatchObject({
+      code: "request-conflict",
+    });
+    expect(transport.lastIdleTimeout).toBe(1234);
+    expect(lifecycle.currentConnectionLease).toBe(initial);
+    expect(
+      lifecycle
+        .getDiagnostics()
+        .events.filter((event) => event.type === "connection"),
+    ).toHaveLength(1);
+    expect(await store.readMeta("router")).toMatchObject({
+      status: "running",
+      outputs: {},
+    });
+    await lifecycle.close();
+  });
+
   test("finalize rejects a busy transport without committing terminal state", async () => {
     const store = makeStore();
     await runningAttempt(store);

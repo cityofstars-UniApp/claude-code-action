@@ -1587,13 +1587,24 @@ cat >/dev/null
   test("runs comment through Result MCP and the GitHub reply publisher", async () => {
     const root = await tempRoot();
     const github = fakeGitHub();
+    let capturedPrompt: string | undefined;
     const result = await runWorkflowEntrypoint(
       prepareOptions(commentContext(), github.octokit, root, "comment"),
       {
         settings: settings(),
         prepareSnapshot: async ({ root: runRoot }) =>
           await prepareSnapshot({ root: runRoot, review: false }),
-        agentExecutor: fakeAgent("zero"),
+        runManaged: async (options) => {
+          capturedPrompt = options.prompt;
+          return managedOutcome("success", options.backend);
+        },
+        wrapAgentExecutor: (production) => ({
+          async execute(request) {
+            const outcome = await production.execute(request);
+            await fakeAgent("zero").execute(request);
+            return outcome;
+          },
+        }),
         agentTransportFactory: () => new MemoryTransport(),
         cleanupRunRoot: false,
       },
@@ -1605,6 +1616,14 @@ cat >/dev/null
         body: "Validated comment reply\n\n<!-- agent-issue-reply v=1 repository=1 issue=55 trigger=issue-comment:12345678 run=1234567890 -->",
       },
     ]);
+    const suffix = github.comments[0]!.body.slice(
+      "Validated comment reply".length,
+    );
+    expect(suffix.length).toBeGreaterThan(0);
+    expect(capturedPrompt).toContain(
+      `Allow ${suffix.length} characters for the Host suffix.`,
+    );
+    expect(capturedPrompt).not.toContain(suffix);
     expect(result?.diagnostics.artifact?.complete).toBe(true);
   });
   test("comment prompt includes untrusted PR text and redacts trigger credentials", async () => {
