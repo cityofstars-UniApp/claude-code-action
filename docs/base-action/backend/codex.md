@@ -2,6 +2,10 @@
 
 The root Action's managed path installs and checks Codex CLI `0.173.0` on Linux x64. The host supplies a temporary home and launch configuration, wraps execution with Bubblewrap, and supervises the CLI process. The separate closed SDK profile uses `@openai/codex-sdk` `0.172.0` and is a candidate path. [Managed host](../../../src/managed-agent.ts) · [Execution contract](../README.md#execution-contract)
 
+## Stream errors and turn completion
+
+A top-level Codex stream error can be followed by more items and a valid completion. The reducer emits `CODEX_STREAM_ERROR_RECOVERED` on recovery. An explicit turn failure or an unresolved stream error at EOF fails the turn. [Stream reduction](../../design/codex-gateway-resilience.md) stays within the same turn. [Result MCP correction](../../design/workflow/resume-prompts.md) reuses the session for a new turn after a successful CLI exit and an eligible Host check.
+
 ## Managed CLI arguments
 
 Codex role models are strict `provider/model` references from [`src/providers/model-catalog.json`](../../../src/providers/model-catalog.json). The Action resolves the pair, selects the native model ID, and passes each argument separately with the prompt on stdin. Current declarative `comment` and `pr-review` flows use `read-only` scopes.

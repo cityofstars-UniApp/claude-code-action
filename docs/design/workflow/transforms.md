@@ -204,18 +204,8 @@ Normalizer 执行以下步骤：
 4. 校验 line/lineEnd 是本次 immutable diff 的 RIGHT-side 范围。
 5. 校验 category 属于注册 Specialist role。
 6. 校验每个 Specialist 最多提交 20 个 findings。
-7. 为 finding 生成 Host-owned candidate ID：
-
-   ```text
-   <role>:<one-based-index-within-that-specialist>
-   ```
-
-8. 生成精确重复键：
-
-   ```text
-   path + line + lineEnd + normalized-title
-   ```
-
+7. [Host 生成来源 ID](../../../src/flows/review-transform-contracts.ts)，格式为 `<role>:<hash>`。它包含节点和原始 finding 的来源信息。
+8. 规范化 ID 为 `review:<hash>`，使用 path、line、lineEnd 和经 NFKC、去首尾空白及小写处理的 title。两类 ID 都使用相应字段序列的 SHA-256 前 32 个十六进制字符。
 9. 对精确重复项执行机械合并。
 10. 合并 evidence，去重并应用上限。
 11. 以确定性规则选择主 candidate。
@@ -227,7 +217,8 @@ Normalizer 执行以下步骤：
 
 1. confidence 更高；
 2. evidence 更多；
-3. candidate ID bytewise 更小。
+3. 固定角色顺序更靠前；
+4. source ID 排序更靠前，仍相同则比较序列化后的 candidate。
 
 Normalizer 只合并机械上相同的 finding。语义相同但标题、位置或修复边界不同的候选留给 Judge 判断。
 
@@ -264,63 +255,11 @@ interface NormalizedCandidatesResult {
 }
 ```
 
-`candidateId` 和 `sourceCandidateIds` 由 Host 生成，模型不能提交或覆盖。
-
-示例：
-
-```json
-{
-  "version": 1,
-  "reports": [
-    {
-      "role": "correctness",
-      "summary": "One correctness risk remains.",
-      "candidateCount": 1
-    },
-    {
-      "role": "tests",
-      "summary": "No actionable test gap.",
-      "candidateCount": 0
-    }
-  ],
-  "candidates": [
-    {
-      "candidateId": "correctness:1",
-      "sourceCandidateIds": ["correctness:1", "compatibility:2"],
-      "role": "correctness",
-      "path": "src/example.ts",
-      "line": 42,
-      "lineEnd": 44,
-      "severity": "high",
-      "title": "Preserve the empty-input result",
-      "body": "The changed path returns an invalid value when the input is empty.",
-      "evidence": ["src/example.ts:42", "src/caller.ts:17"],
-      "confidence": 0.9
-    }
-  ],
-  "stats": {
-    "inputReports": 2,
-    "inputCandidates": 2,
-    "outputCandidates": 1
-  }
-}
-```
+`candidateId` 和 `sourceCandidateIds` 由 Host 生成。Judge 必须引用前者完成裁决，不能使用来源 ID 替代。参见[Judge 的输入与提交格式](../../workflows/prompt-assembly/pr-review.md)。
 
 ### 4.6 没有 Specialist 被选中
 
-正常流程中不可达：
-
-```text
-Router finalize
-  -> 七个 selection boolean 至少一个为 true
-```
-
-如果防御路径仍收到七个 `null`：
-
-- `reports=[]`；
-- `candidates=[]`；
-- Normalizer 不伪造 failure；
-- workflow 是否继续由 Router/activation contract 决定。
+[Router 校验器](../../../src/flows/review-stage-contracts.ts)从 roles 生成 selection。roles 为空时，七个 Specialist 均跳过。Normalizer 收到七个绑定，每个值为 null，输出空 reports 和 candidates。Judge 与 publisher 没有基于 plan.decision 的短路条件。
 
 如果 Specialist 被选中并正常运行，但返回零 finding，这是合法结果：
 

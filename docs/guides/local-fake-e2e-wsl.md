@@ -13,12 +13,12 @@
 Fake 路径替换：
 
 - Agent 模型执行：使用 `fake/local` backend 和机器可读 directive prompt；
-- GitHub 网络副作用：使用 Fake Octokit。
+- GitHub 网络副作用使用 Fake Octokit 或写入流程的本地 Git 和 GitHub fixture。
 
 生产路径继续执行：
 
 - root Action 入口与事件路由；
-- `config/flows/comment.yml`、`config/flows/pr-review.yml`；
+- [四个注册 flow](../workflows/prompt-assembly/README.md) 的真实配置；
 - Workflow compiler、scheduler、依赖与 `when`；
 - Bubblewrap、snapshot、Context、workspace tools；
 - Result MCP、transform、Judge、report compiler；
@@ -65,13 +65,19 @@ git clone --branch codex <repository-url> claude-code-action
 cd claude-code-action
 ```
 
-若在 Windows 上已有 worktree，可将其复制到 WSL ext4 后再运行：
+若在 Windows 上已有 worktree，在 WSL 终端中执行下面的命令。先将源路径换成实际 worktree，确认打印的目标是新建的 Linux 临时目录。
 
 ```bash
-target="$HOME/work/claude-code-action-e2e"
-rsync -a --exclude=.git --exclude=node_modules --exclude=.artifacts     /mnt/c/path/to/claude-code-action/ "$target/"
-cd "$target"
+set -eu
+target=$(mktemp -d /tmp/agent-e2e.XXXXXX)
+cd "${target:?}"
+pwd -P
+rsync -a --exclude=.git --exclude=node_modules --exclude=.artifacts \
+  /mnt/c/path/to/claude-code-action/ ./
+test -f package.json
 ```
+
+这份副本仅用于 Fake E2E。完整测试和工作流加固检查还需要本地 Git 历史、`origin/codex` 和引用的工作流提交，请使用包含这些对象的 Linux 克隆。
 
 ## 4. 安装依赖
 
@@ -83,40 +89,14 @@ Fake E2E 不需要模型 API key、GitHub token、真实 provider CLI 或网络�
 
 ## 5. 当前测试布局
 
-```text
-config/
-├── flows/
-│   ├── comment.yml
-│   └── pr-review.yml
-└── prompts/
-    ├── comment/comment-agent.md
-    └── pr-review/
-        ├── router.md
-        ├── review-*.md
-        └── judge.md
+生产资源见[配置索引](../../config/README.md)。所有场景从 [run-local.ts](../../test/e2e/run-local.ts) 进入。
 
-test/e2e/
-├── run-local.ts                 # bun run e2e:local CLI
-├── scenario.ts                  # Scenario schema 与校验
-├── scenario-runner.ts           # 加载 Flow、运行 Action、断言与报告
-├── fake-octokit.ts              # Fake GitHub API
-├── fake-prompt.ts               # Fake directive 加载与 prompt provenance
-├── snapshot-fixture.ts          # 本地 head/base/diff snapshot
-├── assertions.ts                # 结果、工具、发布与并行断言
-├── recording.ts                 # JSON / JSONL 输出
-├── tree-cleanup.ts              # 只读 snapshot 清理
-├── prompts/<flow>/<case>/<agent-node-id>.txt
-├── scenarios/<flow>/<case>.ts
-└── fixtures/                    # 当前事件 fixture
-```
+| 流程                    | 执行器                                                      | Fake directive                                                                                  |
+| ----------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| comment、pr-review      | [scenario-runner.ts](../../test/e2e/scenario-runner.ts)     | `test/e2e/prompts/<flow>/<case>/<agent-node-id>.txt`，部分场景通过 `reviewPrompts` 指定分轮覆盖 |
+| implement、implement-pr | [write-flow-runner.ts](../../test/e2e/write-flow-runner.ts) | `test/e2e/prompts/write-flows/*.txt`                                                            |
 
-Prompt 路径规则：
-
-```text
-test/e2e/prompts/<flow>/<case>/<agent-node-id>.txt
-```
-
-`<agent-node-id>` 是 Flow YAML 中 Agent 节点的 `meta.id`。Reduce 和 publish 节点不需要 Fake prompt。
+Agent ID 来自 Flow YAML 的 `meta.id`。reduce 和 publish 由 Host 执行，无需 directive。运行器在替换 prompt 前检查生产组装结果。完整会话中的 Fake 指令只能证明本次模拟输入。
 
 在 Linux/ext4 上运行 `bun test test/e2e/write-foundation.test.ts` 可单独验证可写工作区的测试基础。该测试使用本地 Git bare remote，在 Bubblewrap 中编辑文件、运行检查和创建 commit，并通过真实 Result MCP 提交结果。它检查 context 和 socket 目录的只读边界，并模拟 draft PR 请求失败后重试。生产 Issue 写入流程的验收需要另外覆盖 Action 路由、授权和发布节点。
 
@@ -176,7 +156,7 @@ bun run e2e:local --flow pr-review --case one-finding --max-parallel-nodes 3 --k
 
 ### Agent 提示与恢复回归
 
-在 Linux 工作区执行下列用例。每个用例在替换 Fake directive 前检查生产提示，随后由实际 Result MCP 和发布断言验证结果。
+在 Linux 工作区执行下列用例。写入流程由 [write-flow-runner](../../test/e2e/write-flow-runner.ts) 准备授权、隔离仓库和发布断言。每个用例在替换 Fake directive 前检查生产提示，随后由实际 Result MCP 和发布断言验证结果。
 
 ```bash
 for name in multiple-findings missing-result-recovered finding-only-recovered duplicate-summary-recovered invalid-item-corrected issue-181; do
@@ -263,7 +243,7 @@ CI 安装 Bubblewrap 和 ripgrep，并把 `.artifacts/local-e2e` 作为七天保
 
 ### Scenario 找不到 prompt
 
-确认目录同时满足：
+写入流程先查看 `write-flow-runner.ts` 的 case 映射。只读流程检查以下目录。
 
 ```text
 test/e2e/prompts/<flow>/<case>/

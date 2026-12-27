@@ -28,7 +28,7 @@ The [four shared workflows](workflows/shared-agent-flows.md) accept caller setti
 
 The repository workflows select `flow_id: comment` for ordinary comments and `flow_id: pr-review` for automatic or explicit PR reviews. Authorized Issue commands use `flow_id: implement` or `flow_id: implement-pr` according to the repository write policy. Each configuration declares its graph, scope, prompts, resources, output contracts, transforms, and publisher. Repository variables continue to select the backend, model roles, deadline, diagnostics, and bounded node parallelism. See [Flow declarations](../config/README.md).
 
-The `comment` flow is head-only and publishes one validated Issue, PR, or review-thread reply. It does not create or push a task branch. Use the separate [Issue implementation workflows](guides/usage.md#repository-workflows) to authorize a writable checkout.
+The `comment` flow is head-only and publishes one validated Issue or PR conversation reply. It does not create or push a task branch. Use the separate [Issue implementation workflows](guides/usage.md#repository-workflows) to authorize a writable checkout.
 
 Flow scope comes only from `config/flows/*.yml`. `AGENT_PR_REVIEW_CONTEXT` is obsolete and is not read by active workflows. `managed_pr` and `managed_pr_context` have been removed and now fail explicitly.
 

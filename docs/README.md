@@ -2,13 +2,19 @@
 
 New sessions and contributors start at [AGENTS.md](../AGENTS.md). The pages below are the deeper reference for the managed-only execution path.
 
+## Find a flow or Agent node
+
+Start with the [flow and prompt index](workflows/prompt-assembly/README.md). Each generated page shows the compiled graph, Agent roles and tools, mounted evidence, item formats, and initial and recovery instructions. For event routing and write authorization, use the [trigger map](design/flows/README.md). For job permissions and caller inputs, use the [GitHub workflow reference](workflows/README.md).
+
+For a missing result, follow [prompt assembly](design/agent-prompt-assembly.md) → [Result MCP validation](design/workflow/result-mcp.md) → [same-attempt recovery](design/workflow/resume-prompts.md) → [diagnostic evidence](base-action/diagnostics.md#reading-full-sessions). Full sessions may contain sensitive data.
+
 ## Run the Action
 
 | Task                                                                      | Guide                                                                  |
 | ------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | Ask about an Issue, run a reusable task, review a PR, or use a worktree   | [Usage](guides/usage.md)                                               |
 | Prepare Bun, Python, worktrees, and local checks                          | [Development environment](guides/development-environment.md)           |
-| Run the production comment/review graphs locally under Linux Bubblewrap   | [Local Fake backend WSL E2E](guides/local-fake-e2e-wsl.md)             |
+| Run all four flow graphs locally under Linux Bubblewrap                   | [Local Fake backend WSL E2E](guides/local-fake-e2e-wsl.md)             |
 | Set credentials and prepare the hosted runner                             | [Setup](setup.md)                                                      |
 | Map GitHub variables to workflow inputs, Action inputs, and CLI arguments | [Configuration](guides/configuration.md)                               |
 | Check supported operations and their limits                               | [Capabilities and limitations](guides/capabilities-and-limitations.md) |
@@ -16,14 +22,12 @@ New sessions and contributors start at [AGENTS.md](../AGENTS.md). The pages belo
 
 ## Maintain the Action
 
-- Browse the [workflow reference](workflows/README.md) for triggers, permissions, and execution steps.
 - Review [flow configuration and Agent resources](../config/README.md) for active YAML, prompts, and skills.
 - Look up the [Action interfaces](actions/README.md) for public inputs, outputs, and runtime mappings.
 - See the [shared execution library](base-action/README.md) and [backend index](base-action/backend/README.md) for managed CLI details.
 - Follow the workflow, root Action, managed CLI, and shared runtime paths in the [multi-backend architecture](architecture.md).
 - Review the current workflow compiler, scheduler, Result MCP, transforms, publisher, Fake backend, and diagnostics design in the [design index](design/README.md).
 - Check trust boundaries, credential handling, and publication rules in [Security](security.md).
-- Check the [managed execution contract](base-action/README.md).
 
 See the [guide index](guides/README.md) for operator tasks and the [configuration guide](guides/configuration.md) for managed credentials.
 
@@ -41,6 +45,6 @@ Deterministic local and Linux verification covers flow schema and compilation, r
 
 Local Linux verification also covers the v2 `pr-review` Router, independent specialists, Context-backed Judge, compiler, publisher, and diagnostics with deterministic fixtures. Local fixtures and skipped jobs are not hosted acceptance.
 
-Managed structured output, custom settings, and user-configurable MCP support are not implemented yet; they are tracked in Issue #10. The fixed internal workspace tools server, where used by Codex or legacy repository mode, is not part of that public interface. The catalog contains `allin-ai/gpt-6.2-sol` for Responses and `opencode/deepseek-v4.1-flash` for Responses.
+Managed structured output, custom settings, and user-configurable MCP support are not implemented yet; they are tracked in Issue #10. The fixed internal workspace tools server, where used by Codex or legacy repository mode, is not part of that public interface. See the [model catalog](../src/providers/model-catalog.json) for accepted routing pairs.
 
 The [shared workflow contract](workflows/shared-agent-flows.md) covers all four flows. The [Agent rollout guide](guides/agent-rollout.md) covers provisioning and syncing the four callers.

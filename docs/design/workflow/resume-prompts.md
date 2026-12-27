@@ -3,6 +3,8 @@
 > 状态：**implemented**（Issue #155：<https://github.com/cityofstars-UniApp/claude-code-action/issues/155>）。
 > 当前行为另见 [Result store and Context](result-store-and-context.md) 和 [Node state](node-state.md)。下文的基线记录实现前的行为。
 
+[各节点的错误码与修正资源](../../workflows/prompt-assembly/README.md)由实际 flow 和组装器生成。排障时将 [Result MCP](result-mcp.md) 的校验阶段与[诊断事件](../../base-action/diagnostics.md#investigating-an-incomplete-result)对应起来。
+
 ## 1. 目标
 
 引入配置化恢复前，声明式 workflow 只对 Result MCP finalize 的 `missing-result` / `invalid-item` 自动 resume，且两者共用一份写死在 `workflow-production-runtime.ts` 的通用 `RESUME_PROMPT`。`implement` / `implement-pr` 在 Host seal 阶段出现 `UNCOMMITTED_CHANGES` 时，还会在进入现有 finalize resume 路径之前直接失败并清理工作区，导致长时间运行后无法通过一次修正继续完成。
@@ -96,7 +98,7 @@ resume:
 
 ### D05 · Runtime 生命周期、seal 顺序与清理
 
-当前 `sealAfterAgent` 必须在生产实现中从 `makeAgentExecutor.execute` 的内部副作用，改为 runtime 可见的 post-turn validation，顺序为：
+Host 将 `sealAfterAgent` 作为 runtime 可见的 post-turn validation，按以下顺序执行。
 
 ```text
 Agent turn 完成

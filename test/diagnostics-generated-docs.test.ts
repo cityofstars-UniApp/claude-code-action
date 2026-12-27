@@ -68,7 +68,10 @@ test("generated diagnostic mode and artifact contracts include conditional nativ
   );
   expect(artifacts).toContain("| `summary.md` | Always |");
   expect(artifacts).toContain(
-    "| `stages.json` | At the diagnostic root for multi-Agent runs with available diagnostics |",
+    "| `stages.json` | At the root of each workflow diagnostics package |",
+  );
+  expect(artifacts).toContain(
+    "| `result-mcp.jsonl` | When the attempt provides Result MCP events |",
   );
   expect(artifacts).toContain("| `commands.jsonl` | Always |");
   expect(artifacts).toContain("| `gateway.jsonl` |");

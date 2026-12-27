@@ -4,7 +4,7 @@
 
 ### Which trigger does this repository use?
 
-`@agent` on supported Issue comments, PR comments, and PR reviews.
+Start an Issue or PR conversation comment with `@agent`. Use `@agent review-pr` on a same-repository PR for immediate review. Review bodies and inline comments do not route to an Agent. [Automatic review](workflows/pr-review.md) follows the opening head’s successful CI run.
 
 ### Which backend handles PR comments and automatic reviews?
 
@@ -14,9 +14,9 @@
 
 The read-only `comment` flow publishes one host-validated reply to the original Issue. It does not create, commit, or push a task branch.
 
-### What happened to writable Issue tasks?
+### How can the owner request an implementation?
 
-Writable Issue delivery is not part of the current v1 entry points. A future write path must be designed separately instead of changing the read-only `comment` flow in place. The legacy task-change implementation remains internal compatibility code.
+Enable the [write policy](guides/configuration.md) and reference the Host's plan reply on an open Issue. Use [implement](workflows/implement.md) for a branch or [implement-pr](workflows/implement-pr.md) for a branch and draft PR. The Agent commits locally. The Host verifies and publishes changes.
 
 ### Is `AGENT_PR_REVIEW_CONTEXT` obsolete?
 
@@ -30,7 +30,7 @@ The [historical Issue #101 record](guides/hosted-acceptance-issue-101.md) covers
 
 ### Why does the Action reject my comment?
 
-The actor must have repository write permission, the PR must not come from a fork, and the configured backend must have both role models and credentials.
+Check the [owner and rerun gates](security.md#access-control), repository permissions and fork status. Codex requires both role configurations. CodeBuddy uses one model and its own credential.
 
 ### Why are GitHub API writes showing `github-actions[bot]`?
 
@@ -48,7 +48,7 @@ Not yet. The managed interface rejects user-provided settings, MCP servers, outp
 
 ### What can the current `pr-review` flow read?
 
-It reads only the selected head and diff scopes. Codex receives a host-owned workspace MCP plus the required Result MCP; CodeBuddy receives native `Glob`/`Read`/`Grep` plus the Result MCP. Validated findings are published as one host-owned `COMMENT` review with inline locations. The model cannot access `.git`, submodules, symlinks, paths outside those roots, shell commands, tests, builds, or network tools.
+The repository scopes are head and diff. The Judge also receives the Router selection and normalized candidates through [declared read-only context files](workflows/prompt-assembly/pr-review.md). Codex receives a host-owned workspace MCP plus the required Result MCP; CodeBuddy receives native `Glob`/`Read`/`Grep` plus the Result MCP. Validated findings are published as one host-owned `COMMENT` review with inline locations. The review sandbox excludes Git metadata and does not allow shell commands, test execution, builds, or network tools.
 
 ### What can the legacy repository-context mode read?
 
@@ -60,7 +60,9 @@ No. The host validates the model result and publishes the reply or `COMMENT` rev
 
 ### How do I debug a run?
 
-Set `AGENT_DIAGNOSTIC_MODE=full` for a manual run and download the workflow artifact. The default `summary` mode retains bounded command diagnostics. Secrets are redacted.
+Use the default `summary` artifact first. Match the node and attempt to its [prompt and result contract](workflows/prompt-assembly/README.md). For a missing result, compare accepted counts with the required items. An accepted finding alone cannot complete a Specialist draft.
+
+Only enable `AGENT_DIAGNOSTIC_MODE=full` when artifact readers may see the [complete observed session](base-action/diagnostics.md#reading-full-sessions). Only Host GitHub credentials and their authentication forms are masked. Echoed secrets may remain visible.
 
 ## Configuration
 

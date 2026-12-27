@@ -35,27 +35,33 @@ The repository workflows set `flow_id` to `comment` for ordinary `@agent` Issue 
 
 ## Declarative flows
 
-`comment` and `pr-review` are the only versioned host-owned v2 configurations. A GitHub workflow chooses the trigger and `flow_id`; callers cannot provide workflow YAML, arbitrary MCP paths, unknown flow IDs, or a per-node backend/model route. The selected YAML controls the declarative node graph, scope, prompts, skills, named outputs, transform handlers, and publisher. Repository settings continue to select one run-level backend/model route for every node.
+The Host compiles the [four registered v2 flows](../workflows/prompt-assembly/README.md). A GitHub workflow chooses the trigger and `flow_id`; callers cannot provide workflow YAML, arbitrary MCP paths, unknown flow IDs, or a per-node backend/model route. The selected YAML controls the declarative node graph, scope, prompts, skills, named outputs, transform handlers, and publisher. Repository settings continue to select one run-level backend/model route for every node.
 
 ### `comment`
 
-The host materializes an exact read-only head snapshot. Codex uses the host-owned workspace MCP for `Glob`, `Read`, and `Grep`; CodeBuddy uses native `Glob`, `Read`, and `Grep` tools. Every backend submits one `reply` item through the result MCP and cannot write files or call an arbitrary MCP server. The host replies to the original Issue, PR conversation, or inline review thread after validating the result and, for PRs, rechecking freshness.
+The host materializes an exact read-only head snapshot. Codex uses the host-owned workspace MCP for `Glob`, `Read`, and `Grep`; CodeBuddy uses native `Glob`, `Read`, and `Grep` tools. Every backend submits one `reply` item through the result MCP and cannot write files or call an arbitrary MCP server. The host replies to the original Issue or PR conversation after validating the result and, for PRs, rechecking freshness.
 
 ### `pr-review`
 
 The host materializes read-only head and diff scopes for one immutable PR snapshot. A Router selects zero or more of the seven registered specialists; each selected specialist runs as a separate read-only managed node with its own Result MCP socket, draft, contract, authorizer, HOME, temporary directory, and diagnostics. The Normalizer validates and deduplicates `review-candidates@1` outputs, the Judge may only adjudicate existing candidates, and the report compiler produces `pr-review-report@1` before the publisher creates one freshness-checked `COMMENT` review.
 
-Specialists submit `review-candidates@1`; the Host validates paths and RIGHT-side diff lines, deduplicates candidates, and writes bounded StageArtifacts under `/agent/context`. The Judge reads `manifest.json` and candidate files itself, emits `review-judge-report@1`, and may only adjudicate existing candidates. The Host maps accepted candidates to the existing `pr-review-report@1` contract and publishes one freshness-checked `COMMENT` review. Native subagents are not used for orchestration in this flow.
+Each Specialist submits a separate summary and one item per finding. The Host materializes named outputs and keeps its manifest private. The Judge receives only the declared Router selection and normalized candidate files under `/agent/context/nodes/`. See the [PR review graph](../workflows/prompt-assembly/pr-review.md).
+
+### `implement` and `implement-pr`
+
+Both require a frozen, authorized plan. The Agent commits locally and submits one untagged object. The Host checks the worktree before finalizing. [Branch delivery](../workflows/prompt-assembly/implement.md) accepts an empty object. [Draft PR delivery](../workflows/prompt-assembly/implement-pr.md) requires a title and body when commits changed the base.
 
 ### Result handoff
 
-The task-level result broker runs in the host and keeps the draft in memory. `submit_result` validates one item and returns a `resultId`. `update_result` replaces or withdraws an item by that ID. `requestId` provides idempotency. After the CLI exits, the host performs the full-result validation and locks the draft. If a required item is missing and the backend has a verified resumable session, the host permits one resume turn against the same draft and deadline. The final CLI text is never the publication payload.
+The per-attempt result broker runs in the host and keeps the draft in memory. `submit_result` validates one item and returns a `resultId`. `update_result` replaces or withdraws an item by that ID. `requestId` provides idempotency. After the CLI exits, the host performs the full-result validation and locks the draft. Configured missing results, invalid results and uncommitted changes share [one correction budget](../design/workflow/resume-prompts.md) in the same verified session, draft and deadline. The final CLI text is never the publication payload.
 
 ### File boundary
 
 Bubblewrap exposes only the task directories selected by the flow. The host checkout, GitHub token, diagnostics, and other task roots remain outside the sandbox. Target repository agent and MCP configuration is removed from the snapshot before host-owned resources are installed. Codex list, read, and search use the host-owned workspace MCP rather than `exec_command`.
 
 Workspace `Read` is a UTF-8 text-only subset with `file_path`, `offset`, `limit`, and `allow_large`. PDF, image, and notebook support is not part of this Action contract and is tracked by Issue #71.
+
+The generated Action mapping above reflects metadata descriptions. [Full sessions](../base-action/diagnostics.md#reading-full-sessions) can retain sensitive content, including prompts and echoed secrets.
 
 ## Outputs and side effects
 

@@ -1,8 +1,17 @@
 <!-- BEGIN GENERATED: prompt-assembly -->
 
-# `implement` 的 Agent 提示
+# `implement` 的执行图与 Agent 提示
 
-[返回总览](README.md) · [`config/flows/implement.yml`](../../../config/flows/implement.yml) · workflow version 1
+[四个 flow 总览](README.md) · [GitHub workflow](../implement.md) · [`config/flows/implement.yml`](../../../config/flows/implement.yml) · workflow version 1
+
+## 执行图
+
+按编译计划列出依赖。同行中的上游节点都结束后才能消费其结果。when 为假时跳过该节点。只有 agent 调用模型，reduce 和 publish 由 Host 执行。
+
+| 节点             | 类型      | 依赖        | 激活条件 | 角色或处理器     |
+| ---------------- | --------- | ----------- | -------- | ---------------- |
+| `implement`      | `agent`   | —           | —        | `implement`      |
+| `publish-branch` | `publish` | `implement` | —        | `publish-branch` |
 
 ## 段落顺序和责任
 
